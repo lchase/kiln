@@ -1188,6 +1188,7 @@ function renderShell(
     page: extra.repo ? { ...page, repo: extra.repo } : page,
     ...(extra.repo ? { repo: extra.repo } : {}),
     ...(section === "stats" && extra.window ? { stats: statsDocument(state, extra.window) } : {}),
+    ...(section === "pipeline" ? { stats: statsDocument(state, "today") } : {}),
     ...(section === "report" ? { report: reportDocument(state) } : {}),
     ...(extra.detail ? { detail: extra.detail, ...(extra.tab ? { tab: extra.tab } : {}), ...(extra.activity ? { activity: extra.activity } : {}), ...(extra.artifacts ? { artifacts: extra.artifacts } : {}), ...(extra.phasePlan ? { phasePlan: extra.phasePlan } : {}), ...(extra.step ? { step: extra.step } : {}) } : {}),
     ...(section === "settings"

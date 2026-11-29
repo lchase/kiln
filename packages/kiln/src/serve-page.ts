@@ -370,7 +370,7 @@ function mainHtml(model: AppModel, page: ServePageOptions): string {
     return `${error}<main class="main">${triggersHtml(model.triggers ?? [])}</main>`;
   }
   if (model.section === "pipeline") {
-    return `${error}<main class="main">${pipelineHtml(allJobs(model.board), clockOf(page), page.csrf, model.boardView ?? "columns", model.phasePlans ?? {})}</main>`;
+    return `${error}<main class="main">${pipelineHtml(allJobs(model.board), clockOf(page), page.csrf, model.boardView ?? "columns", model.phasePlans ?? {}, model.stats)}</main>`;
   }
   return `${error}<main class="main">${listHtml(model, page.csrf, clockOf(page))}</main>`;
 }
@@ -512,8 +512,8 @@ function boardViewSwitch(view: BoardView): string {
   return `<div class="seg board-view" id="board-view" role="group" aria-label="Board view">${button("list", "List")}${button("columns", "Columns")}</div>`;
 }
 
-function pipelineHtml(jobs: readonly JobView[], clock: BoardClock, csrf: string, view: BoardView = "columns", plans: Record<string, string[][]> = {}): string {
-  if (view === "list") return pipelineListHtml(jobs, clock, csrf, plans);
+function pipelineHtml(jobs: readonly JobView[], clock: BoardClock, csrf: string, view: BoardView = "columns", plans: Record<string, string[][]> = {}, stats?: StatsDocument): string {
+  if (view === "list") return pipelineListHtml(jobs, clock, csrf, plans, stats);
   const titles = new Map(jobs.map((job) => [job.jobId, job.title]));
   const counts = new Map<PipelineColumn, number>();
   const columns = PIPELINE_COLUMNS.map((column) => {
@@ -528,7 +528,22 @@ ${column === "needs-hand" ? `<button type="button" class="btn col-bulk" id="retr
 </section>`;
   }).join("");
   const status = boardStatusHtml(counts.get("running") ?? 0, counts.get("needs-you") ?? 0, counts.get("needs-hand") ?? 0);
-  return `<header class="list-head"><div class="head-row"><h2>Pipeline</h2>${status}<span class="head-tools">${boardViewSwitch("columns")}<button type="button" id="compact" aria-pressed="true" aria-label="collapse empty columns"></button></span></div></header>${filtersHtml(jobs)}${BULK_STATUS}<div class="board-scroll"><div class="board" id="board">${columns}</div></div>`;
+  return `<header class="list-head"><div class="head-row"><h2>Pipeline</h2>${status}<span class="head-tools">${boardViewSwitch("columns")}<button type="button" id="compact" aria-pressed="true" aria-label="collapse empty columns"></button></span></div></header>${statsStripHtml(stats)}${filtersHtml(jobs)}${BULK_STATUS}<div class="board-scroll"><div class="board" id="board">${columns}</div></div>`;
+}
+
+/** Today at a glance above the Pipeline: spend against the cap, runs, failures, and interventions. Empty when no stats were read. */
+export function statsStripHtml(stats?: StatsDocument): string {
+  if (!stats) return "";
+  const cap = stats.spend.cap === null ? "no cap" : `of ${formatDollars(stats.spend.cap)}`;
+  const over = stats.spend.cap !== null && stats.spend.usd >= stats.spend.cap ? " over" : "";
+  const cell = (label: string, value: string, note: string, cls = "") =>
+    `<div class="stat-cell${cls}"><dt>${escapeHtml(label)}</dt><dd class="stat-num">${escapeHtml(value)}</dd><dd class="meta">${escapeHtml(note)}</dd></div>`;
+  return `<dl class="stats-strip" id="stats-strip" aria-label="Today">${[
+    cell("Spend today", formatDollars(stats.spend.usd), cap, over),
+    cell("Runs today", String(stats.runs.finished), `${stats.runs.started} started`),
+    cell("Failed today", String(stats.runs.failed), stats.runs.failed === 0 ? "none" : "see Stats", stats.runs.failed > 0 ? " bad" : ""),
+    cell("Interventions", String(stats.interventions.total), "done by hand"),
+  ].join("")}</dl>`;
 }
 
 /** `2 running, 2 need you, 1 needs a hand`. The dot pulses only while something runs. */
@@ -601,7 +616,7 @@ function laneHtml(column: PipelineColumn, rows: string[], extra = ""): string {
  * then what is stuck, running, queued, and recently finished. Every job in flight carries its phase chain. A cap on
  * Finished and the filters are applied by `serve.js`, the same as for the columns.
  */
-function pipelineListHtml(jobs: readonly JobView[], clock: BoardClock, csrf: string, plans: Record<string, string[][]>): string {
+function pipelineListHtml(jobs: readonly JobView[], clock: BoardClock, csrf: string, plans: Record<string, string[][]>, stats?: StatsDocument): string {
   const titles = new Map(jobs.map((job) => [job.jobId, job.title]));
   const rows = (column: PipelineColumn) => inColumn(jobs, column);
   const waiting = rows("needs-you");
@@ -620,7 +635,7 @@ function pipelineListHtml(jobs: readonly JobView[], clock: BoardClock, csrf: str
   ].join("");
   const doneMore = rows("done").length > 0 ? `<button type="button" class="btn done-more" id="done-more" hidden></button>` : "";
   const body = jobs.length === 0 ? `<p class="empty">No jobs.</p>` : `${band}${lanes}${doneMore}`;
-  return `<header class="list-head"><div class="head-row"><h2>Pipeline</h2>${status}<span class="head-tools">${boardViewSwitch("list")}</span></div></header>${filtersHtml(jobs)}${BULK_STATUS}<div class="pipeline-list" id="board">${body}</div>`;
+  return `<header class="list-head"><div class="head-row"><h2>Pipeline</h2>${status}<span class="head-tools">${boardViewSwitch("list")}</span></div></header>${statsStripHtml(stats)}${filtersHtml(jobs)}${BULK_STATUS}<div class="pipeline-list" id="board">${body}</div>`;
 }
 
 function emptyColumn(column: PipelineColumn): string {
