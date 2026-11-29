@@ -1352,10 +1352,6 @@ function stepResultHtml(result: StepRead["result"]): string {
   }
 }
 
-function shortJobId(id: string): string {
-  return id.length > 13 ? `${id.slice(0, 5)}…${id.slice(-5)}` : id;
-}
-
 function jobMetaHtml(job: JobView): string {
   const bits: string[] = [`<a href="/repos/${encodeURIComponent(job.repo)}">${escapeHtml(job.repo)}</a>`, `<span>${escapeHtml(job.workflow)}</span>`];
   if (job.since) bits.push(`<span>started ${timeHtml(job.since, "rel")}</span>`);
@@ -1363,7 +1359,7 @@ function jobMetaHtml(job: JobView): string {
   const cost = formatCost(job.costUsd);
   if (cost) bits.push(`<span>${escapeHtml(cost)}</span>`);
   if (cost && job.costPartial) bits.push(`<span class="meta" title="The steps' costs do not add up to this total">partial</span>`);
-  bits.push(`<span class="mono" title="${escapeHtml(job.jobId)}">${escapeHtml(shortJobId(job.jobId))}</span>`);
+  bits.push(`<span class="mono">${escapeHtml(job.jobId)}</span>`);
   if (job.branch) bits.push(`<span class="mono">${escapeHtml(job.branch)}</span>`);
   const pr = prHtml(job.prUrl, job.prNumber);
   if (pr) bits.push(`<span>${pr}</span>`);
@@ -1473,7 +1469,7 @@ function failureCardHtml(job: BoardJob, csrf: string): string {
   const reason = `<p class="reason">${escapeHtml(job.reason)}</p>`;
   const tag = [job.failureClass, job.fingerprint].filter(Boolean).join(" · ");
   const klass = tag ? `<p class="meta mono">${escapeHtml(tag)}</p>` : "";
-  const where = failed ? `<p class="meta">Failed in ${escapeHtml(failed.label)}</p>` : "";
+  const where = failed ? `<p class="meta">In the ${escapeHtml(failed.label)} step</p>` : "";
   const detail = failed?.detail ? phaseDetailHtml(failed.detail) : "";
   const retry = job.retry ? `<div class="d-actions">${postForm(`/api/jobs/${encodeURIComponent(job.jobId)}/retry`, "retry", "Retry", csrf)}</div>` : "";
   return `<section class="mid-card failure-card" aria-label="What went wrong" id="failure">
@@ -1662,7 +1658,6 @@ function sideHtml(detail: JobDetail, artifacts: ArtifactSet = EMPTY_ARTIFACTS): 
   if (job.spec) links.push(fileLink(`/jobs/${id}/spec`, "file-text", "Spec"));
   if (job.log) links.push(fileLink(`/jobs/${id}/log`, "scroll-text", "Raw log"));
   if (job.findings) links.push(fileLink(`/jobs/${id}/findings`, "list-checks", "Findings"));
-  links.push(fileLink("#timeline", "history", "Event history"));
   const rail = detail.rail;
   const rows: string[] = [];
   const row = (label: string, value: string) => rows.push(`<div><dt>${escapeHtml(label)}</dt><dd>${value}</dd></div>`);

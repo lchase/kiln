@@ -964,7 +964,8 @@ describe("job page", () => {
     assert.match(side, /href="#changes">Open the diff</);
     assert.match(side, /href="\/jobs\/SAMPLE-1\/spec"/);
     assert.match(side, /href="\/jobs\/SAMPLE-1\/log"/);
-    assert.match(side, /href="#timeline"/);
+    // Event history is the section below the steps, not a second link to it.
+    assert.doesNotMatch(side, /href="#timeline"/);
     assert.match(side, /Verify, then Reviews, then Approver, then Your decision, then Land\./);
     assert.match(main, /<details class="job-more" id="changes">/);
     assert.match(main, /<details class="job-more" id="timeline">/);
@@ -1061,7 +1062,8 @@ describe("job page", () => {
     assert.doesNotMatch(main, /aria-label="Now"/);
     const failure = section(main, "What went wrong");
     assert.match(failure, /deterministic · abcdef123456/);
-    assert.match(failure, /Failed in Build/);
+    assert.match(failure, /In the Build step/);
+    assert.doesNotMatch(failure, /Failed in Build/);
     assert.match(failure, /npm test exited 1/);
     assert.match(failure, /<form method="post" action="\/api\/jobs\/SAMPLE-1\/retry" class="act retry"><input type="hidden" name="csrf" value="token">/);
     assert.equal(main.split('action="/api/jobs/SAMPLE-1/retry"').length - 1, 1);
@@ -1078,6 +1080,15 @@ describe("job page", () => {
     assert.match(main, /action="\/api\/jobs\/SAMPLE-1\/remove"/);
     assert.doesNotMatch(main, /class="step-section open"/);
     assert.match(sideOf(main), /Nothing\. This job is finished\./);
+  });
+
+  it("shows the whole job id, so it can be copied", () => {
+    const plan = workflowStepPlan("feature");
+    const id = "j20261126201609ec9c";
+    const status = job({ jobId: id, state: "done", steps: plan.map((step) => ({ id: step, phase: "done" as const })) });
+    const meta = mainOf(render(status, loopEvents()));
+    assert.match(meta, new RegExp(`<span class="mono">${id}</span>`));
+    assert.doesNotMatch(meta, /j2026…/);
   });
 
   it("keeps a finished job's page to its outcome: no empty changes card, no stale failure, no card for a step that did no agent work", () => {
