@@ -364,8 +364,9 @@ describe("step page", () => {
     for (const label of ["Approver", "Your decision", "Land"]) {
       assert.match(progress, new RegExp(`<span class="ph-name">${label}<span class="sr-only">`), label);
     }
+    // The running step keeps its live card. A step that is not running is a table row.
     assert.match(main, /<h2 id="step-ux"><a href="\/jobs\/SAMPLE-1\/steps\/ux">UX<\/a><\/h2>/);
-    assert.match(main, /<h2 id="step-spec"><a href="\/jobs\/SAMPLE-1\/steps\/spec">Spec<\/a><\/h2>/);
+    assert.match(main, /<th scope="row" id="step-spec"><a href="\/jobs\/SAMPLE-1\/steps\/spec">Spec<\/a><\/th>/);
   });
 
   it("uses one started rule for sections, the step list, and the route", () => {

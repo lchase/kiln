@@ -1506,7 +1506,11 @@ function stepSectionsHtml(job: JobView, feed: ActivityFeed, clock: BoardClock): 
   // A finished job's cards are for steps that did agent work. The rest (Land, Your decision) stay in the step track.
   const worked = job.finished ? ran.filter((phase) => hasUsage(phase) || phase.verdict) : ran;
   const started = (worked.length > 0 ? worked : ran).sort((left, right) => startOf(right) - startOf(left));
-  const sections = started.map((phase) => stepSectionHtml(job, phase, feed, clock, phase.id === openId)).join("");
+  // The running step keeps its live card. Every other step is one row in a table: its output is in the Artifacts
+  // column and its activity is on its step page, so a card per step only repeated them.
+  const open = started.find((phase) => phase.id === openId);
+  const rest = started.filter((phase) => phase.id !== openId);
+  const sections = (open ? stepSectionHtml(job, open, feed, clock) : "") + stepTableHtml(job, rest);
   const body = sections || `<p class="empty">No step has started yet.</p>`;
   const phase = openId ?? feed.phase;
   return liveRootHtml("step-sections", { running: Boolean(openId) && feed.running, cursor: feed.cursor, ...(phase ? { phase } : {}) }, body);
@@ -1555,33 +1559,49 @@ function stepStateBits(phase: PhaseView, clock: BoardClock, open: boolean): stri
   return bits;
 }
 
-function stepSectionHtml(job: JobView, phase: PhaseView, feed: ActivityFeed, clock: BoardClock, open: boolean): string {
+/** The running step: its name, how long it has run, and the live activity feed. */
+function stepSectionHtml(job: JobView, phase: PhaseView, feed: ActivityFeed, clock: BoardClock): string {
   const events = feed.events.filter((event) => event.phase === phase.id);
   const commands = events.filter((event) => event.kind === "command").length;
-  const bits = stepStateBits(phase, clock, open && Boolean(phase.startedAt));
+  const bits = stepStateBits(phase, clock, Boolean(phase.startedAt));
   bits.push(commands === 1 ? "1 command" : `${commands} commands`);
   if (hasUsage(phase)) bits.push(formatStepUsage(phase));
   const headId = `step-${escapeHtml(phase.id)}`;
-  // fix-N and other phases outside the workflow's leaf plan have no step page.
-  const title = job.steps.some((step) => step.id === phase.id)
-    ? `<a href="${stepHref(job, phase.id)}">${escapeHtml(phase.label)}</a>`
-    : escapeHtml(phase.label);
-  const verdict = phase.verdict ? `<span class="verdict">${escapeHtml(phase.verdict)}</span>` : "";
-  const line = `<span class="meta">${escapeHtml(bits.join(", "))}</span>`;
-  if (open) {
-    return `<section class="step-section open" aria-labelledby="${headId}" data-phase="${escapeHtml(phase.id)}">
-<header class="step-head"><h2 id="${headId}">${title}</h2>${line}</header>
+  return `<section class="step-section open" aria-labelledby="${headId}" data-phase="${escapeHtml(phase.id)}">
+<header class="step-head"><h2 id="${headId}">${stepNameHtml(job, phase)}</h2><span class="meta">${escapeHtml(bits.join(", "))}</span></header>
 ${liveFeedHtml(phase.label, events)}
 </section>`;
-  }
-  const output = producedLink(job, phase);
-  const shown = events.length > 0
-    ? `<details class="step-activity"><summary>Show activity</summary><ol class="activity">${events.map((event) => eventHtml(event)).join("")}</ol></details>`
-    : "";
-  return `<section class="step-section" aria-labelledby="${headId}" data-phase="${escapeHtml(phase.id)}">
-<header class="step-head"><h2 id="${headId}">${title}</h2>${line}${verdict}${output}</header>
-${shown}
-</section>`;
+}
+
+/** A step's name, linked to its page. fix-N and other phases outside the workflow's leaf plan have no step page. */
+function stepNameHtml(job: JobView, phase: PhaseView): string {
+  return job.steps.some((step) => step.id === phase.id) ? `<a href="${stepHref(job, phase.id)}">${escapeHtml(phase.label)}</a>` : escapeHtml(phase.label);
+}
+
+/** How long a step took, or how it ended. Empty before it has a duration. */
+function stepTimeText(phase: PhaseView): string {
+  if (phase.status === "skipped") return "skipped";
+  if (phase.durationMs === undefined) return phase.status === "failed" ? "failed" : "";
+  return phase.status === "failed" ? `failed after ${formatDuration(phase.durationMs)}` : formatDuration(phase.durationMs);
+}
+
+/** The steps that are not running, one row each: Step, Time, Cost, Model, and a link to what the step produced. */
+function stepTableHtml(job: JobView, phases: readonly PhaseView[]): string {
+  if (phases.length === 0) return "";
+  const rows = phases
+    .map((phase) => {
+      const used = hasUsage(phase);
+      const round = phase.iteration !== undefined ? ` <span class="meta">round ${phase.iteration}</span>` : "";
+      const verdict = phase.verdict ? ` <span class="verdict">${escapeHtml(phase.verdict)}</span>` : "";
+      const total = used ? (formatCost(phase.costUsd) ?? "cost unknown") : "";
+      // Several rounds: the total, with what each round cost under it.
+      const rounds = phase.rounds && phase.rounds.length > 1 ? phase.rounds.map((item, index) => `round ${index + 1} ${formatCost(item.usd) ?? "cost unknown"}`).join(", ") : "";
+      const cost = `${escapeHtml(total)}${rounds ? `<span class="meta">${escapeHtml(rounds)}</span>` : ""}`;
+      const model = used ? `${phase.model ?? "model unknown"}${phase.modelSource === "workflow" ? " (configured)" : ""}` : "";
+      return `<tr data-phase="${escapeHtml(phase.id)}"><th scope="row" id="step-${escapeHtml(phase.id)}">${stepNameHtml(job, phase)}${round}${verdict}</th><td class="num">${escapeHtml(stepTimeText(phase))}</td><td class="num">${cost}</td><td class="mono model">${escapeHtml(model)}</td><td class="step-out">${producedLink(job, phase)}</td></tr>`;
+    })
+    .join("");
+  return `<section class="step-table-card" aria-label="Steps"><table class="step-table"><thead><tr><th scope="col">Step</th><th scope="col" class="num">Time</th><th scope="col" class="num">Cost</th><th scope="col">Model</th><th scope="col"><span class="sr-only">Output</span></th></tr></thead><tbody>${rows}</tbody></table></section>`;
 }
 
 /** The step has a usage entry: it is an agent step that has run. */
