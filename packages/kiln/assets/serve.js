@@ -3037,6 +3037,9 @@
         var status = document.getElementById("board-status");
         var nextStatus = next.getElementById("board-status");
         if (status && nextStatus) status.innerHTML = nextStatus.innerHTML;
+        var strip = document.getElementById("stats-strip");
+        var nextStrip = next.getElementById("stats-strip");
+        if (strip && nextStrip) strip.innerHTML = nextStrip.innerHTML;
         var link = document.querySelector('.nav-link[href="/"]');
         var nextLink = next.querySelector('.nav-link[href="/"]');
         if (link && nextLink) link.innerHTML = nextLink.innerHTML;

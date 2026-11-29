@@ -6,7 +6,8 @@ import type { KilnEvent } from "../src/events.js";
 import { ICON_LUCIDE, ICONS } from "../src/icons.js";
 import { QUIET_AFTER_MS, doneMetrics } from "../src/job-view.js";
 import type { StatusJobView, StatusState } from "../src/report.js";
-import { needsYouSentence, renderApp, repoTone, stepTrackHtml, workflowLabel } from "../src/serve-page.js";
+import { needsYouSentence, renderApp, repoTone, statsStripHtml, stepTrackHtml, workflowLabel } from "../src/serve-page.js";
+import { statsFor } from "../src/board-view.js";
 
 const now = Date.parse("2026-11-20T12:00:00.000Z");
 const stall = 15 * 60 * 1000;
@@ -476,5 +477,27 @@ describe("pipeline list view", () => {
       assert.match(html, new RegExp(`class="pl-row [^"]*" id="job-${id}" data-job="${id}" data-state="[^"]*" data-repo="web" data-workflow="feature" data-column="${column}"`), id);
     }
     assert.equal(html.split('id="board"').length - 1, 1);
+  });
+});
+
+describe("stats strip", () => {
+  it("shows nothing without stats", () => {
+    assert.equal(statsStripHtml(undefined), "");
+  });
+
+  it("shows spend against the cap, and marks failures and an exceeded cap", () => {
+    const stats = statsFor([], { window: "today", cap: 5, now: new Date(now) });
+    const html = statsStripHtml({ ...stats, spend: { ...stats.spend, usd: 6 }, runs: { started: 4, finished: 3, failed: 1 } });
+    assert.match(html, /id="stats-strip"/);
+    assert.match(html, /stat-cell over"><dt>Spend today<\/dt><dd class="stat-num">\$6\.00/);
+    assert.match(html, /of \$5\.00/);
+    assert.match(html, /stat-cell bad"><dt>Failed today<\/dt><dd class="stat-num">1</);
+  });
+
+  it("reads no cap and zero failures plainly", () => {
+    const html = statsStripHtml(statsFor([], { window: "today", now: new Date(now) }));
+    assert.match(html, /no cap/);
+    assert.doesNotMatch(html, /over|bad/);
+    assert.match(html, />none</);
   });
 });
