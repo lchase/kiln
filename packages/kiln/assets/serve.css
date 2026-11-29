@@ -1929,6 +1929,17 @@ button.live-summary[aria-expanded="true"] { white-space: pre-wrap; }
 .step-section.open .step-head h2 { color: var(--primary-text); }
 .step-head .verdict { margin: 0; }
 .step-section:not(.open) .step-head .meta { font-size: var(--text-xs); }
+/* The finished steps, one row each. */
+.step-table-card { border: var(--hairline) solid var(--line); border-radius: var(--radius-lg); min-width: 0; overflow-x: auto; }
+.step-table th, .step-table td { padding: var(--space-2) var(--space-4); text-align: left; vertical-align: baseline; border-bottom: var(--hairline) solid var(--line); }
+.step-table tbody tr:last-child > * { border-bottom: 0; }
+.step-table thead th { font-size: var(--text-xs); line-height: var(--leading-xs); font-weight: 500; color: var(--faint); }
+.step-table tbody th { font-size: var(--text-sm); line-height: var(--leading-sm); font-weight: 500; color: var(--muted); }
+.step-table th.num, .step-table td.num { text-align: right; white-space: nowrap; }
+.step-table .model { color: var(--muted); white-space: nowrap; }
+.step-table td .meta { display: block; font-size: var(--text-xs); }
+.step-table .step-out { text-align: right; white-space: nowrap; }
+.step-table .verdict { margin: 0; }
 .step-activity > summary, .job-more > summary { cursor: pointer; color: var(--code); padding: var(--space-2) var(--space-4); }
 .step-activity[open] > summary { border-bottom: var(--hairline) solid var(--line); }
 .activity { list-style: none; margin: 0; padding: 0 var(--space-4); min-width: 0; }

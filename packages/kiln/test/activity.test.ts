@@ -431,7 +431,8 @@ describe("activity endpoint", () => {
       assert.match(finished.body, /data-target="live"/);
       assert.match(finished.body, /id="live"/);
       assert.doesNotMatch(finished.body, /id="live-feed"/);
-      assert.match(finished.body, /<details class="step-activity"><summary>Show activity<\/summary>[\s\S]*Wrote the spec\./);
+      assert.match(finished.body, /<table class="step-table">/);
+      assert.doesNotMatch(finished.body, /Show activity/);
       for (const tab of ["changes", "timeline"]) {
         const linked = await text(`${server.url}/jobs/${doneId}?tab=${tab}`);
         assert.equal(linked.status, 200, tab);

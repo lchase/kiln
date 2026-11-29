@@ -944,9 +944,13 @@ describe("job page", () => {
     assert.match(main, /id="jump-latest">Jump to latest</);
     assert.match(main, /id="expand-log" aria-pressed="false"/);
     assert.match(main, /<h2 id="step-build"><a href="\/jobs\/SAMPLE-1\/steps\/build">Build<\/a><\/h2><span class="meta">round 2, running 2m, 1 command<\/span>/);
-    assert.match(main, /<h2 id="step-spec"><a href="\/jobs\/SAMPLE-1\/steps\/spec">Spec<\/a><\/h2><span class="meta">done in 1m, 1 command<\/span><a href="\/jobs\/SAMPLE-1\/spec">Read the spec<\/a>/);
-    assert.match(main, /<details class="step-activity"><summary>Show activity<\/summary>[\s\S]*Ran ls/);
-    assert.ok(main.indexOf('id="step-build"') < main.indexOf('id="step-spec"'), "newest step first");
+    // A step that is not running is one row of the steps table, not a card with its own activity.
+    const table = section(main, "Steps");
+    assert.match(table, /<th scope="row" id="step-spec"><a href="\/jobs\/SAMPLE-1\/steps\/spec">Spec<\/a><\/th><td class="num">1m<\/td>/);
+    assert.match(table, /<a href="\/jobs\/SAMPLE-1\/spec">Read the spec<\/a>/);
+    assert.doesNotMatch(main, /step-activity|Show activity/);
+    assert.doesNotMatch(table, /id="step-build"/);
+    assert.ok(main.indexOf('id="step-build"') < main.indexOf('id="step-spec"'), "the running step comes first");
     assert.match(main, /data-running="true" data-cursor="c1" data-phase="build"/);
 
     const progressAt = main.indexOf('aria-label="Progress"');
@@ -1100,6 +1104,26 @@ describe("job page", () => {
     assert.doesNotMatch(main, /<section class="step-section"[^>]*data-phase="land"/);
     assert.equal(main.split("prog-outcome").length - 1, 1);
     assert.doesNotMatch(main, /<p class="reason">/);
+  });
+
+  it("lists a finished job's steps as a table of time, cost and model", () => {
+    const plan = workflowStepPlan("feature");
+    const status = job({
+      jobId: "SAMPLE-1",
+      state: "done",
+      steps: plan.map((id) => ({ id, phase: "done" as const })),
+      stepUsage: [
+        { stepId: "spec", model: "claude-opus-5-5", modelSource: "session", rounds: [{ usd: 0.4, tokens: 1200 }], usd: 0.4, tokens: 1200 },
+        { stepId: "build", model: "opus", modelSource: "workflow", rounds: [{ usd: undefined }], tokens: undefined },
+      ],
+    });
+    const main = mainOf(render(status, loopEvents()));
+    const table = section(main, "Steps");
+    assert.match(table, /<th scope="col">Step<\/th><th scope="col" class="num">Time<\/th><th scope="col" class="num">Cost<\/th><th scope="col">Model<\/th>/);
+    assert.match(table, /<tr data-phase="spec"><th scope="row" id="step-spec">[^]*?Spec<\/a><\/th><td class="num">1m<\/td><td class="num">\$0\.40<\/td><td class="mono model">claude-opus-5-5<\/td>/);
+    // A missing cost is said so, and a model that came from the workflow says it was configured.
+    assert.match(table, /<tr data-phase="build">[^]*?<td class="num">cost unknown<\/td><td class="mono model">opus \(configured\)<\/td>/);
+    assert.doesNotMatch(main, /class="step-section"/);
   });
 
   it("keeps Run next, Hold, Release, Stop job, and Remove job for a queued job", () => {

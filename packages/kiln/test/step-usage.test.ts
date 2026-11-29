@@ -337,7 +337,7 @@ function render(status: StatusJobView, events: KilnEvent[], step?: StepPage): st
 function section(html: string, id: string): string {
   const at = html.indexOf(`data-phase="${id}"`);
   assert.ok(at >= 0, `missing ${id}`);
-  return html.slice(at, html.indexOf("</header>", at));
+  return html.slice(at, html.indexOf("</tr>", at));
 }
 
 describe("job page step usage", () => {
@@ -345,11 +345,11 @@ describe("job page step usage", () => {
 
   it("shows each run step's model and cost, rounds, and partial beside the unchanged total", () => {
     const main = render(finishedJob(usage), [...PHASE_EVENTS, finished(2)]);
-    assert.match(section(main, "spec"), /claude-opus-5-5, \$0\.42, 1500 tokens/);
-    assert.match(section(main, "ux"), /claude-sonnet-4-6, \$0\.08, 900 tokens/);
-    assert.match(section(main, "security"), /opus \(configured\), \$0\.10, 450 tokens/);
-    assert.match(section(main, "build"), /claude-opus-5-5, round 1 \$0\.40, round 2 \$0\.25, total \$0\.65, 1600 tokens/);
-    assert.match(section(main, "code"), /claude-sonnet-4-6, cost unknown/);
+    assert.match(section(main, "spec"), /\$0\.42<\/td><td class="mono model">claude-opus-5-5<\/td>/);
+    assert.match(section(main, "ux"), /\$0\.08<\/td><td class="mono model">claude-sonnet-4-6<\/td>/);
+    assert.match(section(main, "security"), /\$0\.10<\/td><td class="mono model">opus \(configured\)<\/td>/);
+    assert.match(section(main, "build"), /\$0\.65<span class="meta">round 1 \$0\.40, round 2 \$0\.25<\/span><\/td><td class="mono model">claude-opus-5-5<\/td>/);
+    assert.match(section(main, "code"), /cost unknown<\/td><td class="mono model">claude-sonnet-4-6<\/td>/);
     assert.doesNotMatch(section(main, "verify"), /cost|configured/);
     assert.doesNotMatch(main, /\$0\.00/);
     assert.doesNotMatch(main, /ghp_/);
