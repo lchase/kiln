@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.28.0](https://github.com/lchase/kiln/compare/kiln-v0.27.0...kiln-v0.28.0) (2026-11-29)
+
+
+### Features
+
+* a stats strip above the Pipeline ([#128](https://github.com/lchase/kiln/issues/128)) ([eb77566](https://github.com/lchase/kiln/commit/eb77566bc78afce29d2a89bf40dd437f52df3191))
+* finished steps on the job page as one table ([#129](https://github.com/lchase/kiln/issues/129)) ([d976619](https://github.com/lchase/kiln/commit/d976619527aee9cea89f703bdfe6dd3ec0baeae6))
+* small job page tidy-ups: failure wording, one Event history, full id ([#126](https://github.com/lchase/kiln/issues/126)) ([1d12067](https://github.com/lchase/kiln/commit/1d1206707dbc1a8d6c5a41db4705a09c5e67ccab))
+
 ## [0.27.0](https://github.com/lchase/kiln/compare/kiln-v0.26.0...kiln-v0.27.0) (2026-11-28)
 
 
