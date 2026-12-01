@@ -108,8 +108,8 @@ describe("sandbox injection", () => {
     const feature = injectAgentSandbox(readFileSync(join(packageRoot(), "workflows", "feature.yaml"), "utf8"), on);
     const agents = feature.split("\n").filter((line) => /^\s*agent:\s*$/.test(line));
     const marked = feature.split("\n").filter((line) => /^\s*sandbox: docker\s*$/.test(line));
-    assert.equal(agents.length, 7);
-    assert.equal(marked.length, 7);
+    assert.equal(agents.length, 8);
+    assert.equal(marked.length, 8);
     for (const domain of DEFAULT_SANDBOX_DOMAINS) assert.match(feature, new RegExp(`- ${domain}`));
     const verify = feature.slice(feature.indexOf("- id: verify"), feature.indexOf("- id: security"));
     assert.match(verify, /command:/);

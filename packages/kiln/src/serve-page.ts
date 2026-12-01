@@ -805,7 +805,7 @@ function runningCard(job: JobView, clock: BoardClock): string {
   return cardShell(job, "running", `${stepTrackHtml(job, "running")}${line}${note}${cardFoot(job)}`);
 }
 
-const DECISION_SKIP: ReadonlySet<string> = new Set(["verify", "approver", "approve", "security", "ux", "ui", "code"]);
+const DECISION_SKIP: ReadonlySet<string> = new Set(["verify", "approver", "approve", "security", "ux", "ui", "code", "merge"]);
 
 /**
  * One sentence for a job that waits on the operator: a pull request that
@@ -1462,7 +1462,7 @@ function nowCardHtml(job: JobView, feed: ActivityFeed, clock: BoardClock): strin
 </section>`;
 }
 
-const VERDICT_STEPS = ["approver", "security", "ux", "ui", "code"] as const;
+const VERDICT_STEPS = ["approver", "merge", "security", "ux", "ui", "code"] as const;
 
 function decisionCardHtml(job: BoardJob, csrf: string): string {
   const verdicts = VERDICT_STEPS.flatMap((id) => {

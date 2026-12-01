@@ -85,13 +85,15 @@ steps:
       # a red test from failing the run before that can happen. max 2 rounds,
       # then the approver still runs (factory step 5: round 2 done goes to
       # the approver).
-      until: 'build.status == "READY" && security.verdict == "PASS" && ux.verdict == "PASS" && ui.verdict == "PASS" && code.verdict == "PASS" && verify.exitCode == 0'
+      # merge is the one review verdict: it folds the four lenses into a deduplicated,
+      # verified list and says CHANGES only when a verified [must] item is open.
+      until: 'build.status == "READY" && merge.verdict == "PASS" && verify.exitCode == 0'
       budget:
         maxIterations: 2
       onExhausted: continue
       concurrency: 4
       body:
-        # security, ux, ui, code, and verify are later in this body, so on
+        # merge and verify are later in this body, so on
         # build they are the previous round. Round 1 leaves them undefined;
         # the prompt's `.field ||` defaults cover findings and verify text.
         # Round 1 leaves verify undefined. A verify that ran with exitCode
@@ -99,7 +101,7 @@ steps:
         # round 1. Exit code 0 still renders as 0.
         # `{{ security || "x" }}` does not validate.
         - id: build
-          needs: [input, spec, security, ux, ui, code, verify]
+          needs: [input, spec, merge, verify]
           agent:
             model: opus
             prompt:
@@ -207,6 +209,43 @@ steps:
                 required: [verdict, findings]
             tools: [Read, Grep, Glob, Bash, Skill]
           produces: code
+
+        # One synthesizer after the four lenses. It dedupes the same issue
+        # raised by more than one lens, drops findings it cannot confirm by
+        # reading the cited code, and ranks the rest. markdown feeds the next
+        # build round and the approver; findings is the structured list.
+        - id: merge
+          needs: [spec, build, verify, security, ux, ui, code]
+          agent:
+            model: sonnet
+            context:
+              inherit: [input]
+            prompt:
+              file: prompts/kiln/merge.md
+            schema:
+              inline:
+                type: object
+                additionalProperties: false
+                properties:
+                  verdict: { type: string, enum: [PASS, CHANGES] }
+                  markdown: { type: string, minLength: 1 }
+                  findings:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      properties:
+                        severity: { type: string, enum: [must, should, nit, follow-up] }
+                        file: { type: string }
+                        line: { type: integer, minimum: 1 }
+                        summary: { type: string, minLength: 1 }
+                        lenses:
+                          type: array
+                          items: { type: string, enum: [security, ux, ui, code] }
+                      required: [severity, summary, lenses]
+                required: [verdict, markdown, findings]
+            tools: [Read, Grep, Glob, Bash, Skill]
+          produces: merge
     produces: rounds
 
   - id: approver

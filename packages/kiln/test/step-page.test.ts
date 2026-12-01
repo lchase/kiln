@@ -45,6 +45,7 @@ const WORKFLOW = {
         { id: "verify", kind: "command", produces: "verify" },
         { id: "security", kind: "agent", model: "opus", produces: "security" },
         { id: "ux", kind: "agent", model: "sonnet", produces: "ux" },
+        { id: "merge", kind: "agent", model: "sonnet", produces: "merge" },
       ],
     },
     { id: "approver", kind: "agent", model: "opus", produces: "decision" },
@@ -63,6 +64,7 @@ describe("readStepResult", () => {
     artifact(dir, "build.10.json", { status: "READY", summary: "round ten" });
     artifact(dir, "verify.1.json", { stdout: Array.from({ length: 50 }, (_, i) => `line ${i + 1}`).join("\n"), stderr: "boom", exitCode: 1 });
     artifact(dir, "security.1.json", { verdict: "CHANGES", findings: "- fix it" });
+    artifact(dir, "merge.1.json", { verdict: "CHANGES", markdown: "- [must] src/a.ts:3 fix it (security)", findings: [{ severity: "must", file: "src/a.ts", line: 3, summary: "fix it", lenses: ["security"] }] });
     artifact(dir, "decision.json", { decision: "APPROVE", reason: "All good." });
 
     assert.deepEqual(readStepResult(dir, "spec"), {
@@ -84,6 +86,8 @@ describe("readStepResult", () => {
     }
     assert.deepEqual(readStepResult(dir, "security").result, { kind: "review", verdict: "CHANGES", findings: "- fix it" });
     assert.deepEqual(readStepResult(dir, "ux").result, { kind: "none" });
+    // The merged review shows its readable list, not the structured array.
+    assert.deepEqual(readStepResult(dir, "merge").result, { kind: "review", verdict: "CHANGES", findings: "- [must] src/a.ts:3 fix it (security)" });
     assert.deepEqual(readStepResult(dir, "approver"), {
       result: { kind: "approver", decision: "APPROVE", reason: "All good." },
       model: "opus",
@@ -248,7 +252,7 @@ describe("step page", () => {
     const main = render({ id: "build", view: "activity", result: { ...NONE, model: "opus", stepKind: "agent" } });
     const nav = slice(main, '<nav class="step-nav" aria-label="Steps">', "</nav>");
     const names = [...nav.matchAll(/<span class="step-row-name">([^<]+)<\/span>/g)].map((match) => match[1]);
-    assert.deepEqual(names, ["Spec", "Build", "Verify", "Security", "UX", "UI", "Code", "Approver", "Your decision", "Land"]);
+    assert.deepEqual(names, ["Spec", "Build", "Verify", "Security", "UX", "UI", "Code", "Merged review", "Approver", "Your decision", "Land"]);
     const reviews = slice(nav, '<li class="step-group">', "</ol>");
     assert.match(reviews, /<span class="step-group-label" id="step-group-reviews">Reviews<\/span>/);
     for (const name of ["Security", "UX", "UI", "Code"]) assert.match(reviews, new RegExp(`>${name}<`));

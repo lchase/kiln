@@ -325,7 +325,7 @@ export function approverNotes(request: Pick<DeliverRequest, "checkout" | "runId"
 
 function reviewerLines(artifactsDir: string): string[] {
   const lines: string[] = [];
-  for (const name of ["security", "ux", "ui", "code"]) {
+  for (const name of ["security", "ux", "ui", "code", "merge"]) {
     const verdict = verdictOf(latestArtifact(artifactsDir, name));
     if (verdict) lines.push(`- ${name}: ${verdict}`);
   }

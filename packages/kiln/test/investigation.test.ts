@@ -140,6 +140,7 @@ function writeFeatureFixtures(checkout: string): void {
       `${JSON.stringify([{ output: { verdict: "PASS", findings: "No must-fix findings." } }])}\n`,
     );
   }
+  writeFileSync(join(feature, "merge.json"), `${JSON.stringify([{ output: { verdict: "PASS", markdown: "No findings.", findings: [] } }])}\n`);
   writeFileSync(
     join(feature, "approver.json"),
     `${JSON.stringify([{ output: { decision: "APPROVE", reason: "Reviews passed." } }])}\n`,

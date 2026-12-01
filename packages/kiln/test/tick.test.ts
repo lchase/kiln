@@ -96,6 +96,7 @@ function initCheckout(dir: string): void {
       `${JSON.stringify([{ output: { verdict: "PASS", findings: "No must-fix findings." } }])}\n`,
     );
   }
+  writeFileSync(join(fixtures, "merge.json"), `${JSON.stringify([{ output: { verdict: "PASS", markdown: "No findings.", findings: [] } }])}\n`);
   writeFileSync(
     join(fixtures, "approver.json"),
     `${JSON.stringify([{ output: { decision: "APPROVE", reason: "Reviews passed." } }])}\n`,
@@ -562,6 +563,10 @@ describe("kiln tick", { concurrency: 1 }, () => {
         { output: { verdict: "CHANGES", findings } },
         { output: { verdict: "PASS", findings: "The week id is covered." } },
       ],
+      merge: [
+        { output: { verdict: "CHANGES", markdown: `- [must] ${findings}`, findings: [{ severity: "must", summary: findings, lenses: ["code"] }] } },
+        { output: { verdict: "PASS", markdown: "No findings.", findings: [] } },
+      ],
       approver: [{ output: { decision: "APPROVE", reason: "Round 2 reviews passed." } }],
     });
     const id = addJob(cwd, home, "feature", "web", "Sunday heading");
@@ -595,6 +600,7 @@ describe("kiln tick", { concurrency: 1 }, () => {
       ux: [{ output: { verdict: "PASS", findings: "No must-fix findings." } }],
       ui: [{ output: { verdict: "PASS", findings: "Checked: no UI changes." } }],
       code: [{ output: { verdict: "CHANGES", findings } }],
+      merge: [{ output: { verdict: "CHANGES", markdown: `- [must] ${findings}`, findings: [{ severity: "must", summary: findings, lenses: ["code"] }] } }],
       approver: [{ output: { decision: "ESCALATE", reason: "Code review still wants changes." } }],
     });
     const id = addJob(cwd, home, "feature", "web", "Sunday heading");
@@ -761,7 +767,9 @@ function assertReviewersOverlap(checkout: string, runId: string, iteration: numb
 function commitFeatureFixtures(checkout: string, fixtures: Record<string, unknown[]>): void {
   const dir = join(checkout, "test", "fixtures", "kiln-feature");
   mkdirSync(dir, { recursive: true });
-  for (const [name, body] of Object.entries(fixtures)) {
+  // A scenario that does not script the merge step gets a clean one.
+  const all = { merge: [{ output: { verdict: "PASS", markdown: "No findings.", findings: [] } }], ...fixtures };
+  for (const [name, body] of Object.entries(all)) {
     writeFileSync(join(dir, `${name}.json`), `${JSON.stringify(body)}\n`);
   }
   git(checkout, ["add", "test/fixtures"]);
