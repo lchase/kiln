@@ -15,21 +15,14 @@ Spec acceptance: {{spec.acceptance}}
 Task: {{input.title}}
 {{input.description}}
 
-Round: if every previous-round findings block below is `(round 1: no prior review)`, this is round 1. Otherwise this is round 2. That is the round number this prompt gives you.
+Round: if the previous-round review below is `(round 1: no prior review)`, this is round 1. Otherwise this is round 2. That is the round number this prompt gives you.
 
 Verify stdout and stderr below may be truncated to the last 200 lines or 20480 bytes. A leading `[truncated:` line means the head was cut.
 
-Previous-round security findings:
-{{ security.findings || "(round 1: no prior review)" }}
-
-Previous-round UX findings:
-{{ ux.findings || "(round 1: no prior review)" }}
-
-Previous-round UI findings:
-{{ ui.findings || "(round 1: no prior review)" }}
-
-Previous-round code findings:
-{{ code.findings || "(round 1: no prior review)" }}
+Previous-round review. The security, UX, UI, and code reviews were merged into one list, deduplicated and checked
+against the code. Fix every `[must]` item. `[should]` items are worth fixing when cheap. Leave `[nit]` and `[follow-up]`
+unless the spec asks for them.
+{{ merge.markdown || "(round 1: no prior review)" }}
 
 Previous verify exit code: {{ verify == undefined ? "(round 1: no prior verify)" : (verify.exitCode == null ? "(signal, no exit code)" : verify.exitCode) }}
 Previous verify stdout: {{ verify.stdout || "(none)" }}

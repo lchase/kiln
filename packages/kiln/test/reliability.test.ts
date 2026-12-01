@@ -50,6 +50,7 @@ function initRepo(dir: string): void {
   for (const step of ["security", "ux", "ui", "code"]) {
     writeFileSync(join(fixtures, `${step}.json`), `${JSON.stringify([{ output: { verdict: "PASS", findings: "No must-fix findings." } }])}\n`);
   }
+  writeFileSync(join(fixtures, "merge.json"), `${JSON.stringify([{ output: { verdict: "PASS", markdown: "No findings.", findings: [] } }])}\n`);
   writeFileSync(
     join(fixtures, "approver.json"),
     `${JSON.stringify([{ output: { decision: "APPROVE", reason: "Reviews passed." } }])}\n`,

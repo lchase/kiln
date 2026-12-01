@@ -66,6 +66,23 @@ describe("readRunArtifacts", () => {
     assert.equal(set.rounds[0]?.entries.at(-1)?.stepId, "approver");
   });
 
+  it("words the merged review from its markdown, counting its must fixes", () => {
+    const plan = [{ kind: "loop", body: [{ id: "build", kind: "agent" }, { id: "merge", kind: "agent" }] }];
+    const set = readRunArtifacts(
+      run(plan, {
+        "build.1.json": { status: "READY", summary: "built" },
+        "merge.1.json": {
+          verdict: "CHANGES",
+          markdown: "- [must] src/a.ts:3 a (code)\n- [nit] b (ux)",
+          findings: [{ severity: "must", summary: "a", lenses: ["code"] }],
+        },
+      }),
+    );
+    const merge = set.rounds[0]?.entries.find((entry) => entry.name === "merge");
+    assert.deepEqual([merge?.kind, merge?.chip, merge?.tone, merge?.detail], ["review", "CHANGES", "warn", "1 must fix"]);
+    assert.match(merge?.body ?? "", /\[must\] src\/a\.ts:3/);
+  });
+
   it("skips the aggregate and the person's own click", () => {
     const set = readRunArtifacts(run(LOOP_PLAN, TWO_ROUNDS));
     const names = [...set.start, ...set.rounds.flatMap((round) => round.entries)].map((entry) => entry.name);

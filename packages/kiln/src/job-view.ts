@@ -25,6 +25,7 @@ const PHASE_LABEL: Record<string, string> = {
   ux: "UX",
   ui: "UI",
   code: "Code",
+  merge: "Merged review",
   approver: "Approver",
   approve: "Your decision",
   land: "Land",
@@ -42,6 +43,7 @@ const STEP_AGENT: Record<string, string> = {
   ux: "review-ux",
   ui: "review-ui",
   code: "review-code",
+  merge: "merger",
   approver: "approver",
   approve: "you",
 };

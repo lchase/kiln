@@ -219,7 +219,8 @@ function describe(name: string, stepId: string, record: Record<string, unknown>)
     return { ...base, kind: "ask", chip: "Ticket", tone: "neutral", preview: previewOf(description), format: "markdown", body: clip(description) };
   }
   const verdict = text(record, "verdict");
-  const findings = text(record, "findings");
+  // The merged review keeps its readable list in `markdown` and a structured array in `findings`.
+  const findings = text(record, "findings") ?? text(record, "markdown");
   if (verdict !== undefined && findings !== undefined) {
     const must = (findings.match(/^\s*-\s*\[must\]/gm) ?? []).length;
     const notes = (findings.match(/^\s*-\s*\[(?:should|nit|follow-up)\]/gm) ?? []).length;

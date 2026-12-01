@@ -478,7 +478,7 @@ describe("version badge", () => {
   });
 });
 
-const FEATURE_LABELS = ["Spec", "Build", "Verify", "Security", "UX", "UI", "Code", "Approver", "Your decision", "Land"];
+const FEATURE_LABELS = ["Spec", "Build", "Verify", "Security", "UX", "UI", "Code", "Merged review", "Approver", "Your decision", "Land"];
 
 function featureJob(current: string): StatusJobView {
   const plan = workflowStepPlan("feature");
@@ -645,7 +645,7 @@ describe("progress segments", () => {
     const segments = progressSegments(view);
     assert.deepEqual(
       segments.map((segment) => segment.label),
-      ["Spec", "Build", "Verify", "Reviews", "Approver", "Your decision", "Land"],
+      ["Spec", "Build", "Verify", "Reviews", "Merged review", "Approver", "Your decision", "Land"],
     );
     assert.equal(segments.find((segment) => segment.id === "reviews")?.status, "pending");
     assert.ok(plan.includes("security"));
@@ -819,7 +819,7 @@ describe("phase chain", () => {
   it("marks no pill as current for a finished job, and says the outcome under the chain", () => {
     const html = chain(job({ jobId: "SAMPLE-1", state: "done", prNumber: 88, steps: plan.map((id) => ({ id, phase: "done" as const })) }));
     assert.doesNotMatch(html, /aria-current|ph-pill current|ph-pill human/);
-    assert.equal((html.match(/ph-pill done/g) ?? []).length, 10);
+    assert.equal((html.match(/ph-pill done/g) ?? []).length, 11);
     assert.match(html, /<p class="prog-outcome">Merged #88<\/p>/);
   });
 
@@ -970,7 +970,7 @@ describe("job page", () => {
     assert.match(side, /href="\/jobs\/SAMPLE-1\/log"/);
     // Event history is the section below the steps, not a second link to it.
     assert.doesNotMatch(side, /href="#timeline"/);
-    assert.match(side, /Verify, then Reviews, then Approver, then Your decision, then Land\./);
+    assert.match(side, /Verify, then Reviews, then Merged review, then Approver, then Your decision, then Land\./);
     assert.match(main, /<details class="job-more" id="changes">/);
     assert.match(main, /<details class="job-more" id="timeline">/);
     assert.match(main, /action="\/api\/jobs\/SAMPLE-1\/cancel"/);

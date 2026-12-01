@@ -12,7 +12,7 @@ Do not write `decision.md`. Return JSON `{ "decision": "APPROVE" or "ESCALATE", 
 
 `changeType` is exactly one of `feat`, `fix`, `docs`, `test`, `refactor`, `chore`, chosen from what the diff actually does. It can fill the pull request title, for example `feat: Run a job next`.
 
-`spec.md` is below. `build.md`, the latest `round-*/review-*.md` files, and the verify result are the `rounds` object (keys `build`, `verify`, `security`, `ux`, `ui`, `code`). `rounds.verify` is the repo test command's last result. A non-zero exit is a failed check.
+`spec.md` is below. `build.md`, the latest `round-*/review-*.md` files, and the verify result are the `rounds` object (keys `build`, `verify`, `security`, `ux`, `ui`, `code`, `merge`). `rounds.verify` is the repo test command's last result. A non-zero exit is a failed check.
 
 Only the final round is provided in `rounds`. Earlier rounds are not included. Earlier CHANGES must have been re-checked by the reviewers; they keep CHANGES when a `[must]` item is still open. Do not assume you can read round-1 review files.
 
@@ -26,6 +26,12 @@ Latest verify exit code: {{rounds.verify.exitCode}}
 Latest verify stdout: {{rounds.verify.stdout}}
 Latest verify stderr: {{rounds.verify.stderr}}
 
+Merged review ({{rounds.merge.verdict}}). This is the verdict of record. It folds the four lens reviews below into one
+deduplicated list checked against the code. A lens `CHANGES` whose items the merged review did not carry forward was
+unconfirmed or minor, so do not ESCALATE on it alone. ESCALATE when the merged review is `CHANGES`.
+{{rounds.merge.markdown}}
+
+The four lens reviews it was built from:
 Latest security ({{rounds.security.verdict}}): {{rounds.security.findings}}
 Latest UX ({{rounds.ux.verdict}}): {{rounds.ux.findings}}
 Latest UI ({{rounds.ui.verdict}}): {{rounds.ui.findings}}

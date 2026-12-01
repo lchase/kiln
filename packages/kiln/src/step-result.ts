@@ -150,6 +150,11 @@ function resultOf(stepId: string, value: unknown): StepResult {
     const findings = text("findings");
     return verdict !== undefined && findings !== undefined ? { kind: "review", verdict, findings } : { kind: "none" };
   }
+  if (stepId === "merge") {
+    const verdict = text("verdict");
+    const markdown = text("markdown");
+    return verdict !== undefined && markdown !== undefined ? { kind: "review", verdict, findings: markdown } : { kind: "none" };
+  }
   if (stepId === "approver") {
     const decision = text("decision");
     const reason = text("reason");
