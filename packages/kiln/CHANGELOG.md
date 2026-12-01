@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.29.0](https://github.com/lchase/kiln/compare/kiln-v0.28.0...kiln-v0.29.0) (2026-12-01)
+
+
+### Features
+
+* merge the four reviews into one verified list ([#130](https://github.com/lchase/kiln/issues/130)) ([a92533d](https://github.com/lchase/kiln/commit/a92533d2cd471beebec0a7db583af8ab2e2a0a8c))
+
 ## [0.28.0](https://github.com/lchase/kiln/compare/kiln-v0.27.0...kiln-v0.28.0) (2026-11-29)
 
 
