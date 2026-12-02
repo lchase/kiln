@@ -459,6 +459,37 @@ describe("pull request evidence", () => {
     assert.equal(body.includes(FAKE_GITHUB), false);
   });
 
+  it("adds the evidence step's claims table under the Evidence section, and nothing without it", () => {
+    const dir = tempDir("kiln-pr-claims-");
+    const kiln = kilnHome(dir);
+    const config = loadKilnConfig(join(kiln, "kiln.config.json"));
+    const job = {
+      id: "job-c",
+      repo: "web",
+      workflow: "feature",
+      spec: "specs/job-c.md",
+      title: "Synthetic",
+      source: { kind: "prompt", ref: "inline" },
+      createdAt: "2026-04-10T00:00:00.000Z",
+    } satisfies Job;
+    mkdirSync(join(kiln, "specs"), { recursive: true });
+    writeFileSync(join(kiln, "specs", "job-c.md"), "# Synthetic\n\nShip the summary.\n");
+    const checkout = join(dir, "repo");
+    const request = { config, job, checkout, runId: "run-c", baseBranch: "main", host: {} as KilnHost };
+    const artifacts = join(checkout, ".runs", "run-c", "artifacts");
+    assert.doesNotMatch(pullRequestBody(request), /Claims proven/);
+
+    mkdirSync(artifacts, { recursive: true });
+    const table = "| Claim | Status | Why | Re-run |\n|---|---|---|---|\n| Totals add up | PROVEN | test passed | `npm test` |";
+    writeFileSync(join(artifacts, "evidence.json"), JSON.stringify({ markdown: table, claims: [] }));
+    const body = pullRequestBody(request);
+    assert.ok(body.indexOf("## Evidence") < body.indexOf("### Claims proven"));
+    assert.ok(body.includes(table));
+
+    writeFileSync(join(artifacts, "evidence.json"), JSON.stringify({ markdown: `${table}\nBearer abcdefghijklmnopqrstuvwxyz0123456789`, claims: [] }));
+    assert.equal(pullRequestBody(request).includes("abcdefghijklmnopqrstuvwxyz0123456789"), false);
+  });
+
   it("puts the approver's plain summary first and otherwise leaves the body as it was", () => {
     const dir = tempDir("kiln-pr-body-");
     const kiln = kilnHome(dir);
@@ -612,10 +643,11 @@ function initCheckout(dir: string): void {
     `${JSON.stringify([{ output: { goal: "Show the weekly summary.", design: "Touch the named module.", acceptance: "The job's checks pass." } }])}\n`,
   );
   writeFileSync(join(fixtures, "build.json"), `${JSON.stringify([{ output: { summary: "Mock build.", status: "READY" } }])}\n`);
-  for (const step of ["security", "ux", "ui", "code"]) {
+  for (const step of ["security", "ux", "ui", "code", "standards"]) {
     writeFileSync(join(fixtures, `${step}.json`), `${JSON.stringify([{ output: { verdict: "PASS", findings: "No must-fix findings." } }])}\n`);
   }
   writeFileSync(join(fixtures, "merge.json"), `${JSON.stringify([{ output: { verdict: "PASS", markdown: "No findings.", findings: [] } }])}\n`);
+  writeFileSync(join(fixtures, "evidence.json"), `${JSON.stringify([{ output: { markdown: "| Claim | Status | Why | Re-run |\n|---|---|---|---|\n| The change works | PROVEN | The test passed | `npm test` |", claims: [{ claim: "The change works", status: "PROVEN", why: "The test passed", rerun: "npm test" }] } }])}\n`);
   writeFileSync(join(fixtures, "approver.json"), `${JSON.stringify([{ output: { decision: "APPROVE", reason: "Reviews passed." } }])}\n`);
   git(dir, ["add", "-A"]);
   git(dir, ["commit", "-q", "-m", "initial"]);

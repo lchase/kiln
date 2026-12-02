@@ -478,7 +478,7 @@ describe("version badge", () => {
   });
 });
 
-const FEATURE_LABELS = ["Spec", "Build", "Verify", "Security", "UX", "UI", "Code", "Merged review", "Approver", "Your decision", "Land"];
+const FEATURE_LABELS = ["Spec", "Build", "Verify", "Security", "UX", "UI", "Code", "Standards", "Merged review", "Evidence", "Approver", "Your decision", "Land"];
 
 function featureJob(current: string): StatusJobView {
   const plan = workflowStepPlan("feature");
@@ -639,13 +639,13 @@ describe("progress segments", () => {
     }),
   ];
 
-  it("folds security, ux, ui, and code into one Reviews segment", () => {
+  it("folds security, ux, ui, code, and standards into one Reviews segment", () => {
     const plan = workflowStepPlan("feature");
     const view = projectJob(featureJob("verify"), []);
     const segments = progressSegments(view);
     assert.deepEqual(
       segments.map((segment) => segment.label),
-      ["Spec", "Build", "Verify", "Reviews", "Merged review", "Approver", "Your decision", "Land"],
+      ["Spec", "Build", "Verify", "Reviews", "Merged review", "Evidence", "Approver", "Your decision", "Land"],
     );
     assert.equal(segments.find((segment) => segment.id === "reviews")?.status, "pending");
     assert.ok(plan.includes("security"));
@@ -813,13 +813,13 @@ describe("phase chain", () => {
   it("collapses a group that has not started into one quiet pill, so the row stays short", () => {
     const html = chain(job({ jobId: "SAMPLE-1", state: "running", steps: phases({ spec: "done", build: "current" }) }));
     assert.doesNotMatch(html, /ph-par/);
-    assert.match(html, /<li class="ph-pill upcoming" title="Security, UX, UI, Code">[^]*Reviews <span class="ph-count">4<\/span>/);
+    assert.match(html, /<li class="ph-pill upcoming" title="Security, UX, UI, Code, Standards">[^]*Reviews <span class="ph-count">5<\/span>/);
   });
 
   it("marks no pill as current for a finished job, and says the outcome under the chain", () => {
     const html = chain(job({ jobId: "SAMPLE-1", state: "done", prNumber: 88, steps: plan.map((id) => ({ id, phase: "done" as const })) }));
     assert.doesNotMatch(html, /aria-current|ph-pill current|ph-pill human/);
-    assert.equal((html.match(/ph-pill done/g) ?? []).length, 11);
+    assert.equal((html.match(/ph-pill done/g) ?? []).length, 13);
     assert.match(html, /<p class="prog-outcome">Merged #88<\/p>/);
   });
 
@@ -961,7 +961,7 @@ describe("job page", () => {
     assert.match(section(main, "Progress"), /<li class="ph-pill upcoming" title="Verify"><span class="ph-dot" aria-hidden="true"><\/span><span class="ph-name">Verify<span class="sr-only"> \(not started\)<\/span><\/span><\/li>/);
     assert.match(section(main, "Progress"), /<li class="ph-pill done" title="Spec, 1m"><svg class="icon ph-mark"[^]*?<\/svg><span class="ph-name"><a href="\/jobs\/SAMPLE-1\/steps\/spec">Spec<\/a><span class="sr-only"> \(done\)<\/span><\/span><\/li>/);
     // The reviews have not started, so they are one quiet pill with a count, not four.
-    assert.match(section(main, "Progress"), /<li class="ph-pill upcoming" title="Security, UX, UI, Code">[^]*?Reviews <span class="ph-count">4<\/span>/);
+    assert.match(section(main, "Progress"), /<li class="ph-pill upcoming" title="Security, UX, UI, Code, Standards">[^]*?Reviews <span class="ph-count">5<\/span>/);
 
     const side = sideOf(html);
     assert.match(side, /src\/a\.ts<\/span><span class="mono file-count">\+84 -12</);
@@ -970,7 +970,7 @@ describe("job page", () => {
     assert.match(side, /href="\/jobs\/SAMPLE-1\/log"/);
     // Event history is the section below the steps, not a second link to it.
     assert.doesNotMatch(side, /href="#timeline"/);
-    assert.match(side, /Verify, then Reviews, then Merged review, then Approver, then Your decision, then Land\./);
+    assert.match(side, /Verify, then Reviews, then Merged review, then Evidence, then Approver, then Your decision, then Land\./);
     assert.match(main, /<details class="job-more" id="changes">/);
     assert.match(main, /<details class="job-more" id="timeline">/);
     assert.match(main, /action="\/api\/jobs\/SAMPLE-1\/cancel"/);

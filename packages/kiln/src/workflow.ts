@@ -8,7 +8,7 @@ const FACTORY_DIRECTIVE = /^<!--\s*factory:\s*(prompts\/factory\/[a-z0-9-]+\.md)
 const WORKFLOW_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 /** Relative path `readPromptFile` accepts. The startup count uses this same test. */
 const PROMPT_PATH = /^prompts\/[a-z0-9-]+\/[a-z0-9-]+\.md$/;
-const FEATURE_PROMPTS = 8;
+const FEATURE_PROMPTS = 10;
 const INVESTIGATION_PROMPTS = 1;
 const FIX_PROMPTS = 1;
 

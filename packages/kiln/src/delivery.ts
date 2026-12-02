@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { LoadedKilnConfig } from "./config.js";
 import { evidenceSectionFor } from "./evidence.js";
+import { redact } from "./redact.js";
 import { appendEvent } from "./events.js";
 import type { GitRemote, KilnHost, PullRequestRef } from "./host.js";
 import { HostError } from "./host.js";
@@ -281,6 +282,7 @@ export function pullRequestBody(request: DeliverRequest): string {
     "",
     evidenceSectionFor(request.config.kilnDir, request.job.id).trimEnd(),
     "",
+    ...claimsSection(runArtifactsDir(request)),
   ].join("\n");
 }
 
@@ -323,9 +325,17 @@ export function approverNotes(request: Pick<DeliverRequest, "checkout" | "runId"
   };
 }
 
+/** The evidence step's claims table, under its own heading, when that step ran. */
+function claimsSection(artifactsDir: string): string[] {
+  const record = latestArtifact(artifactsDir, "evidence");
+  const table = typeof record === "object" && record !== null ? (record as Record<string, unknown>).markdown : undefined;
+  if (typeof table !== "string" || !table.trim()) return [];
+  return ["### Claims proven", "", redact(table.trim()), ""];
+}
+
 function reviewerLines(artifactsDir: string): string[] {
   const lines: string[] = [];
-  for (const name of ["security", "ux", "ui", "code", "merge"]) {
+  for (const name of ["security", "ux", "ui", "code", "standards", "merge"]) {
     const verdict = verdictOf(latestArtifact(artifactsDir, name));
     if (verdict) lines.push(`- ${name}: ${verdict}`);
   }

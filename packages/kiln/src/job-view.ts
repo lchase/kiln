@@ -25,7 +25,9 @@ const PHASE_LABEL: Record<string, string> = {
   ux: "UX",
   ui: "UI",
   code: "Code",
+  standards: "Standards",
   merge: "Merged review",
+  evidence: "Evidence",
   approver: "Approver",
   approve: "Your decision",
   land: "Land",
@@ -43,7 +45,9 @@ const STEP_AGENT: Record<string, string> = {
   ux: "review-ux",
   ui: "review-ui",
   code: "review-code",
+  standards: "review-standards",
   merge: "merger",
+  evidence: "evidence",
   approver: "approver",
   approve: "you",
 };
@@ -455,9 +459,9 @@ export interface ProgressSegment {
   durationMs?: number;
 }
 
-const REVIEW_STEPS: ReadonlySet<string> = new Set(["security", "ux", "ui", "code"]);
+const REVIEW_STEPS: ReadonlySet<string> = new Set(["security", "ux", "ui", "code", "standards"]);
 
-/** The four parallel reviews (security, ux, ui, code). The approver is not one of them. */
+/** The five parallel reviews (security, ux, ui, code, standards). The approver is not one of them. */
 export function isReviewStep(id: string): boolean {
   return REVIEW_STEPS.has(id);
 }

@@ -2,7 +2,7 @@
 #
 # Sandbox (kiln config `sandbox.mode: docker`, off by default): tick injects
 # `sandbox: docker` under each agent step (spec, build, security, ux, ui,
-# code, approver). verify, the approve gate, and land stay on the host.
+# code, standards, evidence, approver). verify, the approve gate, and land stay on the host.
 # Pull request open and `gh pr view` run in the kiln process.
 #
 # Faithful to Lawrence Chase's factory plugin v0.7.0 (MIT):
@@ -91,7 +91,7 @@ steps:
       budget:
         maxIterations: 2
       onExhausted: continue
-      concurrency: 4
+      concurrency: 5
       body:
         # merge and verify are later in this body, so on
         # build they are the previous round. Round 1 leaves them undefined;
@@ -126,8 +126,11 @@ steps:
             capture: [stdout, stderr, exitCode]
           produces: verify
 
-        # Build and verify stay in order. These four do not need each other,
-        # so concurrency 4 starts them together. They have no Write or Edit.
+        # Build and verify stay in order. These five do not need each other.
+        # concurrency 5 is the most this loop asks for, but yak runs at most 4
+        # steps at once (DEFAULT_CONCURRENCY in yak src/engine/scheduler.ts), so
+        # the fifth review starts when one of the first four finishes.
+        # They have no Write or Edit.
         # Bash stays: the factory prompts run `git diff <main>...HEAD`. The
         # kiln preambles allow read-only git and forbid re-running tests,
         # builds, and writes. Yak 0.8.0 counts Bash as write-capable
@@ -209,14 +212,38 @@ steps:
                   findings: { type: string }
                 required: [verdict, findings]
             tools: [Read, Grep, Glob, Bash, Skill]
+            skills: [smart-review]
           produces: code
 
-        # One synthesizer after the four lenses. It dedupes the same issue
+        # The third review of the ensemble: Matt Pocock's code-review (Standards
+        # and Spec axes), run here without sub-agents. The code lens above runs
+        # smart-review; this one adds the repo-standards and spec view.
+        - id: standards
+          needs: [spec, build, verify]
+          agent:
+            model: sonnet
+            context:
+              inherit: [input]
+            prompt:
+              file: prompts/kiln/standards.md
+            schema:
+              inline:
+                type: object
+                additionalProperties: false
+                properties:
+                  verdict: { type: string, enum: [PASS, CHANGES] }
+                  findings: { type: string }
+                required: [verdict, findings]
+            tools: [Read, Grep, Glob, Bash, Skill]
+            skills: [code-review]
+          produces: standards
+
+        # One synthesizer after the five lenses. It dedupes the same issue
         # raised by more than one lens, drops findings it cannot confirm by
         # reading the cited code, and ranks the rest. markdown feeds the next
         # build round and the approver; findings is the structured list.
         - id: merge
-          needs: [spec, build, verify, security, ux, ui, code]
+          needs: [spec, build, verify, security, ux, ui, code, standards]
           agent:
             model: sonnet
             context:
@@ -242,15 +269,46 @@ steps:
                         summary: { type: string, minLength: 1 }
                         lenses:
                           type: array
-                          items: { type: string, enum: [security, ux, ui, code] }
+                          items: { type: string, enum: [security, ux, ui, code, standards] }
                       required: [severity, summary, lenses]
                 required: [verdict, markdown, findings]
             tools: [Read, Grep, Glob, Bash, Skill]
           produces: merge
     produces: rounds
 
-  - id: approver
+  # Proves 1 to 5 claims about the final change with the show-evidence skill, by
+  # running existing tests and commands. It writes nothing into the worktree.
+  # The approver reads it and the pull request body shows the claims table.
+  - id: evidence
     needs: [input, spec, rounds]
+    agent:
+      model: sonnet
+      prompt:
+        file: prompts/kiln/evidence.md
+      schema:
+        inline:
+          type: object
+          additionalProperties: false
+          properties:
+            markdown: { type: string, minLength: 1 }
+            claims:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                properties:
+                  claim: { type: string, minLength: 1 }
+                  status: { type: string, enum: [PROVEN, FAILED, NOT-EVIDENCED] }
+                  why: { type: string }
+                  rerun: { type: string }
+                required: [claim, status, why]
+          required: [markdown, claims]
+      tools: [Read, Grep, Glob, Bash, Skill]
+      skills: [show-evidence]
+    produces: evidence
+
+  - id: approver
+    needs: [input, spec, rounds, evidence]
     agent:
       model: opus
       prompt:
@@ -266,6 +324,7 @@ steps:
             changeType: { type: string, enum: [feat, fix, docs, test, refactor, chore] }
           required: [decision, reason]
       tools: [Read, Grep, Glob, Bash, Write, Skill]
+      skills: [pr]
     produces: decision
 
   - id: approve

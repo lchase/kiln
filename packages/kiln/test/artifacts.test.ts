@@ -83,6 +83,20 @@ describe("readRunArtifacts", () => {
     assert.match(merge?.body ?? "", /\[must\] src\/a\.ts:3/);
   });
 
+  it("words the evidence step by how many claims were proven", () => {
+    const plan = [{ id: "evidence", kind: "agent" }];
+    const words = (claims: string[]) => {
+      const set = readRunArtifacts(
+        run(plan, { "evidence.json": { markdown: "| Claim |", claims: claims.map((status) => ({ claim: "c", status, why: "w" })) } }),
+      );
+      const found = [...set.start, ...set.rounds.flatMap((round) => round.entries)].find((item) => item.name === "evidence");
+      return [found?.kind, found?.chip, found?.tone, found?.detail];
+    };
+    assert.deepEqual(words(["PROVEN", "PROVEN"]), ["evidence", "PROVEN", "pass", "2 of 2 proven"]);
+    assert.deepEqual(words(["PROVEN", "NOT-EVIDENCED"]), ["evidence", "Partial", "warn", "1 of 2 proven"]);
+    assert.deepEqual(words(["PROVEN", "FAILED"]), ["evidence", "FAILED", "bad", "1 of 2 proven"]);
+  });
+
   it("skips the aggregate and the person's own click", () => {
     const set = readRunArtifacts(run(LOOP_PLAN, TWO_ROUNDS));
     const names = [...set.start, ...set.rounds.flatMap((round) => round.entries)].map((entry) => entry.name);

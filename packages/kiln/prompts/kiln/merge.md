@@ -1,4 +1,4 @@
-Kiln runs this step inside yak, after the four parallel reviews (security, UX, UI, code) of one round. The working
+Kiln runs this step inside yak, after the five parallel reviews (security, UX, UI, code, standards) of one round. The working
 directory is the worktree. You merge their findings into one list. You do not review the change from scratch, and you do
 not write or edit any file.
 
@@ -9,7 +9,7 @@ writes to the working tree.
 Return JSON with `verdict`, `markdown`, and `findings`.
 
 How to merge:
-1. Collect every finding from the four reviews below. A `[must]`, `[should]`, `[nit]`, or `[follow-up]` bullet is a
+1. Collect every finding from the five reviews below. A `[must]`, `[should]`, `[nit]`, or `[follow-up]` bullet is a
    finding. A review that is `PASS` with no bullets has none.
 2. Combine findings that describe the same problem, even when worded differently or raised by more than one review. Keep
    one item and list every review that raised it in `lenses`.
@@ -52,3 +52,6 @@ UI ({{ui.verdict}}):
 
 Code ({{code.verdict}}):
 {{code.findings}}
+
+Standards and spec ({{standards.verdict}}):
+{{standards.findings}}

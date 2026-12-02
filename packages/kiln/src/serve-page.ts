@@ -806,7 +806,7 @@ function runningCard(job: JobView, clock: BoardClock): string {
   return cardShell(job, "running", `${stepTrackHtml(job, "running")}${line}${note}${cardFoot(job)}`);
 }
 
-const DECISION_SKIP: ReadonlySet<string> = new Set(["verify", "approver", "approve", "security", "ux", "ui", "code", "merge"]);
+const DECISION_SKIP: ReadonlySet<string> = new Set(["verify", "approver", "approve", "security", "ux", "ui", "code", "standards", "merge", "evidence"]);
 
 /**
  * One sentence for a job that waits on the operator: a pull request that
@@ -1361,6 +1361,8 @@ function stepResultHtml(result: StepRead["result"]): string {
     }
     case "review":
       return `${fact("Verdict", result.verdict)}${prose("Findings", result.findings)}`;
+    case "evidence":
+      return prose("Claims", result.markdown);
     case "approver":
       return `${fact("Decision", result.decision)}${prose("Reason", result.reason)}`;
     default:
@@ -1463,7 +1465,7 @@ function nowCardHtml(job: JobView, feed: ActivityFeed, clock: BoardClock): strin
 </section>`;
 }
 
-const VERDICT_STEPS = ["approver", "merge", "security", "ux", "ui", "code"] as const;
+const VERDICT_STEPS = ["approver", "merge", "security", "ux", "ui", "code", "standards"] as const;
 
 function decisionCardHtml(job: BoardJob, csrf: string): string {
   const verdicts = VERDICT_STEPS.flatMap((id) => {
@@ -1618,7 +1620,7 @@ function producedLink(job: JobView, phase: PhaseView): string {
   return "";
 }
 
-const REVIEW_IDS = ["security", "ux", "ui", "code", "approver"] as const;
+const REVIEW_IDS = ["security", "ux", "ui", "code", "standards", "approver"] as const;
 
 function nextSentence(job: JobView): string {
   if (job.finished) return "Nothing. This job is finished.";

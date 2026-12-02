@@ -96,14 +96,16 @@ describe("feature workflow", () => {
     assert.ok(combined.endsWith(factory.trimStart()));
     assert.match(renderedText, /build\.status == "READY"/);
     assert.match(renderedText, /KILN_VERIFY_WRAPPER/);
-    // One merged review is the loop's verdict. It reads all four lenses and feeds the builder and the approver.
+    // One merged review is the loop's verdict. It reads all five lenses and feeds the builder and the approver.
     assert.match(renderedText, /until: 'build\.status == "READY" && merge\.verdict == "PASS" && verify\.exitCode == 0'/);
-    assert.match(renderedText, /- id: merge\n\s+needs: \[spec, build, verify, security, ux, ui, code\]/);
+    assert.match(renderedText, /- id: merge\n\s+needs: \[spec, build, verify, security, ux, ui, code, standards\]/);
     assert.match(renderedText, /severity: \{ type: string, enum: \[must, should, nit, follow-up\] \}/);
     const toolLines = [...renderedText.matchAll(/tools: \[([^\]]+)\]/g)].map((match) => match[1]);
     assert.deepEqual(toolLines, [
       "Read, Grep, Glob, Bash, Write, Skill",
       "Read, Grep, Glob, Bash, Write, Edit, Skill",
+      "Read, Grep, Glob, Bash, Skill",
+      "Read, Grep, Glob, Bash, Skill",
       "Read, Grep, Glob, Bash, Skill",
       "Read, Grep, Glob, Bash, Skill",
       "Read, Grep, Glob, Bash, Skill",

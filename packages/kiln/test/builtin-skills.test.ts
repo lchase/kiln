@@ -63,16 +63,23 @@ describe("built-in skills", () => {
     assert.equal(injectSkillDirs(YAML, [], []), YAML);
   });
 
-  it("gives the feature build step tdd and no other step the built-in directory", () => {
+  it("gives each named step only the skills it names, and no other step the built-in directory", () => {
     const home = mkdtempSync(join(tmpdir(), "kiln-builtin-"));
     keep.push(home);
     const builtin = builtinSkillsDir() as string;
     const path = materializeWorkflow(home, "jbuiltin", "feature", { builtinSkillDirs: [builtin] });
     const text = readFileSync(path, "utf8");
-    assert.equal(text.split(`"${builtin}"`).length - 1, 1);
-    const build = text.slice(text.indexOf("- id: build"), text.indexOf("- id: verify"));
-    assert.match(build, /skills: \[tdd\]/);
-    assert.ok(build.includes(`"${builtin}"`));
+    const skillsByStep = new Map<string, string>();
+    for (const part of text.split(/\n\s*- id: /).slice(1)) {
+      const id = part.split("\n")[0] ?? "";
+      const skills = /skills: \[([^\]]+)\]/.exec(part)?.[1];
+      if (skills) skillsByStep.set(id, skills);
+    }
+    assert.deepEqual(
+      [...skillsByStep],
+      [["build", "tdd"], ["code", "smart-review"], ["standards", "code-review"], ["evidence", "show-evidence"], ["approver", "pr"]],
+    );
+    assert.equal(text.split(`"${builtin}"`).length - 1, 5, "one skillDirs entry per step that names skills");
     assert.ok(workflowNamesSkills(text));
     const plain = materializeWorkflow(home, "jfix", "fix", { builtinSkillDirs: [builtin] });
     assert.doesNotMatch(readFileSync(plain, "utf8"), /skillDirs:/);
