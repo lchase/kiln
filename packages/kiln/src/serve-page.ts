@@ -297,7 +297,7 @@ export function renderTextPage(css: string, title: string, text: string, theme: 
     section: "job",
     theme,
     live: false,
-    body: `<a class="back" href="/">Pipeline</a>
+    body: `${BACK_LINK}
 <div class="page"><h1>${escapeHtml(title)}</h1>
 <pre class="text">${escapeHtml(text)}</pre></div>`,
   });
@@ -317,7 +317,7 @@ export function renderMessagePage(
     section: "job",
     theme,
     live: false,
-    body: `<a class="back" href="/">Pipeline</a>
+    body: `${BACK_LINK}
 <div class="page"><h1>${escapeHtml(title)}</h1>
 <p class="empty">${escapeHtml(message)}</p></div>`,
   });
@@ -1142,7 +1142,7 @@ function actionsHtml(
   job: BoardJob,
   section: "repos" | "history" | "job",
   csrf: string,
-  parts: { gate?: boolean; retry?: boolean } = {},
+  parts: { gate?: boolean; retry?: boolean; stop?: boolean } = {},
 ): string {
   const showGate = parts.gate !== false && section === "job";
   const showRetry = parts.retry !== false && (section === "repos" || section === "job");
@@ -1155,14 +1155,21 @@ function actionsHtml(
     forms.push(postForm(`/api/jobs/${id}/next`, "next", "Run next", csrf));
     forms.push(postForm(`/api/jobs/${id}/hold`, "hold", "Hold", csrf));
   }
-  if (section === "job" && job.canStop) {
-    forms.push(confirmForm(`/api/jobs/${id}/cancel`, "stop", "Stop job", "Confirm stop", csrf));
-  }
+  if (section === "job" && job.canStop && parts.stop !== false) forms.push(stopForm(job, csrf));
   if (section === "job" && job.canRemove) {
     forms.push(confirmForm(`/api/jobs/${id}/remove`, "remove", "Remove job", "Confirm remove", csrf));
   }
   if (forms.length === 0) return "";
   return `<div class="d-actions">${forms.join("")}</div>`;
+}
+
+function stopForm(job: BoardJob, csrf: string): string {
+  return confirmForm(`/api/jobs/${encodeURIComponent(job.jobId)}/cancel`, "stop", "Stop job", "Confirm stop", csrf);
+}
+
+/** Stop job on its own, for the header's details card. Empty when the job cannot be stopped. */
+function stopFormHtml(job: BoardJob, csrf: string): string {
+  return job.canStop ? `<div class="d-actions">${stopForm(job, csrf)}</div>` : "";
 }
 
 /** Approve, Reject, and Revise (with a required note), as allowed. `id` is already URL-encoded. */
@@ -1212,12 +1219,12 @@ function detailHtml(
   const targetAttr = target ? ` data-target="${target}"` : "";
   return `<div class="job-page"${activityAttrs(job)}${targetAttr}>
 <header class="job-head">
-<a class="back" href="/">Pipeline</a>
+${BACK_LINK}
 <div class="job-top"><h1>${escapeHtml(job.title)}</h1><span class="chip ${stateTone(job.state)}">${escapeHtml(stateWord(job.state))}</span>${heldChip(job)}</div>
-${jobMetaHtml(job)}
+${jobMetaHtml(job, stopFormHtml(job, csrf))}
 ${ask}${reason}${launchFixHtml(job)}
 <p class="unseen" data-unseen-for="${escapeHtml(job.jobId)}" hidden></p>
-${actionsHtml(job, "job", csrf, { gate: !deciding, retry: false })}
+${actionsHtml(job, "job", csrf, { gate: !deciding, retry: false, stop: false })}
 </header>
 ${progressRowHtml(job, startedPhaseIds(job, feed), phasePlan)}
 <div class="job-body">
@@ -1263,7 +1270,7 @@ function stepPageHtml(detail: JobDetail, step: StepPage, clock: BoardClock, acti
       : liveRootHtml("step-live", { running: open && feed.running, cursor: feed.cursor, phase: step.id, pin: true }, liveFeedHtml(label, events));
   return `<div class="job-page"${activityAttrs(job)}>
 <header class="job-head">
-<a class="back" href="/">Pipeline</a>
+${BACK_LINK}
 <div class="job-top"><h1><a class="title-link" href="/jobs/${id}">${escapeHtml(job.title)}</a></h1><span class="chip ${stateTone(job.state)}">${escapeHtml(stateWord(job.state))}</span>${heldChip(job)}</div>
 ${jobMetaHtml(job)}
 </header>
@@ -1370,18 +1377,40 @@ function stepResultHtml(result: StepRead["result"]): string {
   }
 }
 
-function jobMetaHtml(job: JobView): string {
-  const bits: string[] = [`<a href="/repos/${encodeURIComponent(job.repo)}">${escapeHtml(job.repo)}</a>`, `<span>${escapeHtml(job.workflow)}</span>`];
-  if (job.since) bits.push(`<span>started ${timeHtml(job.since, "rel")}</span>`);
-  if (job.attemptCount > 0) bits.push(`<span>attempt ${job.attemptCount} of ${job.maxAttempts}</span>`);
+const BACK_LINK = `<a class="btn back" href="/">${icon("arrow-left")}Pipeline</a>`;
+
+/** The job id or branch as a button that copies it; serve.js handles `data-copy`. */
+function copyButton(value: string, label: string): string {
+  return `<button type="button" class="copy" data-copy="${escapeHtml(value)}" title="${label}"><span>${escapeHtml(value)}</span>${icon("copy")}</button>`;
+}
+
+/** The pull request as a button that opens in a new tab, or nothing when there is no safe link. */
+function prButtonHtml(url: string | undefined, number: number | undefined): string {
+  const safe = url ? safeUrl(url) : undefined;
+  if (!safe) return "";
+  const text = number ? `Open PR #${number}` : "Open PR";
+  return `<a class="btn primary" href="${escapeHtml(safe)}" target="_blank" rel="noopener">${icon("git-pull-request")}${escapeHtml(text)}${icon("external-link")}</a>`;
+}
+
+/**
+ * The job header's details card: where it runs, how the run is going, and the ids worth copying.
+ * `stop` is the Stop job control, placed beside the pull request button.
+ */
+function jobMetaHtml(job: JobView, stop = ""): string {
+  const run: string[] = [];
+  if (job.since) run.push(`<span>started ${timeHtml(job.since, "rel")}</span>`);
+  if (job.attemptCount > 0) run.push(`<span>attempt ${job.attemptCount} of ${job.maxAttempts}</span>`);
   const cost = formatCost(job.costUsd);
-  if (cost) bits.push(`<span>${escapeHtml(cost)}</span>`);
-  if (cost && job.costPartial) bits.push(`<span class="meta" title="The steps' costs do not add up to this total">partial</span>`);
-  bits.push(`<span class="mono">${escapeHtml(job.jobId)}</span>`);
-  if (job.branch) bits.push(`<span class="mono">${escapeHtml(job.branch)}</span>`);
-  const pr = prHtml(job.prUrl, job.prNumber);
-  if (pr) bits.push(`<span>${pr}</span>`);
-  return `<div class="job-meta">${bits.join("")}</div>`;
+  if (cost) run.push(`<span>${escapeHtml(cost)}</span>`);
+  if (cost && job.costPartial) run.push(`<span class="meta" title="The steps' costs do not add up to this total">partial</span>`);
+  const pr = prButtonHtml(job.prUrl, job.prNumber);
+  const tools = pr || stop ? `<div class="job-tools">${pr}${pr && stop ? `<span class="vr"></span>` : ""}${stop}</div>` : "";
+  const ids = [copyButton(job.jobId, "Copy job id"), ...(job.branch ? [copyButton(job.branch, "Copy branch")] : [])];
+  return `<div class="job-card">
+<div class="job-row"><span class="lbl">Where</span><a class="tag" href="/repos/${encodeURIComponent(job.repo)}">${escapeHtml(job.repo)}</a><span class="chip">${escapeHtml(job.workflow)}</span>${tools}</div>
+${run.length > 0 ? `<div class="job-meta"><span class="lbl">Run</span>${run.join("")}</div>` : ""}
+<div class="job-row"><span class="lbl">Ids</span>${ids.join("")}</div>
+</div>`;
 }
 
 /** What a screen reader hears after a step's name, since the icon carries the state for everyone else. */
@@ -1824,7 +1853,7 @@ function prHtml(url: string | undefined, number: number | undefined): string {
   const safe = url ? safeUrl(url) : undefined;
   const text = number ? `PR #${number}` : (safe ?? url ?? "");
   if (!text) return "";
-  if (safe) return `<a href="${escapeHtml(safe)}">${escapeHtml(text)}</a>`;
+  if (safe) return `<a href="${escapeHtml(safe)}" target="_blank" rel="noopener">${escapeHtml(text)}</a>`;
   return escapeHtml(url ?? text);
 }
 
