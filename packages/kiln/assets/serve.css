@@ -1960,6 +1960,8 @@ button.live-summary[aria-expanded="true"] { white-space: pre-wrap; }
 .pl-icon.queued { color: var(--state-queued); }
 .pl-icon.needs-hand { color: var(--state-needs-hand); }
 .pl-icon.done, .pl-icon.merged { color: var(--state-done); }
+.pl-icon.rejected { color: var(--state-failed); }
+.pl-icon.cancelled { color: var(--state-cancelled); }
 .pl-row.done .pl-title { color: var(--muted); }
 /* Phase chain on the job page: a named pill per step, parallel steps grouped in a dashed box. */
 .ph-chain { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) 0; margin: 0; padding: 0; list-style: none; }

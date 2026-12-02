@@ -602,7 +602,7 @@ function doneRowHtml(job: JobView): string {
   const outcome = doneOutcome(job);
   const run = job.doneMetrics?.runMs !== undefined ? `, ${escapeHtml(formatDuration(job.doneMetrics.runMs))}` : "";
   const cost = formatCost(job.doneMetrics?.costUsd ?? job.costUsd);
-  return plRowHtml(job, { cls: "done", glyph: outcome.glyph, state: `<span class="outcome-word ${escapeHtml(job.state)}">${escapeHtml(outcome.label)}</span>${run}`, ...(cost ? { cost } : {}) });
+  return plRowHtml(job, { cls: job.state === "done" ? "done" : `done ${job.state}`, glyph: outcome.glyph, state: `<span class="outcome-word ${escapeHtml(job.state)}">${escapeHtml(outcome.label)}</span>${run}`, ...(cost ? { cost } : {}) });
 }
 
 const LANE_TITLE: Record<PipelineColumn, string> = { queued: "Queued", running: "Running", "needs-you": "Needs you", "needs-hand": "Needs a hand", done: "Finished" };
