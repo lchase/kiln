@@ -988,18 +988,42 @@ h3 {
 .phase.failed { border-color: var(--state-failed); }
 
 .prose { margin-top: var(--space-3); }
-.prose h1, .prose h2, .prose h3 {
-  margin: var(--space-3) 0 var(--space-2);
+/* Rendered markdown (.prose and .art-md): readable measure, clear heading levels, visible code and emphasis. */
+.prose, .art-md { max-width: 76ch; line-height: var(--leading-md); overflow-wrap: anywhere; }
+.prose h1, .prose h2, .prose h3, .art-md h1, .art-md h2, .art-md h3 {
+  margin: var(--space-5) 0 var(--space-2);
   color: var(--ink);
-  font-size: var(--text-md);
-  line-height: var(--leading-md);
+  font-weight: 600;
   text-transform: none;
   letter-spacing: 0;
 }
-.prose p, .prose ul, .prose ol, .prose pre { margin: var(--space-2) 0; }
-.prose ul, .prose ol, .notes, .feedback { padding-left: var(--space-5); }
-.prose li { margin: var(--space-2xs) 0; }
-.prose pre, .text {
+.prose h1, .art-md h1 { font-size: var(--text-lg); line-height: var(--leading-lg); }
+.prose h2, .art-md h2 {
+  padding-bottom: var(--space-1);
+  border-bottom: var(--hairline) solid var(--line);
+  font-size: var(--text-md);
+  line-height: var(--leading-md);
+}
+.prose h3, .art-md h3 { color: var(--muted); font-size: var(--text-sm); line-height: var(--leading-sm); }
+.prose p, .prose ul, .prose ol, .prose pre, .art-md p, .art-md ul, .art-md ol, .art-md pre { margin: 0 0 var(--space-3); }
+.prose ul, .prose ol, .art-md ul, .art-md ol, .notes, .feedback { padding-left: var(--space-5); }
+.prose li, .art-md li { margin: var(--space-1) 0; }
+.prose li::marker, .art-md li::marker { color: var(--faint); }
+.prose strong, .art-md strong { color: var(--ink); font-weight: 600; }
+.prose :not(pre) > code, .art-md :not(pre) > code {
+  padding: var(--space-2xs) var(--space-1);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--code-bg);
+  color: var(--code);
+}
+.prose blockquote, .art-md blockquote {
+  margin: 0 0 var(--space-3);
+  padding: var(--space-1) var(--space-3);
+  border-left: var(--track) solid var(--line-strong);
+  color: var(--muted);
+}
+.prose pre, .art-md pre, .text {
   padding: var(--space-2) var(--space-3);
   overflow: auto;
   border-radius: var(--radius-sm);
@@ -1014,8 +1038,12 @@ h3 {
   background: var(--card);
   margin: var(--space-2) 0 0;
 }
+.prose pre, .art-md pre { white-space: pre-wrap; background: var(--bg); }
 .prose code, .mono, code { font-family: var(--font-mono); font-size: var(--text-xs); }
-.prose a, .finding-group code { color: var(--code); }
+.prose a, .art-md a, .finding-group code { color: var(--code); }
+.prose a, .art-md a { text-decoration: underline; text-underline-offset: var(--space-2xs); }
+.prose > :first-child, .art-md > :first-child { margin-top: 0; }
+.prose > :last-child, .art-md > :last-child { margin-bottom: 0; }
 .findings { margin-top: var(--space-3); }
 .finding-group { margin: 0 0 var(--space-3); }
 .finding-group h3 { margin: 0 0 var(--space-1); }
@@ -2021,13 +2049,6 @@ summary.art-group::-webkit-details-marker { display: none; }
 .art-body { padding: var(--space-2) var(--space-4) var(--space-4); font-size: var(--text-sm); line-height: var(--leading-sm); overflow-wrap: anywhere; }
 .art-body .meta { margin: var(--space-3) 0 0; }
 .art-text { margin: 0; white-space: pre-wrap; color: var(--ink); font: var(--text-xs)/var(--leading-xs) var(--font-mono); }
-.art-md > :first-child { margin-top: 0; }
-.art-md > :last-child { margin-bottom: 0; }
-.art-md h1, .art-md h2, .art-md h3 { margin: var(--space-4) 0 var(--space-2); color: var(--ink); font-size: var(--text-sm); line-height: var(--leading-sm); font-weight: 500; text-transform: none; letter-spacing: normal; }
-.art-md p, .art-md ul, .art-md ol { margin: 0 0 var(--space-3); }
-.art-md ul, .art-md ol { padding-left: var(--space-5); }
-.art-md pre { margin: 0 0 var(--space-3); white-space: pre-wrap; font: var(--text-xs)/var(--leading-xs) var(--font-mono); }
-.art-md code { font-family: var(--font-mono); font-size: var(--text-xs); }
 .side-card {
   display: flex;
   flex-direction: column;
