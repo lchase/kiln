@@ -274,7 +274,7 @@ export function cleanWorktrees(config: LoadedKilnConfig, options: CleanOptions =
   if (options.repo !== undefined && !config.repos[options.repo]) {
     throw new Error(`Repo ${options.repo} is not registered.`);
   }
-  return withTickLock(config.kilnDir, () => {
+  return withActionLock(config.kilnDir, () => {
     const world = observe(config, host);
     const entries = planWorktrees(config, world.observation, world.runs, options.repo);
     if (!options.apply) return renderCleanPlan(entries);
@@ -383,7 +383,7 @@ export function cancelQueuedJobs(
   options: CancelQueuedOptions = {},
   host: KilnHost = defaultHost(),
 ): { cancelled: string[] } {
-  return withTickLock(config.kilnDir, () => {
+  return withActionLock(config.kilnDir, () => {
     if (options.repo && !config.repos[options.repo]) {
       throw new Error(`Unknown repo ${options.repo}.`);
     }
@@ -439,7 +439,7 @@ export function cancelJob(
   now = new Date(),
 ): CancelJobResult {
   assertJobId(jobId);
-  return withTickLock(config.kilnDir, () => {
+  return withActionLock(config.kilnDir, () => {
     const world = observe(config, host, now);
     const observed = world.observation.jobs.find((candidate) => candidate.jobId === jobId);
     if (!observed) throw new Error(`No job ${jobId}.`);
@@ -520,7 +520,7 @@ function queueAction(
   now: Date,
 ): QueueActionResult {
   assertJobId(jobId);
-  return withTickLock(config.kilnDir, () => {
+  return withActionLock(config.kilnDir, () => {
     const world = observe(config, host, now);
     const observed = world.observation.jobs.find((candidate) => candidate.jobId === jobId);
     if (!observed) throw new Error(`No job ${jobId}.`);
@@ -610,7 +610,7 @@ export function removeJob(
   host: KilnHost = defaultHost(),
 ): { branch?: string; removed: string[] } {
   assertJobId(jobId);
-  return withTickLock(config.kilnDir, () => {
+  return withActionLock(config.kilnDir, () => {
     const world = observe(config, host);
     const observed = world.observation.jobs.find((candidate) => candidate.jobId === jobId);
     if (!observed) throw new Error(`No job ${jobId}.`);
@@ -661,7 +661,7 @@ export function removeJob(
 }
 
 export function retryJob(config: LoadedKilnConfig, jobId: string, host: KilnHost = defaultHost()): string {
-  return withTickLock(config.kilnDir, () => {
+  return withActionLock(config.kilnDir, () => {
     const world = observe(config, host);
     const observed = world.observation.jobs.find((candidate) => candidate.jobId === jobId);
     if (!observed) throw new Error(`No job ${jobId}.`);
@@ -748,7 +748,7 @@ export function reviseJob(
   const trimmed = note.trim();
   if (!trimmed) throw new Error("A revise note is required.");
   if (trimmed.length > 8_000) throw new Error("A revise note must be 8000 characters or fewer.");
-  return withTickLock(config.kilnDir, () => {
+  return withActionLock(config.kilnDir, () => {
     const world = observe(config, host);
     const observed = world.observation.jobs.find((candidate) => candidate.jobId === jobId);
     if (!observed) throw new Error(`No job ${jobId}.`);
@@ -2616,10 +2616,23 @@ function gitCommonDir(checkout: string): string | undefined {
   return isAbsolute(printed) ? printed : join(checkout, printed);
 }
 
+/** How long a person's action (stop, revise, retry...) waits for a running tick before it gives up. */
+const ACTION_LOCK_WAIT_MS = 15_000;
+
+/** Tick and startup recovery use this: they skip when another tick holds the lock. */
 function withTickLock<T>(kilnDir: string, fn: () => T): T {
+  return withLock(kilnDir, fn, 0);
+}
+
+/** A person's action: a tick is short, so wait for it instead of failing the click. */
+function withActionLock<T>(kilnDir: string, fn: () => T): T {
+  return withLock(kilnDir, fn, ACTION_LOCK_WAIT_MS);
+}
+
+function withLock<T>(kilnDir: string, fn: () => T, waitMs: number): T {
   mkdirSync(kilnDir, { recursive: true });
   const lockPath = join(kilnDir, "tick.lock");
-  acquireLock(lockPath);
+  acquireLock(lockPath, waitMs);
   try {
     return fn();
   } finally {
@@ -2632,7 +2645,8 @@ function withTickLock<T>(kilnDir: string, fn: () => T): T {
  * before its contents are complete. open(O_EXCL) plus a later write leaves
  * a window where the file exists and is empty.
  */
-function acquireLock(lockPath: string): void {
+function acquireLock(lockPath: string, waitMs: number): void {
+  const deadline = Date.now() + waitMs;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const tmp = `${lockPath}.${process.pid}.tmp`;
     writeFileSync(tmp, String(process.pid));
@@ -2650,6 +2664,12 @@ function acquireLock(lockPath: string): void {
         continue;
       }
       if (pidAlive(pid)) {
+        if (Date.now() < deadline) {
+          // ponytail: blocking sleep, the callers are synchronous. Does not use an attempt.
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+          attempt -= 1;
+          continue;
+        }
         throw new Error(`Another kiln tick is running (pid ${pid}).`);
       }
       rmSync(lockPath, { force: true });
