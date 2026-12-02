@@ -10,6 +10,8 @@
   },
   "scripts": {
     "postinstall": "node scripts/link-workspace-bins.mjs",
+    "build": "npm run build -w @lchase/yak && npm run build -w @lchase/kiln",
+    "dev": "npm run build && (npm run build -w @lchase/yak -- --watch & tsc -p packages/kiln/tsconfig.json --watch --preserveWatchOutput & node scripts/dev-serve.mjs & wait)",
     "test": "npm run build -w @lchase/yak && npm test -w @lchase/kiln && npm test -w @lchase/yak",
     "typecheck": "npm run typecheck -w @lchase/kiln && npm run typecheck -w @lchase/yak"
   }

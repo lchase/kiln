@@ -10,4 +10,7 @@ npm install
 npm test
 ```
 
+To work on Kiln while using it, `npm run dev` builds both packages, rebuilds on save, and runs `kiln serve` on
+http://127.0.0.1:4100, restarting it after each rebuild. Use it instead of linking or reinstalling the CLI.
+
 Node.js >= 22.12. `npm i -g @lchase/kiln` still installs the published CLI. Contributing: [packages/kiln/CONTRIBUTING.md](packages/kiln/CONTRIBUTING.md).
