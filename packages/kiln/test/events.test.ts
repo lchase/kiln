@@ -427,7 +427,7 @@ describe("pull request evidence", () => {
     events.push(...readEvents(kiln));
     const section = evidenceSection(events, "job-e");
     assert.match(section, /^## Evidence\n/);
-    assert.match(section, /kiln 0\.7\.0, yak 0\.8\.0, workflow feature, prompts aaaaaaaaaaaa/);
+    assert.equal(section.includes("versions:"), false);
     assert.match(section, /phases: verify, security/);
     assert.match(section, /test: `KILN_API_TOKEN=\[redacted\] node --test` exit 0/);
     assert.match(section, /reviews: security PASS/);
