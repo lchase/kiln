@@ -11,8 +11,6 @@ const REVIEW_STEPS = ["security", "ux", "ui", "code", "standards"] as const;
 export function evidenceSection(events: readonly KilnEvent[], jobId: string): string {
   const rows = events.filter((event) => event.job_id === jobId);
   const lines = ["## Evidence", ""];
-  const version = versionLine(rows);
-  if (version) lines.push(version);
   const phases = phaseLine(rows);
   if (phases) lines.push(phases);
   const test = testLine(rows);
@@ -29,14 +27,6 @@ export function evidenceSection(events: readonly KilnEvent[], jobId: string): st
 
 export function evidenceSectionFor(kilnDir: string, jobId: string): string {
   return evidenceSection(readEvents(kilnDir), jobId);
-}
-
-function versionLine(events: readonly KilnEvent[]): string | undefined {
-  const started = [...events].reverse().find((event) => event.event === "run.started");
-  if (!started || started.event !== "run.started") return undefined;
-  const props = started.properties;
-  const hash = props.prompts_hash.length > 12 ? props.prompts_hash.slice(0, 12) : props.prompts_hash;
-  return `- versions: kiln ${props.kiln_version}, yak ${props.yak_version}, workflow ${props.workflow}, prompts ${hash}`;
 }
 
 function phaseLine(events: readonly KilnEvent[]): string | undefined {
