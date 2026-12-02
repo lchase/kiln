@@ -1792,11 +1792,17 @@
     var list = document.getElementById("overlay-skill-names");
     if (!list) return;
     var names = (check && check.skills) || [];
-    list.innerHTML = names.length === 0
-      ? '<p class="empty">No skills found.</p>'
+    var builtin = (check && check.builtin) || [];
+    list.innerHTML = (names.length === 0
+      ? '<p class="empty">No skills of your own found.</p>'
       : '<ul class="setting-skills" aria-labelledby="overlay-skill-names-label">' +
         names.map(function (name) { return "<li>" + esc(name) + "</li>"; }).join("") +
-        "</ul>";
+        "</ul>") +
+      (builtin.length === 0
+        ? ""
+        : '<p class="setting-explain">Built in, for steps that name them:</p><ul class="setting-skills">' +
+          builtin.map(function (name) { return "<li>" + esc(name) + "</li>"; }).join("") +
+          "</ul>");
   }
 
   function fillAdvanced(file) {

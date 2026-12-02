@@ -75,6 +75,8 @@ Agents do not load your user Claude Code setup (`~/.claude`): no global CLAUDE.m
 
 A launch with skill directories set refuses an installed `@lchase/yak` that drops `skillDirs` while loading workflow YAML, so an older package cannot ignore them. Settings does not accept workflow YAML or skill file bodies.
 
+Kiln also ships skills of its own in `skills/` (`pr`, `code-review`, `tdd`, `show-evidence`, `smart-review`). They are copied unchanged from their sources; see `THIRD_PARTY_NOTICES.md` for licences. A step gets them only when its `agent.skills` list names them, so a step that names nothing carries none of them. The `feature` build step names `tdd`. A launch whose workflow names `skills` refuses an installed `@lchase/yak` that drops `agent.skills`. Settings → Local workflows and skills lists the built-in skills apart from your own.
+
 There is no separate `agents/` directory. In this stack, factory agents are prompt files under `prompts/`.
 
 ## Prerequisites

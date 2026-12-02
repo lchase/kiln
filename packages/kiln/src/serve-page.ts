@@ -2303,7 +2303,7 @@ ${settingRow({
 })}
 <div class="setting-row">
 <div class="setting-text"><p class="setting-label" id="overlay-skill-names-label">Skills agents will see</p>
-<p class="setting-explain">From the saved folders. Save to check new ones.</p></div>
+<p class="setting-explain">From the saved folders, then the ones built into Kiln. Save to check new ones.</p></div>
 <div class="setting-control" id="overlay-skill-names" role="region" aria-labelledby="overlay-skill-names-label" aria-live="polite"></div>
 </div>
 </div>`,

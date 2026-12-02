@@ -936,7 +936,11 @@ describe("local workflows and skills section", () => {
       [`Folder not found: ${missing}`, `No skills in ${empty} (expected <name>/SKILL.md)`],
     );
     assert.equal(page.byId("overlay-skills-warn").hidden, true, "the skills folder holds a skill");
-    assert.deepEqual(page.byId("overlay-skill-names").querySelectorAll("li").map((item) => item.textContent), ["foo", "smart-review"]);
+    assert.deepEqual(
+      page.byId("overlay-skill-names").querySelectorAll("li").map((item) => item.textContent),
+      ["foo", "smart-review", "code-review", "pr", "show-evidence", "smart-review", "tdd"],
+      "your skills first, then the ones built into Kiln",
+    );
     assert.equal(bar(page).hidden, true, "a warning is not an unsaved change");
 
     page.type("overlay-workflows", "flows");
@@ -975,7 +979,7 @@ describe("local workflows and skills section", () => {
     const page = await openPage(fx, "/settings/workflows", "workflows");
     assert.equal(page.byId("overlay-skills-warn").textContent, "Folder not found: ~/nope");
     assert.equal(page.byId("overlay-skill-paths-warn").hidden, true);
-    assert.equal(page.byId("overlay-skill-names").textContent, "No skills found.");
+    assert.match(page.byId("overlay-skill-names").textContent, /^No skills of your own found\./);
   });
 });
 

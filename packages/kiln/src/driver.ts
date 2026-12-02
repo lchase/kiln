@@ -75,7 +75,7 @@ import {
 } from "./findings.js";
 import { defaultHost, type AgentStart, type KilnHost, type PullRequestState } from "./host.js";
 import { jobFilePath, markJobCancelled, readJobSpec, resolveJobSpec } from "./jobs.js";
-import { assertJobId, jobBasename, packageRoot } from "./paths.js";
+import { assertJobId, builtinSkillsDir, jobBasename, packageRoot } from "./paths.js";
 import {
   canLaunch,
   decide,
@@ -139,6 +139,8 @@ import {
 import {
   assertWorkflowName,
   installedYakLoadsSkillDirs,
+  installedYakLoadsSkills,
+  workflowNamesSkills,
   leafStepIds,
   materializeWorkflow,
   REVIEW_WORKFLOW,
@@ -1649,7 +1651,7 @@ function launchFixRun(
   mkdirSync(dirname(logPath), { recursive: true });
   const blocked = commitAgentSandbox(config, job.id, "fix", workflow, logPath, sandboxFacts);
   if (blocked) return { jobId: job.id, repo: job.repo, kind: "fix", output: blocked };
-  const skills = skillDirBlock(config, job.id, logPath);
+  const skills = skillDirBlock(config, job.id, logPath, workflow);
   if (skills) return { jobId: job.id, repo: job.repo, kind: "fix", output: skills };
   const hash = promptsHash("fix", config.kilnDir, job.id);
   ensureCheckoutExcludes(checkout);
@@ -1707,6 +1709,7 @@ function overlayMaterialize(config: LoadedKilnConfig): MaterializeOptions {
     promptsDir: config.overlay.promptsDir,
     ...(config.reviewPrompt ? { reviewPrompt: config.reviewPrompt } : {}),
     ...(config.overlay.skillDirs.length > 0 ? { skillDirs: config.overlay.skillDirs } : {}),
+    ...(builtinSkillsDir() ? { builtinSkillDirs: [builtinSkillsDir() as string] } : {}),
   };
 }
 
@@ -1715,11 +1718,22 @@ function overlayMaterialize(config: LoadedKilnConfig): MaterializeOptions {
  * drop while loading workflow YAML. Mock runs and launches with no skill
  * directories are unchanged.
  */
-function skillDirBlock(config: LoadedKilnConfig, jobId: string, logPath: string): string | undefined {
-  if (config.adapter !== "claude-code" || config.overlay.skillDirs.length === 0) return undefined;
-  if (installedYakLoadsSkillDirs()) return undefined;
-  const message =
-    "Installed @lchase/yak does not load agent.skillDirs, so local skills would be ignored. Upgrade @lchase/yak before launching with skill directories configured.";
+function skillDirBlock(
+  config: LoadedKilnConfig,
+  jobId: string,
+  logPath: string,
+  workflowPath: string,
+): string | undefined {
+  if (config.adapter !== "claude-code") return undefined;
+  let message: string | undefined;
+  if (config.overlay.skillDirs.length > 0 && !installedYakLoadsSkillDirs()) {
+    message =
+      "Installed @lchase/yak does not load agent.skillDirs, so local skills would be ignored. Upgrade @lchase/yak before launching with skill directories configured.";
+  } else if (workflowNamesSkills(readFileSync(workflowPath, "utf8")) && !installedYakLoadsSkills()) {
+    message =
+      "Installed @lchase/yak does not load agent.skills, so a step's skill list would be ignored. Upgrade @lchase/yak before launching this workflow.";
+  }
+  if (!message) return undefined;
   writeLaunchError(config.kilnDir, jobId, message);
   mkdirSync(dirname(logPath), { recursive: true });
   writeFileSync(logPath, `${message}\n`);
@@ -1951,7 +1965,7 @@ function launchJob(
     clearLaunchError(config.kilnDir, job.id);
     const blocked = commitAgentSandbox(config, job.id, job.workflow, workflow, logPath, sandboxFacts);
     if (blocked) return { jobId: job.id, repo: job.repo, output: blocked };
-    const skills = skillDirBlock(config, job.id, logPath);
+    const skills = skillDirBlock(config, job.id, logPath, workflow);
     if (skills) return { jobId: job.id, repo: job.repo, output: skills };
     assertStackTarget(world, job);
     const pinned = reviewHeadOf(job);

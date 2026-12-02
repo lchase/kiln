@@ -92,6 +92,8 @@ export interface MaterializeOptions {
   workflowsDir?: string;
   /** Existing skill directories, injected on every agent step. Empty leaves the YAML unchanged. */
   skillDirs?: readonly string[];
+  /** The shipped skills. Added only to an agent step that names `skills`, so other steps do not carry them. */
+  builtinSkillDirs?: readonly string[];
 }
 
 export function materializeWorkflow(
@@ -121,9 +123,7 @@ export function materializeWorkflow(
   if (rendered.includes("file: prompts/")) {
     throw new Error(`Rendered ${workflowName} workflow still has a checkout-relative prompt path.`);
   }
-  if (options.skillDirs && options.skillDirs.length > 0) {
-    rendered = injectSkillDirs(rendered, options.skillDirs);
-  }
+  rendered = injectSkillDirs(rendered, options.skillDirs ?? [], options.builtinSkillDirs ?? []);
 
   const workflowPath = join(destDir, `${workflowName}.yaml`);
   writeFileSync(workflowPath, rendered);
@@ -262,12 +262,32 @@ export function installedYakLoadsSkillDirs(): boolean {
   }
 }
 
+/** Text Kiln searches for in the installed `@lchase/yak` bundle. Keep the property access in yak. */
+export const YAK_SKILLS_MARKER = "raw.agent.skills";
+
+/** True when the installed yak keeps `agent.skills` instead of dropping it while loading YAML. */
+export function installedYakLoadsSkills(): boolean {
+  try {
+    const require = createRequire(import.meta.url);
+    const pkgPath = require.resolve("@lchase/yak/package.json");
+    return readFileSync(join(dirname(pkgPath), "dist", "index.js"), "utf8").includes(YAK_SKILLS_MARKER);
+  } catch {
+    return false;
+  }
+}
+
+/** True when an agent step in this workflow YAML names `skills`. */
+export function workflowNamesSkills(yaml: string): boolean {
+  return /^\s+skills:\s/m.test(yaml);
+}
+
 /**
  * Insert `skillDirs` under every `agent:` block that does not already set it.
- * Command steps and gates are left alone. An empty list leaves the YAML unchanged.
+ * Command steps and gates are left alone. An agent block that names `skills`
+ * also gets the shipped `builtin` directories, first. No directories leaves the YAML unchanged.
  */
-export function injectSkillDirs(yaml: string, skillDirs: readonly string[]): string {
-  if (skillDirs.length === 0) return yaml;
+export function injectSkillDirs(yaml: string, skillDirs: readonly string[], builtin: readonly string[] = []): string {
+  if (skillDirs.length === 0 && builtin.length === 0) return yaml;
   const lines = yaml.split("\n");
   const out: string[] = [];
   for (let index = 0; index < lines.length; index += 1) {
@@ -277,9 +297,11 @@ export function injectSkillDirs(yaml: string, skillDirs: readonly string[]): str
     if (!match) continue;
     const base = match[1]?.length ?? 0;
     if (blockHasKey(lines, index + 1, base, "skillDirs")) continue;
+    const dirs = blockHasKey(lines, index + 1, base, "skills") ? [...builtin, ...skillDirs] : skillDirs;
+    if (dirs.length === 0) continue;
     const pad = " ".repeat(childIndent(lines, index + 1, base));
     out.push(`${pad}skillDirs:`);
-    for (const dir of skillDirs) out.push(`${pad}  - ${yamlDoubleQuote(dir)}`);
+    for (const dir of dirs) out.push(`${pad}  - ${yamlDoubleQuote(dir)}`);
   }
   return out.join("\n");
 }
