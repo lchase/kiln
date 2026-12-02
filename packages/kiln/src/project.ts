@@ -16,7 +16,7 @@ import { jobBasename, packageRoot } from "./paths.js";
  * name, and a hash of the prompts and skills that workflow is using.
  */
 
-const REVIEW_STEPS = new Set(["security", "ux", "ui", "code"]);
+const REVIEW_STEPS = new Set(["security", "ux", "ui", "code", "standards"]);
 const CLIP = 240;
 
 export interface ProjectRunInput {

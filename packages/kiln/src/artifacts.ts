@@ -10,7 +10,7 @@ import { STEP_NAME, planOf } from "./step-result.js";
  */
 
 export type ArtifactTone = "pass" | "bad" | "warn" | "neutral";
-export type ArtifactKind = "ask" | "spec" | "build" | "verify" | "review" | "approver" | "other";
+export type ArtifactKind = "ask" | "spec" | "build" | "verify" | "review" | "approver" | "evidence" | "other";
 
 export interface ArtifactEntry {
   /** The artifact's file name without the round or `.json`: `security`, `decision`. */
@@ -236,6 +236,24 @@ function describe(name: string, stepId: string, record: Record<string, unknown>)
       preview: previewOf(findings),
       format: "markdown",
       body: clip(findings),
+    };
+  }
+  const claims = Array.isArray(record.claims) ? record.claims : undefined;
+  const table = text(record, "markdown");
+  if (claims && table !== undefined) {
+    const statuses = claims.map((item) => (item && typeof item === "object" ? String((item as Record<string, unknown>).status) : ""));
+    const proven = statuses.filter((status) => status === "PROVEN").length;
+    const failed = statuses.some((status) => status === "FAILED");
+    const all = statuses.length > 0 && proven === statuses.length;
+    return {
+      ...base,
+      kind: "evidence",
+      chip: failed ? "FAILED" : all ? "PROVEN" : "Partial",
+      tone: failed ? "bad" : all ? "pass" : "warn",
+      detail: `${proven} of ${statuses.length} proven`,
+      preview: previewOf(table),
+      format: "markdown",
+      body: clip(table),
     };
   }
   const exit = record.exitCode;

@@ -283,7 +283,12 @@ function initCheckout(dir: string): void {
   };
   step("spec", { goal: "Show the weekly summary.", design: "Touch the named module.", acceptance: "The job's checks pass." });
   step("build", { summary: "Mock build.", status: "READY" });
-  for (const name of ["security", "ux", "ui", "code"]) step(name, { verdict: "PASS", findings: "No must-fix findings." });
+  for (const name of ["security", "ux", "ui", "code", "standards"]) step(name, { verdict: "PASS", findings: "No must-fix findings." });
+  step("merge", { verdict: "PASS", markdown: "No findings.", findings: [] });
+  step("evidence", {
+    markdown: "| Claim | Status | Why | Re-run |\n|---|---|---|---|\n| The change works | PROVEN | The test passed | `npm test` |",
+    claims: [{ claim: "The change works", status: "PROVEN", why: "The test passed", rerun: "npm test" }],
+  });
   step("approver", { decision: "APPROVE", reason: "Reviews passed." });
   git(dir, ["add", "-A"]);
   git(dir, ["commit", "-q", "-m", "initial"]);

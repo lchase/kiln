@@ -156,13 +156,14 @@ function writeFixtures(checkout: string): void {
     join(fixtures, "build.json"),
     `${JSON.stringify([{ output: { summary: "Mock build.", status: "READY" } }])}\n`,
   );
-  for (const step of ["security", "ux", "ui", "code"]) {
+  for (const step of ["security", "ux", "ui", "code", "standards"]) {
     writeFileSync(
       join(fixtures, `${step}.json`),
       `${JSON.stringify([{ output: { verdict: "PASS", findings: "No must-fix findings." } }])}\n`,
     );
   }
   writeFileSync(join(fixtures, "merge.json"), `${JSON.stringify([{ output: { verdict: "PASS", markdown: "No findings.", findings: [] } }])}\n`);
+  writeFileSync(join(fixtures, "evidence.json"), `${JSON.stringify([{ output: { markdown: "| Claim | Status | Why | Re-run |\n|---|---|---|---|\n| The change works | PROVEN | The test passed | `npm test` |", claims: [{ claim: "The change works", status: "PROVEN", why: "The test passed", rerun: "npm test" }] } }])}\n`);
   writeFileSync(
     join(fixtures, "approver.json"),
     `${JSON.stringify([{ output: { decision: "APPROVE", reason: "Reviews passed." } }])}\n`,
@@ -260,7 +261,7 @@ function landRun(checkout: string, jobId: string, runId: string): void {
     join(artifacts, "spec.json"),
     `${JSON.stringify({ goal: "Show the weekly summary.", design: "Touch the named module.", acceptance: "Checks pass." })}\n`,
   );
-  for (const step of ["security", "ux", "ui", "code"]) {
+  for (const step of ["security", "ux", "ui", "code", "standards"]) {
     writeFileSync(
       join(artifacts, `${step}.1.json`),
       `${JSON.stringify({ verdict: "PASS", findings: "No must-fix findings." })}\n`,

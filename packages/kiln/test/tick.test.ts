@@ -90,13 +90,14 @@ function initCheckout(dir: string): void {
     join(fixtures, "build.json"),
     `${JSON.stringify([{ output: { summary: "Mock build.", status: "READY" } }])}\n`,
   );
-  for (const step of ["security", "ux", "ui", "code"]) {
+  for (const step of ["security", "ux", "ui", "code", "standards"]) {
     writeFileSync(
       join(fixtures, `${step}.json`),
       `${JSON.stringify([{ output: { verdict: "PASS", findings: "No must-fix findings." } }])}\n`,
     );
   }
   writeFileSync(join(fixtures, "merge.json"), `${JSON.stringify([{ output: { verdict: "PASS", markdown: "No findings.", findings: [] } }])}\n`);
+  writeFileSync(join(fixtures, "evidence.json"), `${JSON.stringify([{ output: { markdown: "| Claim | Status | Why | Re-run |\n|---|---|---|---|\n| The change works | PROVEN | The test passed | `npm test` |", claims: [{ claim: "The change works", status: "PROVEN", why: "The test passed", rerun: "npm test" }] } }])}\n`);
   writeFileSync(
     join(fixtures, "approver.json"),
     `${JSON.stringify([{ output: { decision: "APPROVE", reason: "Reviews passed." } }])}\n`,
@@ -742,9 +743,9 @@ function promptEnv(promptLog: string, delayMs?: number): Record<string, string> 
   };
 }
 
-/** The four reviewers' step.started events all land before any of them finishes. */
+/** Four of the five reviewers start before any finishes. */
 function assertReviewersOverlap(checkout: string, runId: string, iteration: number): void {
-  const reviewers = new Set(["security", "ux", "ui", "code"]);
+  const reviewers = new Set(["security", "ux", "ui", "code", "standards"]);
   const lines = readFileSync(join(checkout, ".runs", runId, "journal.jsonl"), "utf8").split("\n");
   const starts: number[] = [];
   const finishes: number[] = [];
@@ -759,16 +760,23 @@ function assertReviewersOverlap(checkout: string, runId: string, iteration: numb
       // A torn last line is ignored, same as the driver.
     }
   });
-  assert.deepEqual(starts.length, 4, lines.filter((line) => line.includes("security") || line.includes("\"ux\"")).join("\n"));
-  assert.equal(finishes.length, 4);
-  assert.ok(Math.max(...starts) < Math.min(...finishes), lines.join("\n"));
+  assert.deepEqual(starts.length, 5, lines.filter((line) => line.includes("security") || line.includes("\"ux\"")).join("\n"));
+  assert.equal(finishes.length, 5);
+  // yak runs at most 4 steps at once (DEFAULT_CONCURRENCY), so the fifth review starts when one of the four ends.
+  const firstFour = [...starts].sort((left, right) => left - right).slice(0, 4);
+  assert.ok(Math.max(...firstFour) < Math.min(...finishes), lines.join("\n"));
 }
 
 function commitFeatureFixtures(checkout: string, fixtures: Record<string, unknown[]>): void {
   const dir = join(checkout, "test", "fixtures", "kiln-feature");
   mkdirSync(dir, { recursive: true });
-  // A scenario that does not script the merge step gets a clean one.
-  const all = { merge: [{ output: { verdict: "PASS", markdown: "No findings.", findings: [] } }], ...fixtures };
+  // A scenario that does not script the merge, standards or evidence step gets a clean one.
+  const all = {
+    merge: [{ output: { verdict: "PASS", markdown: "No findings.", findings: [] } }],
+    standards: [{ output: { verdict: "PASS", findings: "No findings." } }],
+    evidence: [{ output: { markdown: "| Claim | Status | Why | Re-run |\n|---|---|---|---|\n| The change works | PROVEN | The test passed | `npm test` |", claims: [{ claim: "The change works", status: "PROVEN", why: "The test passed", rerun: "npm test" }] } }],
+    ...fixtures,
+  };
   for (const [name, body] of Object.entries(all)) {
     writeFileSync(join(dir, `${name}.json`), `${JSON.stringify(body)}\n`);
   }

@@ -2434,7 +2434,7 @@ function readGate(runDir: string, stepId: string): ObservedGate {
   };
 }
 
-const REVIEW_STEPS = ["security", "ux", "ui", "code"] as const;
+const REVIEW_STEPS = ["security", "ux", "ui", "code", "standards"] as const;
 const ARTIFACT_NAME = /^[A-Za-z0-9._-]+$/;
 const SECRET_KEY = /api[_-]?token|password|secret|authorization|credential/i;
 

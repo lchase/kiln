@@ -134,13 +134,14 @@ function writeFeatureFixtures(checkout: string): void {
     join(feature, "build.json"),
     `${JSON.stringify([{ output: { summary: "Mock build.", status: "READY" } }])}\n`,
   );
-  for (const step of ["security", "ux", "ui", "code"]) {
+  for (const step of ["security", "ux", "ui", "code", "standards"]) {
     writeFileSync(
       join(feature, `${step}.json`),
       `${JSON.stringify([{ output: { verdict: "PASS", findings: "No must-fix findings." } }])}\n`,
     );
   }
   writeFileSync(join(feature, "merge.json"), `${JSON.stringify([{ output: { verdict: "PASS", markdown: "No findings.", findings: [] } }])}\n`);
+  writeFileSync(join(feature, "evidence.json"), `${JSON.stringify([{ output: { markdown: "| Claim | Status | Why | Re-run |\n|---|---|---|---|\n| The change works | PROVEN | The test passed | `npm test` |", claims: [{ claim: "The change works", status: "PROVEN", why: "The test passed", rerun: "npm test" }] } }])}\n`);
   writeFileSync(
     join(feature, "approver.json"),
     `${JSON.stringify([{ output: { decision: "APPROVE", reason: "Reviews passed." } }])}\n`,

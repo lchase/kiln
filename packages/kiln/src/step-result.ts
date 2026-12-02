@@ -13,6 +13,7 @@ export type StepResult =
   | { kind: "verify"; exitCode: number | null; tail: string }
   | { kind: "review"; verdict: string; findings: string }
   | { kind: "approver"; decision: string; reason: string }
+  | { kind: "evidence"; markdown: string }
   | { kind: "none" };
 
 export interface StepRead {
@@ -154,6 +155,10 @@ function resultOf(stepId: string, value: unknown): StepResult {
     const verdict = text("verdict");
     const markdown = text("markdown");
     return verdict !== undefined && markdown !== undefined ? { kind: "review", verdict, findings: markdown } : { kind: "none" };
+  }
+  if (stepId === "evidence") {
+    const markdown = text("markdown");
+    return markdown !== undefined ? { kind: "evidence", markdown } : { kind: "none" };
   }
   if (stepId === "approver") {
     const decision = text("decision");

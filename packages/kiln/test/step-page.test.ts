@@ -252,16 +252,16 @@ describe("step page", () => {
     const main = render({ id: "build", view: "activity", result: { ...NONE, model: "opus", stepKind: "agent" } });
     const nav = slice(main, '<nav class="step-nav" aria-label="Steps">', "</nav>");
     const names = [...nav.matchAll(/<span class="step-row-name">([^<]+)<\/span>/g)].map((match) => match[1]);
-    assert.deepEqual(names, ["Spec", "Build", "Verify", "Security", "UX", "UI", "Code", "Merged review", "Approver", "Your decision", "Land"]);
+    assert.deepEqual(names, ["Spec", "Build", "Verify", "Security", "UX", "UI", "Code", "Standards", "Merged review", "Evidence", "Approver", "Your decision", "Land"]);
     const reviews = slice(nav, '<li class="step-group">', "</ol>");
     assert.match(reviews, /<span class="step-group-label" id="step-group-reviews">Reviews<\/span>/);
-    for (const name of ["Security", "UX", "UI", "Code"]) assert.match(reviews, new RegExp(`>${name}<`));
+    for (const name of ["Security", "UX", "UI", "Code", "Standards"]) assert.match(reviews, new RegExp(`>${name}<`));
     assert.doesNotMatch(reviews, />Approver</);
 
     assert.equal(nav.split('aria-current="page"').length - 1, 1);
     assert.match(nav, /<a class="step-row done" href="\/jobs\/SAMPLE-1\/steps\/build" aria-current="page">/);
     for (const id of ["spec", "verify", "security", "ux"]) assert.match(nav, new RegExp(`href="/jobs/SAMPLE-1/steps/${id}"`), id);
-    for (const id of ["ui", "code", "approver", "approve", "land"]) {
+    for (const id of ["ui", "code", "standards", "evidence", "approver", "approve", "land"]) {
       assert.doesNotMatch(nav, new RegExp(`/steps/${id}"`), id);
     }
     assert.match(nav, /<span class="step-row upcoming"><span class="step-ring" aria-hidden="true"><\/span><span class="step-row-name">Land<\/span>/);

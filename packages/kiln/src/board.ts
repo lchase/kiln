@@ -14,6 +14,7 @@ export interface BoardReviewRound {
   ux?: string;
   ui?: string;
   code?: string;
+  standards?: string;
 }
 
 export interface BoardFile {
@@ -24,7 +25,7 @@ export interface BoardFile {
   tone?: "good" | "warn" | "stop";
 }
 
-const REVIEW_FILE = /^(security|ux|ui|code)(?:\.(\d+))?\.json$/;
+const REVIEW_FILE = /^(security|ux|ui|code|standards)(?:\.(\d+))?\.json$/;
 const TEXT_LIMIT = 8_000;
 
 export function readReviewRounds(runDir: string | undefined): BoardReviewRound[] {
@@ -49,6 +50,7 @@ export function readReviewRounds(runDir: string | undefined): BoardReviewRound[]
       else if (match[1] === "ux") round.ux = verdict;
       else if (match[1] === "ui") round.ui = verdict;
       else if (match[1] === "code") round.code = verdict;
+      else if (match[1] === "standards") round.standards = verdict;
     }
     rounds.set(n, round);
   }
@@ -137,7 +139,7 @@ function addReviewFiles(files: BoardFile[], runDir: string): void {
     if (!match?.[1]) continue;
     rows.push({ n: match[2] ? Number(match[2]) : 1, kind: match[1], file: name });
   }
-  const order = ["security", "ux", "ui", "code"];
+  const order = ["security", "ux", "ui", "code", "standards"];
   rows.sort((left, right) => left.n - right.n || order.indexOf(left.kind) - order.indexOf(right.kind));
   for (const row of rows) {
     const doc = artifactDoc(readJson(join(dir, row.file)));

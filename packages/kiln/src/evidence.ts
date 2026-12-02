@@ -2,7 +2,7 @@ import type { KilnEvent } from "./events.js";
 import { readEvents } from "./events.js";
 import { redact } from "./redact.js";
 
-const REVIEW_STEPS = ["security", "ux", "ui", "code"] as const;
+const REVIEW_STEPS = ["security", "ux", "ui", "code", "standards"] as const;
 
 /**
  * Short factual Evidence section for a pull request body, built from the
