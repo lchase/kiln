@@ -44,7 +44,10 @@ const INPUT_VALUES: Record<string, (input: LaunchInput) => string> = {
   acceptance: (input) => input.specText,
 };
 
-/** Shipped names plus local `workflows/*.yaml`, sorted and unique. A local file that reuses a shipped name is listed once. */
+/**
+ * Shipped names plus local `workflows/*.yaml`, sorted and unique. A local file that reuses a shipped name is listed
+ * once.
+ */
 export function listWorkflowNames(workflowsDir?: string): string[] {
   const packaged = workflowNamesIn(join(packageRoot(), "workflows"));
   const local = workflowsDir ? workflowNamesIn(workflowsDir) : [];
@@ -257,7 +260,10 @@ export function workflowNeedsTestCommand(workflowYaml: string): boolean {
   return /\bKILN_TEST\b/.test(workflowYaml) || workflowYaml.includes("KILN_VERIFY_WRAPPER");
 }
 
-/** Shipped and local workflow names whose verify step runs the repo test command. A reused shipped name checks the shipped file. */
+/**
+ * Shipped and local workflow names whose verify step runs the repo test command. A reused shipped name checks the
+ * shipped file. Launching that name still refuses through `assertWorkflowName`.
+ */
 export function workflowNamesNeedingTest(workflowsDir?: string): string[] {
   return listWorkflowNames(workflowsDir).filter((name) => {
     const packaged = join(packageRoot(), "workflows", `${name}.yaml`);

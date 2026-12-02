@@ -5,7 +5,13 @@ import type { LoadedKilnConfig } from "./config.js";
 import { overlayMaterialize } from "./driver.js";
 import { groupsFromPlan } from "./phase-groups.js";
 import { yakCliPath } from "./report.js";
-import { leafStepIds, materializeWorkflow, workflowEntries, type ComposedPrompt, type WorkflowEntry } from "./workflow.js";
+import {
+  leafStepIds,
+  materializeWorkflow,
+  workflowEntries,
+  type ComposedPrompt,
+  type WorkflowEntry,
+} from "./workflow.js";
 
 /**
  * The data a Workflows page draws: one node per step, the `needs` to `produces` edges, and the loops, maps and
@@ -340,7 +346,7 @@ const ABSOLUTE_PATH = /(?<![\w.~<>-])\/[^\s'"`(),;:]+/g;
 
 /**
  * Error text safe to send to the browser. A path in the views dir becomes `<name>.yaml`, a path in the Kiln dir becomes
- * `~/.kiln/...`-style relative text, and any other absolute path becomes `<path>`.
+ * `<kiln>/...` relative text, and any other absolute path becomes `<path>`.
  */
 export function scrub(text: string, config: Pick<LoadedKilnConfig, "kilnDir">, name: string): string {
   const views = resolve(config.kilnDir, "views");
