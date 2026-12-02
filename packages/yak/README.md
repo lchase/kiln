@@ -56,6 +56,17 @@ bug) for a guided walkthrough — also live at
   terminal UI; `yak artifacts [<run-id>]` lists a `map` step's per-item
   artifact files; `yak status [<run-id>]` reports per-step state
   (`completed`/`cached`/`stale`/`failed`/`pending`).
+  `yak validate <workflow> [--isolation worktree|none]` runs the same
+  load-time checks `yak run` runs, without running anything: it prints
+  nothing and exits 0 when the workflow is valid, otherwise it writes
+  yak's error message, unchanged, to stderr and exits 1. Pass the same
+  `--isolation` you will run with, since some checks depend on it.
+  `yak inspect <workflow>` prints `{ "workflow": ..., "knownTools": [...] }`
+  as JSON to stdout: `workflow` is the normalized workflow (the shape a
+  run writes to `workflow.json`) and `knownTools` is the list of agent
+  tool names the validator accepts. Like `yak graph`, it skips validation,
+  so a workflow that fails `yak validate` still inspects; a file that
+  cannot be parsed exits 1 with the error on stderr.
 - **Caching:** content-addressed — re-runs only what a workflow or
   artifact change actually invalidates, everything else is reused from a
   prior run.

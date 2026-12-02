@@ -4,10 +4,12 @@ import type { AdapterId, RunIsolation } from '../ir/types.js'
 import { artifactsCommand } from './commands/artifacts.js'
 import { cancelCommand } from './commands/cancel.js'
 import { graphCommand } from './commands/graph.js'
+import { inspectCommand } from './commands/inspect.js'
 import { pendingCommand } from './commands/pending.js'
 import { resumeCommand } from './commands/resume.js'
 import { runCommand } from './commands/run.js'
 import { statusCommand } from './commands/status.js'
+import { validateCommand } from './commands/validate.js'
 import { watchCommand } from './commands/watch.js'
 import { parseInputPairs } from './parse-input.js'
 import { readVersion } from './version.js'
@@ -110,6 +112,23 @@ program
   .argument('<workflow>', 'path to the workflow YAML file')
   .action(async (workflow: string) => {
     process.exitCode = await graphCommand(workflow)
+  })
+
+program
+  .command('validate')
+  .description('Check a workflow YAML file with the same checks run uses, without running it')
+  .argument('<workflow>', 'path to the workflow YAML file')
+  .option('--isolation <mode>', 'check as if run with this --isolation ("worktree" or "none")', 'none')
+  .action(async (workflow: string, options: { isolation: string }) => {
+    process.exitCode = await validateCommand(workflow, { isolation: requireIsolation(options.isolation) })
+  })
+
+program
+  .command('inspect')
+  .description('Print the normalized workflow and the known agent tools as JSON to stdout')
+  .argument('<workflow>', 'path to the workflow YAML file')
+  .action(async (workflow: string) => {
+    process.exitCode = await inspectCommand(workflow)
   })
 
 program
