@@ -977,6 +977,13 @@ describe("job page", () => {
     assert.doesNotMatch(main, /\/approve"|\/reject"|\/revise"|\/retry"/);
   });
 
+  it("renders a markdown build summary in the Diff as markdown, and a real diffstat as plain text", () => {
+    const md = render(featureJob("build"), loopEvents(), loopFeed, { diffStat: "# Build: x\n\n## Changes\n- `a.ts` (new)" });
+    assert.match(md, /<div class="prose"><h1>Build: x<\/h1><h2>Changes<\/h2><ul><li><code>a\.ts<\/code> \(new\)<\/li><\/ul><\/div>/);
+    const stat = render(featureJob("build"), loopEvents(), loopFeed, { diffStat: " a.ts | 3 ++-\n 1 file changed" });
+    assert.match(stat, /<pre class="text">\s*a\.ts \| 3 \+\+-/);
+  });
+
   it("shows no Artifacts column and no placeholder when the run has produced nothing yet", () => {
     const html = render(featureJob("build"), loopEvents(), loopFeed);
     assert.doesNotMatch(sideOf(html), /No changes yet/);

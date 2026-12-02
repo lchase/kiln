@@ -965,7 +965,7 @@ function visibleNotes(job: JobView): string {
 }
 
 function decisionBody(job: JobView): string {
-  const ask = job.ask ? `<p class="ask">${escapeHtml(job.ask)}</p>` : "";
+  const ask = job.ask ? `<div class="ask prose">${renderMarkdown(job.ask)}</div>` : "";
   const policy =
     job.workflow === "review" && job.canApprove
       ? `<p class="meta">Approving posts this draft as a pull request comment. Kiln does not approve the pull request or merge it.</p>`
@@ -1023,7 +1023,7 @@ function deliverableHtml(job: JobView, skipPr = false): string {
   if (deliverable.kind === "review") return reviewHtml(job, deliverable, skipPr);
   const prose = deliverable.markdown ? `<div class="prose">${renderMarkdown(deliverable.markdown)}</div>` : "";
   const notes = deliverable.notes.length
-    ? `<ul class="notes">${deliverable.notes.map((note) => `<li>${escapeHtml(note)}</li>`).join("")}</ul>`
+    ? `<ul class="notes">${deliverable.notes.map((note) => `<li>${escapeHtml(note.replace(/(^|\s)#{1,6}\s+/g, "$1"))}</li>`).join("")}</ul>`
     : "";
   return `${prose}${notes}`;
 }
@@ -1205,7 +1205,7 @@ function detailHtml(
   const nowing = !deciding && !failing && job.column === "running";
   const middle = deciding ? decisionCardHtml(job, csrf) : failing ? failureCardHtml(job, csrf) : nowing ? nowCardHtml(job, feed, clock) : "";
   const result = !deciding && job.deliverable ? `<details class="job-more" id="result"><summary>Result</summary>${deliverableHtml(job)}</details>` : "";
-  const ask = !deciding && job.ask ? `<p class="ask">${escapeHtml(job.ask)}</p>` : "";
+  const ask = !deciding && job.ask ? `<div class="ask prose">${renderMarkdown(job.ask)}</div>` : "";
   // The Now card names the running step, and the failure card carries the reason.
   const reason = !failing && !nowing && showReason(job) && stepFocus(job)?.kind !== "outcome" ? `<p class="reason">${escapeHtml(job.reason)}</p>` : "";
   const targetAttr = target ? ` data-target="${target}"` : "";
@@ -1729,7 +1729,12 @@ function changesHtml(detail: JobDetail): string {
   const branch = changes.branch ? `<p><span class="k">Branch</span> <span class="mono">${escapeHtml(changes.branch)}</span></p>` : `<p class="empty">No branch yet.</p>`;
   const base = changes.base ? `<p><span class="k">Base</span> <span class="mono">${escapeHtml(changes.base)}</span></p>` : "";
   const pr = prHtml(changes.prUrl, changes.prNumber);
-  const diff = changes.diffStat ? `<pre class="text">${escapeHtml(changes.diffStat)}</pre>` : "";
+  // The Diff falls back to the build summary, which is markdown, not a git diffstat.
+  const diff = !changes.diffStat
+    ? ""
+    : /^#{1,6}\s/m.test(changes.diffStat)
+      ? `<div class="prose">${renderMarkdown(changes.diffStat)}</div>`
+      : `<pre class="text">${escapeHtml(changes.diffStat)}</pre>`;
   const unavailable = changes.changesUnavailable ? `<p class="empty">${escapeHtml(changes.changesUnavailable)}</p>` : "";
   const commits =
     changes.commits.length === 0
