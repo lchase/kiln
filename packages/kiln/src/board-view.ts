@@ -3,6 +3,7 @@ import type { KilnEvent } from "./events.js";
 import type { FailureClass } from "./failure.js";
 import { doneMetrics, isFinished, isHand, isInbox, projectJob, type JobView } from "./job-view.js";
 import { ledgerRows, type LedgerRow } from "./ledger.js";
+import type { PullRequestPanel } from "./pr-panel.js";
 import { localDay, spendSnapshot, type SpendSnapshot } from "./rails.js";
 import type { StatusJobView } from "./report.js";
 
@@ -111,6 +112,8 @@ export interface JobDetail {
   changes: JobChanges;
   timeline: KilnEvent[];
   rail: JobRail;
+  /** The open pull request as the last tick read it. Absent until a tick has, or with no open pull request. */
+  pullRequest?: PullRequestPanel;
 }
 
 export interface StatsDocument {
@@ -383,6 +386,7 @@ export function jobDetail(input: {
   diffFiles?: readonly DiffFile[];
   /** Local `yak/<run id>` that no longer exists. */
   removedBranch?: string;
+  pullRequest?: PullRequestPanel;
 }): JobDetail {
   const jobEvents = input.events.filter((event) => event.job_id === input.job.jobId);
   const changes = jobChanges(input.job, input.events, input.commits ?? [], input.diffStat, input.diffFiles, input.removedBranch);
@@ -396,6 +400,7 @@ export function jobDetail(input: {
       maxFixRounds: input.maxFixRounds,
       ...(changes.branch ? { branch: changes.branch } : {}),
     }),
+    ...(input.pullRequest ? { pullRequest: input.pullRequest } : {}),
   };
 }
 

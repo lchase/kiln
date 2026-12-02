@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { packageRoot } from "./paths.js";
+import type { PullRequestPanel } from "./pr-panel.js";
 import type { AttentionView } from "./attention.js";
 import {
   buildBoard,
@@ -1704,10 +1705,62 @@ function sideHtml(detail: JobDetail, artifacts: ArtifactSet = EMPTY_ARTIFACTS): 
   const facts = rows.length > 0 ? `<dl class="side-facts">${rows.join("")}</dl>` : "";
   return `<aside class="job-side" aria-label="Job facts">
 ${artifactsHtml(job, artifacts, files)}
+${detail.pullRequest ? pullRequestCardHtml(job, detail.pullRequest) : ""}
 <section class="side-card"><h2>What happens next</h2><p>${escapeHtml(nextSentence(job))}</p></section>
 <p class="links side-links">${links.join("")}</p>
 ${facts}
 </aside>`;
+}
+
+const MERGE_WORDS = { MERGEABLE: "Mergeable", CONFLICTING: "Conflicts with base", UNKNOWN: "Checking" } as const;
+const REVIEW_WORDS: Record<string, string> = {
+  APPROVED: "Approved",
+  CHANGES_REQUESTED: "Changes requested",
+  REVIEW_REQUIRED: "Review required",
+};
+
+/** The open pull request as the last tick read it: checks, review, and who commented. */
+function pullRequestCardHtml(job: BoardJob, panel: PullRequestPanel): string {
+  const href = job.prUrl ? safeUrl(job.prUrl) : undefined;
+  const number = job.prNumber ? `#${job.prNumber}` : "";
+  const title = href && number ? `<a href="${escapeHtml(href)}">${escapeHtml(number)}</a>` : escapeHtml(number);
+  const rows: string[] = [];
+  const row = (label: string, value: string) => rows.push(`<div><dt>${escapeHtml(label)}</dt><dd>${value}</dd></div>`);
+  row("Head", `<span class="mono">${escapeHtml(panel.headSha.slice(0, 7))}</span>`);
+  if (panel.mergeable) row("Merge", escapeHtml(MERGE_WORDS[panel.mergeable]));
+  if (panel.reviewDecision) row("Review", escapeHtml(REVIEW_WORDS[panel.reviewDecision] ?? panel.reviewDecision));
+  for (const review of panel.reviews) {
+    const who = review.url && safeUrl(review.url) ? `<a href="${escapeHtml(safeUrl(review.url) ?? "")}">${escapeHtml(review.author)}</a>` : escapeHtml(review.author);
+    row("Reviewer", `${who} · ${escapeHtml(REVIEW_WORDS[review.state] ?? review.state.toLowerCase().replace(/_/g, " "))}`);
+  }
+  const open = panel.checks.filter((check) => check.outcome === "failing" || check.outcome === "pending");
+  const checkRows = open
+    .map((check) => {
+      const link = check.url ? safeUrl(check.url) : undefined;
+      const name = link ? `<a href="${escapeHtml(link)}">${escapeHtml(check.name)}</a>` : escapeHtml(check.name);
+      const chip = check.outcome === "failing" ? `<span class="art-chip bad">${escapeHtml((check.conclusion ?? "failed").toLowerCase())}</span>` : `<span class="art-chip warn">running</span>`;
+      return `<li>${name}${chip}</li>`;
+    })
+    .join("");
+  const passed = panel.checks.filter((check) => check.outcome === "passed").length;
+  const skipped = panel.checks.filter((check) => check.outcome === "skipped").length;
+  const tally = [passed ? `${passed} passed` : "", skipped ? `${skipped} skipped` : ""].filter(Boolean).join(" · ");
+  const checks = panel.checks.length === 0 ? `<p class="empty">No checks yet.</p>` : `${checkRows ? `<ul class="file-list">${checkRows}</ul>` : ""}${tally ? `<p>${escapeHtml(tally)}</p>` : ""}`;
+  const { human, bot, unresolved } = panel.comments;
+  const unresolvedRows = unresolved
+    .map((thread) => {
+      const text = [thread.author, thread.where].filter(Boolean).join(" · ");
+      const link = thread.url ? safeUrl(thread.url) : undefined;
+      return `<li>${link ? `<a href="${escapeHtml(link)}">${escapeHtml(text)}</a>` : escapeHtml(text)}</li>`;
+    })
+    .join("");
+  const comments = `<p>Comments: ${human} from people${unresolved.length ? ` (${unresolved.length} open)` : ""}, ${bot} from bots</p>${unresolvedRows ? `<ul class="file-list">${unresolvedRows}</ul>` : ""}`;
+  return `<section class="side-card pr-card" aria-label="Pull request"><h2>Pull request ${title}</h2>
+<dl class="side-facts">${rows.join("")}</dl>
+${checks}
+${comments}
+<p class="meta">Read ${timeHtml(new Date(panel.readAt).toISOString(), "rel")}</p>
+</section>`;
 }
 
 function eventHtml(event: ActivityEvent): string {

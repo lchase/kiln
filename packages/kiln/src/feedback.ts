@@ -33,7 +33,8 @@ const RoundSchema = z.object({
   trigger: z.enum(["ci", "review", "conflict"]),
   items: z.array(ItemSchema).min(1),
   fixRunId: z.string().min(1).optional(),
-  outcome: z.enum(["fixed", "pushed"]).optional(),
+  /** `unchanged`: the fix run committed nothing, so the pull request head did not move. */
+  outcome: z.enum(["fixed", "pushed", "unchanged"]).optional(),
   /** When this round was opened. Review feedback newer than this can start another round. */
   at: z.string().min(1),
 });
@@ -104,6 +105,8 @@ export interface PullRequestFeedback {
   mergeable?: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
   /** `baseRefName`. */
   base?: string;
+  /** GitHub's `reviewDecision`: `APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`, or absent when no review is required. */
+  reviewDecision?: string;
 }
 
 export type FixTrigger = "ci" | "review" | "conflict";
@@ -157,7 +160,7 @@ export function writeFeedbackLedger(kilnDir: string, ledger: FeedbackLedger): vo
 /** A round that has not been marked fixed or pushed. Undefined once the ledger is closed. */
 export function openFeedbackRound(ledger: FeedbackLedger | undefined): FeedbackRound | undefined {
   if (!ledger || ledger.exhausted || ledger.ambiguous) return undefined;
-  return [...ledger.rounds].reverse().find((round) => round.outcome !== "pushed" && round.outcome !== "fixed");
+  return [...ledger.rounds].reverse().find((round) => round.outcome === undefined);
 }
 
 /** Rounds since the last manual retry. These count against `maxFixRounds`. */
@@ -386,11 +389,12 @@ export function feedbackSpec(spec: string, items: readonly FeedbackItem[], base?
 }
 
 /** Chip text for one feedback round. Outcome, when set, follows the trigger. */
-export function feedbackRoundLabel(round: { trigger: FixTrigger; outcome?: "fixed" | "pushed" }): string {
+export function feedbackRoundLabel(round: { trigger: FixTrigger; outcome?: "fixed" | "pushed" | "unchanged" }): string {
   const trigger =
     round.trigger === "ci" ? "CI failed" : round.trigger === "conflict" ? "base conflict" : "changes requested";
   if (round.outcome === "pushed") return `${trigger} · pushed`;
   if (round.outcome === "fixed") return `${trigger} · fixed`;
+  if (round.outcome === "unchanged") return `${trigger} · no change`;
   return trigger;
 }
 
@@ -418,11 +422,27 @@ function isPending(status: string, conclusion: string | null): boolean {
   return true;
 }
 
+export type CheckOutcome = "failing" | "pending" | "passed" | "skipped";
+
+/**
+ * One check as the pull request panel groups it. A conclusion GitHub adds later
+ * that Kiln does not know is `pending`: planFeedback does not act on it either.
+ */
+export function checkOutcome(check: FeedbackCheck): CheckOutcome {
+  const status = normalize(check.status);
+  const conclusion = check.conclusion ? normalize(check.conclusion) : null;
+  if (isPending(status, conclusion)) return "pending";
+  if (conclusion && FAILING.has(conclusion)) return "failing";
+  if (conclusion === "skipped" || conclusion === "neutral" || conclusion === "cancelled") return "skipped";
+  if (conclusion && PASSING.has(conclusion)) return "passed";
+  return conclusion ? "pending" : "passed";
+}
+
 export const realPullRequestFeedback: PullRequestFeedbackSource = {
   read(checkout, prNumber) {
     const operatorLogin = ghLogin(checkout);
     const repo = ghRepo(checkout);
-    const view = ghJson(checkout, ["pr", "view", String(prNumber), "--json", "headRefOid,statusCheckRollup,reviews,url,mergeable,baseRefName"]);
+    const view = ghJson(checkout, ["pr", "view", String(prNumber), "--json", "headRefOid,statusCheckRollup,reviews,url,mergeable,baseRefName,reviewDecision"]);
     const headSha = stringField(view, "headSha") || stringField(view, "headRefOid");
     if (!/^[0-9a-f]{40}$/.test(headSha)) {
       throw new HostError(`gh pr view did not return a head sha for pull request #${prNumber}.`);
@@ -435,7 +455,17 @@ export const realPullRequestFeedback: PullRequestFeedbackSource = {
     const raw = stringField(view, "mergeable");
     const mergeable = raw === "MERGEABLE" || raw === "CONFLICTING" ? raw : "UNKNOWN";
     const base = stringField(view, "baseRefName");
-    return { operatorLogin, headSha, checks, reviews, comments, mergeable, ...(base ? { base } : {}) };
+    const reviewDecision = stringField(view, "reviewDecision");
+    return {
+      operatorLogin,
+      headSha,
+      checks,
+      reviews,
+      comments,
+      mergeable,
+      ...(base ? { base } : {}),
+      ...(reviewDecision ? { reviewDecision } : {}),
+    };
   },
 };
 

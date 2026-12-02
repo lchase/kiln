@@ -46,6 +46,7 @@ import { INVESTIGATION_WORKFLOW } from "./findings.js";
 import { cachedGitHub, defaultHost, type KilnHost, type PullRequestViewCache } from "./host.js";
 import { intakeJobs } from "./intake-http.js";
 import { isJobId, jobBasename, packageRoot } from "./paths.js";
+import { pullRequestPanel, snapshotKey, type PullRequestSnapshotCache } from "./pr-panel.js";
 import { SANDBOX_PREFLIGHT_PREFIX, sandboxIsEnabled } from "./sandbox.js";
 import type { StatusJobView } from "./report.js";
 import {
@@ -193,6 +194,9 @@ export function loadServeCss(): string {
  */
 const pullRequestViews: PullRequestViewCache = new Map();
 
+/** What the last ticks read of each open pull request. The job page shows it and never asks gh itself. */
+const pullRequestSnapshots: PullRequestSnapshotCache = new Map();
+
 function pageHost(): KilnHost {
   const host = defaultHost();
   return { ...host, github: cachedGitHub(host.github, { cache: pullRequestViews, mode: "read" }) };
@@ -218,6 +222,7 @@ function startTick(state: LiveConfig, triggerStartup: boolean, done: () => void)
   }
   child.once("message", (reply: TickReply) => {
     for (const [key, entry] of reply.views) pullRequestViews.set(key, entry);
+    for (const [key, entry] of reply.snapshots) pullRequestSnapshots.set(key, entry);
     if (reply.error !== undefined) fail(reply.error);
     const report = reply.report ?? "";
     if (report.startsWith(SANDBOX_PREFLIGHT_PREFIX) || report.startsWith(AUTH_PREFLIGHT_PREFIX)) {
@@ -1275,6 +1280,11 @@ function detailDocument(state: LiveConfig, job: StatusJobView) {
   const issue = jobIssue(state.config, job.jobId);
   const localBranch = job.runId && branch ? `yak/${job.runId}` : undefined;
   const removedBranch = repo && localBranch && !localBranchExists(repo.path, localBranch) ? localBranch : undefined;
+  // Only an open pull request: the snapshot of a merged or closed one is the last read, not the truth.
+  const read =
+    repo && job.prNumber && (job.state === "in-review" || job.state === "needs-human")
+      ? pullRequestSnapshots.get(snapshotKey(repo.path, job.prNumber))
+      : undefined;
   return jobDetail({
     job,
     events,
@@ -1284,6 +1294,7 @@ function detailDocument(state: LiveConfig, job: StatusJobView) {
     ...(diff ? { diffStat: diff } : {}),
     ...(files ? { diffFiles: files } : {}),
     ...(removedBranch ? { removedBranch } : {}),
+    ...(read ? { pullRequest: pullRequestPanel(read.snapshot, read.at) } : {}),
   });
 }
 

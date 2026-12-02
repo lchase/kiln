@@ -1192,7 +1192,7 @@ function bindOpenFixRuns(config: LoadedKilnConfig, world: World): void {
     const baseRunId = readDelivery(config.kilnDir, job.jobId)?.runId;
     const settled = new Set(
       ledger.rounds.flatMap((round) =>
-        (round.outcome === "pushed" || round.outcome === "fixed") && round.fixRunId ? [round.fixRunId] : [],
+        round.outcome && round.fixRunId ? [round.fixRunId] : [],
       ),
     );
     const candidates = (runs.get(jobTag(job.jobId)) ?? []).filter((run) => {
@@ -1250,10 +1250,13 @@ function publishReadyFixes(config: LoadedKilnConfig, host: KilnHost, world: Worl
       continue;
     }
     if (sha === open.headSha) {
-      open.outcome = "fixed";
+      // The agent committed nothing, so the head did not move and the same feedback would be seen again.
+      // Settling the round as fixed left the job in review with red CI and no way out.
+      open.outcome = "unchanged";
       writeFeedbackLedger(config.kilnDir, ledger);
-      recordFeedbackOutcome(config.kilnDir, job.jobId, job.run.runId, open, "fixed");
-      notes.push(`fixed ${job.jobId}  ${sha}`);
+      recordFeedbackOutcome(config.kilnDir, job.jobId, job.run.runId, open, "unchanged");
+      markFeedback(config.kilnDir, job.jobId, "feedback-no-change");
+      notes.push(`feedback-no-change ${job.jobId}  ${sha}`);
       continue;
     }
     const ancestor = host.git.isAncestor(checkout, open.headSha, sha);
@@ -1312,7 +1315,7 @@ function recordFeedbackOutcome(
   jobId: string,
   runId: string,
   round: { round: number; trigger: FixTrigger; items: readonly unknown[] },
-  outcome: "fixed" | "pushed",
+  outcome: "fixed" | "pushed" | "unchanged",
 ): void {
   appendEvent(kilnDir, {
     job_id: jobId,
@@ -1498,7 +1501,7 @@ function shouldWatch(job: ObservedJob): boolean {
 function markFeedback(
   kilnDir: string,
   jobId: string,
-  reason: ExhaustReason | "feedback-ambiguous",
+  reason: ExhaustReason | "feedback-ambiguous" | "feedback-no-change",
 ): void {
   const existing = readFeedbackLedger(kilnDir, jobId);
   const ledger: FeedbackLedger = existing && existing !== "corrupt" ? existing : { jobId, rounds: [] };
@@ -2224,7 +2227,7 @@ function selectJobRun(
 ): { run?: ObservedRun; retired: boolean; fixInProgress: boolean; fixAwaitingPublish: boolean } {
   const settled = new Set<string>();
   for (const round of feedback?.rounds ?? []) {
-    if ((round.outcome === "pushed" || round.outcome === "fixed") && round.fixRunId) settled.add(round.fixRunId);
+    if (round.outcome && round.fixRunId) settled.add(round.fixRunId);
   }
   const ignored = new Set(ledger?.ignoredRunIds ?? []);
   const failed = new Set((ledger?.attempts ?? []).flatMap((attempt) => (attempt.runId ? [attempt.runId] : [])));
