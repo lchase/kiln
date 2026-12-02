@@ -565,7 +565,7 @@ describe("serve settings", () => {
       assert.match(html, /@font-face/);
       assert.doesNotMatch(html, /fonts\.googleapis\.com|fonts\.gstatic\.com/);
       assert.match(page.headers.get("content-security-policy") ?? "", /font-src 'self'/);
-      for (const name of ["roboto-latin.woff2", "roboto-mono-latin.woff2"]) {
+      for (const name of ["source-sans-3-latin.woff2", "jetbrains-mono-latin.woff2"]) {
         const font = await fetch(`${server.url}/assets/fonts/${name}`);
         assert.equal(font.status, 200, name);
         assert.equal(font.headers.get("content-type"), "font/woff2");
