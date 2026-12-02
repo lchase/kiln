@@ -24,9 +24,14 @@ export interface SkillSearch {
   cleanup(): void
 }
 
-export function prepareSkillSearch(skillDirs: readonly string[] | undefined): SkillSearch {
+export function prepareSkillSearch(
+  skillDirs: readonly string[] | undefined,
+  /** Names to link. Omitted links every entry; a name found in no directory is skipped. */
+  skills?: readonly string[],
+): SkillSearch {
+  const allowed = skills === undefined ? undefined : new Set(skills)
   const dirs = existingSkillDirs(skillDirs ?? [])
-  if (dirs.length === 0) {
+  if (dirs.length === 0 || allowed?.size === 0) {
     return { additionalDirectories: [], mountPaths: [], cleanup() {} }
   }
 
@@ -40,7 +45,7 @@ export function prepareSkillSearch(skillDirs: readonly string[] | undefined): Sk
       const skillsRoot = path.join(wrapper, '.claude', 'skills')
       mkdirSync(skillsRoot, { recursive: true })
       for (const name of readdirSync(skillDir)) {
-        if (name.startsWith('.')) continue
+        if (name.startsWith('.') || (allowed && !allowed.has(name))) continue
         symlinkSync(path.join(skillDir, name), path.join(skillsRoot, name))
       }
       additionalDirectories.push(wrapper)

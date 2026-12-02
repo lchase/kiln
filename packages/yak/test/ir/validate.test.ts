@@ -270,6 +270,20 @@ describe('validateWorkflow', () => {
     })
   })
 
+  describe('agent step skills allowlist', () => {
+    it('accepts skills when tools includes Skill, or when tools is omitted', async () => {
+      await expect(
+        validateWorkflow(workflow([agent({ id: 'a', tools: ['Read', 'Skill'], skills: ['widget'] })])),
+      ).resolves.toBeUndefined()
+      await expect(validateWorkflow(workflow([agent({ id: 'a', skills: ['widget'] })]))).resolves.toBeUndefined()
+    })
+
+    it('rejects skills when tools is set without Skill', async () => {
+      const wf = workflow([agent({ id: 'a', tools: ['Read'], skills: ['widget'] })])
+      await expect(validateWorkflow(wf)).rejects.toThrow(/step "a": skills lists 1 skill\(s\) but tools does not include "Skill"/)
+    })
+  })
+
   describe('agent step schema keys', () => {
     let cwd: string
 

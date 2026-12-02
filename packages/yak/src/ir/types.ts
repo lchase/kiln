@@ -47,6 +47,12 @@ export interface AgentStep extends BaseStep {
    * no extra skill directories and no extra mounts.
    */
   skillDirs?: string[]
+  /**
+   * Skill names (the directory names under `skillDirs`) this step may use.
+   * Omitted means every skill in `skillDirs`. An empty list means none.
+   * Needs `Skill` in `tools` when `tools` is set.
+   */
+  skills?: string[]
 }
 
 export interface CommandStep extends BaseStep {

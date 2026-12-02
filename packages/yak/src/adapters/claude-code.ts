@@ -161,6 +161,8 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     private readonly sandbox?: { image?: string; allowedDomains?: string[] },
     /** Host skill directories. Omitted or empty leaves discovery and mounts unchanged. */
     private readonly skillDirs?: readonly string[],
+    /** Skill names to link from `skillDirs`. Omitted links all of them. */
+    private readonly skills?: readonly string[],
   ) {}
 
   async run(req: AgentAdapterRequest): Promise<AgentAdapterResponse> {
@@ -168,7 +170,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     if (req.signal.aborted) abortController.abort(req.signal.reason)
     else req.signal.addEventListener('abort', () => abortController.abort(req.signal.reason))
 
-    const skills = prepareSkillSearch(this.skillDirs)
+    const skills = prepareSkillSearch(this.skillDirs, this.skills)
     let network: AgentSandboxNetwork | undefined
     try {
       if (this.sandbox) {
