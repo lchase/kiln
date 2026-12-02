@@ -1093,12 +1093,19 @@ describe("job page", () => {
     assert.match(sideOf(main), /Nothing\. This job is finished\./);
   });
 
+  it("opens the pull request in a new tab from a button beside Stop job", () => {
+    const plan = workflowStepPlan("feature");
+    const status = job({ jobId: "SAMPLE-2", state: "in-review", prNumber: 3100, prUrl: "https://example.test/pull/3100", steps: plan.map((id) => ({ id, phase: "done" as const })) });
+    const meta = mainOf(render(status, loopEvents()));
+    assert.match(meta, /<a class="btn primary" href="https:\/\/example\.test\/pull\/3100" target="_blank" rel="noopener">[\s\S]*?Open PR #3100/);
+  });
+
   it("shows the whole job id, so it can be copied", () => {
     const plan = workflowStepPlan("feature");
     const id = "j20261126201609ec9c";
     const status = job({ jobId: id, state: "done", steps: plan.map((step) => ({ id: step, phase: "done" as const })) });
     const meta = mainOf(render(status, loopEvents()));
-    assert.match(meta, new RegExp(`<span class="mono">${id}</span>`));
+    assert.match(meta, new RegExp(`data-copy="${id}" title="Copy job id"><span>${id}</span>`));
     assert.doesNotMatch(meta, /j2026…/);
   });
 

@@ -710,8 +710,12 @@ h3 {
   color: var(--ink);
   cursor: pointer;
 }
-.d-actions .confirm.remove summary, .d-actions .confirm.stop summary { background: transparent; border-color: transparent; color: var(--muted); }
-.d-actions .confirm.remove summary:hover, .d-actions .confirm.stop summary:hover { background: transparent; color: var(--ink); text-decoration: underline; }
+.d-actions .confirm.remove summary { background: transparent; border-color: transparent; color: var(--muted); }
+.d-actions .confirm.remove summary:hover { background: transparent; color: var(--ink); text-decoration: underline; }
+/* The stop control is a real button in the danger color; the square echoes a stop icon. */
+.d-actions .confirm.stop summary { background: transparent; border-color: transparent; color: var(--state-failed); }
+.d-actions .confirm.stop summary:hover { background: color-mix(in srgb, var(--state-failed) 12%, transparent); border-color: var(--state-failed); }
+.d-actions .confirm.stop summary::before { content: ""; width: var(--space-2); height: var(--space-2); margin-right: var(--space-2); border: var(--track) solid currentColor; border-radius: var(--radius-sm); }
 .d-actions button:disabled { opacity: var(--disabled); cursor: not-allowed; }
 .d-actions button[aria-busy="true"] { opacity: 1; cursor: progress; }
 .d-actions button[aria-busy="true"]::before {
@@ -1379,7 +1383,8 @@ td.num { text-align: right; font-family: var(--font-mono); }
 .form-warn { color: var(--state-needs-hand); margin-top: var(--space-2); }
 .trigger .err { margin: var(--space-2) 0 0; font-family: var(--font-mono); white-space: pre-wrap; }
 #settings-error { white-space: pre-wrap; }
-.back { display: inline-block; margin-bottom: var(--space-3); }
+.btn { display: inline-flex; align-items: center; gap: var(--space-2); text-decoration: none; white-space: nowrap; }
+.back { padding: 0 var(--space-3) 0 var(--space-2); margin-bottom: var(--space-3); align-self: flex-start; }
 .page { padding: var(--gutter); max-width: var(--content-max); }
 time[data-time="rel"] { color: var(--muted); }
 time + time { margin-left: var(--space-2); }
@@ -1860,16 +1865,57 @@ button.live-summary[aria-expanded="true"] { white-space: pre-wrap; }
 /* Job page: header, progress, one middle card, step sections, side column. */
 .job-page { display: flex; flex-direction: column; gap: var(--space-5); min-width: 0; }
 .job-head { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
-.job-head .back { margin: 0; font-size: var(--text-xs); line-height: var(--leading-xs); }
+.job-head .back { margin: 0; }
 .job-head .job-top { flex-wrap: wrap; align-items: baseline; gap: var(--space-3); }
 .job-head h1 { margin: 0; font-size: var(--text-lg); line-height: var(--leading-lg); font-weight: 500; overflow-wrap: anywhere; }
-.job-head .job-meta {
-  gap: var(--space-2) var(--space-4);
-  color: var(--muted);
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
+/* Details card: rows of Where, Run and Ids, each led by a small label. */
+.job-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
 }
+.job-row, .job-head .job-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); min-width: 0; margin: 0; }
+.job-card > * + * { padding-top: var(--space-3); border-top: var(--hairline) solid var(--line); }
+.job-head .job-meta { color: var(--ink); font-size: var(--text-sm); line-height: var(--leading-sm); }
 .job-head .job-meta > * { min-width: 0; overflow-wrap: anywhere; }
+.job-head .job-meta .meta { color: var(--faint); font-size: var(--text-xs); }
+.job-card .lbl { min-width: 4.5rem; color: var(--faint); font: var(--text-xs)/var(--leading-xs) var(--font-mono); text-transform: uppercase; letter-spacing: .06em; }
+.job-card .tag {
+  display: inline-flex;
+  align-items: center;
+  height: var(--space-5);
+  padding: 0 var(--space-2);
+  border: var(--hairline) solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--card);
+  color: var(--ink);
+  font-size: var(--text-xs);
+}
+.job-card .tag:hover { border-color: var(--muted); }
+.job-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-left: auto; }
+.job-tools .vr { align-self: stretch; width: var(--hairline); margin: 0 var(--space-1); background: var(--line); }
+.job-tools .d-actions { margin: 0; }
+.job-card .copy {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 100%;
+  height: var(--space-5);
+  padding: 0 var(--space-2);
+  border: var(--hairline) dashed var(--line-strong);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted);
+  font: var(--text-xs)/1 var(--font-mono);
+  cursor: pointer;
+}
+.job-card .copy > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.job-card .copy:hover { color: var(--ink); border-color: var(--muted); }
+.job-card .copy[data-copied] { color: var(--state-done); border-color: var(--state-done); }
 .job-head .reason, .job-head .ask, .job-head .links { margin: 0; }
 .job-head .d-actions { margin: 0; }
 /* Pipeline as a list: a band for what needs you, then lanes of rows. Columns are the other view. */

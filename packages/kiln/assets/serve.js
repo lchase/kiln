@@ -2490,6 +2490,16 @@
   document.addEventListener("click", function (event) {
     var target = event.target;
     if (!target || !target.closest) return;
+    var copy = target.closest("[data-copy]");
+    if (copy) {
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(copy.getAttribute("data-copy") || "").then(function () {
+          copy.setAttribute("data-copied", "");
+          setTimeout(function () { copy.removeAttribute("data-copied"); }, 1200);
+        }, function () { /* clipboard refused, nothing to show */ });
+      }
+      return;
+    }
     var option = target.closest(".combo [role='option']");
     if (option) {
       chooseComboOption(option.closest(".combo"), option);
