@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/lchase/kiln/compare/yak-v0.10.2...yak-v0.11.0) (2026-12-02)
+
+
+### Features
+
+* **yak:** agent.skills allowlist picks which skills a step can use ([#137](https://github.com/lchase/kiln/issues/137)) ([a169477](https://github.com/lchase/kiln/commit/a16947757fe116ce7db21be414c62fa7427f0b20))
+
 ## [0.10.2](https://github.com/lchase/kiln/compare/yak-v0.10.1...yak-v0.10.2) (2026-11-27)
 
 

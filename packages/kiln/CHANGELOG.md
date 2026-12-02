@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.30.0](https://github.com/lchase/kiln/compare/kiln-v0.29.0...kiln-v0.30.0) (2026-12-02)
+
+
+### Features
+
+* clearer markdown on the job page ([#132](https://github.com/lchase/kiln/issues/132)) ([7cbe8d6](https://github.com/lchase/kiln/commit/7cbe8d6e5ba264ce84d0fc781c0bc4425693be5e))
+* show the open pull request on the job page, stop when a fix changes nothing ([#133](https://github.com/lchase/kiln/issues/133)) ([04ff3f5](https://github.com/lchase/kiln/commit/04ff3f5193e09a0e0f491f0df1b8d48f36be798e))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @lchase/yak bumped from 0.10.2 to 0.11.0
+
 ## [0.29.0](https://github.com/lchase/kiln/compare/kiln-v0.28.0...kiln-v0.29.0) (2026-12-01)
 
 
