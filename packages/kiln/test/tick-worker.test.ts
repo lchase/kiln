@@ -23,6 +23,7 @@ describe("serve tick worker", () => {
       assert.equal(got.error, undefined);
       assert.match(got.report ?? "", /tick /);
       assert.deepEqual(got.views, []);
+      assert.deepEqual(got.snapshots, []);
       assert.equal(await exit, 0);
     } finally {
       rmSync(dir, { recursive: true, force: true });

@@ -1012,6 +1012,7 @@ function handLine(job: StatusJobView, failure: { class?: FailureClass; fingerpri
   if (job.stopReason === "attempt-cap") label = "Attempt cap";
   else if (job.stopReason === "fingerprint") label = "Same failure";
   else if (job.feedbackReason === "feedback-exhausted") label = "Fix round cap";
+  else if (job.feedbackReason === "feedback-no-change") label = "Fix changed nothing";
   else if (job.feedbackReason === "feedback-ambiguous") label = "Feedback unclear";
   else if (job.feedbackReason === "pr-conflict" && job.prConflict) label = conflictLine(job.prConflict);
   else if (job.state === "failed" || job.state === "dead" || job.state === "invalid") label = attentionReason(job);

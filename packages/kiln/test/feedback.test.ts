@@ -8,6 +8,7 @@ import { buildAttention } from "../src/attention.js";
 import { loadKilnConfig, type LoadedKilnConfig } from "../src/config.js";
 import { writeDelivery } from "../src/delivery.js";
 import { readStatus, retryJob, runStatus, runTick } from "../src/driver.js";
+import { recordingFeedback, snapshotKey, type PullRequestSnapshotCache } from "../src/pr-panel.js";
 import { readEvents } from "../src/events.js";
 import { projectJob } from "../src/job-view.js";
 import { ledgerRows } from "../src/ledger.js";
@@ -575,6 +576,82 @@ describe("pull request feedback", { concurrency: 1 }, () => {
     );
     const still = git(box.checkout, ["ls-remote", "origin", `refs/heads/${remoteName}`]).split(/\s+/)[0];
     assert.equal(still, fixSha);
+  });
+
+  it("records each tick read under the repo path, which is where the job page looks it up", () => {
+    const box = world();
+    box.reads.push({
+      operatorLogin: "kiln-operator",
+      headSha: box.head,
+      checks: [{ name: "sample-check", status: "completed", conclusion: "success" }],
+      reviews: [],
+      comments: [],
+    });
+    const cache: PullRequestSnapshotCache = new Map();
+    const host = { ...box.host, feedback: recordingFeedback(box.host.feedback ?? assert.fail("no feedback"), cache) };
+    runTick(box.config, host, { now: new Date("2026-10-26T03:50:00.000Z") });
+    assert.equal(box.config.repos.sample?.path, box.checkout);
+    assert.equal(cache.get(snapshotKey(box.checkout, 4))?.snapshot.headSha, box.head);
+  });
+
+  it("stops for a person when a fix run commits nothing, instead of settling the round as fixed", () => {
+    const box = world();
+    const remoteName = "kiln/sample-widget-widget";
+    writeDelivery(box.config.kilnDir, {
+      jobId: box.jobId,
+      runId: "base01",
+      branch: remoteName,
+      base: "main",
+      sha: box.head,
+      pushed: true,
+      prNumber: 4,
+      prUrl: "https://example.com/sample/widget/pull/4",
+    });
+    git(box.checkout, ["branch", "yak/base01", "HEAD"]);
+    git(box.checkout, ["push", "-q", "origin", `yak/base01:${remoteName}`]);
+    // The fix branch points at the pull request head: the agent committed nothing.
+    git(box.checkout, ["branch", "yak/fix01", box.head]);
+    const fixDir = join(box.checkout, ".runs", "fix01");
+    mkdirSync(fixDir, { recursive: true });
+    writeFileSync(
+      join(fixDir, "journal.jsonl"),
+      [
+        JSON.stringify({ t: "run.started", tag: "kiln:widget", pid: 1, at: "2026-10-26T08:00:00.000Z" }),
+        JSON.stringify({ t: "run.finished", status: "ok", at: "2026-10-26T08:05:00.000Z" }),
+        "",
+      ].join("\n"),
+    );
+    writeFeedbackLedger(box.config.kilnDir, {
+      jobId: box.jobId,
+      rounds: [
+        {
+          round: 1,
+          headSha: box.head,
+          trigger: "ci",
+          items: [{ kind: "check", source: `check:${box.head}:sample-check`, summary: "sample-check failed" }],
+          fixRunId: "fix01",
+          at: "2026-10-26T08:00:00.000Z",
+        },
+      ],
+    });
+    box.reads.push(failingCheck(box.head));
+    const tick = runTick(box.config, box.host, { now: new Date("2026-10-26T08:06:00.000Z") });
+    assert.match(tick, /feedback-no-change widget/);
+    const ledger = readFeedbackLedger(box.config.kilnDir, box.jobId);
+    assert.ok(ledger && ledger !== "corrupt");
+    assert.equal(ledger.rounds[0]?.outcome, "unchanged");
+    assert.equal(ledger.exhausted, true);
+    const status = readStatus(box.config, box.jobId, box.host);
+    assert.equal(status.jobs[0]?.state, "needs-human");
+    assert.equal(status.jobs[0]?.feedbackReason, "feedback-no-change");
+    assert.match(runStatus(box.config, box.jobId, box.host), /reason feedback-no-change/);
+    // The same head and the same failing check start no further round.
+    runTick(box.config, box.host, { now: new Date("2026-10-26T08:07:00.000Z") });
+    assert.equal(box.starts.length, 0);
+    const html = renderConsole("", buildAttention(status.jobs), { csrf: "", repos: [], workflows: [], section: "pipeline" });
+    assert.match(html, /Fix changed nothing/);
+    const repos = renderConsole("", buildAttention(status.jobs), { csrf: "", repos: [], workflows: [], section: "repos" });
+    assert.match(repos, /CI failed · no change/);
   });
 
   it("renders feedback rounds on the PR review card and Needs a decision only when exhausted", () => {
