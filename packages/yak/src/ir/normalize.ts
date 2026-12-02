@@ -37,6 +37,7 @@ const rawAgentSchema = z.object({
   image: z.string().min(1).optional(),
   allowedDomains: z.array(z.string()).optional(),
   skillDirs: z.array(z.string().min(1)).optional(),
+  skills: z.array(z.string().min(1)).optional(),
 })
 
 const rawExprSchema: z.ZodType<Expr> = z.union([z.string(), z.object({ fn: z.string() })])
@@ -178,6 +179,8 @@ function normalizeStep(raw: RawStep): Step {
       // Kiln searches the installed bundle for `raw.agent.skillDirs`. Keep
       // this property access intact so an older yak cannot silently drop it.
       ...(raw.agent.skillDirs !== undefined ? { skillDirs: raw.agent.skillDirs } : {}),
+      // Kiln searches the installed bundle for `raw.agent.skills`. Keep this property access intact.
+      ...(raw.agent.skills !== undefined ? { skills: raw.agent.skills } : {}),
       ...(raw.produces !== undefined ? { produces: raw.produces } : {}),
       ...(raw.skipIf !== undefined ? { skipIf: raw.skipIf } : {}),
       ...(raw.finally !== undefined ? { finally: raw.finally } : {}),

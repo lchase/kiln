@@ -70,6 +70,9 @@ bug) for a guided walkthrough — also live at
   adapter offers them to the Skill tool. With `sandbox: docker` it
   bind-mounts only those directories, read-only, and does not mount
   `~/.claude`. Omitting `skillDirs` leaves the spawn arguments unchanged.
+- **Skill allowlist:** `skills` lists the skill names (directory names under
+  `skillDirs`) the step may use. Omitted means every skill in `skillDirs`. An
+  empty list means none. When `tools` is set it must include `Skill`.
 
 Full behavior reference: `spec.md`. Release process and commit
 conventions: `CONTRIBUTING.md`.

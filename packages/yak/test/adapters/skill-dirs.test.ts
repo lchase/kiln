@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { parse } from 'yaml'
@@ -45,6 +45,26 @@ describe('prepareSkillSearch', () => {
     search.cleanup()
   })
 
+  it('links only the named skills, and none for an empty list', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'yak-skill-src-'))
+    keep.push(root)
+    const skillDir = path.join(root, 'skills')
+    for (const name of ['widget', 'gadget']) {
+      mkdirSync(path.join(skillDir, name), { recursive: true })
+      writeFileSync(path.join(skillDir, name, 'SKILL.md'), `---\nname: ${name}\ndescription: Fictional\n---\n`)
+    }
+    const only = prepareSkillSearch([skillDir], ['widget', 'missing'])
+    const none = prepareSkillSearch([skillDir], [])
+    try {
+      expect(readdirSync(path.join(only.additionalDirectories[0]!, '.claude', 'skills'))).toEqual(['widget'])
+      expect(none.additionalDirectories).toEqual([])
+      expect(none.mountPaths).toEqual([])
+    } finally {
+      only.cleanup()
+      none.cleanup()
+    }
+  })
+
   it('rejects a relative skill path', () => {
     expect(() => prepareSkillSearch(['skills'])).toThrow(/absolute path/)
   })
@@ -70,6 +90,24 @@ steps:
     expect(step.skillDirs).toEqual(['/home/operator/.kiln/skills', '/home/operator/skills'])
     const src = readFileSync(path.join(process.cwd(), 'src/ir/normalize.ts'), 'utf8')
     expect(src).toContain('raw.agent.skillDirs')
+  })
+
+  it('keeps skills from workflow YAML and the bundle marker', () => {
+    const workflow = normalizeWorkflow(
+      parse(`
+name: w
+version: "1"
+steps:
+  - id: explore
+    agent:
+      prompt:
+        inline: hello
+      skills: [widget]
+`),
+    )
+    expect((workflow.steps[0] as AgentStep).skills).toEqual(['widget'])
+    const src = readFileSync(path.join(process.cwd(), 'src/ir/normalize.ts'), 'utf8')
+    expect(src).toContain('raw.agent.skills')
   })
 
   it('mounts those directories read-only and still does not mount ~/.claude', () => {

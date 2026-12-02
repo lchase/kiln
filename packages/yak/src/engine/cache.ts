@@ -39,6 +39,7 @@ function definitionPayload(step: Step): unknown {
       return {
         prompt: step.prompt,
         tools: step.tools,
+        ...(step.skills !== undefined ? { skills: step.skills } : {}),
         schema: step.schema,
         model: step.model,
         repairAttempts: step.repairAttempts,

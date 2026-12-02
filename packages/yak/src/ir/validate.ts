@@ -58,6 +58,7 @@ export async function validateWorkflow(
   checkExprArtifactIdentifiers(workflow.steps, producerOf)
   checkExitCodeReads(workflow.steps, producerOf)
   checkAgentToolNames(flatSteps)
+  checkAgentSkills(flatSteps)
   await checkAgentSchemaKeys(flatSteps, cwd)
   await checkAgentPromptPlaceholders(flatSteps, cwd)
   checkSessionChainDepth(flatSteps)
@@ -286,6 +287,17 @@ function checkAgentToolNames(steps: Step[]): void {
             `${[...KNOWN_AGENT_TOOLS].join(', ')}`,
         )
       }
+    }
+  }
+}
+
+function checkAgentSkills(steps: Step[]): void {
+  for (const step of steps) {
+    if (step.kind !== 'agent' || step.skills === undefined) continue
+    if (step.tools !== undefined && !step.tools.includes('Skill')) {
+      throw new WorkflowValidationError(
+        `step "${step.id}": skills lists ${step.skills.length} skill(s) but tools does not include "Skill", so none could be used`,
+      )
     }
   }
 }
