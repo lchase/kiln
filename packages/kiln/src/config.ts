@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSyn
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { KilnConfigError } from "./errors.js";
+import { builtinSkillsDir } from "./paths.js";
 import {
   DEFAULT_MAX_ATTEMPTS,
   DEFAULT_MAX_FIX_ROUNDS,
@@ -471,6 +472,8 @@ export interface OverlaySkillReport {
   folders: SkillFolderReport[];
   /** Sorted, de-duplicated skill names under `skillDirs`. */
   skills: string[];
+  /** Sorted names of the skills shipped with Kiln. A step gets them only when its `skills` list names them. */
+  builtin: string[];
 }
 
 /** The skill folders agents get and the skill names in them. Reads the disk, never throws for a bad path. */
@@ -491,7 +494,13 @@ export function overlaySkillReport(configDir: string, home: string, overlay: Ove
   for (const folder of folders) {
     if (skillDirs.includes(folder.resolved)) for (const name of folder.skills) names.add(name);
   }
-  return { skillDirs, folders, skills: [...names].sort((left, right) => left.localeCompare(right)) };
+  const shipped = builtinSkillsDir();
+  return {
+    skillDirs,
+    folders,
+    skills: [...names].sort((left, right) => left.localeCompare(right)),
+    builtin: shipped ? skillNames(shipped) : [],
+  };
 }
 
 function isDirectory(path: string): boolean {

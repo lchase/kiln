@@ -6,6 +6,8 @@ Kiln runs this factory agent inside yak. The working directory is the worktree (
 
 Your branch is whatever `git branch --show-current` prints. It is `yak/<run-id>`. That is the branch name in this prompt. Do not BLOCK because it is not `factory/...` or `main`.
 
+Where the spec has clear seams to test, call the Skill tool with `tdd` and follow it.
+
 Do not write `build.md`. Return JSON: `status` is the STATUS line (`READY` or `BLOCKED`), `summary` is the rest of that file. The spec and the previous round's reviews are below, not files. `review-*.md` means that text. Round 1 has no previous review.
 
 Spec goal: {{spec.goal}}

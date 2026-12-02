@@ -10,6 +10,12 @@ import { fileURLToPath } from "node:url";
  * and the installed package root for `node_modules/@lchase/kiln`. Workflows
  * and prompts are read from there, not from `process.cwd()`.
  */
+/** The skills shipped in the package (`skills/`), or undefined when none are there. */
+export function builtinSkillsDir(): string | undefined {
+  const dir = join(packageRoot(), "skills");
+  return existsSync(dir) ? dir : undefined;
+}
+
 export function packageRoot(): string {
   let dir = dirname(fileURLToPath(import.meta.url));
   for (let i = 0; i < 6; i += 1) {

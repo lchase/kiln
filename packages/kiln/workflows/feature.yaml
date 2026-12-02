@@ -115,6 +115,7 @@ steps:
                   status: { type: string, enum: [READY, BLOCKED] }
                 required: [summary, status]
             tools: [Read, Grep, Glob, Bash, Write, Edit, Skill]
+            skills: [tdd]
           produces: build
 
         - id: verify

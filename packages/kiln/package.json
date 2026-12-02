@@ -12,6 +12,9 @@
     "assets",
     "workflows",
     "prompts",
+    "skills",
+    "licenses",
+    "THIRD_PARTY_NOTICES.md",
     "README.md"
   ],
   "repository": {
