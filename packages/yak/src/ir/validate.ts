@@ -27,7 +27,7 @@ const KNOWN_KINDS = new Set(['agent', 'command', 'transform', 'gate', 'map', 'lo
  * spec §3.6) — declaring it would stall the step at runtime instead of
  * failing at load time.
  */
-const KNOWN_AGENT_TOOLS = new Set([
+export const KNOWN_AGENT_TOOLS: ReadonlySet<string> = new Set([
   'Read',
   'Edit',
   'Write',
