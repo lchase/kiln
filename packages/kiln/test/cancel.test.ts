@@ -508,6 +508,20 @@ describe("kiln cancel <jobId>", () => {
     assert.equal(cancelJob(box.config, queuedCancel).was, "queued");
     assert.match(renderLedger(readEvents(box.config.kilnDir, { warn: () => {} })), /0 interventions/);
   });
+
+  it("waits for a running tick to finish instead of failing the stop", () => {
+    const box = stopBox({});
+    const queued = add(box.config, "SAMPLE-WAIT");
+    const lock = join(box.config.kilnDir, "tick.lock");
+    // A live process holds the lock for 1s, as a long tick would.
+    const holder = spawn("sleep", ["1"], { stdio: "ignore" });
+    writeFileSync(lock, String(holder.pid));
+    const started = Date.now();
+    const result = cancelJob(box.config, queued);
+    assert.equal(result.was, "queued");
+    assert.ok(Date.now() - started >= 500, "should have waited for the holder");
+    holder.kill();
+  });
 });
 
 describe("kiln remove <jobId>", () => {
