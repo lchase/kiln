@@ -471,6 +471,18 @@ describe("pipeline list view", () => {
     assert.equal(html.split('id="done-more"').length - 1, 1);
   });
 
+  it("tags a rejected or cancelled list row with its state so its icon is not green", () => {
+    const html = list([
+      job("merged", "done", { prNumber: 88 }),
+      job("no", "rejected"),
+      job("stop", "cancelled"),
+    ]);
+    assert.equal(html.match(/<article class="pl-row done cancelled"/g)?.length, 1);
+    assert.equal(html.match(/<article class="pl-row done rejected"/g)?.length, 1);
+    assert.equal(html.match(/<article class="pl-row done"/g)?.length, 1);
+    assert.match(html, /icon pl-icon done cancelled/);
+  });
+
   it("gives every row what the filters, keys, and refresh read", () => {
     const html = list(everything());
     for (const [id, column] of [["gate-1", "needs-you"], ["dead-1", "needs-hand"], ["run-1", "running"], ["q-1", "queued"], ["done-1", "done"]]) {
