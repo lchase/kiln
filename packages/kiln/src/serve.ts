@@ -252,7 +252,7 @@ async function handle(
   const url = new URL(req.url ?? "/", "http://127.0.0.1");
   const path = url.pathname;
 
-  const font = method === "GET" ? /^\/assets\/fonts\/((?:roboto|jetbrains-mono)-latin\.woff2)$/.exec(path)?.[1] : undefined;
+  const font = method === "GET" ? /^\/assets\/fonts\/((?:source-sans-3|jetbrains-mono)-latin\.woff2)$/.exec(path)?.[1] : undefined;
   if (font) {
     const file = join(packageRoot(), "assets", "fonts", font);
     if (!existsSync(file)) {
