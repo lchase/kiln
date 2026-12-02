@@ -69,7 +69,14 @@ import { readSettings, saveSettings, settingsStatus } from "./settings.js";
 import type { TickReply, TickRequest } from "./tick-worker.js";
 import { effectiveTriggers, triggerRows } from "./triggers.js";
 import { formatServeStartup } from "./version.js";
-import { listWorkflowNames, overlayLoadCounts, workflowNamesNeedingTest } from "./workflow.js";
+import {
+  WORKFLOW_NAME,
+  listWorkflowNames,
+  overlayLoadCounts,
+  workflowEntries,
+  workflowNamesNeedingTest,
+} from "./workflow.js";
+import { listWorkflowViews, workflowView } from "./workflow-view.js";
 
 export interface ServeOptions {
   config: LoadedKilnConfig;
@@ -287,6 +294,39 @@ async function handle(
       return;
     }
     sendJson(res, 200, { ...result.document, ...settingsStatus(config) }, secrets);
+    return;
+  }
+
+  if (method === "GET" && path === "/workflows.json") {
+    if (!originAllowed(req, boundPort())) {
+      sendJson(res, 403, { error: "Cross-origin request rejected." }, secrets);
+      return;
+    }
+    sendJson(res, 200, { workflows: await listWorkflowViews(config) }, secrets);
+    return;
+  }
+
+  const workflowJson = method === "GET" ? /^\/workflows\/([^/]+)\.json$/.exec(path)?.[1] : undefined;
+  if (workflowJson !== undefined) {
+    if (!originAllowed(req, boundPort())) {
+      sendJson(res, 403, { error: "Cross-origin request rejected." }, secrets);
+      return;
+    }
+    let name: string;
+    try {
+      name = decodeURIComponent(workflowJson);
+    } catch {
+      name = "";
+    }
+    if (!WORKFLOW_NAME.test(name)) {
+      sendJson(res, 400, { error: "Workflow name must use only letters, digits, dots, underscores, and hyphens." }, secrets);
+      return;
+    }
+    if (!workflowEntries(config.overlay.workflowsDir).some((entry) => entry.name === name)) {
+      sendJson(res, 404, { error: `Unknown workflow ${name}.` }, secrets);
+      return;
+    }
+    sendJson(res, 200, await workflowView(config, name), secrets);
     return;
   }
 

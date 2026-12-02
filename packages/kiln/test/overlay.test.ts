@@ -144,14 +144,11 @@ describe("local workflow overlay", () => {
     assert.equal(result.ids.length, 1);
   });
 
-  it("rejects a local workflow that reuses a shipped name", () => {
+  it("lists a local workflow that reuses a shipped name once, and refuses to run it", () => {
     const { home } = kilnHome();
     const workflowsDir = join(home, ".kiln", "workflows");
     writeLocalWorkflow(workflowsDir, "feature");
-    assert.throws(
-      () => listWorkflowNames(workflowsDir),
-      /Local workflow feature\.yaml reuses a shipped workflow name/,
-    );
+    assert.deepEqual(listWorkflowNames(workflowsDir), SHIPPED);
     assert.throws(
       () => assertWorkflowName("feature", workflowsDir),
       /Copy it to a new name, or override a prompt file under prompts\//,
