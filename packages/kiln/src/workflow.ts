@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve, sep } from "node:path";
 import { jobBasename, packageRoot } from "./paths.js";
 
 const FACTORY_DIRECTIVE = /^<!--\s*factory:\s*(prompts\/factory\/[a-z0-9-]+\.md)\s*-->/;
-const WORKFLOW_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+export const WORKFLOW_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 /** Relative path `readPromptFile` accepts. The startup count uses this same test. */
 const PROMPT_PATH = /^prompts\/[a-z0-9-]+\/[a-z0-9-]+\.md$/;
 const FEATURE_PROMPTS = 10;
@@ -44,12 +44,37 @@ const INPUT_VALUES: Record<string, (input: LaunchInput) => string> = {
   acceptance: (input) => input.specText,
 };
 
-/** Shipped names plus local `workflows/*.yaml`, sorted. A reused shipped name throws. */
+/** Shipped names plus local `workflows/*.yaml`, sorted and unique. A local file that reuses a shipped name is listed once. */
 export function listWorkflowNames(workflowsDir?: string): string[] {
   const packaged = workflowNamesIn(join(packageRoot(), "workflows"));
   const local = workflowsDir ? workflowNamesIn(workflowsDir) : [];
-  assertNoShippedCollision(local, packaged);
-  return [...packaged, ...local].sort();
+  return [...new Set([...packaged, ...local])].sort();
+}
+
+/** Message on the list entry for a local workflow file that reuses a shipped name. */
+export const REUSED_BUILTIN_NAME = "reuses built-in name, rename it";
+
+export interface WorkflowEntry {
+  name: string;
+  source: "built-in" | "user";
+  error?: string;
+}
+
+/**
+ * Every shipped and local workflow, sorted by name. A local file that reuses a shipped name is its own entry with an
+ * error, next to the shipped one, so one bad file does not break the list.
+ */
+export function workflowEntries(workflowsDir?: string): WorkflowEntry[] {
+  const packaged = workflowNamesIn(join(packageRoot(), "workflows"));
+  const shipped = new Set(packaged);
+  const local = workflowsDir ? workflowNamesIn(workflowsDir) : [];
+  const entries: WorkflowEntry[] = [
+    ...packaged.map((name): WorkflowEntry => ({ name, source: "built-in" })),
+    ...local.map((name): WorkflowEntry =>
+      shipped.has(name) ? { name, source: "user", error: REUSED_BUILTIN_NAME } : { name, source: "user" },
+    ),
+  ];
+  return entries.sort((a, b) => (a.name === b.name ? 0 : a.name < b.name ? -1 : 1));
 }
 
 export function assertWorkflowName(name: string, workflowsDir?: string): string {
@@ -94,6 +119,18 @@ export interface MaterializeOptions {
   skillDirs?: readonly string[];
   /** The shipped skills. Added only to an agent step that names `skills`, so other steps do not carry them. */
   builtinSkillDirs?: readonly string[];
+  /** Called once per rewritten `prompts/kiln/*` ref with the absolute file written and the parts it was built from. */
+  onPrompt?: (absolutePath: string, parts: ComposedPrompt) => void;
+}
+
+/** A Kiln prompt split into its preamble and the factory body its directive names. */
+export interface ComposedPrompt {
+  preambleRel: string;
+  preamble: string;
+  factoryRel?: string;
+  factory?: string;
+  /** The exact text written for a launch. */
+  combined: string;
 }
 
 export function materializeWorkflow(
@@ -112,7 +149,8 @@ export function materializeWorkflow(
     count += 1;
     const rel = `prompts/kiln/${name}.md`;
     const absolute = writeCombinedPrompt(rel, destDir, options);
-    return `file: ${yamlDoubleQuote(absolute)}`;
+    options.onPrompt?.(absolute.path, absolute.parts);
+    return `file: ${yamlDoubleQuote(absolute.path)}`;
   });
   const expected = PROMPT_COUNTS[workflowName];
   if (expected !== undefined && count !== expected) {
@@ -219,11 +257,12 @@ export function workflowNeedsTestCommand(workflowYaml: string): boolean {
   return /\bKILN_TEST\b/.test(workflowYaml) || workflowYaml.includes("KILN_VERIFY_WRAPPER");
 }
 
-/** Shipped and local workflow names whose verify step runs the repo test command. */
+/** Shipped and local workflow names whose verify step runs the repo test command. A reused shipped name checks the shipped file. */
 export function workflowNamesNeedingTest(workflowsDir?: string): string[] {
   return listWorkflowNames(workflowsDir).filter((name) => {
-    const yaml = readFileSync(assertWorkflowName(name, workflowsDir), "utf8");
-    return workflowNeedsTestCommand(yaml);
+    const packaged = join(packageRoot(), "workflows", `${name}.yaml`);
+    const path = existsSync(packaged) ? packaged : assertWorkflowName(name, workflowsDir);
+    return workflowNeedsTestCommand(readFileSync(path, "utf8"));
   });
 }
 
@@ -306,28 +345,41 @@ export function injectSkillDirs(yaml: string, skillDirs: readonly string[], buil
   return out.join("\n");
 }
 
-function writeCombinedPrompt(preambleRel: string, destDir: string, options: MaterializeOptions): string {
+/**
+ * The Kiln preamble at `preambleRel` plus the factory body its directive names, with the same lookup as a launch.
+ * `combined` is the text a launch writes.
+ */
+export function composePrompt(
+  preambleRel: string,
+  options: Pick<MaterializeOptions, "reviewPrompt" | "promptsDir"> = {},
+): ComposedPrompt {
   const preamble = readPromptFile(preambleRel, options);
   const directive = preamble.match(FACTORY_DIRECTIVE);
-  let combined: string;
   if (!directive?.[1]) {
-    combined = `${preamble.trimEnd()}\n`;
-  } else {
-    const factoryRel = directive[1];
-    const factory = readPromptFile(factoryRel, options);
-    combined = `${preamble.trimEnd()}\n\n${factory.trimStart()}`;
+    return { preambleRel, preamble, combined: `${preamble.trimEnd()}\n` };
   }
-  const digest = createHash("sha256").update(combined).digest("hex").slice(0, 16);
+  const factoryRel = directive[1];
+  const factory = readPromptFile(factoryRel, options);
+  return { preambleRel, preamble, factoryRel, factory, combined: `${preamble.trimEnd()}\n\n${factory.trimStart()}` };
+}
+
+function writeCombinedPrompt(
+  preambleRel: string,
+  destDir: string,
+  options: MaterializeOptions,
+): { path: string; parts: ComposedPrompt } {
+  const parts = composePrompt(preambleRel, options);
+  const digest = createHash("sha256").update(parts.combined).digest("hex").slice(0, 16);
   const outPath = join(destDir, `${basename(preambleRel, ".md")}-${digest}.md`);
-  writeFileSync(outPath, combined);
-  return outPath;
+  writeFileSync(outPath, parts.combined);
+  return { path: outPath, parts };
 }
 
 /**
  * Local prompts tree, then the packaged file. `reviewPrompt` is the overlay
  * file for `prompts/kiln/review.md` and wins over both when it is set.
  */
-function readPromptFile(rel: string, options: MaterializeOptions): string {
+function readPromptFile(rel: string, options: Pick<MaterializeOptions, "reviewPrompt" | "promptsDir">): string {
   if (!PROMPT_PATH.test(rel)) {
     throw new Error(`Prompt path ${rel} is not under prompts/.`);
   }
@@ -358,7 +410,7 @@ export interface OverlayLoadCounts {
   skillDirs: number;
 }
 
-/** A shipped-name collision is included. `listWorkflowNames` still refuses it. */
+/** A shipped-name collision is included. `assertWorkflowName` still refuses it. */
 export function overlayLoadCounts(
   overlay: { workflowsDir: string; promptsDir: string; skillDirs: readonly string[] },
   reviewPrompt?: string,

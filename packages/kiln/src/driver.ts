@@ -1699,11 +1699,8 @@ function sandboxBlock(
   return sandboxPreflightFor(sandbox, config.adapter, checked);
 }
 
-/**
- * Inject `sandbox: docker` into a materialized workflow and refuse the launch
- * when preflight fails. The refusal is a launch error with no yak process.
- */
-function overlayMaterialize(config: LoadedKilnConfig): MaterializeOptions {
+/** Materialize options for a launch: the overlay workflows, prompts and skills, plus the shipped skills. */
+export function overlayMaterialize(config: LoadedKilnConfig): MaterializeOptions {
   return {
     workflowsDir: config.overlay.workflowsDir,
     promptsDir: config.overlay.promptsDir,
