@@ -1232,7 +1232,7 @@ ${progressRowHtml(job, startedPhaseIds(job, feed), phasePlan)}
 ${middle}
 ${stepSectionsHtml(job, feed, clock)}
 ${result}
-<details class="job-more" id="changes"${target === "changes" ? " open" : ""}><summary>Diff</summary>${changesHtml(detail)}</details>
+<details class="job-more" id="changes"${target === "changes" || deciding ? " open" : ""}><summary>Diff</summary>${changesHtml(detail)}</details>
 <details class="job-more" id="timeline"${target === "timeline" ? " open" : ""}><summary>Event history</summary>${timelineHtml(detail)}</details>
 </div>
 ${sideHtml(detail, artifacts)}
@@ -1819,6 +1819,15 @@ function changesHtml(detail: JobDetail): string {
     : /^#{1,6}\s/m.test(changes.diffStat)
       ? `<div class="prose">${renderMarkdown(changes.diffStat)}</div>`
       : `<pre class="text">${escapeHtml(changes.diffStat)}</pre>`;
+  // One row per file. The patch is fetched when the row opens (assets/serve.js), not rendered here.
+  const fileRows = changes.files?.length
+    ? `<h3>Files</h3><div class="diff-files" data-job="${escapeHtml(detail.job.jobId)}">${changes.files
+        .map(
+          (file) =>
+            `<details class="diff-file" data-path="${escapeHtml(file.path)}"><summary><span class="mono file-path">${escapeHtml(file.path)}</span><span class="mono file-count"><span class="added">+${file.added}</span> <span class="removed">-${file.removed}</span></span></summary><div class="diff-patch" role="region" aria-label="Diff of ${escapeHtml(file.path)}"></div></details>`,
+        )
+        .join("")}</div>`
+    : "";
   const unavailable = changes.changesUnavailable ? `<p class="empty">${escapeHtml(changes.changesUnavailable)}</p>` : "";
   const commits =
     changes.commits.length === 0
@@ -1829,7 +1838,7 @@ function changesHtml(detail: JobDetail): string {
             return `<li><code>${escapeHtml(commit.sha.slice(0, 12))}</code> ${escapeHtml(commit.subject)} ${round}</li>`;
           })
           .join("")}</ul>`;
-  return `<section class="changes">${branch}${base}${pr}${diff}<h3>Commits</h3>${commits}</section>`;
+  return `<section class="changes">${branch}${base}${pr}${diff}${fileRows}<h3>Commits</h3>${commits}</section>`;
 }
 
 function timelineHtml(detail: JobDetail): string {

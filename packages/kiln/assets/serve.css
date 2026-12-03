@@ -2206,3 +2206,17 @@ a.step-row:hover { background: var(--card); color: var(--ink); }
 @media (min-width: 961px) {
   .board { min-width: var(--board-min); }
 }
+
+.diff-files { display: flex; flex-direction: column; gap: var(--space-1); }
+.diff-file > summary { display: flex; justify-content: space-between; gap: var(--space-2); min-width: 0; cursor: pointer; padding: var(--space-1) 0; }
+.diff-file > summary::before { content: "\25B8"; flex: none; color: var(--muted); }
+.diff-file[open] > summary::before { content: "\25BE"; }
+.diff-file > summary .file-path { flex: 1; }
+.diff-file .added { color: var(--state-done); }
+.diff-file .removed { color: var(--state-failed); }
+.diff-patch { margin: var(--space-1) 0 var(--space-2); overflow-x: auto; border: var(--hairline) solid var(--line); border-radius: var(--radius-md); font-family: var(--font-mono); font-size: var(--text-xs); line-height: var(--leading-xs); }
+.diff-patch .dl { display: block; padding: 0 var(--space-2); white-space: pre; min-width: max-content; }
+.diff-patch .dl-add { color: var(--state-done); }
+.diff-patch .dl-del { color: var(--state-failed); }
+.diff-patch .dl-hunk { color: var(--muted); }
+.diff-patch .dnote { padding: var(--space-1) var(--space-2); color: var(--muted); }
