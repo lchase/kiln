@@ -69,6 +69,12 @@ export interface CommitRow {
   kilnJob?: string;
 }
 
+/** What a diff compares: `base...branch`. */
+export interface ReviewRange {
+  branch: string;
+  base: string;
+}
+
 export interface JobChanges {
   branch?: string;
   base?: string;
@@ -312,6 +318,7 @@ export function jobChanges(
   diffStat?: string,
   files?: readonly DiffFile[],
   removedBranch?: string,
+  range?: ReviewRange,
 ): JobChanges {
   let branch = job.branch;
   let base: string | undefined;
@@ -323,6 +330,11 @@ export function jobChanges(
     base = event.properties.base;
     prNumber = event.properties.number;
     prUrl = event.properties.url;
+  }
+  // Before a pull request exists the events name no branch. The local run branch is what the gate reviews.
+  if (!branch && !base && range) {
+    branch = range.branch;
+    base = range.base;
   }
   const diff = diffStat?.trim() || job.diffSummary?.trim() || undefined;
   return {
@@ -386,10 +398,12 @@ export function jobDetail(input: {
   diffFiles?: readonly DiffFile[];
   /** Local `yak/<run id>` that no longer exists. */
   removedBranch?: string;
+  /** Local branch and base to diff when no pull request has been opened yet. */
+  reviewRange?: ReviewRange;
   pullRequest?: PullRequestPanel;
 }): JobDetail {
   const jobEvents = input.events.filter((event) => event.job_id === input.job.jobId);
-  const changes = jobChanges(input.job, input.events, input.commits ?? [], input.diffStat, input.diffFiles, input.removedBranch);
+  const changes = jobChanges(input.job, input.events, input.commits ?? [], input.diffStat, input.diffFiles, input.removedBranch, input.reviewRange);
   return {
     job: projectJob(input.job, input.events),
     overview: phaseFeed(input.events, input.job.jobId),
@@ -559,6 +573,37 @@ export function readDiffFiles(repoPath: string, base: string, branch: string): D
   });
   if (result.status !== 0) return undefined;
   return parseNumstat(result.stdout ?? "");
+}
+
+/** `origin/<default>` from the local ref, no network. Undefined when origin/HEAD is not set. */
+export function readOriginHead(repoPath: string): string | undefined {
+  const result = spawnSync("git", ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], {
+    cwd: repoPath,
+    encoding: "utf8",
+  });
+  const name = result.status === 0 ? (result.stdout ?? "").trim() : "";
+  return name && safeRef(name) ? name : undefined;
+}
+
+export const MAX_PATCH_LINES = 2000;
+
+/** Unified diff of one file, `git diff base...branch -- path`, cut at MAX_PATCH_LINES. */
+export function readDiffPatch(
+  repoPath: string,
+  base: string,
+  branch: string,
+  file: string,
+): { patch: string; truncated: boolean } | undefined {
+  if (!safeRef(base) || !safeRef(branch)) return undefined;
+  const result = spawnSync(
+    "git",
+    ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U3", `${base}...${branch}`, "--", file],
+    { cwd: repoPath, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
+  );
+  if (result.status !== 0) return undefined;
+  const lines = (result.stdout ?? "").split("\n");
+  const truncated = lines.length > MAX_PATCH_LINES;
+  return { patch: lines.slice(0, MAX_PATCH_LINES).join("\n"), truncated };
 }
 
 /** One `added<TAB>removed<TAB>path` line per file. A binary file's `-` counts as 0. */

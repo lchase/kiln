@@ -11,6 +11,7 @@ import {
   dayReport,
   isHand,
   isInbox,
+  jobChanges,
   jobDetail,
   parseNumstat,
   parseSeenQuery,
@@ -18,6 +19,9 @@ import {
   phaseFeed,
   readBranchCommits,
   readDiffFiles,
+  readDiffPatch,
+  readOriginHead,
+  MAX_PATCH_LINES,
   statsFor,
   unseenChanges,
 } from "../src/board-view.js";
@@ -415,6 +419,77 @@ describe("per-file diff counts", () => {
     assert.equal(readDiffFiles(dir, "main", "--output=/tmp/x"), undefined);
     assert.equal(readDiffFiles(dir, "main", "missing"), undefined);
   });
+
+  it("reads one file's patch, caps it, and refuses option-shaped refs", () => {
+    const dir = remember(mkdtempSync(join(tmpdir(), "kiln-patch-")));
+    git(dir, ["init", "-q", "-b", "main"]);
+    git(dir, ["config", "user.email", "kiln-test@example.com"]);
+    git(dir, ["config", "user.name", "Kiln Test"]);
+    writeFileSync(join(dir, "readme.md"), "one\ntwo\n");
+    writeFileSync(join(dir, "other.md"), "keep\n");
+    git(dir, ["add", "."]);
+    git(dir, ["commit", "-q", "-m", "initial"]);
+    git(dir, ["checkout", "-q", "-b", "feature"]);
+    writeFileSync(join(dir, "readme.md"), "one\nthree\n");
+    writeFileSync(join(dir, "other.md"), "changed\n");
+    writeFileSync(join(dir, "big.txt"), Array.from({ length: MAX_PATCH_LINES + 50 }, (_, i) => `line ${i}`).join("\n"));
+    git(dir, ["add", "."]);
+    git(dir, ["commit", "-q", "-m", "change"]);
+    const small = readDiffPatch(dir, "main", "feature", "readme.md");
+    assert.ok(small);
+    assert.match(small.patch, /^-two$/m);
+    assert.match(small.patch, /^\+three$/m);
+    assert.doesNotMatch(small.patch, /changed/);
+    assert.equal(small.truncated, false);
+    const big = readDiffPatch(dir, "main", "feature", "big.txt");
+    assert.ok(big);
+    assert.equal(big.truncated, true);
+    assert.equal(big.patch.split("\n").length, MAX_PATCH_LINES);
+    assert.equal(readDiffPatch(dir, "--output=/tmp/x", "feature", "readme.md"), undefined);
+    assert.equal(readDiffPatch(dir, "main", "missing", "readme.md"), undefined);
+  });
+
+  it("reads origin's default from local refs only", () => {
+    const dir = remember(mkdtempSync(join(tmpdir(), "kiln-origin-head-")));
+    git(dir, ["init", "-q", "-b", "main"]);
+    git(dir, ["config", "user.email", "kiln-test@example.com"]);
+    git(dir, ["config", "user.name", "Kiln Test"]);
+    writeFileSync(join(dir, "a.txt"), "a\n");
+    git(dir, ["add", "."]);
+    git(dir, ["commit", "-q", "-m", "initial"]);
+    assert.equal(readOriginHead(dir), undefined);
+    git(dir, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(dir, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+    assert.equal(readOriginHead(dir), "origin/main");
+  });
+
+  it("falls back to the review range only when no pull request recorded a branch", () => {
+    const gated = job({ jobId: "j1", state: "needs-human" });
+    const range = { branch: "yak/r1", base: "origin/main" };
+    assert.deepEqual(
+      { branch: jobChanges(gated, [], [], undefined, undefined, undefined, range).branch, base: jobChanges(gated, [], [], undefined, undefined, undefined, range).base },
+      range,
+    );
+    assert.equal(jobChanges(gated, [], []).branch, undefined);
+    const opened = jobChanges(
+      gated,
+      [
+        {
+          event: "pr.opened",
+          job_id: "j1",
+          ts: at(0),
+          properties: { branch: "feat/x", base: "main", number: 7, url: "https://example.test/pr/7" },
+        } as never,
+      ],
+      [],
+      undefined,
+      undefined,
+      undefined,
+      range,
+    );
+    assert.equal(opened.branch, "feat/x");
+    assert.equal(opened.base, "main");
+  });
 });
 
 describe("board HTTP", () => {
@@ -545,6 +620,85 @@ describe("board HTTP", () => {
       assert.match(gatePage.body, /action="\/api\/jobs\/[^"]+\/approve"/);
     } finally {
       if (server.child.exitCode === null) server.child.kill("SIGTERM");
+    }
+  });
+});
+
+describe("job diff at the approve gate", () => {
+  it("lists files and serves one patch before any pull request exists", async () => {
+    const cwd = remember(mkdtempSync(join(tmpdir(), "kiln-gate-diff-")));
+    const home = join(cwd, "home");
+    mkdirSync(home);
+    const repo = join(cwd, "widget");
+    mkdirSync(repo);
+    git(repo, ["init", "-q", "-b", "main"]);
+    git(repo, ["config", "user.email", "kiln-test@example.com"]);
+    git(repo, ["config", "user.name", "Kiln Test"]);
+    writeFileSync(join(repo, "readme.md"), "one\ntwo\n");
+    writeFileSync(join(repo, "untouched.md"), "same\n");
+    git(repo, ["add", "."]);
+    git(repo, ["commit", "-q", "-m", "initial"]);
+    git(repo, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(repo, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+    git(repo, ["checkout", "-q", "-b", "yak/run-gate"]);
+    writeFileSync(join(repo, "readme.md"), "one\nthree\n");
+    git(repo, ["commit", "-q", "-am", "change"]);
+    git(repo, ["checkout", "-q", "main"]);
+    const added = runCli(["repo", "add", "widget", repo, "--test", "true"], cwd, home);
+    assert.equal(added.status, 0, added.stderr);
+    const configPath = join(home, ".kiln", "kiln.config.json");
+    const config = JSON.parse(readFileSync(configPath, "utf8")) as Record<string, unknown>;
+    config.adapter = "mock";
+    writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
+    const spec = join(cwd, "gate.md");
+    writeFileSync(spec, "# Change the readme\n\nDo it.\n");
+    const gate = runCli(["add", "feature", "--repo", "widget", "--spec", spec, "--title", "Change the readme"], cwd, home);
+    assert.equal(gate.status, 0, gate.stderr);
+    const gateId = gate.stdout.match(/^added (\S+)/m)?.[1];
+    assert.ok(gateId);
+    const runDir = join(repo, ".runs", "run-gate");
+    mkdirSync(join(runDir, "pending"), { recursive: true });
+    writeFileSync(
+      join(runDir, "journal.jsonl"),
+      [
+        JSON.stringify({ t: "run.started", at: at(0, 1), runId: "run-gate", tag: `kiln:${gateId}`, pid: 1, workflow: "kiln-feature" }),
+        JSON.stringify({ t: "step.started", at: at(0, 1), stepId: "spec" }),
+        JSON.stringify({ t: "step.completed", at: at(0, 2), stepId: "spec" }),
+        JSON.stringify({ t: "gate.opened", at: at(0, 3), stepId: "approve" }),
+        JSON.stringify({ t: "run.finished", at: at(0, 4), status: "suspended", reason: "gate" }),
+        "",
+      ].join("\n"),
+    );
+    writeFileSync(
+      join(runDir, "pending", "approve.request.json"),
+      `${JSON.stringify({
+        rendered: "Approve the change?",
+        answerSchema: { type: "object", properties: { decision: { enum: ["approve", "reject", "revise"] } }, required: ["decision"] },
+      })}\n`,
+    );
+    const server = await startServe(cwd, home);
+    try {
+      const page = await text(`${server.url}/jobs/${gateId}`);
+      assert.equal(page.status, 200);
+      assert.match(page.body, /id="changes" open/);
+      assert.match(page.body, /class="diff-file" data-path="readme\.md"/);
+      assert.doesNotMatch(page.body, /untouched\.md/);
+
+      const patch = await json(`${server.url}/api/jobs/${gateId}/diff?path=readme.md`);
+      assert.equal(patch.status, 200);
+      const body = patch.body as { path: string; patch: string; truncated: boolean };
+      assert.match(body.patch, /^-two$/m);
+      assert.match(body.patch, /^\+three$/m);
+      assert.equal(body.truncated, false);
+
+      assert.equal((await json(`${server.url}/api/jobs/${gateId}/diff?path=untouched.md`)).status, 404);
+      assert.equal((await json(`${server.url}/api/jobs/${gateId}/diff?path=../../etc/passwd`)).status, 404);
+      assert.equal((await json(`${server.url}/api/jobs/${gateId}/diff`)).status, 400);
+      assert.equal((await json(`${server.url}/api/jobs/jnope/diff?path=readme.md`)).status, 404);
+      const cross = await fetch(`${server.url}/api/jobs/${gateId}/diff?path=readme.md`, { headers: { Origin: "http://evil.example" } });
+      assert.equal(cross.status, 403);
+    } finally {
+      server.child.kill();
     }
   });
 });

@@ -34,7 +34,10 @@ import {
   localBranchExists,
   readBranchCommits,
   readDiffFiles,
+  readDiffPatch,
   readDiffStat,
+  readOriginHead,
+  type ReviewRange,
   statsFor,
   unseenChanges,
   type BoardDocument,
@@ -457,6 +460,36 @@ async function handle(
       return;
     }
     sendJson(res, 200, { job_id: jobId, events: eventsForJob(config.kilnDir, jobId) }, secrets);
+    return;
+  }
+
+  const apiDiff = /^\/api\/jobs\/([^/]+)\/diff$/.exec(path);
+  if (apiDiff?.[1]) {
+    if (!originAllowed(req, boundPort())) {
+      sendJson(res, 403, { error: "Cross-origin request rejected." }, secrets);
+      return;
+    }
+    const jobId = parseJobId(apiDiff[1]);
+    const job = jobId ? findJob(config, jobId) : undefined;
+    const file = url.searchParams.get("path");
+    if (!job || !file) {
+      sendJson(res, job ? 400 : 404, { error: job ? "path is required." : "Not found." }, secrets);
+      return;
+    }
+    const repo = state.config.repos[job.repo];
+    const range = changeRange(state, job, readEvents(state.config.kilnDir, { warn: () => {} }));
+    // Only files the numstat lists: the path never reaches git unvetted.
+    const listed = repo && range ? readDiffFiles(repo.path, range.base, range.branch) : undefined;
+    if (!repo || !range || !listed?.some((entry) => entry.path === file)) {
+      sendJson(res, 404, { error: "No such file in this diff." }, secrets);
+      return;
+    }
+    const read = readDiffPatch(repo.path, range.base, range.branch, file);
+    if (!read) {
+      sendJson(res, 404, { error: "The diff could not be read." }, secrets);
+      return;
+    }
+    sendJson(res, 200, { path: file, ...read }, secrets);
     return;
   }
 
@@ -1314,9 +1347,10 @@ function detailDocument(state: LiveConfig, job: StatusJobView) {
   const repo = state.config.repos[job.repo];
   const branch = branchOf(job, events);
   const base = prBase(events, job.jobId);
-  const commits = repo && branch ? readBranchCommits(repo.path, branch) : [];
-  const diff = repo && branch && base ? readDiffStat(repo.path, base, branch) : undefined;
-  const files = repo && branch && base ? readDiffFiles(repo.path, base, branch) : undefined;
+  const range = changeRange(state, job, events);
+  const commits = repo && range ? readBranchCommits(repo.path, range.branch) : repo && branch ? readBranchCommits(repo.path, branch) : [];
+  const diff = repo && range ? readDiffStat(repo.path, range.base, range.branch) : undefined;
+  const files = repo && range ? readDiffFiles(repo.path, range.base, range.branch) : undefined;
   const issue = jobIssue(state.config, job.jobId);
   const localBranch = job.runId && branch ? `yak/${job.runId}` : undefined;
   const removedBranch = repo && localBranch && !localBranchExists(repo.path, localBranch) ? localBranch : undefined;
@@ -1333,9 +1367,29 @@ function detailDocument(state: LiveConfig, job: StatusJobView) {
     ...(issue ? { issue } : {}),
     ...(diff ? { diffStat: diff } : {}),
     ...(files ? { diffFiles: files } : {}),
+    ...(range ? { reviewRange: range } : {}),
     ...(removedBranch ? { removedBranch } : {}),
     ...(read ? { pullRequest: pullRequestPanel(read.snapshot, read.at) } : {}),
   });
+}
+
+/**
+ * The `base...branch` a diff compares. After a pull request opens, its recorded branch and base.
+ * Before that (at the approve gate) the local `yak/<run id>` against origin's default or the repo's
+ * configured base, read from local refs only.
+ */
+function changeRange(state: LiveConfig, job: StatusJobView, events: ReturnType<typeof readEvents>): ReviewRange | undefined {
+  const repo = state.config.repos[job.repo];
+  if (!repo) return undefined;
+  const branch = branchOf(job, events);
+  const base = prBase(events, job.jobId);
+  if (branch && base) return { branch, base };
+  // ponytail: a stacked job's base is its upstream branch, not resolved here. Add when stacked reviews need it.
+  if (!job.runId || job.stack) return undefined;
+  const local = `yak/${job.runId}`;
+  if (!localBranchExists(repo.path, local)) return undefined;
+  const origin = repo.base ? `origin/${repo.base}` : readOriginHead(repo.path);
+  return origin ? { branch: local, base: origin } : undefined;
 }
 
 function prBase(events: ReturnType<typeof readEvents>, jobId: string): string | undefined {

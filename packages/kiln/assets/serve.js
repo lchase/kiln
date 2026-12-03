@@ -3548,3 +3548,60 @@
     }
   }
 })();
+(function () {
+  /* Diff rows: fetch one file's patch the first time its row opens. */
+  document.addEventListener(
+    "toggle",
+    function (event) {
+      var row = event.target;
+      if (!row || !row.classList || !row.classList.contains("diff-file") || !row.open) return;
+      if (row.getAttribute("data-loaded")) return;
+      row.setAttribute("data-loaded", "1");
+      var box = row.querySelector(".diff-patch");
+      var list = row.closest(".diff-files");
+      if (!box || !list) return;
+      function note(text) {
+        var p = document.createElement("div");
+        p.className = "dnote";
+        p.textContent = text;
+        box.appendChild(p);
+      }
+      note("Loading diff...");
+      fetch("/api/jobs/" + encodeURIComponent(list.getAttribute("data-job")) + "/diff?path=" + encodeURIComponent(row.getAttribute("data-path")), {
+        cache: "no-store",
+        headers: { Accept: "application/json" },
+      })
+        .then(function (res) {
+          return res.json().then(function (body) {
+            if (!res.ok) throw new Error(body && body.error ? body.error : "Could not load the diff.");
+            return body;
+          });
+        })
+        .then(function (body) {
+          box.textContent = "";
+          if (!body.patch || body.patch.indexOf("@@") < 0) {
+            note("No textual changes (binary file or mode change only).");
+            return;
+          }
+          var seenHunk = false;
+          body.patch.split("\n").forEach(function (line) {
+            // The path is in the row already: skip the "diff --git / index / --- / +++" header.
+            if (line.indexOf("@@") === 0) seenHunk = true;
+            if (!seenHunk) return;
+            var span = document.createElement("span");
+            var kind = line.indexOf("@@") === 0 ? "hunk" : line.charAt(0) === "+" ? "add" : line.charAt(0) === "-" ? "del" : "";
+            span.className = "dl" + (kind ? " dl-" + kind : "");
+            span.textContent = line || " ";
+            box.appendChild(span);
+          });
+          if (body.truncated) note("Showing the first lines only. The rest is in the branch.");
+        })
+        .catch(function (err) {
+          row.removeAttribute("data-loaded");
+          box.textContent = "";
+          note(err && err.message ? err.message : "Could not load the diff.");
+        });
+    },
+    true,
+  );
+})();
