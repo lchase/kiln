@@ -4,7 +4,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BrowserWindow, Menu, Tray, app, nativeImage, shell } from "electron";
+import { BrowserWindow, Menu, Tray, app, nativeImage, nativeTheme, shell } from "electron";
 import { boardPath, isWebUrl, sameOrigin, serveUrl } from "./links.mjs";
 import { DOWNLOAD_PAGE, watchForUpdates } from "./update.mjs";
 
@@ -24,7 +24,10 @@ let updateVersion;
 
 function startServer() {
   if (external || child) return;
-  if (!existsSync(cli)) return void console.error(`kiln-desktop: ${cli} missing, run \`npm run build\``);
+  if (!existsSync(cli)) {
+    console.error(`kiln-desktop: ${cli} missing, run \`npm run build\``);
+    return void showLoading(true);
+  }
   // Packaged: run kiln on Electron's own Node (kiln re-spawns process.execPath, so the flag must stay in the env).
   // Dev: `node` from PATH.
   child = app.isPackaged
@@ -43,6 +46,7 @@ function startServer() {
   });
   child.once("exit", () => {
     child = undefined;
+    if (!base) showLoading(true); // died before it ever listened
     base = undefined;
     refreshTray();
   });
@@ -53,14 +57,21 @@ function stopServer() {
   child?.kill("SIGTERM");
 }
 
+function showLoading(failed = false) {
+  if (win && !win.isDestroyed()) void win.loadFile(join(here, "loading.html"), failed ? { hash: "error" } : {});
+}
+
+// Opens the window straight away: the loading screen while serve starts, the board once it has a URL.
 function show(path = "/") {
-  if (!base) {
-    startServer();
-    pending = path;
-    return;
-  }
-  if (!win || win.isDestroyed()) {
-    win = new BrowserWindow({ width: 1280, height: 860, title: "Kiln" });
+  const fresh = !win || win.isDestroyed();
+  if (fresh) {
+    // backgroundColor matches loading.html so the window never flashes white before it paints.
+    win = new BrowserWindow({
+      width: 1280,
+      height: 860,
+      title: "Kiln",
+      backgroundColor: nativeTheme.shouldUseDarkColors ? "#1e1e2e" : "#eff1f5",
+    });
     const openOutside = (url) => {
       if (isWebUrl(url)) void shell.openExternal(url);
     };
@@ -76,6 +87,12 @@ function show(path = "/") {
       openOutside(url);
     });
     win.on("closed", () => (win = undefined));
+  }
+  if (!base) {
+    pending = path;
+    startServer();
+    if (fresh) showLoading();
+    return;
   }
   void win.loadURL(base + path);
   win.show();
@@ -155,6 +172,8 @@ app.on("activate", () => show());
 // No top-level await: Electron holds `ready` until an ESM main finishes loading, so awaiting it here deadlocks.
 void app.whenReady().then(() => {
   fixPath();
+  // Dev runs show Electron's own dock icon otherwise; a packaged build already has the icns.
+  app.dock?.setIcon(nativeImage.createFromPath(join(here, "assets", "icon.png")));
   // The `Template` suffix makes macOS tint the icon for light/dark menu bars; @2x is picked up automatically.
   tray = new Tray(nativeImage.createFromPath(join(here, "assets", "trayTemplate.png")));
   tray.on("click", () => show());
@@ -166,5 +185,5 @@ void app.whenReady().then(() => {
   if (external) {
     show();
     reloadWhenServeRestarts();
-  } else startServer(); // the window opens once the banner gives the URL
+  } else show(); // loading screen now, the board once serve reports its URL // the window opens once the banner gives the URL
 });
