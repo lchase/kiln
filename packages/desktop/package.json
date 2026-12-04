@@ -31,6 +31,8 @@
       "main.mjs",
       "links.mjs",
       "update.mjs",
+      "loading.html",
+      "assets/icon.png",
       "assets/tray*.png",
       "package.json"
     ],
