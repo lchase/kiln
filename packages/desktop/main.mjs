@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BrowserWindow, Menu, Tray, app, nativeImage, shell } from "electron";
-import { boardPath, serveUrl } from "./links.mjs";
+import { boardPath, isWebUrl, sameOrigin, serveUrl } from "./links.mjs";
 import { DOWNLOAD_PAGE, watchForUpdates } from "./update.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -61,9 +61,19 @@ function show(path = "/") {
   }
   if (!win || win.isDestroyed()) {
     win = new BrowserWindow({ width: 1280, height: 860, title: "Kiln" });
+    const openOutside = (url) => {
+      if (isWebUrl(url)) void shell.openExternal(url);
+    };
     win.webContents.setWindowOpenHandler(({ url }) => {
-      if (!url.startsWith(base)) void shell.openExternal(url);
-      return url.startsWith(base) ? { action: "allow" } : { action: "deny" };
+      if (sameOrigin(url, base)) return { action: "allow" };
+      openOutside(url);
+      return { action: "deny" };
+    });
+    // The board is the only page this window may show; anything else goes to the system browser.
+    win.webContents.on("will-navigate", (event, url) => {
+      if (sameOrigin(url, base)) return;
+      event.preventDefault();
+      openOutside(url);
     });
     win.on("closed", () => (win = undefined));
   }
