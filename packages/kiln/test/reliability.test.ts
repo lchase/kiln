@@ -467,6 +467,19 @@ describe("run reliability", () => {
     assert.equal(existsSync(emptyTree), true);
   });
 
+  it("startup recovery skips instead of throwing when another tick holds the lock", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kiln-rel-lock-"));
+    keep.push(dir);
+    const checkout = join(dir, "web");
+    initRepo(checkout);
+    const config = load(dir, checkout);
+    mkdirSync(config.kilnDir, { recursive: true });
+    // This test process is alive, so its own pid stands in for a running tick.
+    writeFileSync(join(config.kilnDir, "tick.lock"), String(process.pid));
+    startupRecovery(config);
+    assert.equal(readFileSync(join(config.kilnDir, "tick.lock"), "utf8"), String(process.pid));
+  });
+
   it("detects an orphan when kiln serve starts", async () => {
     const dir = mkdtempSync(join(tmpdir(), "kiln-rel-serve-"));
     keep.push(dir);
