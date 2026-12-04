@@ -1,0 +1,68 @@
+{
+  "name": "@lchase/kiln-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Desktop shell around `kiln serve`: tray, window, kiln:// deep links.",
+  "license": "MIT",
+  "type": "module",
+  "main": "main.mjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.mjs",
+    "icons": "python3 scripts/make-icons.py",
+    "stage": "node scripts/stage.mjs",
+    "dist": "npm run stage && electron-builder --mac dmg zip --arm64 --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.6.1",
+    "electron-builder": "^26.8.1"
+  },
+  "author": "lchase",
+  "dependencies": {
+    "electron-updater": "^6.8.3"
+  },
+  "build": {
+    "appId": "com.lchase.kiln",
+    "productName": "Kiln",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.mjs",
+      "links.mjs",
+      "update.mjs",
+      "assets/tray*.png",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "stage/node_modules",
+        "to": "kiln-runtime/node_modules"
+      }
+    ],
+    "protocols": [
+      {
+        "name": "Kiln",
+        "schemes": [
+          "kiln"
+        ]
+      }
+    ],
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://github.com/lchase/kiln/releases/download/desktop-latest"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "icon": "assets/icon.icns",
+      "identity": null,
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "artifactName": "Kiln-${version}-${arch}.${ext}"
+    }
+  }
+}

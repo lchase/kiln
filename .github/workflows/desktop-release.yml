@@ -1,0 +1,40 @@
+name: Release desktop app
+
+# Manual. Builds the unsigned macOS dmg + zip and replaces the assets on the rolling `desktop-latest` release, which
+# is also where the app's update check looks (packages/desktop/package.json `build.publish`).
+# Not wired into release-please: the desktop package is private and has no npm publish.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm test -w @lchase/kiln-desktop
+      - run: npm run dist -w @lchase/kiln-desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false" # unsigned until a Developer ID cert exists
+
+      - name: Replace the desktop-latest release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view desktop-latest >/dev/null 2>&1 || gh release create desktop-latest \
+            --target main --latest=false --title "Kiln desktop (latest build)" \
+            --notes "Unsigned macOS build. First launch: right-click the app, then Open."
+          gh release upload desktop-latest --clobber \
+            packages/desktop/dist/*.dmg packages/desktop/dist/*.zip packages/desktop/dist/latest-mac.yml
