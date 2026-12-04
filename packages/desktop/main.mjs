@@ -21,6 +21,8 @@ let win;
 let tray;
 let pending = "/";
 let updateVersion;
+// External serve (dev) takes a while to listen after it starts: show the loading screen until it answers.
+let externalUp = !external;
 
 function startServer() {
   if (external || child) return;
@@ -88,7 +90,7 @@ function show(path = "/") {
     });
     win.on("closed", () => (win = undefined));
   }
-  if (!base) {
+  if (!base || !externalUp) {
     pending = path;
     startServer();
     if (fresh) showLoading();
@@ -123,15 +125,20 @@ function refreshTray() {
 
 // Dev only: dev-serve.mjs restarts the external serve on each rebuild. When it comes back, reload the window.
 function reloadWhenServeRestarts() {
-  let up = true;
+  let up = false;
   setInterval(async () => {
     const ok = await fetch(base, { signal: AbortSignal.timeout(200) }).then(
       () => true,
       () => false,
     );
     if (ok && !up && win && !win.isDestroyed()) {
-      console.log("kiln-desktop: serve is back, reloading the window");
-      win.webContents.reloadIgnoringCache();
+      if (externalUp) {
+        console.log("kiln-desktop: serve is back, reloading the window");
+        win.webContents.reloadIgnoringCache();
+      } else {
+        externalUp = true;
+        show(pending);
+      }
     }
     up = ok;
   }, 250).unref(); // serve is down for well under a second while it restarts, so poll fast

@@ -292,9 +292,15 @@ export function cleanWorktrees(config: LoadedKilnConfig, options: CleanOptions =
 
 /** Startup pass shared by `kiln tick` (via `runTick`) and `kiln serve`. Idempotent. */
 export function startupRecovery(config: LoadedKilnConfig, host: KilnHost = defaultHost(), now = new Date()): void {
-  withTickLock(config.kilnDir, () => {
-    recoverRuns(config, observe(config, host, now).observation.jobs, { startup: true, now });
-  });
+  try {
+    withTickLock(config.kilnDir, () => {
+      recoverRuns(config, observe(config, host, now).observation.jobs, { startup: true, now });
+    });
+  } catch (error) {
+    // A tick that outlived the previous serve (dev restarts kill serve, not its tick child) holds the lock.
+    // Skip, as documented on withTickLock: throwing here made serve exit before it ever listened.
+    if (!/^Another kiln tick is running/.test(errorMessage(error))) throw error;
+  }
 }
 
 export function answerJob(
