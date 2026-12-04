@@ -14,6 +14,6 @@
     "dev": "npm run build && (npm run build -w @lchase/yak -- --watch & tsc -p packages/kiln/tsconfig.json --watch --preserveWatchOutput & node scripts/dev-serve.mjs & wait)",
     "test": "npm run build -w @lchase/yak && npm test -w @lchase/kiln && npm test -w @lchase/yak && npm test -w @lchase/kiln-desktop",
     "typecheck": "npm run typecheck -w @lchase/kiln && npm run typecheck -w @lchase/yak",
-    "dev:desktop": "npm run build && (npm run build -w @lchase/yak -- --watch & tsc -p packages/kiln/tsconfig.json --watch --preserveWatchOutput & node scripts/dev-serve.mjs --port ${KILN_DEV_PORT:-4100} & KILN_DESKTOP_URL=http://127.0.0.1:${KILN_DEV_PORT:-4100} npm start -w @lchase/kiln-desktop & wait)"
+    "dev:desktop": "npm run build && (npm run build -w @lchase/yak -- --watch & tsc -p packages/kiln/tsconfig.json --watch --preserveWatchOutput & node scripts/dev-serve.mjs --port ${KILN_DEV_PORT:-4100} & KILN_DESKTOP_URL=http://127.0.0.1:${KILN_DEV_PORT:-4100} node scripts/dev-electron.mjs & wait)"
   }
 }

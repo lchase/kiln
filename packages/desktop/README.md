@@ -15,6 +15,12 @@ From the repo root:
 npm install --legacy-peer-deps=false
 node node_modules/electron/install.js   # npm may block Electron's download script
 npm run dev:desktop    # build + watchers + serve on :4100 (KILN_DEV_PORT) + the app pointed at it
+```
+
+In that mode a kiln or yak change rebuilds and restarts serve, and the window reloads itself. A change to
+`packages/desktop/*.mjs` restarts the app.
+
+```bash
 npm start -w @lchase/kiln-desktop   # just the app, spawning its own serve (needs `npm run build` once)
 ```
 

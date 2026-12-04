@@ -104,6 +104,22 @@ function refreshTray() {
   );
 }
 
+// Dev only: dev-serve.mjs restarts the external serve on each rebuild. When it comes back, reload the window.
+function reloadWhenServeRestarts() {
+  let up = true;
+  setInterval(async () => {
+    const ok = await fetch(base, { signal: AbortSignal.timeout(200) }).then(
+      () => true,
+      () => false,
+    );
+    if (ok && !up && win && !win.isDestroyed()) {
+      console.log("kiln-desktop: serve is back, reloading the window");
+      win.webContents.reloadIgnoringCache();
+    }
+    up = ok;
+  }, 250).unref(); // serve is down for well under a second while it restarts, so poll fast
+}
+
 // Launched from Finder, a packaged app gets a bare PATH, so git, gh and claude are not found. Ask the login shell.
 function fixPath() {
   if (!app.isPackaged || process.platform !== "darwin") return;
@@ -147,6 +163,8 @@ void app.whenReady().then(() => {
     updateVersion = version;
     refreshTray();
   });
-  if (external) show();
-  else startServer(); // the window opens once the banner gives the URL
+  if (external) {
+    show();
+    reloadWhenServeRestarts();
+  } else startServer(); // the window opens once the banner gives the URL
 });
