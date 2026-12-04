@@ -113,6 +113,7 @@ can be trusted before a gate is removed.
 A thin wrapper around the serve board (Electron or Tauri), not a second UI. It adds what a browser tab cannot:
 starting and stopping `kiln serve` from a tray icon, native notifications, and deep links from a pull request or a
 Jira issue to its job. Worth doing once the board has settled.
+First slice lives in `packages/desktop` (tray, window, `kiln://jobs/<id>`); packaging is still to do.
 
 ### 10. A learning loop
 
