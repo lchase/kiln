@@ -113,13 +113,14 @@ recommended local mode. The commands, the working call and every gotcha are in `
 - `shuru run` does not forward host stdin (the plain CLI only; stdout streams fine). Yak's `claude-code` adapter
   drives the CLI through the Agent SDK over stdin and stdout, so a `spawnClaudeCodeProcess` that spawns `shuru run`
   never produced a message. Shuru's TypeScript SDK (`@superhq/shuru`) does support stdin: `sb.spawn()` plus
-  `proc.write()` echoed two writes live. The plan is a shim that gives the Agent SDK a `SpawnedProcess` backed by the
-  shuru SDK's process (it uses Bun and has no stdin-EOF call, so check both). The fallback is a one-shot
-  `claude -p` per step, reading `stream-json` from stdout, which needs yak to carry `--resume`, `--json-schema` and
-  the tool allowlist as flags.
+  `proc.write()` echoed two writes live. A shim that gives the Agent SDK a `SpawnedProcess` backed by the shuru SDK's
+  process works: a real `query()` call under Bun ran `claude` in the VM and wrote a file to the host. The shuru handle
+  has no stdin-EOF call, so the shim must kill the guest process when the SDK closes stdin and report exit code 0
+  for it (the SDK waits for the CLI to exit). The one-shot `claude -p` per step stays as a fallback.
 
-Still to check: the Agent SDK through the shim with a real model call, a full job end to end, per-repo toolchain
-checkpoints, and shuru's stability (it is at v0.13).
+Still to check: the shim under Node 22 (the shuru SDK uses `Bun.spawn`, so yak either runs it under Bun or drives
+`shuru run --stdio` itself), a full job end to end, per-repo toolchain checkpoints, and shuru's stability (it is at
+v0.13).
 
 Last, once the provider works: one-command setup for anyone using Kiln. The images are what takes effort, and they
 are two `shuru checkpoint create` calls (see the spike doc): the official `claude-code` recipe (about 8 minutes, once)
