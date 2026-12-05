@@ -126,8 +126,12 @@ function refreshTray() {
 // Dev only: dev-serve.mjs restarts the external serve on each rebuild. When it comes back, reload the window.
 function reloadWhenServeRestarts() {
   let up = false;
+  let probing = false;
   setInterval(async () => {
-    const ok = await fetch(base, { signal: AbortSignal.timeout(200) }).then(
+    if (probing) return;
+    probing = true;
+    // A real page answers in ~0.3s (more while serve is busy), so a short timeout never saw serve as up.
+    const ok = await fetch(base, { signal: AbortSignal.timeout(3000) }).then(
       () => true,
       () => false,
     );
@@ -140,6 +144,7 @@ function reloadWhenServeRestarts() {
         show(pending);
       }
     }
+    probing = false;
     up = ok;
   }, 250).unref(); // serve is down for well under a second while it restarts, so poll fast
 }

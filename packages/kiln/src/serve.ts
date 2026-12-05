@@ -112,7 +112,9 @@ interface ServeRepo {
  * Listens on 127.0.0.1 only. Resolves when the process is signalled.
  */
 export function startServe(options: ServeOptions): Promise<void> {
-  startupRecovery(options.config);
+  // With ticks on, the first tick (a child process) does startup recovery after serve is listening: its `gh` calls
+  // take ~0.6s per open PR, and running them here held the port closed for 20s+. Without ticks nothing else would.
+  if (options.tickSeconds === undefined) startupRecovery(options.config);
   const css = loadServeCss();
   const csrf = randomBytes(32).toString("hex");
   const state = openLiveConfig(options.config);
@@ -138,6 +140,7 @@ export function startServe(options: ServeOptions): Promise<void> {
     const shutdown = (): void => {
       if (stopped) return;
       stopped = true;
+      tickChild?.kill("SIGTERM");
       if (timer) clearInterval(timer);
       if (firstTick) clearTimeout(firstTick);
       server.close(() => resolvePromise());
@@ -183,6 +186,7 @@ export function startServe(options: ServeOptions): Promise<void> {
           ticking = false;
         });
       };
+      firstTickPending = true;
       firstTick = setTimeout(tick, 0);
       timer = setInterval(tick, options.tickSeconds * 1000);
     });
@@ -207,9 +211,31 @@ const pullRequestViews: PullRequestViewCache = new Map();
 /** What the last ticks read of each open pull request. The job page shows it and never asks gh itself. */
 const pullRequestSnapshots: PullRequestSnapshotCache = new Map();
 
+/**
+ * True from serve start until its first tick has filled `pullRequestViews`. Until then a page that missed the cache
+ * would run `gh pr view` for every job on the main thread, ~0.6s each, and nothing else (not even the desktop's
+ * readiness poll) is answered meanwhile. A page shows the pull request as not loaded for those seconds instead.
+ */
+let firstTickPending = false;
+
+/** The tick child now running. Serve stopping must not leave it holding `tick.lock` for the next serve and for stop/revise clicks. */
+let tickChild: ReturnType<typeof fork> | undefined;
+
 function pageHost(): KilnHost {
   const host = defaultHost();
-  return { ...host, github: cachedGitHub(host.github, { cache: pullRequestViews, mode: "read" }) };
+  const github = cachedGitHub(host.github, { cache: pullRequestViews, mode: "read" });
+  return {
+    ...host,
+    github: {
+      ...github,
+      view(checkout, number) {
+        if (firstTickPending && !pullRequestViews.has(`${checkout}\0${number}`)) {
+          throw new Error("pull request state is still loading");
+        }
+        return github.view(checkout, number);
+      },
+    },
+  };
 }
 
 /**
@@ -242,7 +268,12 @@ function startTick(state: LiveConfig, triggerStartup: boolean, done: () => void)
     }
   });
   child.once("error", (error) => fail(error.message));
-  child.once("exit", done);
+  tickChild = child;
+  child.once("exit", () => {
+    if (tickChild === child) tickChild = undefined;
+    firstTickPending = false;
+    done();
+  });
   const request: TickRequest = { config: state.config, triggerStartup };
   child.send(request);
 }

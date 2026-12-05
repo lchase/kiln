@@ -35,7 +35,7 @@ process.once("message", (request: TickRequest) => {
         github: cachedGitHub(host.github, { cache, mode: "refresh" }),
         ...(host.feedback ? { feedback: recordingFeedback(host.feedback, snapshots) } : {}),
       },
-      { startup: false, triggerStartup: request.triggerStartup },
+      { startup: request.triggerStartup, triggerStartup: request.triggerStartup },
     );
   } catch (error) {
     reply.error = error instanceof Error ? error.message : String(error);
