@@ -5,7 +5,8 @@ to build next and why, in order. It is a plan, not a promise.
 
 The ordering follows one idea. Generating code is cheap now. What limits a software factory is how safely it can run
 agent-written code, and how much of the operator's time each job costs in review. So containment and measurement come
-first, autonomy comes after the numbers justify it, and new surfaces (desktop app, hosted mode) come last.
+first, then finishing the pull request so the operator stops doing that by hand, the screens that make review fast,
+and autonomy once the numbers justify it.
 
 ## Where things stand
 
@@ -18,6 +19,8 @@ Already built, so not on this roadmap:
 - Retries with failure classes, loop breakers, a daily dollar cap, pause, and revise with a note.
 - An append-only event log, an intervention ledger, and an Evidence section in the pull request body.
 - An opt-in Docker sandbox for agent steps, with an egress allowlist enforced by a proxy.
+- The desktop app, first slice: a tray icon that starts and stops `kiln serve`, a window around the board, a loading
+  screen while the server starts, and `kiln://jobs/<id>` deep links. Packaging is a Later item.
 
 ## Decisions
 
@@ -36,7 +39,20 @@ And one operator needs to keep work and personal use apart, which `KILN_HOME` al
 with its own repos, credentials, sandbox settings, and dollar cap).
 
 **The operator merges.** Kiln opens draft pull requests and pushes fixes to them. It does not merge, approve, or push
-a base branch. Nothing below changes that.
+a base branch. On a pull request Kiln opened, and on repos that opt in, Kiln may also reply to review threads, resolve
+the threads it fixed, edit one status comment, and move the pull request between draft and ready (item 4).
+
+**Workflows declare their effects. Agents return data, and Kiln performs the writes.** A workflow names its trigger
+and the effects to apply when it ends, from a small typed set that Kiln runs on the host with its own credentials:
+`branch.land`, `pr.open`, `pr.reply`, `pr.resolve`, `pr.ready`, `pr.comment`, `jira.update`, `jira.transition`,
+`jira.comment`, and `findings.save`. Agents still never push, comment, or call Jira. This replaces the special cases
+for `investigation`, `review`, and `fix` in the driver, the job view, and the board (item 22).
+
+**The screens follow a redesign of ten of them.** The redesign covers the Inbox, Evidence review, Automations, the
+Repo page, the Pipeline, the Live run, and four Settings screens. Each is one item below, with what is built and what
+is left. A feature the redesign implies stays inside its screen's item unless two or more screens need it. Two
+features are shared and have their own items: per-criterion proof data (item 11) and usage and outcome stats from the
+event log (item 3).
 
 ## Now
 
@@ -52,7 +68,8 @@ The sandbox contains the agent, but not the code the agent writes.
   wrapper, and needs a network policy other than `--network none` for test suites that install or fetch.
 - A linked worktree's `.git` points outside the `/workspace` mount, so `git` inside the container cannot see the
   repository. The reviewers are told to run `git diff`. Mount the common git dir read-only.
-- Podman works only when `docker` is aliased to it. Detect the runtime, or accept `sandbox.mode: "podman"`.
+- Podman works only when `docker` is aliased to it. Detect the runtime, or accept `sandbox.mode: "podman"`. The
+  sandbox settings screen (item 19) then offers a real runtime choice instead of repeating this work.
 
 Done when a sandboxed feature job runs spec through approver, including the tests, with no agent-written code
 executing on the host, on both Docker and Podman.
@@ -61,77 +78,375 @@ executing on the host, on both Docker and Podman.
 
 Replace the hard-wired `docker run` call with a small interface: prepare a workspace from a commit, run a step in it,
 stream its output, return the resulting branch and artifacts, and tear it down. Ship two providers behind it: `none`
-(today's host run) and `container` (Docker and Podman). No behaviour changes. This is the seam item 4 needs.
+(today's host run) and `container` (Docker and Podman). No behaviour changes. This is the seam item 5 needs.
 
-### 3. Quality metrics from the event log
+### 3. Quality and usage metrics from the event log
 
-The board deliberately shows no quality numbers, because none are recorded. The event log already has the inputs.
-Derive, per job and per repo: first-pass approval rate, build and review rounds, fix rounds after the pull request
-opens, human interventions, dollars, and time from queued to merged. Show them in `kiln ledger` and on the board.
+The board deliberately shows no quality numbers, because none are recorded. The event log already has most of the
+inputs, so this is mainly one aggregator, not new events. Build one windowed per-day and per-workflow aggregator
+beside the existing stats function. It derives:
+
+- spend per day, and how many times the daily cap was hit;
+- stalls, crashes, and auth failures, from the failure reasons on finished runs;
+- retries, and how many of them recovered;
+- jobs that used up all their fix rounds;
+- jobs per workflow;
+- first-pass approval rate: jobs whose first approval gate was approved with no revise before it. Define the rule
+  and the exact decision values before building.
+
+Add one merged-pull-request source, because Kiln never merges and the log stops at `pr.opened`: poll `gh pr view` for
+open pull requests and write a merged event. That gives time from queued to merged, cost per merged pull request, and
+merged this week.
+
+Also derive per job and per repo: build and review rounds, fix rounds after the pull request opens, human
+interventions, dollars, the pull request merge rate, and `needs-you` threads per pull request (item 4). Group by
+workflow, repo, and prompt hash. Show them in `kiln ledger` and on the board.
+
+Skill usage is a later slice: a `skill.used` event written when a step loads a skill, counted over 30 days.
 
 Done when a change to a prompt or a workflow can be judged by comparing these numbers before and after.
 
+### 4. Finish the pull request
+
+Kiln is strongest before the pull request: a spec, a review loop, evidence by criterion, and a human gate with a diff.
+It is weakest after it. The fix loop sends all feedback to one builder step, nothing reviews the fix, Kiln cannot
+answer or resolve a thread, bot reviews are ignored, every red check spends a round, and nothing marks the pull
+request ready. The operator does that by hand. Turn the open pull request into a conversation Kiln can finish.
+
+- One work item per unresolved thread, whoever opened it. Bot reviewers count when the repo lists them (for example
+  CodeRabbit or Copilot). The fix step returns a disposition for each thread: `fixed <sha>`, `declined <reason>`, or
+  `needs-you`. Only `needs-you` threads reach the Inbox. The job keeps going on the rest.
+- Kiln posts the replies, resolves the fixed threads, and keeps one status comment up to date: the round, what was
+  fixed and declined, and CI at the head.
+- After each round, a delta review: the code reviewer checks each prior finding and the diff since the last reviewed
+  commit, Verify runs again, and the evidence claims the change touches run again.
+- A ready stamp pinned to a commit. Kiln runs `gh pr ready` only when every thread is resolved, checks are green at the
+  head, and the delta review was clean at that SHA. A new thread sends it back to draft. The Inbox merge item names
+  that SHA.
+- Triage CI before spending a round. A failure the change caused starts a round. A failure outside the change is
+  rerun once. A red base branch waits and spends nothing.
+- Count only rounds that changed something toward `maxFixRounds`, and raise the default from 2 to 4.
+- `Closes #N` (or the Jira equivalent) only when every acceptance criterion is proven. Otherwise `Refs`. This needs the
+  proof data in item 11.
+
+Done when a pull request with human and bot comments and one flaky check reaches ready with no operator action besides
+answering the `needs-you` threads.
+
+The engine does not wait for screens. A pull request panel on the job page (each thread and its disposition) and
+`needs-you` threads in the Inbox (item 10) follow it. The replies and resolves are effects (item 22); until that item
+lands they are written as host-side code beside the existing fix loop.
+
 ## Next
 
-### 4. One remote sandbox provider
+### 5. One remote sandbox provider
 
 Start with a spike that scores candidates against the same checklist: runs the Claude Code CLI with our own token,
 supports an egress allowlist, start time, cost per job, and whether state can be destroyed on demand. Candidates:
-E2B, Daytona, Upstash Box, Modal, and Cloudflare Sandboxes. Then build one.
+E2B, Daytona, Upstash Box, Modal, and Cloudflare Sandboxes. Then build one. Needs item 2.
 
 A remote sandbox cannot mount a local worktree. Code goes in as a pushed branch or a git bundle and comes back as a
 branch. Credentials are short-lived and scoped to that branch. Land, push, and `gh` stay on the host.
 
-### 5. Spec readiness check at intake
+### 6. Spec readiness check at intake
 
 Kiln does not refine requirements, and that stays true. It can still refuse to waste a run. Flag a spec that has no
-testable acceptance criteria, names no behaviour, or is too large for one pull request, before the job is queued.
+testable acceptance criteria, names no behaviour, is too large for one pull request, is a likely duplicate, or
+describes an issue a merged change already delivered, before the job is queued.
 The operator can override.
 
-### 6. Replay evals
+### 7. Replay evals
 
 Record enough of a finished job (spec, base commit, workflow version) to run it again. `kiln replay` reruns a set of
 past jobs against a changed prompt, workflow, or model and compares verdicts, rounds, cost, and diff size. This makes
 overlay and prompt changes testable instead of a matter of taste.
 
-### 7. Bug and security workflows
+### 8. Bug and security workflows
 
 `bug` reproduces first: a failing test that shows the defect must exist before the fix is written. `security` takes a
 finding or an advisory as its spec and adds a regression test.
 
-### 8. Risk-based gates
+### 9. Risk-based gates
 
 Every feature job stops at a human gate today. Score each job from its diff size, the paths it touches, the reviewer
 verdicts, and whether each acceptance criterion maps to a passing test. On repos that opt in, a low-risk job skips
 the gate and goes straight to a draft pull request. This waits for item 3: the metrics have to show the reviewers
 can be trusted before a gate is removed.
 
+## Next: the screen redesigns
+
+Ten screens, in order of how much operator time each one saves. Each item says what is built and what is left, so it
+can be sized without rereading the code. Items 10 to 14 come first. Nothing in this group blocks items 1 to 3, and
+none of it is built yet.
+
+### 10. Inbox
+
+Built: the Pipeline page has a "Needs you" column and a "Needs a hand" column, the job page has the decision card
+with approve, revise, and reject (a note is required to revise), and the spend header, the `j` and `k` keys, and the
+data to count what a job unblocks all exist. `/inbox` redirects to the Pipeline today.
+
+Delta: an Inbox route with a list on the left and a detail pane on the right. Rank the list by how many jobs each item
+unblocks. Each row gets a kind chip (decide, merge, stuck), an age, a one-line reason, and the approver's recommendation
+with its reason. Show `needs-you` pull request threads from item 4 as items. Add filters by kind with counts, keys to
+approve, revise, reject, and open the selected row, and a read-only sandbox chip in the header. Mostly composition of
+existing parts. A recommendation for stuck jobs has no producer yet and needs a simple rule.
+
+### 11. Proof data per criterion
+
+Shared by the Inbox, Evidence review, and Live run.
+
+Built: the evidence step returns free-text claims, each marked proven, failed, or not evidenced. Claims carry no
+criterion id and no proof kind, acceptance criteria are one free-text string, and nothing flags a criterion that was
+skipped.
+
+Delta: the spec step emits acceptance criteria as a list with ids. Each evidence claim names its criterion and lists
+its proofs as kind (test, screenshot, recording, backend output), a reference, and an optional note. A check after
+the step marks every criterion with no proof. Screenshots and recorded output need a place to live and a route to
+read them. Browser capture is not part of this item (see item 26).
+
+### 12. Evidence review
+
+Built: the job page decision card, an evidence step page, findings grouped by severity with file and line, and a diff
+with an expandable patch per file.
+
+Delta, needs item 11: a matrix of criteria against proof kinds, with a warning on empty cells and a reason required
+to approve over one. A button on each finding that adds it to the revise note. Fold tests and generated files in the
+diff by default, and show moved code as a move. The mock also groups changes by purpose and shows before and after
+captures, a recording, and spec drift: those are items 26, 28, and 36.
+
+### 13. Live run
+
+Built: the job page already follows an agent step live, with an activity stream and a raw log polled every two
+seconds, a now card, per-step cost, a cancel button, and a revise note after a gate. Nothing streams the browser.
+
+Delta, needs item 11 for claims that land mid-step: a tab strip (Activity, Preview, Changes, Raw log) over the
+existing parts, a stacked cost bar, and a "step N of M, elapsed, sandbox" line. Claims appear while the step runs, read
+from the job's worktree, with a tolerant parser for a half-written file. The Preview tab shows the newest screenshot
+the evidence step saved; a true live screencast is not planned, because it widens the sandbox surface. A draft of the
+note for the next round can live in the browser. "Pause after this step" is item 27.
+
+### 14. Pipeline
+
+Built: most of it, under other names. Columns and List views, a needs-you lane, a running lane with a step track, a
+queued lane with the reason it waits, a done lane, repo and workflow filters, a spend strip, and a three-second poll.
+
+Delta: relayout and wording. Rename List to Table or build a real table. Show the stats strip on both views with
+queued and merged-this-week counts (merged needs item 3). Scope the done lane to today, with fix rounds and the reject
+reason on each card. Add the kind chip, the unblocks count, and the age to needs-you cards, shared with item 10. Add a
+"step N of M" line and elapsed time to running cards. Decide whether "By repo" becomes a toggle on this page.
+
+### 15. Design the three screens that have no mock
+
+History, Stats, and Add job appear in the navigation or the flow but were not part of the redesign. Do a design pass
+for each first (rough layout and copy, reacting to what the other ten screens now show), and fold the results back
+into this roadmap as items. The Stats build waits for item 3.
+
+### 16. Repo page
+
+Built: a Settings pane with a repo table and one editor, with test command, base branch, delivery mode, PR title
+template, branch template, attempts, and fix rounds. The Repos index is the board grouped by repo, not a settings view.
+
+Delta: one page per repo with a rail of repos, a header with the running-job count, and add repo moved in. Fold the
+Repos index in: keep the grouped jobs view, link to it from the header, retire the Settings table, and redirect the
+old `?repo=&field=` links from launch errors to the page. Show the inherited global value next to attempts and fix
+rounds, with an Override toggle. Per-repo sandbox hosts add a third layer after global and workflow. A "what agents see"
+panel lists the checkout's `CLAUDE.md` and repo skills with an estimated token size. Per-skill usage over 30 days waits
+for the skill usage slice of item 3. Three large deltas are their own items: the health check (item 29), evidence
+capture (item 26), and blocked-host requests (item 30).
+
+### 17. Automations
+
+Built: triggers and routes are edited in a Settings pane and shown read-only on a Triggers page. Cron phrasing, next
+fire time, last error, and recent trigger events exist.
+
+Delta: show each rule as one sentence, and edit it inline with dropdowns for kind, repo, label, status, action, and job
+type (job types come from the workflow list). Honour the per-check cap for Jira triggers, not only review requests.
+Fold trigger events into one outcome per fire (made, none, skipped, failed) with a consecutive-failure count, which
+means a fire id linking a fire to its routing events. Add Run now through a per-trigger evaluate entry point, and a dry
+run that returns what would be created or skipped, with the reason, and writes nothing. Link a Jira error to the Jira
+connection (item 20), not to repo settings. Decide whether Jira rules may attach to an existing job.
+
+### 18. Spend and limits
+
+Built: the daily cap with spent today, jobs at once, the retry and stall limits as labelled rows, and an unsaved-changes
+bar.
+
+Delta, needs item 3: rewrite the limits as read-aloud sentences, with 0 meaning off. Add a seven-day bar chart, how many
+times the cap was hit, and a 30-day line of stalls, retries, recovered, and runs that used all fix rounds. Cost per
+merged pull request this week needs the merged source from item 3. A machine hint (cores, a labelled memory estimate
+per job) and a forecast for runs in flight are optional: the forecast has no data behind it and can be dropped.
+
+### 19. Sandbox settings
+
+Built: an on or off toggle, a host allowlist textarea with reset to defaults, a workflow-level override, and a problem
+message shown when the sandbox is on and a check fails.
+
+Delta: a runtime choice (this machine, Docker, Podman) with detection, which depends on Podman support in item 1. A
+tick list of checks (runtime running, agent image, proxy image, credential) with a Check button that works while the
+sandbox is off. The host allowlist as rows with a purpose label and an Add host button. A "where each step runs"
+diagram of container steps and host steps, which needs a rule for which step kinds run on the host and a check that
+the launcher agrees. The blocked-in-seven-days table and its Allow action are item 30.
+
+### 20. Connections and appearance
+
+Built: a token shape check for Claude, Jira fields with the token state, a Jira client that can list fields, ten
+themes with an instant picker, and the config path with an Edit the file pane.
+
+Delta: a Test button for each of Claude, GitHub, and Jira. Claude shows the last call's result from the log and an
+optional live ping. GitHub runs `gh auth status` and a push check per repo. Jira reuses the existing client, and its
+acceptance-criteria field becomes a dropdown fed by the field list. Keep a small persisted record of the last few
+checks per connection, shared by all three. Show the token length, a count of the automations that use Jira, five
+themes with "show all", and Copy path with a read-only JSON view.
+
+### 21. Workflows and skills
+
+Built: `/workflows.json` returns every workflow with its steps, containers, and skills (#142), but no page renders it.
+A skill check lists skill names and folder warnings. Local workflow and prompt overlays exist.
+
+Delta, needs item 3 for the rates: a list page with built-in and yours badges, a compact step strip, job counts, and
+first-pass approval rate per workflow. A Copy to edit action that records where it was copied from, and a diff against
+the original. A skills table with the steps that use each, an estimated token size, and a flag for skills no workflow
+names. Per-file prompt override status (matches or changed since the built-in changed) needs the built-in hash stored
+at copy time. An Add skill folder picker over the existing file browser.
+
+## Next: workflows and effects
+
+Item 22 has no screen dependency and can run alongside the screens. Items 24 and 25 need the Inbox (item 10).
+
+### 22. Declared triggers and effects
+
+Add `on:` and `effects:` to the workflow format (see the Decisions section). Move `investigation`, `review`, and `fix`
+onto them with no change in behaviour, and make the follow-up fix of item 4 a workflow started by pull request events,
+not a code path. Done when no file outside the effect runner checks a workflow's name.
+
+### 23. Jira write-back
+
+As effects: move the issue to In Progress when a job starts, comment the pull request link and move it to In Review
+when the pull request opens, and close it when the operator merges (seen on the next poll, with the merged source from
+item 3). Each is opt-in per trigger. Needs item 22.
+
+### 24. A refinement workflow
+
+The operator opts in per Jira label. Rounds of a diligence skill ask questions, each with a recommended answer. The
+operator answers in the Inbox. The last round returns a draft: a description and numbered acceptance criteria. On
+approve, `jira.update` writes it and `jira.transition` moves the issue to Ready, which the existing Jira trigger already
+picks up for `feature`. Needs items 22 and 10.
+
+- Rounds resume the same agent session, so later rounds do not re-read the code. The structured draft is saved after
+  each round, so a lost session restarts cleanly.
+- Yak needs one of two things: a gate inside a loop body, or resuming a session from an earlier run when a revise
+  starts a new one. Choose in a short spike.
+- Under the Docker sandbox the SDK keeps sessions in the container. Persist that folder under the run directory, or
+  resume fails.
+
+Kiln still does not do product discovery, but it can run a refinement workflow the operator starts and approves.
+
+### 25. Rulings
+
+When the operator answers a question in the Inbox, write the answer as a dated ruling: in the job's spec for that job,
+and in `.kiln/rulings.md` for decisions that should hold for the repo. Spec, build, review, and refinement prompts read
+it before asking again. This is the first input to the learning loop (item 32). Needs item 10.
+
+## Next: gaps the screens exposed
+
+These are large pieces the redesign implies. They come after the screens, so no screen waits on them.
+
+### 26. Browser capture for evidence
+
+The unattended evidence step runs scripts only: no browser, no video, no screenshots. Give it a writable folder outside
+the worktree, mounted in the container, where it records screenshots, video, and request transcripts for the claims that
+need them. Add per-repo evidence config: which kinds to capture (screenshots, recording, API calls), a command to start
+the app, and a probe for when it is ready. Record a demo with timestamps tied to criteria, capture before and after on
+the base commit and the branch, and read a `.kiln/evidence.md` of run notes from the repo into the step. The app and its
+port must be reachable inside the sandbox. The evidence skill's manifest is the shape Kiln reads. Needs item 1 and item
+11.
+
+### 27. Pause after this step
+
+Today the pause stops new jobs from launching and does not touch a running one. Add a per-job pause: yak gets a new
+kind of pending request and a scheduler check that stops launching and suspends once every in-flight step has ended,
+resumed with `yak resume`. Kiln gets a "paused by you" state that the Inbox does not treat as a decision. Crosses both
+packages.
+
+### 28. Spec drift
+
+A reviewer or the approver lists behaviour in the diff that the spec does not mention. The operator can accept it
+into the spec, which writes the addition to the job's spec and re-runs the approval. Needs spec criteria with ids
+(item 11).
+
+### 29. Repo health check
+
+A Test this repo button on the Repo page that runs six probes with timings: clean checkout, worktree add and remove,
+sandbox image, egress, the test command in the sandbox, and a push check. Store the last result and when it ran. Reuses
+the sandbox probe and adds the rest.
+
+### 30. Blocked-host requests
+
+The sandbox proxy blocks a host silently. Yak emits the denied host, Kiln writes a `sandbox.blocked` event with the
+step and repo, and the Inbox gets a request item that can allow the host once or save it. The sandbox settings screen
+gets a blocked-in-seven-days table with an Allow action, and allowlists gain a per-repo layer. Needs item 2 and yak.
+
 ## Later
 
-### 9. Desktop app
+### 31. Desktop app packaging
 
-A thin wrapper around the serve board (Electron or Tauri), not a second UI. It adds what a browser tab cannot:
-starting and stopping `kiln serve` from a tray icon, native notifications, and deep links from a pull request or a
-Jira issue to its job. Worth doing once the board has settled.
-First slice lives in `packages/desktop` (tray, window, `kiln://jobs/<id>`); packaging is still to do.
+Signing, notarization, and automatic updates for the desktop app. Not specified further. Worth doing once the board
+has settled.
 
-### 10. A learning loop
+### 32. A learning loop
 
-Rejection reasons, revise notes, and reviewer findings that repeat in one repo are already in the event log. Distil
-them into a per-repo profile that the spec and build prompts read, with the operator approving each addition.
+Rejection reasons, revise notes, and reviewer findings that repeat in one repo are already in the event log. Rulings
+(item 25) are the first input. Distil them into a per-repo profile that the spec and build prompts read, with the
+operator approving each addition.
 
-### 11. Webhook ingress
+### 33. Webhook ingress
 
 Jira and GitHub are polled. A webhook can call the same issue-to-event function, but it needs a listener that is not
 localhost-only, and that needs authentication. Do it only if polling latency becomes a real problem.
 
-### 12. Multi-repo jobs
+### 34. Multi-repo jobs
 
 One spec that spans repos is split by hand into jobs joined with `--after`. A workspace job would plan the split and
 keep the pull requests linked.
 
+### 35. Database change sign-off
+
+A `db-change` workflow for jobs that touch migrations: a statement classifier, a dry run against a branch database, and
+a rollback note, surfaced as its own item in the Inbox. It is a per-repo concept with no backend today, so it waits
+until someone needs it.
+
+### 36. Changes grouped by purpose
+
+In Evidence review, group the diff by what each change is for and map each group to a criterion, with moved code shown
+as a move. Fold rules for tests and generated files ship earlier (item 12). Grouping needs an LLM step or the build
+summary, so it waits for the proof data to settle.
+
+### 37. A discoveries queue
+
+Reviewers and builders report things outside their task. An agent checks each against the default branch, merges
+duplicates, and proposes: file an issue, add to an existing one, or drop with a reason. The operator approves in the
+Inbox, and Kiln files it as an effect (item 22).
+
+### 38. Split an oversized spec
+
+When the readiness check (item 6) finds a spec too large for one pull request, propose sub-issues joined with
+`--after`. The operator approves.
+
+### 39. After the merge
+
+Watch merged Kiln pull requests for reverts and follow-up fixes within 14 days, and feed rework into item 3. Add a
+judge that flags added tests that would still pass if the change were removed, checked against cases the operator
+labels by hand.
+
+### 40. A second agent provider
+
+Once effects are declared (item 22), a step can name a provider. Add one (Codex) for steps where cost or a second
+opinion matters, such as one of the reviewers.
+
 ## Not planned
 
-- Requirement refinement or product discovery. A ready spec is the input.
-- Merging, approving, or commenting on the operator's behalf, beyond the review drafts the operator approves.
+- Product discovery. A ready spec is the input. A refinement workflow the operator starts and approves is in scope
+  (item 24).
+- Merging or approving on the operator's behalf. On its own pull requests Kiln may reply, resolve, and mark ready
+  (item 4).
 - A hosted, multi-user Kiln.
+- A live browser screencast. The Live run shows the newest screenshot instead.
