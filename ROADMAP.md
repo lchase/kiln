@@ -20,7 +20,8 @@ Already built, so not on this roadmap:
 - An append-only event log, an intervention ledger, and an Evidence section in the pull request body.
 - An opt-in Docker sandbox for agent steps, with an egress allowlist enforced by a proxy.
 - The desktop app, first slice: a tray icon that starts and stops `kiln serve`, a window around the board, a loading
-  screen while the server starts, and `kiln://jobs/<id>` deep links. Packaging is a Later item.
+  screen while the server starts (and, in dev, until the server actually answers), and `kiln://jobs/<id>` deep links.
+  Packaging is a Later item.
 
 ## Decisions
 
@@ -56,29 +57,70 @@ event log (item 3).
 
 ## Now
 
-### 1. Close the gaps in the Docker sandbox
+### 1. Close the gaps in the sandbox
 
-The sandbox contains the agent, but not the code the agent writes.
+The sandbox contains the agent, but not the code the agent writes. This machine runs with `sandbox.mode: "off"`
+today, so every agent step and every `verify` runs on the host with the operator's credentials. The first goal is a
+local mode that is on by default. Item 2's microVM provider is the preferred way to get it; the Docker fixes below
+stay useful as the fallback on other platforms.
 
 - The `review` workflow reads other people's pull requests. Its agent no longer has a shell, but with the sandbox
   off its Read, Grep, and Glob tools are not confined to the worktree. Force the sandbox on for `review` whatever
   the config says.
 - `verify` runs the repo's test command on the host. That executes agent-written code outside the sandbox, which is
-  the largest hole. Run it in the container. Yak's command sandbox needs to forward `KILN_TEST` and the truncate
-  wrapper, and needs a network policy other than `--network none` for test suites that install or fetch.
+  the largest hole. Run it in the sandbox (container or microVM). Yak's command sandbox needs to forward `KILN_TEST`
+  and the truncate wrapper, and needs a network policy other than none for test suites that install or fetch. A
+  microVM image has no language toolchains, so each repo needs its own checkpoint with its build tools.
 - A linked worktree's `.git` points outside the `/workspace` mount, so `git` inside the container cannot see the
   repository. The reviewers are told to run `git diff`. Mount the common git dir read-only.
 - Podman works only when `docker` is aliased to it. Detect the runtime, or accept `sandbox.mode: "podman"`. The
   sandbox settings screen (item 19) then offers a real runtime choice instead of repeating this work.
 
 Done when a sandboxed feature job runs spec through approver, including the tests, with no agent-written code
-executing on the host, on both Docker and Podman.
+executing on the host, on the microVM provider (item 2) and on Docker and Podman.
 
-### 2. A sandbox provider interface in yak
+### 2. A sandbox provider interface in yak, and a microVM provider
 
 Replace the hard-wired `docker run` call with a small interface: prepare a workspace from a commit, run a step in it,
-stream its output, return the resulting branch and artifacts, and tear it down. Ship two providers behind it: `none`
-(today's host run) and `container` (Docker and Podman). No behaviour changes. This is the seam item 5 needs.
+stream its output, return the resulting branch and artifacts, and tear it down. Ship providers behind it: `none`
+(today's host run), `container` (Docker and Podman), and `microvm`. No behaviour changes for the first two. This is
+the seam item 5 needs.
+
+The `microvm` provider uses [shuru](https://github.com/superhq-ai/shuru), a local microVM sandbox on Apple's
+Virtualization.framework (Apple Silicon, Linux guest). A hand spike found it a good fit, and it becomes the
+recommended local mode. The commands, the working call and every gotcha are in `docs/microvm-sandbox-spike.md`:
+
+- A VM boots in about a second. Its disk resets every run. The network is off by default, and `--allow-net` with
+  `--allow-host` gives an egress allowlist with no separate proxy to run.
+- `--secret NAME=ENV@host` keeps the real token out of the guest: the guest holds a placeholder that the proxy swaps
+  for the real value on the allowed host only. This is stronger than the container's env-var passthrough.
+- Claude Code runs in a pinned, checksummed `claude-code` recipe checkpoint. It refuses `bypassPermissions` as root, so
+  the image needs a non-root user (a derived checkpoint with `useradd`, run with `--user`).
+- A linked worktree needs the repo's common `.git` mounted read-only (a read-write one would let the agent rewrite
+  hooks and refs). The agent edits files in the read-write worktree and they land on the host, but as a non-root user
+  every git write fails (`add`, `commit`, `stash`, `mv`, `checkout -b`, `reset`: "Unable to create index.lock").
+  Reads work. So the host must commit. Add a host `command` step after each step that writes (build, merge, and the
+  fix workflow's agent) that runs `git add -A && git commit`, so later reviewers' `git diff <base>...HEAD` is not
+  empty and new files are not invisible. Tell agents in sandboxed mode not to commit: today `build` and `fix` prompts
+  say to commit, and a failed commit would read as a blocker.
+- Mount at fixed guest paths (`/gitdir`, `/work`) and symlink the host's absolute `.git` path to `/gitdir`. Mounting at
+  the host's long absolute path was unreliable in the spike.
+- Mounts must sit under the working directory `shuru` runs in, so run it from the checkout (the worktrees already live
+  under it).
+- A real model call works. `claude -p "<prompt>" --output-format stream-json --verbose --dangerously-skip-permissions`
+  in the VM, with the OAuth token supplied only through `--secret`, wrote the file into the worktree (it appeared on
+  the host), streamed events as they happened, and cost about three cents. The guest never held the real token.
+- Blocker: `shuru run` does not forward stdin to the guest command (`echo hi | shuru run -- cat` hangs). Yak's
+  `claude-code` adapter drives the CLI through the Agent SDK over stdin and stdout, so the swap is not a drop-in:
+  the SDK's `spawnClaudeCodeProcess` child never produced a message. Stdout streams fine. Two ways round it, to be
+  chosen in a short spike: (a) run each step as a one-shot `claude -p` with the prompt as an argument and read
+  `stream-json` from stdout, which needs yak to build that command and parse the stream itself, and to carry
+  `--resume`, `--json-schema` and the tool allowlist as flags; or (b) use shuru's TypeScript SDK
+  (`@superhq/shuru`), which may expose a process with stdin, then give the SDK a child shaped like that. Also ask
+  shuru upstream for stdin passthrough.
+
+Still to check: a full job end to end, per-repo toolchain checkpoints, structured output and session resume through
+the one-shot path, and shuru's stability (it is at v0.13).
 
 ### 3. Quality and usage metrics from the event log
 
@@ -136,9 +178,20 @@ The engine does not wait for screens. A pull request panel on the job page (each
 `needs-you` threads in the Inbox (item 10) follow it. The replies and resolves are effects (item 22); until that item
 lands they are written as host-side code beside the existing fix loop.
 
+### 41. Keep serve responsive
+
+Serve's main thread must never block on `gh` or `git`. Two bugs in a row came from it: a page request on a cold cache
+ran `gh pr view` for every open pull request in turn (20s or more with nothing answered, including the desktop's
+readiness poll), and a stopped serve left its tick child holding `tick.lock`. Both are fixed (#154, #157), but the
+page path still calls `observe` synchronously on a cache miss after the first tick. Move every blocking call off the
+main thread or behind the cache, and add a test that serve answers within a couple of seconds of starting with a cold
+cache and a slow `gh`. The desktop app depends on this. This id is out of order because it was found later.
+
 ## Next
 
 ### 5. One remote sandbox provider
+
+Lower priority now that item 2 gives a local microVM. Do it only for a repo that cannot run on this machine.
 
 Start with a spike that scores candidates against the same checklist: runs the Claude Code CLI with our own token,
 supports an egress allowlist, start time, cost per job, and whether state can be destroyed on demand. Candidates:
@@ -357,8 +410,9 @@ the worktree, mounted in the container, where it records screenshots, video, and
 need them. Add per-repo evidence config: which kinds to capture (screenshots, recording, API calls), a command to start
 the app, and a probe for when it is ready. Record a demo with timestamps tied to criteria, capture before and after on
 the base commit and the branch, and read a `.kiln/evidence.md` of run notes from the repo into the step. The app and its
-port must be reachable inside the sandbox. The evidence skill's manifest is the shape Kiln reads. Needs item 1 and item
-11.
+port must be reachable inside the sandbox. Shuru's official `browser` recipe (headless Chromium with the DevTools
+port) is a candidate for the capture environment. The evidence skill's manifest is the shape Kiln reads. Needs item 1
+and item 11.
 
 ### 27. Pause after this step
 
