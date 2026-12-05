@@ -50,8 +50,8 @@ still a draft, so it is not the macOS CLI used here. Still unread and likely rel
   `sb.spawn(cmd)` with `proc.write()`, `proc.on("stdout")` and `proc.kill()`) does work: a `cat` echoed two separate
   writes back live. It drives a hidden `shuru run --stdio` mode, ships TypeScript source and uses `Bun.spawn`, and its
   handle has no stdin-EOF call. So the adapter swap is a shim: a `spawnClaudeCodeProcess` that returns an object
-  whose `stdin`, `stdout`, `stderr`, `kill` and `exit` map onto the SDK's process. Not yet tested: the Agent SDK
-  through that shim with a real model call, and running the SDK from Node (yak is Node 22) instead of Bun.
+  whose `stdin`, `stdout`, `kill` and `exit` map onto the SDK's process. **Tested and it works** (see "The shim
+  test" below). Not yet tested: running the SDK from Node (yak is Node 22) instead of Bun.
   The fallback is a one-shot `claude -p` per step (the call below). A one-shot call prints "no stdin data received in
   3s" unless stdin is `< /dev/null`.
 - **Claude refuses `--dangerously-skip-permissions` as root.** The recipe image has no normal user. Derive a
@@ -69,6 +69,25 @@ still a draft, so it is not the macOS CLI used here. Still unread and likely rel
 - **Long host paths as mount targets were unreliable.** The same command mounted the worktree at its host absolute path
   in some runs and left it missing in others. Mounting at fixed guest paths (`/gitdir`, `/work`) worked every time.
   A worktree's `.git` file holds the host absolute path, so symlink that path to `/gitdir` inside the guest.
+
+## The shim test
+
+`query()` from the Agent SDK in this repo, run under Bun, with `spawnClaudeCodeProcess` returning an object backed by
+`Sandbox.spawn(["/opt/claude-code/claude", ...spawnOptions.args], { cwd: "/work", env })`. The sandbox started from
+`kiln-agent` as user `agent`, with `/work` mounted `:rw`, `network.allow: ["api.anthropic.com"]` and the token only
+as a `secrets` entry. The prompt asked for a file. Result: `subtype: success`, the file appeared on the host, about
+1.2s to boot the VM, 4 to 5s to finish, $0.004 to $0.07 per run. Details that mattered:
+
+- `stdin` is a `Writable` whose `write` calls `proc.write()`. The SDK sends the prompt and control messages that way.
+- `stdout` is a `PassThrough` fed by `proc.on("stdout")`, ended on `proc.on("exit")`.
+- Pass only `CLAUDE_CODE_ENTRYPOINT` and `CLAUDE_AGENT_SDK_VERSION` and a `HOME` into the guest. Do not forward the
+  host environment.
+- **The missing stdin EOF does matter.** The SDK closes stdin after the result and expects the CLI to exit. The shuru
+  handle cannot close stdin, so the CLI stayed up and the script hung. Fix: in the `Writable`'s `final`, kill the
+  guest process. That exits it with 143 and the SDK then throws "exited with code 143" after the result was already
+  delivered. The shim should report exit code 0 when the exit follows its own stdin close. That mapping is untested;
+  until it is, keep an already received result in a try/catch.
+- The SDK's stderr is not part of `SpawnedProcess`, so log the guest's stderr from `proc.on("stderr")` yourself.
 
 ## How to reproduce
 
@@ -101,7 +120,7 @@ run. The two checkpoints take about 1.3 GB (`shuru checkpoint list`, `shuru chec
 - A toolchain checkpoint per repo, and running `verify` in the VM with a test suite that needs the network.
 - Structured output (`--json-schema`), session resume (`--resume`) and the tool allowlist through the one-shot path.
 - Whether the build prompt includes `prompts/factory/builder.md` (`build.md` points at "the factory instructions").
-- The Agent SDK through a `spawnClaudeCodeProcess` shim over the shuru SDK, with a real model call, and whether the
-  missing stdin-EOF matters.
+- The shim with exit code 0 on its own stdin close, and a real step with schema output, `--resume` and the tool
+  allowlist through the SDK path (the SDK builds those flags itself, so they should pass through).
 - Running the shuru SDK from Node, or driving `shuru run --stdio` directly (its protocol is not documented here).
 - Shuru's stability: it is at v0.13 and the recipe format is an RFC.
