@@ -560,11 +560,21 @@ function plRowHtml(job: JobView, parts: { cls: string; glyph: IconName; state: s
   return `<article class="pl-row ${parts.cls}" ${jobAttrs(job)}>${icon(parts.glyph, `icon pl-icon ${parts.cls}`)}<div class="pl-main"><a class="pl-title" href="/jobs/${encodeURIComponent(job.jobId)}">${escapeHtml(job.title)}</a><span class="pl-state">${parts.state}</span>${parts.chain ?? ""}</div>${cost}<span class="pl-act">${parts.action ?? ""}</span></article>`;
 }
 
+/**
+ * The needs-you action. A pull request waiting to merge has nothing to review in Kiln, so it opens the PR;
+ * every other job opens its page, where Approve, Reject, and Revise live.
+ */
+export function needsYouAction(job: Pick<JobView, "state" | "prUrl" | "prNumber" | "jobId">, cls: string): string {
+  const url = job.state === "in-review" && job.prUrl ? safeUrl(job.prUrl) : undefined;
+  if (url) return `<a class="${cls}" href="${escapeHtml(url)}" target="_blank" rel="noopener">${job.prNumber ? `Open PR #${job.prNumber}` : "Open PR"}${icon("external-link")}</a>`;
+  return `<a class="${cls}" href="/jobs/${encodeURIComponent(job.jobId)}">Review</a>`;
+}
+
 /** A job waiting on you: a highlighted band with the reason, the phase chain, and a big Review button. */
 function askBandHtml(job: JobView, plan: readonly (readonly string[])[] | undefined): string {
   const cost = formatCost(job.costUsd);
   const line = `${escapeHtml(needsYouSentence(job))}${cost ? `. ${escapeHtml(cost)} so far` : ""}.`;
-  return `<section class="pl-row pl-ask needs-you" ${jobAttrs(job)} aria-label="Needs you: ${escapeHtml(job.title)}"><div class="pl-ask-body"><p class="pl-ask-kind">${icon("eye")}Needs you</p><h3><a class="pl-title" href="/jobs/${encodeURIComponent(job.jobId)}">${escapeHtml(job.title)}</a></h3><p class="pl-ask-line">${line}</p>${phaseChainHtml(job, new Set(), plan)}</div><a class="btn primary" href="/jobs/${encodeURIComponent(job.jobId)}">Review</a></section>`;
+  return `<section class="pl-row pl-ask needs-you" ${jobAttrs(job)} aria-label="Needs you: ${escapeHtml(job.title)}"><div class="pl-ask-body"><p class="pl-ask-kind">${icon("eye")}Needs you</p><h3><a class="pl-title" href="/jobs/${encodeURIComponent(job.jobId)}">${escapeHtml(job.title)}</a></h3><p class="pl-ask-line">${line}</p>${phaseChainHtml(job, new Set(), plan)}</div>${needsYouAction(job, "btn primary")}</section>`;
 }
 
 function runningRowHtml(job: JobView, clock: BoardClock, plan: readonly (readonly string[])[] | undefined): string {
@@ -829,7 +839,7 @@ function costHtml(job: JobView): string {
 function needsYouCard(job: JobView): string {
   const sentence = needsYouSentence(job);
   const glyph: IconName = job.prNumber ? "git-pull-request" : "list-checks";
-  const review = `<a class="card-btn" href="/jobs/${encodeURIComponent(job.jobId)}">Review</a>`;
+  const review = needsYouAction(job, "card-btn");
   return cardShell(
     job,
     "needs-you",
@@ -1416,20 +1426,18 @@ ${run.length > 0 ? `<div class="job-meta"><span class="lbl">Run</span>${run.join
 /** What a screen reader hears after a step's name, since the icon carries the state for everyone else. */
 const PILL_WORD: Record<string, string> = { done: "done", failed: "failed", current: "in progress", human: "waiting for you", upcoming: "not started" };
 
+/** A step's look: done, failed, current (running), human (running and waiting on you), or upcoming. */
+function pillState(job: JobView, node: PhaseNode): "done" | "failed" | "current" | "human" | "upcoming" {
+  if (node.status === "done" || node.status === "skipped") return "done";
+  if (node.status === "failed") return "failed";
+  if (node.status === "running" && !job.finished) return job.column === "needs-you" ? "human" : "current";
+  return "upcoming";
+}
+
 /** One step as a pill: a check when done, an x when failed, a dot while it runs, dimmed before it starts. */
 function phasePillHtml(job: JobView, node: PhaseNode, started: ReadonlySet<string>): string {
-  const waiting = job.column === "needs-you" && node.status === "running";
   const active = !job.finished;
-  const state =
-    node.status === "done" || node.status === "skipped"
-      ? "done"
-      : node.status === "failed"
-        ? "failed"
-        : node.status === "running" && active
-          ? waiting
-            ? "human"
-            : "current"
-          : "upcoming";
+  const state = pillState(job, node);
   const mark = state === "done" ? icon("circle-check", "icon ph-mark") : state === "failed" ? icon("circle-x", "icon ph-mark") : `<span class="ph-dot" aria-hidden="true"></span>`;
   const label = started.has(node.id) ? `<a href="${stepHref(job, node.id)}">${escapeHtml(node.label)}</a>` : escapeHtml(node.label);
   const current = active && (state === "current" || state === "human" || state === "failed") ? ` aria-current="step"` : "";
@@ -1455,8 +1463,63 @@ function phaseChainHtml(job: JobView, started: ReadonlySet<string>, plan?: reado
   return `<ol class="ph-chain">${items.join(`<li class="ph-sep" aria-hidden="true"></li>`)}</ol>`;
 }
 
+const FLOW = { h: 32, gap: 10, col: 56, pad: 2, charW: 7, label: 40, box: 14 } as const;
+
+/**
+ * The job page's flow as an SVG: one column per step group, steps that run at the same time stacked in a column,
+ * and curves that fan out from the step before and back in to the step after.
+ */
+function phaseFlowHtml(job: JobView, started: ReadonlySet<string>, plan?: readonly (readonly string[])[]): string {
+  const groups = phaseGroups(job, plan);
+  if (groups.length === 0) return "";
+  const heights = groups.map((group) => group.length * FLOW.h + (group.length - 1) * FLOW.gap);
+  const height = Math.max(...heights) + FLOW.box * 2 + FLOW.pad * 2;
+  const mid = height / 2;
+  const widths = groups.map((group) => FLOW.label + Math.max(...group.map((node) => node.label.length)) * FLOW.charW);
+  let x = FLOW.pad + FLOW.box;
+  const cols = groups.map((group, index) => {
+    const left = x;
+    x += (widths[index] ?? 0) + FLOW.col;
+    const top = mid - (heights[index] ?? 0) / 2;
+    return { left, right: left + (widths[index] ?? 0), nodes: group.map((node, row) => ({ node, cy: top + row * (FLOW.h + FLOW.gap) + FLOW.h / 2 })) };
+  });
+  const width = x - FLOW.col + FLOW.pad + FLOW.box;
+  const edges: string[] = [];
+  const nodes: string[] = [];
+  // A column of steps that run together is drawn as one dashed box. Lines meet the box, not each step in it.
+  const inset = (col: (typeof cols)[number]) => (col.nodes.length > 1 ? FLOW.box : 0);
+  cols.forEach((col, index) => {
+    const next = cols[index + 1];
+    if (next) {
+      const done = col.nodes.every(({ node }) => pillState(job, node) === "done") ? " done" : "";
+      edges.push(`<path class="fl-edge${done}" d="M${col.right + inset(col)} ${mid}H${next.left - inset(next)}"/>`);
+    }
+    for (const { node, cy } of col.nodes) nodes.push(flowNodeSvg(job, node, started, col.left, col.right - col.left, cy));
+  });
+  const parallel = cols
+    .filter((col) => col.nodes.length > 1)
+    .map((col) => `<rect class="fl-par" x="${col.left - FLOW.box}" y="${col.nodes[0]!.cy - FLOW.h / 2 - FLOW.box}" width="${col.right - col.left + FLOW.box * 2}" height="${col.nodes.length * FLOW.h + (col.nodes.length - 1) * FLOW.gap + FLOW.box * 2}" rx="14"><title>These run at the same time</title></rect>`);
+  return `<svg class="ph-flow" role="list" aria-label="Steps, steps in the same column run at the same time" viewBox="${-6} 0 ${width + 12} ${height}" width="${width + 12}" height="${height}" xmlns="http://www.w3.org/2000/svg">${parallel.join("")}${edges.join("")}${nodes.join("")}</svg>`;
+}
+
+function flowNodeSvg(job: JobView, node: PhaseNode, started: ReadonlySet<string>, left: number, width: number, cy: number): string {
+  const state = pillState(job, node);
+  const cx = left + 16;
+  const mark =
+    state === "done"
+      ? `<circle class="fl-mark" cx="${cx}" cy="${cy}" r="7"/><path class="fl-tick" d="M${cx - 3.2} ${cy + 0.2}l2.2 2.4 4.2-4.6"/>`
+      : state === "failed"
+        ? `<circle class="fl-mark" cx="${cx}" cy="${cy}" r="7"/><path class="fl-tick" d="M${cx - 2.6} ${cy - 2.6}l5.2 5.2m0-5.2l-5.2 5.2"/>`
+        : `<circle class="fl-dot" cx="${cx}" cy="${cy}" r="4.5"/>`;
+  const text = `<text class="fl-name" x="${left + 30}" y="${cy}" dominant-baseline="central">${escapeHtml(node.label)}</text>`;
+  const label = started.has(node.id) ? `<a href="${stepHref(job, node.id)}">${text}</a>` : text;
+  const title = node.durationMs !== undefined ? `${node.label}, ${formatDuration(node.durationMs)}` : node.label;
+  const current = !job.finished && state !== "done" && state !== "upcoming" ? ` aria-current="step"` : "";
+  return `<g class="fl-node ${state}" role="listitem" aria-label="${escapeHtml(node.label)} (${PILL_WORD[state]})"${current}><title>${escapeHtml(title)}</title><rect x="${left}" y="${cy - FLOW.h / 2}" width="${width}" height="${FLOW.h}" rx="${FLOW.h / 2}"/>${mark}${label}</g>`;
+}
+
 function progressRowHtml(job: JobView, started: ReadonlySet<string>, plan?: readonly (readonly string[])[]): string {
-  const chain = phaseChainHtml(job, started, plan);
+  const chain = phaseFlowHtml(job, started, plan);
   if (!chain) return "";
   const focus = stepFocus(job);
   const outcome = focus?.kind === "outcome" ? `<p class="prog-outcome">${escapeHtml(focus.label)}</p>` : "";

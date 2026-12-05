@@ -552,7 +552,7 @@ describe("step list", () => {
     const attention = buildAttention([featured]);
     const board = buildBoard([featured], events);
     const page = { csrf: "token", repos: [{ name: "web", path: "/repos/web" }], workflows: ["feature"] };
-    const count = (html: string, text: string) => html.split(`>${text}<`).length - 1;
+    const count = (html: string, text: string) => html.replace(/<title>.*?<\/title>/g, "").split(`>${text}<`).length - 1;
     const between = (html: string, start: string) => {
       const from = html.indexOf(start);
       assert.ok(from >= 0, `missing ${start}`);
@@ -569,7 +569,7 @@ describe("step list", () => {
     assert.equal(track.split('title="Your decision"').length - 1, 1);
     assert.equal(track.split('title="Approve"').length - 1, 0);
     assert.doesNotMatch(track, /Revise/);
-    const lists = { page: between(jobHtml, 'class="ph-chain"') };
+    const lists = { page: between(jobHtml, 'class="ph-flow"') };
     for (const [name, html] of Object.entries(lists)) {
       assert.equal(count(html, "Approver"), 1, `${name} Approver`);
       assert.equal(count(html, "Your decision"), 1, `${name} Your decision`);
@@ -779,25 +779,29 @@ describe("phase chain", () => {
     const at = html.indexOf('aria-label="Progress"');
     return html.slice(at, html.indexOf("</section>", at));
   };
-  const pill = (html: string, name: string) => html.match(new RegExp(`<li class="ph-pill [^"]*"[^>]*title="${name}[^"]*">[^]*?</li>`))?.[0] ?? "";
+  const pill = (html: string, name: string) => html.match(new RegExp(`<g class="fl-node [^"]*"[^>]*aria-label="${name} \\([^]*?</g>`))?.[0] ?? "";
   const doneUpTo = { spec: "done", build: "done", verify: "done" } as const;
 
-  it("puts the reviews that run together in one group between Verify and Approver, each with its own state", () => {
+  it("stacks the reviews that run together in one column between Verify and Approver, each with its own state", () => {
     const html = chain(job({ jobId: "SAMPLE-1", state: "running", steps: phases({ ...doneUpTo, security: "done", ux: "current", ui: "current" }) }));
-    const group = html.slice(html.indexOf('<li class="ph-par"'), html.indexOf("</ol></li>", html.indexOf('<li class="ph-par"')));
-    assert.match(html, /<li class="ph-par" role="group" aria-label="Run at the same time" title="These run at the same time">/);
-    assert.ok(html.indexOf("Verify") < html.indexOf('<li class="ph-par"') && html.indexOf('<li class="ph-par"') < html.indexOf("Approver"));
-    assert.match(pill(group, "Security"), /class="ph-pill done"[^]*ph-mark[^]*\(done\)/);
-    assert.match(pill(group, "UX"), /class="ph-pill current" aria-current="step"/);
-    assert.match(pill(group, "UI"), /class="ph-pill current" aria-current="step"/);
-    assert.match(pill(group, "Code"), /class="ph-pill upcoming"/);
+    assert.match(html, /<svg class="ph-flow"/);
+    assert.equal((html.match(/class="fl-par"/g) ?? []).length, 1);
+    const y = (name: string) => Number(/<rect x="[\d.]+" y="([\d.]+)"/.exec(pill(html, name))?.[1]);
+    const x = (name: string) => Number(/<rect x="([\d.]+)"/.exec(pill(html, name))?.[1]);
+    assert.equal(x("Security"), x("Code"));
+    assert.ok(y("Security") < y("UX") && y("UX") < y("UI"));
+    assert.ok(x("Verify") < x("Security") && x("Security") < x("Approver"));
+    assert.match(pill(html, "Security"), /class="fl-node done"[^]*\(done\)/);
+    assert.match(pill(html, "UX"), /class="fl-node current"[^>]*aria-current="step"/);
+    assert.match(pill(html, "UI"), /class="fl-node current"[^>]*aria-current="step"/);
+    assert.match(pill(html, "Code"), /class="fl-node upcoming"/);
     assert.equal((html.match(/aria-current="step"/g) ?? []).length, 2);
   });
 
-  it("shows a failed reviewer with a circle-x while the others keep their state", () => {
+  it("shows a failed reviewer with an x while the others keep their state", () => {
     const html = chain(job({ jobId: "SAMPLE-1", state: "failed", steps: phases({ ...doneUpTo, security: "done", ux: "done", ui: "done", code: "failed" }) }));
-    assert.match(pill(html, "Code"), /class="ph-pill failed" aria-current="step"[^]*ph-mark/);
-    assert.match(pill(html, "UI"), /class="ph-pill done"/);
+    assert.match(pill(html, "Code"), /class="fl-node failed"[^>]*aria-current="step"[^]*fl-tick/);
+    assert.match(pill(html, "UI"), /class="fl-node done"/);
     assert.match(html, /\(failed\)/);
   });
 
@@ -805,27 +809,27 @@ describe("phase chain", () => {
     const html = chain(
       job({ jobId: "SAMPLE-1", state: "needs-human", canApprove: true, steps: phases({ ...doneUpTo, security: "done", ux: "done", ui: "done", code: "done", approver: "done", approve: "current" }) }),
     );
-    assert.match(pill(html, "Your decision"), /class="ph-pill human" aria-current="step"/);
+    assert.match(pill(html, "Your decision"), /class="fl-node human"[^>]*aria-current="step"/);
     assert.match(pill(html, "Your decision"), /\(waiting for you\)/);
-    assert.equal((html.match(/class="ph-pill human"/g) ?? []).length, 1);
+    assert.equal((html.match(/class="fl-node human"/g) ?? []).length, 1);
   });
 
-  it("collapses a group that has not started into one quiet pill, so the row stays short", () => {
+  it("draws the reviews that have not started as a column too, so the parallel shape is visible", () => {
     const html = chain(job({ jobId: "SAMPLE-1", state: "running", steps: phases({ spec: "done", build: "current" }) }));
-    assert.doesNotMatch(html, /ph-par/);
-    assert.match(html, /<li class="ph-pill upcoming" title="Security, UX, UI, Code, Standards">[^]*Reviews <span class="ph-count">5<\/span>/);
+    assert.equal((html.match(/class="fl-par"/g) ?? []).length, 1);
+    assert.match(pill(html, "Standards"), /class="fl-node upcoming"/);
   });
 
   it("marks no pill as current for a finished job, and says the outcome under the chain", () => {
     const html = chain(job({ jobId: "SAMPLE-1", state: "done", prNumber: 88, steps: plan.map((id) => ({ id, phase: "done" as const })) }));
-    assert.doesNotMatch(html, /aria-current|ph-pill current|ph-pill human/);
-    assert.equal((html.match(/ph-pill done/g) ?? []).length, 13);
+    assert.doesNotMatch(html, /aria-current|fl-node current|fl-node human/);
+    assert.equal((html.match(/class="fl-node done"/g) ?? []).length, 13);
     assert.match(html, /<p class="prog-outcome">Merged #88<\/p>/);
   });
 
   it("groups the reviews without a plan too, as a queued job with no run folder has none", () => {
     const html = chain(job({ jobId: "SAMPLE-1", state: "running", steps: phases({ ...doneUpTo, security: "current" }) }), false);
-    assert.match(html, /<li class="ph-par" role="group"/);
+    assert.match(html, /class="fl-par"/);
   });
 });
 
@@ -958,10 +962,10 @@ describe("job page", () => {
     const outside = main.slice(0, progressAt) + main.slice(main.indexOf("</section>", progressAt), main.indexOf('aria-label="Job facts"'));
     for (const label of ["Spec", "Build"]) assert.equal(outside.split(`>${label}<`).length - 1, 1, label);
     assert.doesNotMatch(main, /pending/i);
-    assert.match(section(main, "Progress"), /<li class="ph-pill upcoming" title="Verify"><span class="ph-dot" aria-hidden="true"><\/span><span class="ph-name">Verify<span class="sr-only"> \(not started\)<\/span><\/span><\/li>/);
-    assert.match(section(main, "Progress"), /<li class="ph-pill done" title="Spec, 1m"><svg class="icon ph-mark"[^]*?<\/svg><span class="ph-name"><a href="\/jobs\/SAMPLE-1\/steps\/spec">Spec<\/a><span class="sr-only"> \(done\)<\/span><\/span><\/li>/);
-    // The reviews have not started, so they are one quiet pill with a count, not four.
-    assert.match(section(main, "Progress"), /<li class="ph-pill upcoming" title="Security, UX, UI, Code, Standards">[^]*?Reviews <span class="ph-count">5<\/span>/);
+    assert.match(section(main, "Progress"), /<g class="fl-node upcoming" role="listitem" aria-label="Verify \(not started\)">/);
+    assert.match(section(main, "Progress"), /<g class="fl-node done" role="listitem" aria-label="Spec \(done\)"><title>Spec, 1m<\/title>[^]*?<a href="\/jobs\/SAMPLE-1\/steps\/spec"><text class="fl-name"[^>]*>Spec<\/text><\/a>/);
+    // The reviews have not started but still show as one column of five.
+    assert.match(section(main, "Progress"), /class="fl-par"/);
 
     const side = sideOf(html);
     assert.match(side, /src\/a\.ts<\/span><span class="mono file-count">\+84 -12</);

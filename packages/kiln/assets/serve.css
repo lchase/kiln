@@ -1963,6 +1963,31 @@ button.live-summary[aria-expanded="true"] { white-space: pre-wrap; }
 .pl-icon.rejected { color: var(--state-failed); }
 .pl-icon.cancelled { color: var(--state-cancelled); }
 .pl-row.done .pl-title { color: var(--muted); }
+/* Flow diagram on the job page: an SVG, steps that run together stacked in a dashed column. */
+.ph-flow { display: block; max-width: 100%; height: auto; overflow: visible; font-size: var(--text-xs); }
+.fl-edge { fill: none; stroke: var(--line-strong); stroke-width: 1.5; }
+.fl-edge.done { stroke: color-mix(in srgb, var(--state-done) 55%, var(--line-strong)); }
+.fl-par { fill: color-mix(in srgb, var(--ink) 3%, transparent); stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.fl-node rect { fill: transparent; stroke: transparent; }
+.fl-name { fill: var(--faint); }
+.fl-name { font-family: inherit; }
+.fl-node a { cursor: pointer; }
+.fl-node a:hover .fl-name { fill: var(--code); }
+.fl-dot { fill: none; stroke: var(--faint); stroke-width: 1; }
+.fl-mark { fill: none; stroke: currentColor; stroke-width: 1.5; }
+.fl-tick { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.fl-node.done { color: var(--state-done); }
+.fl-node.done rect { stroke: color-mix(in srgb, var(--state-done) 45%, var(--line)); }
+.fl-node.done .fl-name { fill: var(--ink); }
+.fl-node.current rect { stroke: color-mix(in srgb, var(--primary) 70%, var(--line)); fill: color-mix(in srgb, var(--primary) 14%, var(--panel)); }
+.fl-node.current .fl-name { fill: var(--primary-text); }
+.fl-node.current .fl-dot { stroke: var(--primary-text); fill: var(--primary-text); }
+.fl-node.human rect { stroke: color-mix(in srgb, var(--state-needs-you) 70%, var(--line)); fill: color-mix(in srgb, var(--state-needs-you) 14%, var(--panel)); }
+.fl-node.human .fl-name { fill: var(--state-needs-you); }
+.fl-node.human .fl-dot { stroke: var(--state-needs-you); fill: var(--state-needs-you); }
+.fl-node.failed { color: var(--state-failed); }
+.fl-node.failed rect { stroke: color-mix(in srgb, var(--state-failed) 60%, var(--line)); }
+.fl-node.failed .fl-name { fill: var(--state-failed); }
 /* Phase chain on the job page: a named pill per step, parallel steps grouped in a dashed box. */
 .ph-chain { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) 0; margin: 0; padding: 0; list-style: none; }
 .ph-pill {
