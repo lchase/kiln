@@ -121,6 +121,15 @@ recommended local mode. The commands, the working call and every gotcha are in `
 Still to check: the Agent SDK through the shim with a real model call, a full job end to end, per-repo toolchain
 checkpoints, and shuru's stability (it is at v0.13).
 
+Last, once the provider works: one-command setup for anyone using Kiln. The images are what takes effort, and they
+are two `shuru checkpoint create` calls (see the spike doc): the official `claude-code` recipe (about 8 minutes, once)
+and a small derived `kiln-agent` checkpoint that adds the non-root user. Add `kiln sandbox setup` that checks shuru is
+installed and the machine is Apple Silicon, builds both checkpoints if missing (idempotent, safe to rerun, progress
+shown), and prints what it did. The same checks feed the sandbox settings screen (item 19) as a tick list with a
+Build button, and a failed check names the one command to run. A repo that needs more than git, ripgrep and the
+Claude CLI (node, python, a test runner) gets its own checkpoint derived from `kiln-agent`, built from the repo's
+profile. The two checkpoints take about 1.3 GB, so say so before building.
+
 ### 3. Quality and usage metrics from the event log
 
 The board deliberately shows no quality numbers, because none are recorded. The event log already has most of the
