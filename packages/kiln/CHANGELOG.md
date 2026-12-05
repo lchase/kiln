@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.31.0](https://github.com/lchase/kiln/compare/kiln-v0.30.0...kiln-v0.31.0) (2026-12-05)
+
+
+### Features
+
+* **kiln:** add a standards review and an evidence step to the feature workflow ([#140](https://github.com/lchase/kiln/issues/140)) ([bf4bf2f](https://github.com/lchase/kiln/commit/bf4bf2f5e26ceab53ba4bbba6ac8bb348cc7afb9))
+* **kiln:** job header with a back button, details card, PR button and Stop job button ([#144](https://github.com/lchase/kiln/issues/144)) ([0d84314](https://github.com/lchase/kiln/commit/0d84314437faf0c1b235aea99dd87f8006e0f0e0))
+* **kiln:** review a job's diff file by file at the approve gate ([#147](https://github.com/lchase/kiln/issues/147)) ([606d0b0](https://github.com/lchase/kiln/commit/606d0b0f8d3c70b8ad9f62ab634636147f090a77))
+* **kiln:** ship pr, code-review, tdd, show-evidence and smart-review as built-in skills ([#138](https://github.com/lchase/kiln/issues/138)) ([ac0133c](https://github.com/lchase/kiln/commit/ac0133c239b17a7e9b39384b74e4e9164710312e))
+* **serve:** needs-you action opens the PR for jobs waiting to merge ([#156](https://github.com/lchase/kiln/issues/156)) ([7cbfdee](https://github.com/lchase/kiln/commit/7cbfdee7df2f7ec38587314c7529401682e3d26d))
+
+
+### Bug Fixes
+
+* **kiln:** cancelled and rejected list rows no longer get a green icon ([#145](https://github.com/lchase/kiln/issues/145)) ([1a32274](https://github.com/lchase/kiln/commit/1a322740c0b61f79de2f1cb8f24cab9d9bf79718))
+* **kiln:** keep progress pills visible on hover and drop versions line from PR bodies ([#143](https://github.com/lchase/kiln/issues/143)) ([63e4d66](https://github.com/lchase/kiln/commit/63e4d664555b7fd7c754697566794cbb32704a18))
+* **kiln:** stop, revise and retry wait for a running tick instead of failing ([#146](https://github.com/lchase/kiln/issues/146)) ([199071a](https://github.com/lchase/kiln/commit/199071a7e6793a98f0714de994ae018d35fa9dec))
+* **serve:** answer within seconds of starting, and stop the tick child with serve ([#157](https://github.com/lchase/kiln/issues/157)) ([790f292](https://github.com/lchase/kiln/commit/790f2924e747399415575805db87fd7bb9773d24))
+* **serve:** start listening when a previous tick still holds the lock ([#154](https://github.com/lchase/kiln/issues/154)) ([db88ac4](https://github.com/lchase/kiln/commit/db88ac417113e27e02d0f4f5d8842a4f3abc4bbf))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @lchase/yak bumped from 0.11.0 to 0.12.0
+
 ## [0.30.0](https://github.com/lchase/kiln/compare/kiln-v0.29.0...kiln-v0.30.0) (2026-12-02)
 
 

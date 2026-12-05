@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/lchase/kiln/compare/yak-v0.11.0...yak-v0.12.0) (2026-12-05)
+
+
+### Features
+
+* **yak:** add validate and inspect commands ([#141](https://github.com/lchase/kiln/issues/141)) ([25c9c5c](https://github.com/lchase/kiln/commit/25c9c5c22b8303108cb830e4a31dcaefe3730890))
+
 ## [0.11.0](https://github.com/lchase/kiln/compare/yak-v0.10.2...yak-v0.11.0) (2026-12-02)
 
 
