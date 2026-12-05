@@ -12,3 +12,4 @@ dist-test/
 # yak journals and cache, if a checkout inside this repo is ever ticked.
 .runs/
 .yak/
+.DS_Store
