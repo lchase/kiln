@@ -6,7 +6,7 @@ import type { KilnEvent } from "../src/events.js";
 import { ICON_LUCIDE, ICONS } from "../src/icons.js";
 import { QUIET_AFTER_MS, doneMetrics } from "../src/job-view.js";
 import type { StatusJobView, StatusState } from "../src/report.js";
-import { needsYouSentence, renderApp, repoTone, statsStripHtml, stepTrackHtml, workflowLabel } from "../src/serve-page.js";
+import { needsYouAction, needsYouSentence, renderApp, repoTone, statsStripHtml, stepTrackHtml, workflowLabel } from "../src/serve-page.js";
 import { statsFor } from "../src/board-view.js";
 
 const now = Date.parse("2026-11-20T12:00:00.000Z");
@@ -182,6 +182,13 @@ describe("pipeline board", () => {
     // The state chip reads "needs you", not the internal state name.
     assert.match(page, /<span class="chip [^"]*">needs you<\/span>/);
     assert.doesNotMatch(page, /<span class="chip [^"]*">needs-human<\/span>/);
+  });
+
+  it("opens the pull request, not the job page, for a pull request waiting to merge", () => {
+    const pr = { jobId: "j1", state: "in-review", prNumber: 92, prUrl: "https://github.com/o/r/pull/92" };
+    assert.equal(needsYouAction(pr, "card-btn").includes('href="https://github.com/o/r/pull/92" target="_blank" rel="noopener">Open PR #92'), true);
+    assert.match(needsYouAction({ ...pr, prUrl: "javascript:alert(1)" }, "card-btn"), /href="\/jobs\/j1">Review</);
+    assert.match(needsYouAction({ ...pr, state: "needs-human" }, "card-btn"), /href="\/jobs\/j1">Review</);
   });
 
   it("words the needs-you reason for a pull request", () => {

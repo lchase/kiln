@@ -355,18 +355,19 @@ describe("step page", () => {
   it("links the job page's progress names and step headings for started steps only", () => {
     const main = render(undefined);
     const progress = slice(main, 'aria-label="Progress"', "</section>");
-    assert.match(progress, /<a href="\/jobs\/SAMPLE-1\/steps\/spec">Spec<\/a>/);
-    assert.match(progress, /<a href="\/jobs\/SAMPLE-1\/steps\/verify">Verify<\/a>/);
+    assert.match(progress, /<a href="\/jobs\/SAMPLE-1\/steps\/spec"><text[^>]*>Spec<\/text><\/a>/);
+    const link = (step: string, label: string) => new RegExp(`<a href="/jobs/SAMPLE-1/steps/${step}"><text[^>]*>${label}</text></a>`);
+    assert.match(progress, link("verify", "Verify"));
     // Each review is its own pill. A started one links to its step, one that has not started is plain text.
     for (const [step, label] of [["security", "Security"], ["ux", "UX"]]) {
-      assert.match(progress, new RegExp(`<a href="/jobs/SAMPLE-1/steps/${step}">${label}</a>`), label);
+      assert.match(progress, link(step as string, label as string), label);
     }
     for (const label of ["UI", "Code"]) {
-      assert.match(progress, new RegExp(`<span class="ph-name">${label}<span class="sr-only">`), label);
-      assert.doesNotMatch(progress, new RegExp(`>${label}</a>`), label);
+      assert.match(progress, new RegExp(`<text[^>]*>${label}</text></g>`), label);
+      assert.doesNotMatch(progress, new RegExp(`>${label}</text></a>`), label);
     }
     for (const label of ["Approver", "Your decision", "Land"]) {
-      assert.match(progress, new RegExp(`<span class="ph-name">${label}<span class="sr-only">`), label);
+      assert.match(progress, new RegExp(`<text[^>]*>${label}</text></g>`), label);
     }
     // The running step keeps its live card. A step that is not running is a table row.
     assert.match(main, /<h2 id="step-ux"><a href="\/jobs\/SAMPLE-1\/steps\/ux">UX<\/a><\/h2>/);
