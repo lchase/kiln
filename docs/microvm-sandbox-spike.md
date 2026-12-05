@@ -14,6 +14,13 @@ credentials. Docker works only through a Podman alias and still leaves `verify` 
 microVM (its own Linux kernel, Apple's Virtualization.framework), which is stronger isolation than a container and
 needs no separate proxy container.
 
+## What was read
+
+Not everything. I used `--help`, the website examples, hands-on runs, `docs/rfcs/0012-guest-api.md` (the stdin and
+process sections) and the `@superhq/shuru` README and source. RFC 0012 describes `shuru-node`, a Linux agent that is
+still a draft, so it is not the macOS CLI used here. Still unread and likely relevant: 0004 (guest services), 0005
+(recipes), 0013 and 0002 (secrets), 0015 (run as user), 0009 and 0010 (snapshots and fast boot).
+
 ## What was confirmed
 
 - A VM boots in about 1.2s from the base image and 0.7s from a checkpoint. The disk resets on every run.
@@ -34,12 +41,19 @@ needs no separate proxy container.
 
 ## What did not work, and what to do
 
-- **Stdin is not forwarded.** `echo hi | shuru run -- cat` hangs, and so did the Agent SDK with a
-  `spawnClaudeCodeProcess` that spawns `shuru run`: it never produced a message. Stdout streams line by line, so only
-  the input direction is missing. Yak's `claude-code` adapter talks to the CLI over stdin and stdout through the SDK,
-  so swapping `docker run` for `shuru run` is not a drop-in. Options: one-shot `claude -p` per step with the prompt as
-  an argument (the call below), or shuru's TypeScript SDK (`@superhq/shuru`, unchecked). Also ask upstream for stdin
-  passthrough. A one-shot call prints "no stdin data received in 3s" unless stdin is `< /dev/null`.
+- **`shuru run` does not forward host stdin, but shuru's TypeScript SDK does.** Six variants hung or returned nothing
+  through the plain CLI: `echo hi | shuru run -- cat`, a pipe into `read`, a file redirect, `head -c`, `< /dev/null`
+  into `cat`, and a here-string. The website examples (`shuru run -- echo ...`) only use stdout, which streams fine
+  line by line, so they do not contradict this. Yak's `claude-code` adapter drives the CLI over stdin and stdout
+  through the Agent SDK, so a `spawnClaudeCodeProcess` that just spawns `shuru run` never produced a message.
+  `@superhq/shuru` 0.6.0 (`Sandbox.start({ from, mounts, secrets, network, allowHostWrites, user })`, then
+  `sb.spawn(cmd)` with `proc.write()`, `proc.on("stdout")` and `proc.kill()`) does work: a `cat` echoed two separate
+  writes back live. It drives a hidden `shuru run --stdio` mode, ships TypeScript source and uses `Bun.spawn`, and its
+  handle has no stdin-EOF call. So the adapter swap is a shim: a `spawnClaudeCodeProcess` that returns an object
+  whose `stdin`, `stdout`, `stderr`, `kill` and `exit` map onto the SDK's process. Not yet tested: the Agent SDK
+  through that shim with a real model call, and running the SDK from Node (yak is Node 22) instead of Bun.
+  The fallback is a one-shot `claude -p` per step (the call below). A one-shot call prints "no stdin data received in
+  3s" unless stdin is `< /dev/null`.
 - **Claude refuses `--dangerously-skip-permissions` as root.** The recipe image has no normal user. Derive a
   checkpoint with one (see below) and run as it with `runuser -u agent --` (`shuru run --user` needs a user that
   exists in the image).
@@ -87,5 +101,7 @@ run. The two checkpoints take about 1.3 GB (`shuru checkpoint list`, `shuru chec
 - A toolchain checkpoint per repo, and running `verify` in the VM with a test suite that needs the network.
 - Structured output (`--json-schema`), session resume (`--resume`) and the tool allowlist through the one-shot path.
 - Whether the build prompt includes `prompts/factory/builder.md` (`build.md` points at "the factory instructions").
-- Whether shuru's TypeScript SDK exposes a process with stdin.
+- The Agent SDK through a `spawnClaudeCodeProcess` shim over the shuru SDK, with a real model call, and whether the
+  missing stdin-EOF matters.
+- Running the shuru SDK from Node, or driving `shuru run --stdio` directly (its protocol is not documented here).
 - Shuru's stability: it is at v0.13 and the recipe format is an RFC.

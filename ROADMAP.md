@@ -110,17 +110,25 @@ recommended local mode. The commands, the working call and every gotcha are in `
 - A real model call works. `claude -p "<prompt>" --output-format stream-json --verbose --dangerously-skip-permissions`
   in the VM, with the OAuth token supplied only through `--secret`, wrote the file into the worktree (it appeared on
   the host), streamed events as they happened, and cost about three cents. The guest never held the real token.
-- Blocker: `shuru run` does not forward stdin to the guest command (`echo hi | shuru run -- cat` hangs). Yak's
-  `claude-code` adapter drives the CLI through the Agent SDK over stdin and stdout, so the swap is not a drop-in:
-  the SDK's `spawnClaudeCodeProcess` child never produced a message. Stdout streams fine. Two ways round it, to be
-  chosen in a short spike: (a) run each step as a one-shot `claude -p` with the prompt as an argument and read
-  `stream-json` from stdout, which needs yak to build that command and parse the stream itself, and to carry
-  `--resume`, `--json-schema` and the tool allowlist as flags; or (b) use shuru's TypeScript SDK
-  (`@superhq/shuru`), which may expose a process with stdin, then give the SDK a child shaped like that. Also ask
-  shuru upstream for stdin passthrough.
+- `shuru run` does not forward host stdin (the plain CLI only; stdout streams fine). Yak's `claude-code` adapter
+  drives the CLI through the Agent SDK over stdin and stdout, so a `spawnClaudeCodeProcess` that spawns `shuru run`
+  never produced a message. Shuru's TypeScript SDK (`@superhq/shuru`) does support stdin: `sb.spawn()` plus
+  `proc.write()` echoed two writes live. The plan is a shim that gives the Agent SDK a `SpawnedProcess` backed by the
+  shuru SDK's process (it uses Bun and has no stdin-EOF call, so check both). The fallback is a one-shot
+  `claude -p` per step, reading `stream-json` from stdout, which needs yak to carry `--resume`, `--json-schema` and
+  the tool allowlist as flags.
 
-Still to check: a full job end to end, per-repo toolchain checkpoints, structured output and session resume through
-the one-shot path, and shuru's stability (it is at v0.13).
+Still to check: the Agent SDK through the shim with a real model call, a full job end to end, per-repo toolchain
+checkpoints, and shuru's stability (it is at v0.13).
+
+Last, once the provider works: one-command setup for anyone using Kiln. The images are what takes effort, and they
+are two `shuru checkpoint create` calls (see the spike doc): the official `claude-code` recipe (about 8 minutes, once)
+and a small derived `kiln-agent` checkpoint that adds the non-root user. Add `kiln sandbox setup` that checks shuru is
+installed and the machine is Apple Silicon, builds both checkpoints if missing (idempotent, safe to rerun, progress
+shown), and prints what it did. The same checks feed the sandbox settings screen (item 19) as a tick list with a
+Build button, and a failed check names the one command to run. A repo that needs more than git, ripgrep and the
+Claude CLI (node, python, a test runner) gets its own checkpoint derived from `kiln-agent`, built from the repo's
+profile. The two checkpoints take about 1.3 GB, so say so before building.
 
 ### 3. Quality and usage metrics from the event log
 
