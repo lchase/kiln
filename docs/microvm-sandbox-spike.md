@@ -89,6 +89,26 @@ as a `secrets` entry. The prompt asked for a file. Result: `subtype: success`, t
   until it is, keep an already received result in a try/catch.
 - The SDK's stderr is not part of `SpawnedProcess`, so log the guest's stderr from `proc.on("stderr")` yourself.
 
+## A full Kiln job
+
+A `feature` job on a throwaway repo (one commit, a spec for a small shell script, `sh test.sh` as the test command,
+delivery `local`, `sandbox.mode: microvm`, a scratch Kiln home) ran spec, build, verify, five reviewers, merge,
+evidence, approver and land to `done` for about $1.01 and one round. Checked in the run:
+
+- The builder wrote the files and never tried to commit, following the "Git in this run" note. The host verify
+  wrapper made the commit (`kiln: <title>`) before the test ran, and the test passed on the host.
+- A reviewer ran `git diff <base>` inside the VM and saw the new files, so reviewers do not get an empty diff.
+- The approver's decision, the gate and `kiln approve` (land, then `finished: ok`) worked. Delivery was local, so the
+  result is a `yak/<run-id>` branch and `main` is untouched.
+
+It found one bug the unit tests could not. Kiln mounts its built-in skill directories and yak a private wrapper, and
+both usually live outside the repo. shuru only mounts directories under the one it runs in, so the common parent of
+all mounts became `/`, where shuru refuses: `cannot use mounts when the current working directory is '/'`. The
+provider now copies those directories under the repo (`.yak/sandbox-skills/<id>`, removed afterwards) and mounts the
+copy at the original path.
+
+Not covered: a repo that needs a real toolchain, which waits on the shared `kiln-dev` checkpoint (roadmap item 2).
+
 ## How to reproduce
 
 Build the images once (about 8 minutes for the recipe, seconds for the second):
@@ -116,7 +136,6 @@ run. The two checkpoints take about 1.3 GB (`shuru checkpoint list`, `shuru chec
 
 ## Not yet checked
 
-- A full Kiln job end to end through a `microvm` provider.
 - A toolchain checkpoint per repo, and running `verify` in the VM with a test suite that needs the network.
 - Structured output (`--json-schema`), session resume (`--resume`) and the tool allowlist through the one-shot path.
 - Whether the build prompt includes `prompts/factory/builder.md` (`build.md` points at "the factory instructions").
