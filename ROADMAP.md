@@ -131,6 +131,21 @@ Build button, and a failed check names the one command to run. A repo that needs
 Claude CLI (node, python, a test runner) gets its own checkpoint derived from `kiln-agent`, built from the repo's
 profile. The two checkpoints take about 1.3 GB, so say so before building.
 
+Setup budget. How much a new user has to do decides whether they adopt this, so the target is fixed up front and a
+change that adds a step needs a reason. Today's Docker sandbox needs: install Docker or Podman, build two images, and
+export a token in the shell that runs serve. The `microvm` target is two commands, one paste and one wait:
+
+1. `brew install superhq-ai/tap/shuru` (once).
+2. `kiln sandbox setup`: checks the machine, asks for a Claude token (from `claude setup-token`) and stores it, builds
+   the checkpoints (about 8 minutes the first time, with progress), and sets `sandbox.mode` to `microvm`.
+
+Nothing else: no image names, no config editing, no per-run token. The token is the hard part, because the VM cannot
+use the macOS keychain login that host runs use, and a desktop app opened from Finder has an empty environment. Kiln
+reads `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` from the environment first (so CI and the shell still work),
+then from a macOS Keychain entry that `kiln sandbox setup` writes. It does not go in `kiln.config.json`, which is
+plain text. To decide: whether setup may read the Keychain entry that `claude` itself keeps (undocumented, so
+probably not), or always asks for a paste.
+
 ### 3. Quality and usage metrics from the event log
 
 The board deliberately shows no quality numbers, because none are recorded. The event log already has most of the
