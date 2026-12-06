@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process'
 import { z } from 'zod'
 import type { CommandStep, StepFailure } from '../ir/types.js'
+import { microvmProvider } from '../sandbox/microvm.js'
+import type { CommandChild } from '../sandbox/provider.js'
 
 export const CommandResultSchema = z.object({
   stdout: z.string().optional(),
@@ -80,16 +82,25 @@ export function runCommandStep(
   const failOn = step.failOn ?? 'exitCode'
 
   return new Promise((resolve, reject) => {
-    const child =
-      step.sandbox === 'docker'
-        ? spawn('docker', dockerRunArgs(step, cwd), {
-            ...(extraEnv ? { env: { ...process.env, ...extraEnv } } : {}),
+    const sandboxed = step.sandbox === 'docker' || step.sandbox === 'microvm'
+    const child: CommandChild =
+      step.sandbox === 'microvm'
+        ? microvmProvider.runCommand!({
+            cwd,
+            run: step.run,
+            ...(step.cwd !== undefined ? { subdir: step.cwd } : {}),
+            ...(step.image !== undefined ? { image: step.image } : {}),
+            ...(extraEnv ? { env: extraEnv } : {}),
           })
-        : spawn(step.run, {
-            cwd: step.cwd ?? cwd,
-            shell: true,
-            ...(extraEnv ? { env: { ...process.env, ...extraEnv } } : {}),
-          })
+        : step.sandbox === 'docker'
+          ? spawn('docker', dockerRunArgs(step, cwd), {
+              ...(extraEnv ? { env: { ...process.env, ...extraEnv } } : {}),
+            })
+          : spawn(step.run, {
+              cwd: step.cwd ?? cwd,
+              shell: true,
+              ...(extraEnv ? { env: { ...process.env, ...extraEnv } } : {}),
+            })
 
     let stdout = ''
     let stderr = ''
@@ -136,10 +147,10 @@ export function runCommandStep(
       settled = true
       clearTimers()
       reject(
-        step.sandbox === 'docker'
+        sandboxed
           ? new CommandStepFailedError({
               reason: 'sandbox-error',
-              detail: `docker failed to start for command "${step.run}": ${err.message}`,
+              detail: `${step.sandbox} failed to start for command "${step.run}": ${err.message}`,
               recoverable: false,
             })
           : new CommandStepFailedError({

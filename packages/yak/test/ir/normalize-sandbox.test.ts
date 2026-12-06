@@ -82,10 +82,9 @@ steps:
     expect(step.image).toBe('kiln-agent')
   })
 
-  it('rejects sandbox: microvm on a command step until command steps support it', () => {
-    expect(() =>
-      normalizeWorkflow(
-        parse(`
+  it('loads sandbox: microvm from a command step', () => {
+    const workflow = normalizeWorkflow(
+      parse(`
 name: w
 version: "1"
 steps:
@@ -93,9 +92,12 @@ steps:
     command:
       run: npm test
       sandbox: microvm
+      image: my-repo-cp
 `),
-      ),
-    ).toThrow()
+    )
+    const step = workflow.steps[0] as CommandStep
+    expect(step.sandbox).toBe('microvm')
+    expect(step.image).toBe('my-repo-cp')
   })
 
   it('loads sandbox and image from a command step', () => {

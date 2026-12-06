@@ -111,7 +111,7 @@ const execFileAsync = promisify(execFile)
 
 /** Fail the whole workflow before any run starts if an agent step wants a microVM this machine cannot run. */
 async function checkMicrovmAvailableFor(steps: Step[]): Promise<void> {
-  if (!steps.some((step) => step.kind === 'agent' && step.sandbox === 'microvm')) return
+  if (!steps.some((step) => (step.kind === 'agent' || step.kind === 'command') && step.sandbox === 'microvm')) return
   try {
     await checkMicrovmAvailable()
   } catch (err) {

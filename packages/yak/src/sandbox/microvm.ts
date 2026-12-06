@@ -1,11 +1,12 @@
 import { execFile } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { PassThrough, Writable } from 'node:stream'
 import { promisify } from 'node:util'
 import type { SpawnedProcess, SpawnOptions as SdkSpawnOptions } from '@anthropic-ai/claude-agent-sdk'
 import { DEFAULT_ALLOWED_DOMAINS } from '../adapters/sandbox-network.js'
-import type { AgentLaunch, AgentSandbox, SandboxProvider } from './provider.js'
+import type { AgentLaunch, AgentSandbox, CommandChild, CommandLaunch, SandboxProvider } from './provider.js'
 import { ShuruVm, type ShuruStartOptions } from './shuru-client.js'
 
 const execFileAsync = promisify(execFile)
@@ -17,6 +18,14 @@ export const MICROVM_USER = 'agent'
 export const MICROVM_CLI_PATH = '/opt/claude-code/claude'
 const GUEST_WORKDIR = '/work'
 const GUEST_GITDIR = '/gitdir'
+/** The mounted worktree is owned by the host user, not the guest's `agent`, so git would refuse it as
+ * "dubious ownership". Trusting it applies inside the throwaway guest only. */
+const GUEST_ENV = {
+  HOME: `/home/${MICROVM_USER}`,
+  GIT_CONFIG_COUNT: '1',
+  GIT_CONFIG_KEY_0: 'safe.directory',
+  GIT_CONFIG_VALUE_0: '*',
+}
 /** Only the token for the Anthropic API crosses into the VM, and only as a proxy secret. */
 const CREDENTIAL_ENV = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY']
 /** The SDK env vars the CLI needs. The host environment is never forwarded. */
@@ -88,6 +97,24 @@ export function commonRoot(paths: readonly string[]): string {
   return split[0]!.slice(0, n).join(path.sep) || path.sep
 }
 
+/** Pure of the VM: how the worktree, its git dir and any skill directories are mounted. */
+export function planWorktree(
+  cwd: string,
+  skillMounts: readonly string[],
+): { mounts: Record<string, string>; root: string; setup: string | undefined } {
+  const git = linkedWorktreeGit(cwd)
+  const mounts: Record<string, string> = { [cwd]: `${GUEST_WORKDIR}:rw` }
+  if (git) mounts[git.commonDir] = `${GUEST_GITDIR}:ro`
+  for (const skill of skillMounts) mounts[skill] = `${skill}:ro`
+  return {
+    mounts,
+    root: commonRoot(Object.keys(mounts)),
+    setup: git
+      ? `mkdir -p ${shellQuote(path.dirname(git.commonDir))} && ln -s ${GUEST_GITDIR} ${shellQuote(git.commonDir)}`
+      : undefined,
+  }
+}
+
 export interface MicrovmPlan {
   start: ShuruStartOptions
   /** Setup run as root before the agent starts: makes the worktree's `.git` path resolve. */
@@ -103,12 +130,8 @@ export function planMicrovm(launch: AgentLaunch, env: NodeJS.ProcessEnv): Microv
         `or ANTHROPIC_API_KEY. The macOS keychain login is not available inside the VM.`,
     )
   }
-  const git = linkedWorktreeGit(launch.cwd)
   const hosts = launch.allowedDomains ?? DEFAULT_ALLOWED_DOMAINS
-  const mounts: Record<string, string> = { [launch.cwd]: `${GUEST_WORKDIR}:rw` }
-  if (git) mounts[git.commonDir] = `${GUEST_GITDIR}:ro`
-  for (const skill of launch.skillMounts) mounts[skill] = `${skill}:ro`
-  const root = commonRoot(Object.keys(mounts))
+  const { mounts, root, setup } = planWorktree(launch.cwd, launch.skillMounts)
   return {
     start: {
       from: launch.image ?? MICROVM_DEFAULT_CHECKPOINT,
@@ -121,9 +144,7 @@ export function planMicrovm(launch: AgentLaunch, env: NodeJS.ProcessEnv): Microv
       user: MICROVM_USER,
       cwd: root,
     },
-    setup: git
-      ? `mkdir -p ${shellQuote(path.dirname(git.commonDir))} && ln -s ${GUEST_GITDIR} ${shellQuote(git.commonDir)}`
-      : undefined,
+    setup,
   }
 }
 
@@ -203,9 +224,63 @@ export function vmSpawnedProcess(
   } as SpawnedProcess
 }
 
+/** A command step in a VM. No network (no `--allow-net`) and no credential: only the worktree is mounted. */
+export function microvmRunCommand(
+  launch: CommandLaunch,
+  start: (opts: ShuruStartOptions) => Promise<Pick<ShuruVm, 'run' | 'spawn' | 'stop'>> = ShuruVm.start,
+): CommandChild {
+  const child = new EventEmitter() as EventEmitter & CommandChild & { stdout: PassThrough; stderr: PassThrough }
+  child.stdout = new PassThrough()
+  child.stderr = new PassThrough()
+  let killRequested = false
+  let kill: () => void = () => {
+    killRequested = true
+  }
+  child.kill = () => {
+    kill()
+    return true
+  }
+  void (async () => {
+    let vm: Awaited<ReturnType<typeof start>> | undefined
+    try {
+      const { mounts, root, setup } = planWorktree(launch.cwd, [])
+      vm = await start({
+        from: launch.image ?? MICROVM_DEFAULT_CHECKPOINT,
+        allowHostWrites: true,
+        mounts,
+        user: MICROVM_USER,
+        cwd: root,
+      })
+      if (setup) {
+        const r = await vm.run(['sh', '-c', setup], { user: 'root' })
+        if (r.code !== 0) throw new Error(`microvm setup failed (${r.code}): ${r.output.trim()}`)
+      }
+      const proc = await vm.spawn(['sh', '-c', launch.run], {
+        cwd: launch.subdir ? `${GUEST_WORKDIR}/${launch.subdir}` : GUEST_WORKDIR,
+        env: { ...GUEST_ENV, ...launch.env },
+      })
+      kill = () => void proc.kill().catch(() => {})
+      if (killRequested) kill()
+      const ended = (s: PassThrough) => new Promise<void>((resolve) => s.once('end', () => resolve()))
+      proc.stdout.pipe(child.stdout)
+      proc.stderr.pipe(child.stderr)
+      const [code] = await Promise.all([proc.exited, ended(child.stdout), ended(child.stderr)])
+      child.emit('close', code, null)
+    } catch (err) {
+      child.stdout.end()
+      child.stderr.end()
+      child.emit('error', err as Error)
+    } finally {
+      await vm?.stop().catch(() => {})
+    }
+  })()
+  return child
+}
+
 /** The local microVM sandbox: one shuru VM per agent step, booted from a checkpoint. */
 export const microvmProvider: SandboxProvider = {
   id: 'microvm',
+  runCommand: (launch) => microvmRunCommand(launch),
   async prepareAgent(launch: AgentLaunch): Promise<AgentSandbox> {
     const plan = planMicrovm(launch, process.env)
     const vm = await ShuruVm.start(plan.start)
@@ -220,7 +295,7 @@ export const microvmProvider: SandboxProvider = {
     }
     return {
       spawn: (o: SdkSpawnOptions) => {
-        const env: Record<string, string> = { HOME: `/home/${MICROVM_USER}` }
+        const env: Record<string, string> = { ...GUEST_ENV }
         for (const [k, v] of Object.entries(o.env)) if (v !== undefined && FORWARDED_ENV.test(k)) env[k] = v
         // `o.command` is a host path and is dropped; only the portable CLI flags cross over.
         return vmSpawnedProcess(vm, [MICROVM_CLI_PATH, ...o.args], {
