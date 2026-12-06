@@ -122,6 +122,11 @@ export interface MaterializeOptions {
   skillDirs?: readonly string[];
   /** The shipped skills. Added only to an agent step that names `skills`, so other steps do not carry them. */
   builtinSkillDirs?: readonly string[];
+  /**
+   * The agent runs where git writes are refused (a microVM sandbox) and the host commits for it. Appends
+   * {@link HOST_COMMITS_NOTE} to the build and fix prompts only. Off, the prompts are byte-identical.
+   */
+  hostCommits?: boolean;
   /** Called once per rewritten `prompts/kiln/*` ref with the absolute file written and the parts it was built from. */
   onPrompt?: (absolutePath: string, parts: ComposedPrompt) => void;
 }
@@ -135,6 +140,14 @@ export interface ComposedPrompt {
   /** The exact text written for a launch. */
   combined: string;
 }
+
+/** Appended to the build and fix prompts of a microVM run. The packaged prompts tell the agent to commit. */
+export const HOST_COMMITS_NOTE = `
+
+## Git in this run
+
+This run's sandbox refuses git writes: \`git add\` and \`git commit\` fail with "Unable to create '.../index.lock': Permission denied". Ignore any instruction above to commit. Do not retry or work around it, and do not report it as a blocker. Leave your changes in the working tree. Kiln commits them on the host after you finish. Reading git (\`status\`, \`diff\`, \`log\`) works.
+`;
 
 export function materializeWorkflow(
   kilnDir: string,
@@ -375,6 +388,9 @@ function writeCombinedPrompt(
   options: MaterializeOptions,
 ): { path: string; parts: ComposedPrompt } {
   const parts = composePrompt(preambleRel, options);
+  if (options.hostCommits && /^prompts\/kiln\/(build|fix)\.md$/.test(preambleRel)) {
+    parts.combined += HOST_COMMITS_NOTE;
+  }
   const digest = createHash("sha256").update(parts.combined).digest("hex").slice(0, 16);
   const outPath = join(destDir, `${basename(preambleRel, ".md")}-${digest}.md`);
   writeFileSync(outPath, parts.combined);

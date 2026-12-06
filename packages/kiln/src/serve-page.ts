@@ -925,7 +925,7 @@ function jobRow(job: BoardJob, section: "repos" | "history", csrf: string, clock
   const classes = ["job"];
   if (job.scheduledRetry) classes.push("retrying");
   const repo = section === "repos" ? "" : `<span class="meta">${escapeHtml(job.repo)}</span>`;
-  const sandbox = job.sandboxed ? `<span class="meta">sandbox · docker</span>` : "";
+  const sandbox = job.sandboxed ? `<span class="meta">sandbox</span>` : "";
   const pr = section === "repos" && job.state === "in-review" ? `<span class="meta">PR review</span>` : "";
   const retrying =
     job.scheduledRetry && job.nextRetryAt

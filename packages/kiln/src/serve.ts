@@ -50,7 +50,7 @@ import { cachedGitHub, defaultHost, type KilnHost, type PullRequestViewCache } f
 import { intakeJobs } from "./intake-http.js";
 import { isJobId, jobBasename, packageRoot } from "./paths.js";
 import { pullRequestPanel, snapshotKey, type PullRequestSnapshotCache } from "./pr-panel.js";
-import { SANDBOX_PREFLIGHT_PREFIX, sandboxIsEnabled } from "./sandbox.js";
+import { SANDBOX_PREFLIGHT_PREFIX, sandboxTargets } from "./sandbox.js";
 import type { StatusJobView } from "./report.js";
 import {
   isSettingsSection,
@@ -164,7 +164,7 @@ export function startServe(options: ServeOptions): Promise<void> {
             url: `http://${address.address}:${address.port}`,
             ...(options.tickSeconds !== undefined ? { tickSeconds: options.tickSeconds } : {}),
             paused: isPaused(state.config.kilnDir),
-            sandbox: sandboxIsEnabled(state.config) ? "docker" : "off",
+            sandbox: sandboxTargets(state.config)[0]?.mode ?? "off",
             overlay: overlayLoadCounts(state.config.overlay, state.config.reviewPrompt),
           }),
           state.secrets,

@@ -98,13 +98,13 @@ export const JiraSettingsSchema = JiraConfigSchema.pick({
 }).strict();
 
 /**
- * Opt-in Docker sandbox. Omitted mode means off at that layer.
- * `image` overrides yak's `yak-agent-sandbox:latest`.
+ * Opt-in sandbox: `docker` containers or `microvm` (shuru, macOS on Apple Silicon). Omitted mode means off at that layer.
+ * `image` overrides yak's `yak-agent-sandbox:latest` (docker) or the `kiln-agent` checkpoint (microvm).
  * `allowDomains` replaces the built-in host list when set.
  */
 const HOSTNAME = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
 export const SandboxSettingsSchema = z.object({
-  mode: z.enum(["off", "docker"]).optional(),
+  mode: z.enum(["off", "docker", "microvm"]).optional(),
   image: z
     .string()
     .min(1)
