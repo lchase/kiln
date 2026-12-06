@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -50,6 +50,41 @@ describe('linkedWorktreeGit', () => {
     const found = linkedWorktreeGit(worktree)
     expect(found?.commonDir).toBe(path.join(repo, '.git'))
     expect(found?.gitdir.startsWith(path.join(repo, '.git', 'worktrees'))).toBe(true)
+  })
+
+  it('refuses a .git file repointed at a forged directory whose commondir names a host path', () => {
+    const { worktree } = repoWithWorktree()
+    const secret = path.join(root, 'secret')
+    mkdirSync(secret)
+    const fake = path.join(worktree, 'fake')
+    mkdirSync(fake)
+    writeFileSync(path.join(fake, 'commondir'), path.relative(fake, secret))
+    writeFileSync(path.join(fake, 'gitdir'), path.join(worktree, '.git'))
+    writeFileSync(path.join(worktree, '.git'), `gitdir: ${fake}\n`)
+    expect(() => linkedWorktreeGit(worktree)).toThrow(/refused to mount/)
+  })
+
+  it('refuses a .git file that names another repo or another worktree', () => {
+    const { worktree } = repoWithWorktree()
+    const other = path.join(root, 'other')
+    mkdirSync(other)
+    git(other, 'init', '-q', '-b', 'main')
+    writeFileSync(path.join(other, 'a'), 'a')
+    git(other, 'add', '.')
+    git(other, 'commit', '-q', '-m', 'init')
+    const otherWt = path.join(other, '.wt')
+    git(other, 'worktree', 'add', '-q', '-b', 'o', otherWt)
+    const theirs = readFileSync(path.join(otherWt, '.git'), 'utf8')
+    writeFileSync(path.join(worktree, '.git'), theirs)
+    expect(() => linkedWorktreeGit(worktree)).toThrow(/belongs to another worktree/)
+  })
+
+  it('refuses a .git file with no gitdir line or a missing target', () => {
+    const { worktree } = repoWithWorktree()
+    writeFileSync(path.join(worktree, '.git'), 'nonsense\n')
+    expect(() => linkedWorktreeGit(worktree)).toThrow(/no gitdir line/)
+    writeFileSync(path.join(worktree, '.git'), `gitdir: ${path.join(root, 'missing')}\n`)
+    expect(() => linkedWorktreeGit(worktree)).toThrow(/does not name a registered worktree/)
   })
 
   it('is undefined for a plain checkout, where .git is a directory', () => {

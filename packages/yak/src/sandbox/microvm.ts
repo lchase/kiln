@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { readFileSync, statSync } from 'node:fs'
+import { readFileSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { PassThrough, Writable } from 'node:stream'
 import { promisify } from 'node:util'
@@ -40,15 +40,37 @@ export async function checkMicrovmAvailable(
 
 /** A linked worktree's `.git` is a file naming its private dir under the repo's common `.git`. Agents
  * edit the worktree but cannot write git state, so the common dir is mounted read-only; the host
- * commits. Returns the common dir and the host path the worktree's `.git` file points at. */
+ * commits. Returns the common dir and the host path the worktree's `.git` file points at.
+ *
+ * The worktree is writable by the agent, so its `.git` file is untrusted: a step could repoint it at
+ * a forged directory and have the next step mount any host path. Only a repo that registered this very
+ * worktree is accepted: the private dir must be `<common>/worktrees/<name>`, outside the worktree, and
+ * git's back-reference in it (`gitdir`, which the agent cannot write) must name this worktree's `.git`.
+ * Anything else throws and the step does not start. */
 export function linkedWorktreeGit(cwd: string): { commonDir: string; gitdir: string } | undefined {
   const dotGit = path.join(cwd, '.git')
   if (!statSync(dotGit, { throwIfNoEntry: false })?.isFile()) return undefined
+  const refuse = (why: string): never => {
+    throw new Error(`sandbox: 'microvm' refused to mount the git directory for ${cwd}: ${why}`)
+  }
   const match = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, 'utf8'))
-  if (!match) return undefined
-  const gitdir = path.resolve(cwd, match[1]!.trim())
-  const common = readFileSync(path.join(gitdir, 'commondir'), 'utf8').trim()
-  return { commonDir: path.resolve(gitdir, common), gitdir }
+  if (!match) return refuse('its .git file has no gitdir line')
+  const claimed = path.resolve(cwd, match[1]!.trim())
+  let gitdir: string
+  let backRef: string
+  try {
+    gitdir = realpathSync(claimed)
+    backRef = realpathSync(readFileSync(path.join(gitdir, 'gitdir'), 'utf8').trim())
+  } catch {
+    return refuse('its .git file does not name a registered worktree')
+  }
+  const worktrees = path.dirname(gitdir)
+  const commonDir = path.dirname(worktrees)
+  const inside = (child: string, parent: string) => child === parent || child.startsWith(parent + path.sep)
+  if (path.basename(worktrees) !== 'worktrees') return refuse('its git dir is not <common>/worktrees/<name>')
+  if (inside(commonDir, realpathSync(cwd))) return refuse('its git dir is inside the worktree')
+  if (backRef !== path.join(realpathSync(cwd), '.git')) return refuse('that git dir belongs to another worktree')
+  return { commonDir, gitdir }
 }
 
 /** Mounts must sit under the directory `shuru` runs in, so run it from the deepest directory that
