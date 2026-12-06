@@ -8,6 +8,7 @@ import {
   checkMicrovmAvailable,
   commonRoot,
   linkedWorktreeGit,
+  microvmRunCommand,
   planMicrovm,
   vmSpawnedProcess,
 } from '../../src/sandbox/microvm.js'
@@ -263,5 +264,111 @@ describe('vmSpawnedProcess', () => {
     await new Promise((r) => setTimeout(r, 10))
     expect(errors.map((e) => e.message)).toEqual(['vm gone'])
     expect(ended).toBe(true)
+  })
+})
+
+const GUEST_ENV = {
+  HOME: '/home/agent',
+  GIT_CONFIG_COUNT: '1',
+  GIT_CONFIG_KEY_0: 'safe.directory',
+  GIT_CONFIG_VALUE_0: '*',
+}
+
+describe('microvmRunCommand', () => {
+  function fakeVm(opts: { code?: number; stdout?: string; stderr?: string; neverExit?: boolean } = {}) {
+    let exit!: (code: number) => void
+    const proc = {
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      exited: new Promise<number>((r) => (exit = r)),
+      write: vi.fn(async () => {}),
+      kill: vi.fn(async () => {
+        // Like shuru: a killed process ends its streams and reports its exit.
+        proc.stdout.end()
+        proc.stderr.end()
+        exit(143)
+      }),
+    }
+    const vm = {
+      run: vi.fn(async (_argv: string[], _o?: { user?: string }) => ({ code: 0, output: '' })),
+      spawn: vi.fn(async (_argv: string[], _o?: unknown) => {
+        queueMicrotask(() => {
+          if (opts.stdout) proc.stdout.write(opts.stdout)
+          if (opts.stderr) proc.stderr.write(opts.stderr)
+          if (!opts.neverExit) {
+            proc.stdout.end()
+            proc.stderr.end()
+            exit(opts.code ?? 0)
+          }
+        })
+        return proc as unknown as ShuruProcess
+      }),
+      stop: vi.fn(async () => {}),
+    }
+    const start = vi.fn(async (_opts: Record<string, unknown>) => vm)
+    return { vm, start, proc }
+  }
+
+  function collect(child: ReturnType<typeof microvmRunCommand>) {
+    let out = ''
+    let err = ''
+    child.stdout?.on('data', (d: Buffer) => (out += d.toString()))
+    child.stderr?.on('data', (d: Buffer) => (err += d.toString()))
+    return new Promise<{ out: string; err: string; code: number | null }>((resolve, reject) => {
+      child.on('close', (code) => resolve({ out, err, code }))
+      child.on('error', reject)
+    })
+  }
+
+  it('runs the command in the worktree with no network and returns its output and exit code', async () => {
+    const f = fakeVm({ stdout: 'ok\n', stderr: 'warn\n', code: 3 })
+    const child = microvmRunCommand({ cwd: root, run: 'npm test' }, f.start as never)
+    expect(await collect(child)).toEqual({ out: 'ok\n', err: 'warn\n', code: 3 })
+    const startOpts = f.start.mock.calls[0]![0]
+    expect(startOpts).toMatchObject({ from: 'kiln-agent', allowHostWrites: true, user: 'agent', mounts: { [root]: '/work:rw' } })
+    expect(startOpts.allowNet).toBeUndefined()
+    expect(startOpts.secrets).toBeUndefined()
+    expect(f.vm.spawn).toHaveBeenCalledWith(['sh', '-c', 'npm test'], { cwd: '/work', env: GUEST_ENV })
+    expect(f.vm.stop).toHaveBeenCalledTimes(1)
+  })
+
+  it('uses the given checkpoint, subdirectory and per-item env', async () => {
+    const f = fakeVm()
+    const child = microvmRunCommand(
+      { cwd: root, run: 'ls', subdir: 'pkg/a', image: 'repo-cp', env: { ITEM: '7' } },
+      f.start as never,
+    )
+    await collect(child)
+    expect(f.start.mock.calls[0]![0].from).toBe('repo-cp')
+    expect(f.vm.spawn).toHaveBeenCalledWith(['sh', '-c', 'ls'], {
+      cwd: '/work/pkg/a',
+      env: { ...GUEST_ENV, ITEM: '7' },
+    })
+  })
+
+  it('links the worktree git dir as root before running, and mounts it read-only', async () => {
+    const { repo, worktree } = repoWithWorktree()
+    const f = fakeVm()
+    await collect(microvmRunCommand({ cwd: worktree, run: 'git status' }, f.start as never))
+    expect(f.start.mock.calls[0]![0].mounts).toEqual({
+      [worktree]: '/work:rw',
+      [path.join(repo, '.git')]: '/gitdir:ro',
+    })
+    expect(f.vm.run).toHaveBeenCalledWith(['sh', '-c', expect.stringContaining('ln -s /gitdir')], { user: 'root' })
+  })
+
+  it('emits an error and still stops the VM when it cannot start', async () => {
+    const start = vi.fn(async () => Promise.reject(new Error('no checkpoint')))
+    await expect(collect(microvmRunCommand({ cwd: root, run: 'x' }, start as never))).rejects.toThrow('no checkpoint')
+  })
+
+  it('kills the guest process on kill, even when asked before the VM is up', async () => {
+    const f = fakeVm({ neverExit: true })
+    const child = microvmRunCommand({ cwd: root, run: 'sleep 99' }, f.start as never)
+    child.kill('SIGTERM')
+    const result = await collect(child).catch(() => undefined)
+    expect(f.proc.kill).toHaveBeenCalledTimes(1)
+    expect(result?.code).toBe(143)
+    expect(f.vm.stop).toHaveBeenCalledTimes(1)
   })
 })
