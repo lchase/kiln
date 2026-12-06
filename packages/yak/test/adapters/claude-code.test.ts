@@ -331,6 +331,30 @@ describe('ClaudeCodeAdapter', () => {
       expect(call.options?.spawnClaudeCodeProcess).toBeTypeOf('function')
     })
 
+    it('uses the given provider instead of the container one, and tears it down', async () => {
+      const { ClaudeCodeAdapter } = await import('../../src/adapters/claude-code.js')
+      queryMock.mockReturnValue(fakeQuery([resultSuccess()]))
+      const spawn = vi.fn()
+      const teardown = vi.fn(async () => {})
+      const prepareAgent = vi.fn(async () => ({ spawn, teardown }))
+
+      const adapter = new ClaudeCodeAdapter(runDir, 'code', {
+        provider: { id: 'microvm', prepareAgent },
+        image: 'cp',
+        allowedDomains: ['a.example'],
+      })
+      await adapter.run(baseReq)
+
+      expect(prepareAgent).toHaveBeenCalledWith(
+        expect.objectContaining({ stepId: 'code', cwd: baseReq.cwd, image: 'cp', allowedDomains: ['a.example'] }),
+      )
+      expect(createAgentSandboxNetworkMock).not.toHaveBeenCalled()
+      const call = queryMock.mock.calls[0]![0]
+      call.options?.spawnClaudeCodeProcess?.({ command: 'x', args: ['--a'], env: {} })
+      expect(spawn).toHaveBeenCalledWith(expect.objectContaining({ args: ['--a'] }))
+      expect(teardown).toHaveBeenCalledTimes(1)
+    })
+
     it('passes the step allowlist into the sandbox network when it is set', async () => {
       const { ClaudeCodeAdapter } = await import('../../src/adapters/claude-code.js')
       queryMock.mockReturnValue(fakeQuery([resultSuccess()]))
