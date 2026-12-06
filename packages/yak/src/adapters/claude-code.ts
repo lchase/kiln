@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process'
 import { mkdir, appendFile } from 'node:fs/promises'
 import path from 'node:path'
 import {
@@ -6,82 +5,14 @@ import {
   type Options,
   type SDKMessage,
   type SDKResultError,
-  type SpawnedProcess,
-  type SpawnOptions as SdkSpawnOptions,
 } from '@anthropic-ai/claude-agent-sdk'
 import type { StepFailure } from '../ir/types.js'
 import { AgentStepFailedError } from '../steps/agent.js'
-import { createAgentSandboxNetwork, type AgentSandboxNetwork } from './sandbox-network.js'
+import { dockerProvider } from '../sandbox/docker.js'
+import type { AgentSandbox, SandboxProvider } from '../sandbox/provider.js'
 import { prepareSkillSearch } from './skill-dirs.js'
+export { dockerAgentRunArgs } from '../sandbox/docker.js'
 import type { AgentAdapter, AgentAdapterRequest, AgentAdapterResponse } from './types.js'
-
-/** Ticket 07/08 (roadmap map): `docker/agent-sandbox/`'s default image
- * pins the resolved-per-arch CLI binary to this fixed path at build time
- * (see that Dockerfile's comment) — the SDK's own `options.command` is a
- * *host* path (wrong platform, meaningless inside a container), so it's
- * never forwarded; only `options.args` (the portable CLI flags encoding
- * the rest of `Options`) crosses the container boundary. */
-const AGENT_SANDBOX_IMAGE_DEFAULT = 'yak-agent-sandbox:latest'
-const CONTAINER_CLI_PATH = '/app/claude-cli'
-const CONTAINER_WORKDIR = '/workspace'
-
-/** Builds the `docker run` argv for a sandboxed agent step's CLI child
- * process. Pure/exported for testing, same pattern as
- * `command.ts`'s `dockerRunArgs`. Credentials cross via explicit env-var
- * passthrough (ticket 07) — never a mounted `~/.claude`, which would hand
- * the container broader host state than this one run's auth needs.
- *
- * `skillMounts` are absolute host directories mounted read-only at the
- * same path. They are the configured skill trees and the private wrapper
- * that points Claude Code at them. An empty list adds no mounts. */
-export function dockerAgentRunArgs(
-  image: string | undefined,
-  cwd: string,
-  networkName: string,
-  proxyUrl: string,
-  args: string[],
-  hostEnv: NodeJS.ProcessEnv = process.env,
-  skillMounts: readonly string[] = [],
-): string[] {
-  const credentialEnv = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN']
-    .filter((key) => hostEnv[key] !== undefined)
-    .flatMap((key) => ['-e', `${key}=${hostEnv[key]}`])
-  const skillVolumes = skillMountArgs(skillMounts)
-
-  return [
-    'run',
-    '--rm',
-    '-i',
-    '--network',
-    networkName,
-    '-v',
-    `${cwd}:${CONTAINER_WORKDIR}`,
-    ...skillVolumes,
-    '-w',
-    CONTAINER_WORKDIR,
-    '-e',
-    `HTTPS_PROXY=${proxyUrl}`,
-    '-e',
-    `HTTP_PROXY=${proxyUrl}`,
-    ...credentialEnv,
-    image ?? AGENT_SANDBOX_IMAGE_DEFAULT,
-    CONTAINER_CLI_PATH,
-    ...args,
-  ]
-}
-
-function skillMountArgs(skillMounts: readonly string[]): string[] {
-  const args: string[] = []
-  for (const hostPath of skillMounts) {
-    if (!hostPath.startsWith('/') || hostPath.includes(':') || hostPath.includes('\0')) {
-      throw new Error(
-        `Skill mount ${JSON.stringify(hostPath)} must be an absolute path without ':' so it can be mounted read-only.`,
-      )
-    }
-    args.push('-v', `${hostPath}:${hostPath}:ro`)
-  }
-  return args
-}
 
 /**
  * M2 tickets 01/10: `tools` is the SDK's availability allowlist (not the
@@ -155,10 +86,10 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   constructor(
     private readonly runDir: string,
     private readonly stepId: string,
-    /** Set (non-`undefined`) when `AgentStep.sandbox === 'docker'`; `image`
-     * is `undefined` for the yak-shipped default. `allowedDomains`, when
-     * set, replaces `DEFAULT_ALLOWED_DOMAINS`. See ticket 07/08. */
-    private readonly sandbox?: { image?: string; allowedDomains?: string[] },
+    /** Set (non-`undefined`) when the step is sandboxed; `image` is `undefined` for the
+     * provider's default. `allowedDomains`, when set, replaces its default allowlist.
+     * `provider` defaults to the container one. See ticket 07/08. */
+    private readonly sandbox?: { provider?: SandboxProvider; image?: string; allowedDomains?: string[] },
     /** Host skill directories. Omitted or empty leaves discovery and mounts unchanged. */
     private readonly skillDirs?: readonly string[],
     /** Skill names to link from `skillDirs`. Omitted links all of them. */
@@ -171,13 +102,16 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     else req.signal.addEventListener('abort', () => abortController.abort(req.signal.reason))
 
     const skills = prepareSkillSearch(this.skillDirs, this.skills)
-    let network: AgentSandboxNetwork | undefined
+    let sandbox: AgentSandbox | undefined
     try {
       if (this.sandbox) {
-        network =
-          this.sandbox.allowedDomains !== undefined
-            ? await createAgentSandboxNetwork(this.stepId, this.sandbox.allowedDomains)
-            : await createAgentSandboxNetwork(this.stepId)
+        sandbox = await (this.sandbox.provider ?? dockerProvider).prepareAgent({
+          stepId: this.stepId,
+          cwd: req.cwd,
+          ...(this.sandbox.image !== undefined ? { image: this.sandbox.image } : {}),
+          ...(this.sandbox.allowedDomains !== undefined ? { allowedDomains: this.sandbox.allowedDomains } : {}),
+          skillMounts: skills.mountPaths,
+        })
       }
 
       const options: Options = {
@@ -200,28 +134,8 @@ export class ClaudeCodeAdapter implements AgentAdapter {
         ...(skills.additionalDirectories.length > 0
           ? { additionalDirectories: skills.additionalDirectories }
           : {}),
-        // Ticket 07/08: substitutes a `docker run` wrapping the CLI child
-        // process for the SDK's default local spawn. `spawnOptions.command`
-        // (a host path) is deliberately dropped — see dockerAgentRunArgs's
-        // doc comment — only `.args` (portable CLI flags) crosses over.
-        ...(network
-          ? {
-              spawnClaudeCodeProcess: (spawnOptions: SdkSpawnOptions): SpawnedProcess =>
-                spawn(
-                  'docker',
-                  dockerAgentRunArgs(
-                    this.sandbox!.image,
-                    req.cwd,
-                    network!.networkName,
-                    network!.proxyUrl,
-                    spawnOptions.args,
-                    process.env,
-                    skills.mountPaths,
-                  ),
-                  { signal: spawnOptions.signal },
-                ),
-            }
-          : {}),
+        // Substitutes the provider's isolated spawn for the SDK's default local one.
+        ...(sandbox ? { spawnClaudeCodeProcess: (o) => sandbox!.spawn(o) } : {}),
       }
 
       try {
@@ -293,7 +207,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
           stopReason: 'complete',
         }
       } finally {
-        await network?.teardown()
+        await sandbox?.teardown()
       }
     } finally {
       skills.cleanup()
