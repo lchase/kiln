@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { prepareSkillSearch } from '../../src/adapters/skill-dirs.js'
 import {
   checkMicrovmAvailable,
   commonRoot,
@@ -194,6 +195,63 @@ describe('stageSkills', () => {
       expect(existsSync(copy)).toBe(false)
     } finally {
       rmSync(outside, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses a symlink that leaves the configured skill directories, and leaves nothing staged', () => {
+    const outside = outsideSkill()
+    const secret = realpathSync(mkdtempSync(path.join(tmpdir(), 'secret-')))
+    writeFileSync(path.join(secret, 'id_rsa'), 'private key')
+    symlinkSync(path.join(secret, 'id_rsa'), path.join(outside, 'leak.txt'))
+    try {
+      expect(() => stageSkills(root, [outside], 'id4')).toThrow(/outside the configured skill directories/)
+      expect(existsSync(path.join(root, '.yak', 'sandbox-skills', 'id4'))).toBe(false)
+    } finally {
+      rmSync(outside, { recursive: true, force: true })
+      rmSync(secret, { recursive: true, force: true })
+    }
+  })
+
+  it('follows a link into another configured skill directory, as the skill wrapper does', () => {
+    const a = outsideSkill()
+    const wrapper = realpathSync(mkdtempSync(path.join(tmpdir(), 'wrapper-')))
+    symlinkSync(path.join(a, 'tdd'), path.join(wrapper, 'tdd'))
+    try {
+      const { staged, cleanup } = stageSkills(root, [a, wrapper], 'id5')
+      expect(readFileSync(path.join(staged.get(wrapper)!, 'tdd', 'SKILL.md'), 'utf8')).toBe('skill')
+      cleanup()
+    } finally {
+      rmSync(a, { recursive: true, force: true })
+      rmSync(wrapper, { recursive: true, force: true })
+    }
+  })
+
+  it("stages what yak's own skill search hands the provider, wrapper links included", () => {
+    const skills = realpathSync(mkdtempSync(path.join(tmpdir(), 'real-skills-')))
+    mkdirSync(path.join(skills, 'tdd'))
+    writeFileSync(path.join(skills, 'tdd', 'SKILL.md'), 'skill')
+    const search = prepareSkillSearch([skills], undefined)
+    try {
+      expect(search.mountPaths.length).toBe(2)
+      const { staged, cleanup } = stageSkills(root, search.mountPaths, 'id7')
+      expect(staged.size).toBe(2)
+      for (const copy of staged.values()) expect(existsSync(copy)).toBe(true)
+      cleanup()
+    } finally {
+      search.cleanup()
+      rmSync(skills, { recursive: true, force: true })
+    }
+  })
+
+  it('does not loop on a link back to its own directory', () => {
+    const a = outsideSkill()
+    symlinkSync(a, path.join(a, 'self'))
+    try {
+      const { staged, cleanup } = stageSkills(root, [a], 'id6')
+      expect(existsSync(path.join(staged.get(a)!, 'tdd', 'SKILL.md'))).toBe(true)
+      cleanup()
+    } finally {
+      rmSync(a, { recursive: true, force: true })
     }
   })
 

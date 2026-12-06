@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { cpSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { PassThrough, Writable } from 'node:stream'
 import { promisify } from 'node:util'
@@ -179,11 +179,14 @@ export function stageSkills(
   const staged = new Map<string, string>()
   const base = path.join(root, '.yak', 'sandbox-skills', id)
   const cleanup = () => rmSync(base, { recursive: true, force: true })
+  // A symlink is followed only into another configured skill directory (yak's wrapper is made of such links).
+  // One that leaves them could expose any host file to the agent, so it fails the step.
+  const allowed = skills.map((skill) => realpathSync(skill))
   try {
     skills.forEach((skill, i) => {
       if (skill === root || skill.startsWith(root + path.sep)) return
       const copy = path.join(base, String(i))
-      cpSync(skill, copy, { recursive: true, dereference: true })
+      copyTree(skill, copy, allowed, [])
       staged.set(skill, copy)
     })
   } catch (err) {
@@ -191,6 +194,25 @@ export function stageSkills(
     throw err
   }
   return { staged, cleanup }
+}
+
+/** Copies `src` to `dest`, following symlinks only where the target stays inside `allowed` (real paths). */
+function copyTree(src: string, dest: string, allowed: readonly string[], onStack: string[]): void {
+  const real = realpathSync(src)
+  if (!allowed.some((dir) => real === dir || real.startsWith(dir + path.sep))) {
+    throw new Error(
+      `sandbox: 'microvm' will not copy ${src}: it resolves to ${real}, outside the configured skill directories`,
+    )
+  }
+  const stat = statSync(src)
+  if (stat.isDirectory()) {
+    if (onStack.includes(real)) return
+    mkdirSync(dest, { recursive: true })
+    for (const name of readdirSync(src)) copyTree(path.join(src, name), path.join(dest, name), allowed, [...onStack, real])
+  } else if (stat.isFile()) {
+    mkdirSync(path.dirname(dest), { recursive: true })
+    copyFileSync(src, dest)
+  }
 }
 
 type ExitListener = (code: number | null, signal: NodeJS.Signals | null) => void
