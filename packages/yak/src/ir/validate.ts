@@ -5,6 +5,7 @@ import { promisify } from 'node:util'
 import { extractTemplateRoots } from '../expr/template.js'
 import { agentInputNames, buildProducerMap, dependenciesOf, earlierProducerIds, flattenSteps } from './graph.js'
 import { describeSchemaSpec, resolveSchemaSpec, type SchemaSpec } from './schema-resolve.js'
+import { checkMicrovmAvailable } from '../sandbox/microvm.js'
 import { INPUT_ARTIFACT } from './types.js'
 import type { ArtifactName, Expr, GateStep, LoopStep, RunIsolation, Step, StepId, Workflow } from './types.js'
 
@@ -69,6 +70,7 @@ export async function validateWorkflow(
   checkSandboxImage(flatSteps)
   checkAllowedDomains(flatSteps)
   await checkDockerAvailable(flatSteps)
+  await checkMicrovmAvailableFor(flatSteps)
 }
 
 /** Ticket 04/05 (roadmap map): `sandbox: 'docker'` has no yak-shipped
@@ -106,6 +108,16 @@ function checkAllowedDomains(steps: Step[]): void {
 }
 
 const execFileAsync = promisify(execFile)
+
+/** Fail the whole workflow before any run starts if an agent step wants a microVM this machine cannot run. */
+async function checkMicrovmAvailableFor(steps: Step[]): Promise<void> {
+  if (!steps.some((step) => step.kind === 'agent' && step.sandbox === 'microvm')) return
+  try {
+    await checkMicrovmAvailable()
+  } catch (err) {
+    throw new WorkflowValidationError((err as Error).message)
+  }
+}
 
 /** Ticket 04/05 (`command`) / 07/08 (`agent`): fail the whole workflow
  * before any run starts if `docker` isn't on PATH but some step needs it —
