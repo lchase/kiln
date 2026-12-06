@@ -3,6 +3,7 @@ import pLimit from 'p-limit'
 import { z } from 'zod'
 import { ClaudeCodeAdapter } from '../adapters/claude-code.js'
 import { MockAdapter } from '../adapters/mock.js'
+import { microvmProvider } from '../sandbox/microvm.js'
 import type { AgentAdapter } from '../adapters/types.js'
 import { agentInputNames, buildProducerMap, dependenciesOf, inputNamesOf } from '../ir/graph.js'
 import { evalExpr } from '../expr/eval.js'
@@ -67,8 +68,9 @@ function buildAdapter(
   return new ClaudeCodeAdapter(
     ctx.runDir,
     step.id,
-    step.sandbox === 'docker'
+    step.sandbox === 'docker' || step.sandbox === 'microvm'
       ? {
+          ...(step.sandbox === 'microvm' ? { provider: microvmProvider } : {}),
           image: step.image,
           ...(step.allowedDomains !== undefined ? { allowedDomains: step.allowedDomains } : {}),
         }

@@ -1,0 +1,267 @@
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { PassThrough } from 'node:stream'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  checkMicrovmAvailable,
+  commonRoot,
+  linkedWorktreeGit,
+  planMicrovm,
+  vmSpawnedProcess,
+} from '../../src/sandbox/microvm.js'
+import type { ShuruProcess, ShuruVm } from '../../src/sandbox/shuru-client.js'
+
+let root: string
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(path.join(tmpdir(), 'microvm-')))
+})
+afterEach(() => rmSync(root, { recursive: true, force: true }))
+
+function git(cwd: string, ...args: string[]): void {
+  execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', ...args], { cwd, stdio: 'ignore' })
+}
+
+/** A repo with one commit and a linked worktree, laid out the way Kiln does it (worktree under the checkout). */
+function repoWithWorktree(): { repo: string; worktree: string } {
+  const repo = path.join(root, 'repo')
+  mkdirSync(repo)
+  git(repo, 'init', '-q', '-b', 'main')
+  writeFileSync(path.join(repo, 'a.txt'), 'a')
+  git(repo, 'add', '.')
+  git(repo, 'commit', '-q', '-m', 'init')
+  const worktree = path.join(repo, '.wt', 'job')
+  git(repo, 'worktree', 'add', '-q', '-b', 'job', worktree)
+  return { repo, worktree }
+}
+
+describe('commonRoot', () => {
+  it('is the deepest shared directory', () => {
+    expect(commonRoot(['/a/b/c', '/a/b/d/e'])).toBe('/a/b')
+    expect(commonRoot(['/a/b'])).toBe('/a/b')
+    expect(commonRoot(['/x', '/y'])).toBe('/')
+  })
+})
+
+describe('linkedWorktreeGit', () => {
+  it('finds the common .git of a linked worktree', () => {
+    const { repo, worktree } = repoWithWorktree()
+    const found = linkedWorktreeGit(worktree)
+    expect(found?.commonDir).toBe(path.join(repo, '.git'))
+    expect(found?.gitdir.startsWith(path.join(repo, '.git', 'worktrees'))).toBe(true)
+  })
+
+  it('refuses a .git file repointed at a forged directory whose commondir names a host path', () => {
+    const { worktree } = repoWithWorktree()
+    const secret = path.join(root, 'secret')
+    mkdirSync(secret)
+    const fake = path.join(worktree, 'fake')
+    mkdirSync(fake)
+    writeFileSync(path.join(fake, 'commondir'), path.relative(fake, secret))
+    writeFileSync(path.join(fake, 'gitdir'), path.join(worktree, '.git'))
+    writeFileSync(path.join(worktree, '.git'), `gitdir: ${fake}\n`)
+    expect(() => linkedWorktreeGit(worktree)).toThrow(/refused to mount/)
+  })
+
+  it('refuses a forged git dir inside a worktree that is itself named "worktrees"', () => {
+    const cwd = path.join(root, 'worktrees')
+    mkdirSync(path.join(cwd, 'x'), { recursive: true })
+    writeFileSync(path.join(cwd, 'x', 'gitdir'), path.join(cwd, '.git'))
+    writeFileSync(path.join(cwd, '.git'), `gitdir: ${path.join(cwd, 'x')}\n`)
+    expect(() => linkedWorktreeGit(cwd)).toThrow(/inside the worktree/)
+  })
+
+  it('refuses a .git file that names another repo or another worktree', () => {
+    const { worktree } = repoWithWorktree()
+    const other = path.join(root, 'other')
+    mkdirSync(other)
+    git(other, 'init', '-q', '-b', 'main')
+    writeFileSync(path.join(other, 'a'), 'a')
+    git(other, 'add', '.')
+    git(other, 'commit', '-q', '-m', 'init')
+    const otherWt = path.join(other, '.wt')
+    git(other, 'worktree', 'add', '-q', '-b', 'o', otherWt)
+    const theirs = readFileSync(path.join(otherWt, '.git'), 'utf8')
+    writeFileSync(path.join(worktree, '.git'), theirs)
+    expect(() => linkedWorktreeGit(worktree)).toThrow(/belongs to another worktree/)
+  })
+
+  it('refuses a .git file with no gitdir line or a missing target', () => {
+    const { worktree } = repoWithWorktree()
+    writeFileSync(path.join(worktree, '.git'), 'nonsense\n')
+    expect(() => linkedWorktreeGit(worktree)).toThrow(/no gitdir line/)
+    writeFileSync(path.join(worktree, '.git'), `gitdir: ${path.join(root, 'missing')}\n`)
+    expect(() => linkedWorktreeGit(worktree)).toThrow(/does not name a registered worktree/)
+  })
+
+  it('is undefined for a plain checkout, where .git is a directory', () => {
+    const { repo } = repoWithWorktree()
+    expect(linkedWorktreeGit(repo)).toBeUndefined()
+  })
+})
+
+describe('planMicrovm', () => {
+  const env = { CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat-test', SECRET_OTHER: 'nope' }
+
+  it('refuses to start with no credential, naming how to get one', () => {
+    expect(() => planMicrovm({ stepId: 's', cwd: root, skillMounts: [] }, {})).toThrow(/claude setup-token/)
+  })
+
+  it('passes the credential only as a secret for the Anthropic host, never as a value', () => {
+    const plan = planMicrovm({ stepId: 's', cwd: root, skillMounts: [] }, env)
+    expect(plan.start.secrets).toEqual({
+      CLAUDE_CODE_OAUTH_TOKEN: { from: 'CLAUDE_CODE_OAUTH_TOKEN', hosts: ['api.anthropic.com'] },
+    })
+    expect(JSON.stringify(plan)).not.toContain('sk-ant-oat-test')
+    expect(JSON.stringify(plan)).not.toContain('SECRET_OTHER')
+  })
+
+  it('falls back to ANTHROPIC_API_KEY', () => {
+    const plan = planMicrovm({ stepId: 's', cwd: root, skillMounts: [] }, { ANTHROPIC_API_KEY: 'k' })
+    expect(Object.keys(plan.start.secrets ?? {})).toEqual(['ANTHROPIC_API_KEY'])
+  })
+
+  it('defaults to the kiln-agent checkpoint, the Anthropic allowlist and a non-root user', () => {
+    const { start } = planMicrovm({ stepId: 's', cwd: root, skillMounts: [] }, env)
+    expect(start).toMatchObject({
+      from: 'kiln-agent',
+      allowNet: true,
+      allowHosts: ['api.anthropic.com'],
+      user: 'agent',
+      mounts: { [root]: '/work:rw' },
+    })
+  })
+
+  it('uses the step image and allowlist when given', () => {
+    const { start } = planMicrovm(
+      { stepId: 's', cwd: root, image: 'my-cp', allowedDomains: ['a.example.com'], skillMounts: [] },
+      env,
+    )
+    expect(start.from).toBe('my-cp')
+    expect(start.allowHosts).toEqual(['a.example.com'])
+  })
+
+  it('mounts a linked worktree writable and its common .git read-only, and links the host path', () => {
+    const { repo, worktree } = repoWithWorktree()
+    const plan = planMicrovm({ stepId: 's', cwd: worktree, skillMounts: [] }, env)
+    expect(plan.start.mounts).toEqual({
+      [worktree]: '/work:rw',
+      [path.join(repo, '.git')]: '/gitdir:ro',
+    })
+    expect(plan.start.cwd).toBe(repo)
+    expect(plan.setup).toBe(`mkdir -p '${repo}' && ln -s /gitdir '${path.join(repo, '.git')}'`)
+  })
+
+  it('mounts skill directories read-only at the same path and widens the shuru directory to hold them', () => {
+    const skills = path.join(root, 'skills')
+    const wt = path.join(root, 'wt')
+    const plan = planMicrovm({ stepId: 's', cwd: wt, skillMounts: [skills] }, env)
+    expect(plan.start.mounts?.[skills]).toBe(`${skills}:ro`)
+    expect(plan.start.cwd).toBe(root)
+    expect(plan.setup).toBeUndefined()
+  })
+})
+
+describe('checkMicrovmAvailable', () => {
+  it('rejects anything but macOS on Apple Silicon', async () => {
+    await expect(checkMicrovmAvailable('linux', 'x64', async () => {})).rejects.toThrow(/Apple Silicon/)
+    await expect(checkMicrovmAvailable('darwin', 'x64', async () => {})).rejects.toThrow(/Apple Silicon/)
+  })
+
+  it('asks for shuru when it is not on PATH', async () => {
+    await expect(
+      checkMicrovmAvailable('darwin', 'arm64', async () => {
+        throw new Error('ENOENT')
+      }),
+    ).rejects.toThrow(/brew install superhq-ai\/tap\/shuru/)
+  })
+
+  it('passes when shuru runs', async () => {
+    await expect(checkMicrovmAvailable('darwin', 'arm64', async () => {})).resolves.toBeUndefined()
+  })
+})
+
+describe('vmSpawnedProcess', () => {
+  function fakeProc() {
+    let exit!: (code: number) => void
+    const proc = {
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      exited: new Promise<number>((r) => (exit = r)),
+      write: vi.fn(async () => {}),
+      kill: vi.fn(async () => exit(143)),
+    }
+    return { proc, exit }
+  }
+  const launch = (f: ReturnType<typeof fakeProc>, extra = {}) => {
+    const vm = { spawn: vi.fn(async () => f.proc as unknown as ShuruProcess) } as unknown as Pick<ShuruVm, 'spawn'>
+    return { vm, p: vmSpawnedProcess(vm, ['claude', '--x'], { cwd: '/work', env: { HOME: '/h' }, ...extra }) }
+  }
+
+  it('starts the CLI in the guest with the given cwd and env', async () => {
+    const f = fakeProc()
+    const { vm } = launch(f)
+    await Promise.resolve()
+    expect(vm.spawn).toHaveBeenCalledWith(['claude', '--x'], { cwd: '/work', env: { HOME: '/h' } })
+  })
+
+  it('sends stdin writes to the guest and returns guest stdout', async () => {
+    const f = fakeProc()
+    const { p } = launch(f)
+    const seen: string[] = []
+    p.stdout.on('data', (d: Buffer) => seen.push(d.toString()))
+    p.stdin.write('prompt\n')
+    f.proc.stdout.write('reply\n')
+    await new Promise((r) => setTimeout(r, 20))
+    expect(f.proc.write).toHaveBeenCalledWith(Buffer.from('prompt\n'))
+    expect(seen.join('')).toBe('reply\n')
+  })
+
+  it('reports the exit code of a process that ends by itself', async () => {
+    const f = fakeProc()
+    const { p } = launch(f)
+    const exits: Array<number | null> = []
+    p.on('exit', (code) => exits.push(code))
+    await Promise.resolve()
+    f.exit(2)
+    await new Promise((r) => setTimeout(r, 10))
+    expect(exits).toEqual([2])
+    expect(p.exitCode).toBe(2)
+  })
+
+  it('treats closing stdin as the end of the step: kills the guest and reports exit 0', async () => {
+    const f = fakeProc()
+    const { p } = launch(f)
+    const exits: Array<number | null> = []
+    p.on('exit', (code) => exits.push(code))
+    p.stdin.end()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(f.proc.kill).toHaveBeenCalledTimes(1)
+    expect(exits).toEqual([0])
+    expect(p.killed).toBe(true)
+  })
+
+  it('kills the guest on abort', async () => {
+    const f = fakeProc()
+    const ac = new AbortController()
+    launch(f, { signal: ac.signal })
+    await Promise.resolve()
+    ac.abort()
+    await new Promise((r) => setTimeout(r, 10))
+    expect(f.proc.kill).toHaveBeenCalledTimes(1)
+  })
+
+  it('surfaces a failed spawn as an error event and ends stdout', async () => {
+    const vm = { spawn: vi.fn(async () => Promise.reject(new Error('vm gone'))) } as unknown as Pick<ShuruVm, 'spawn'>
+    const p = vmSpawnedProcess(vm, ['claude'], { cwd: '/work', env: {} })
+    const errors: Error[] = []
+    p.on('error', (e) => errors.push(e))
+    let ended = false
+    p.stdout.on('end', () => (ended = true))
+    p.stdout.resume()
+    await new Promise((r) => setTimeout(r, 10))
+    expect(errors.map((e) => e.message)).toEqual(['vm gone'])
+    expect(ended).toBe(true)
+  })
+})

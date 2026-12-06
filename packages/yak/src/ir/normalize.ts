@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { AgentStep, Budget, CommandStep, Expr, GateStep, LoopStep, MapStep, Step, TransformStep, Workflow } from './types.js'
 
 const rawSandboxSchema = z.enum(['docker', 'none'])
+const rawAgentSandboxSchema = z.enum(['docker', 'microvm', 'none'])
 
 const rawCommandSchema = z.object({
   run: z.string(),
@@ -33,7 +34,7 @@ const rawAgentSchema = z.object({
   tools: z.array(z.string()).optional(),
   model: z.string().optional(),
   repairAttempts: z.number().optional(),
-  sandbox: rawSandboxSchema.optional(),
+  sandbox: rawAgentSandboxSchema.optional(),
   image: z.string().min(1).optional(),
   allowedDomains: z.array(z.string()).optional(),
   skillDirs: z.array(z.string().min(1)).optional(),

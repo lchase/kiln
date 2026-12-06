@@ -37,8 +37,8 @@ export interface AgentStep extends BaseStep {
   tools?: string[]
   model?: string
   repairAttempts?: number              // default 2
-  sandbox?: 'docker' | 'none'          // default 'none' — see ticket 07/08, roadmap map
-  image?: string                       // overrides the yak-shipped default agent-sandbox image
+  sandbox?: 'docker' | 'microvm' | 'none' // default 'none' — see ticket 07/08, roadmap map
+  image?: string                       // overrides the default agent-sandbox image (docker) or checkpoint (microvm)
   allowedDomains?: string[]            // proxy allowlist (hostnames). Omitted → api.anthropic.com only.
   /**
    * Host directories of Claude Code skills (`<name>/SKILL.md`). The

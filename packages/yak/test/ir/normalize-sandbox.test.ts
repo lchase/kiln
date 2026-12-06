@@ -63,6 +63,41 @@ steps:
     expect(step.allowedDomains).toBeUndefined()
   })
 
+  it('loads sandbox: microvm with a checkpoint name from an agent step', () => {
+    const workflow = normalizeWorkflow(
+      parse(`
+name: w
+version: "1"
+steps:
+  - id: spec
+    agent:
+      prompt:
+        inline: hello
+      sandbox: microvm
+      image: kiln-agent
+`),
+    )
+    const step = workflow.steps[0] as AgentStep
+    expect(step.sandbox).toBe('microvm')
+    expect(step.image).toBe('kiln-agent')
+  })
+
+  it('rejects sandbox: microvm on a command step until command steps support it', () => {
+    expect(() =>
+      normalizeWorkflow(
+        parse(`
+name: w
+version: "1"
+steps:
+  - id: test
+    command:
+      run: npm test
+      sandbox: microvm
+`),
+      ),
+    ).toThrow()
+  })
+
   it('loads sandbox and image from a command step', () => {
     const workflow = normalizeWorkflow(
       parse(`
