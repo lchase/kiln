@@ -16,7 +16,7 @@ export interface ServeStartup {
   url: string;
   tickSeconds?: number;
   paused: boolean;
-  sandbox: "off" | "docker";
+  sandbox: "off" | "docker" | "microvm";
   /**
    * Omit when this build has no local overlay.
    * A present object still prints the line when every count is zero.

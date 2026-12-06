@@ -154,6 +154,11 @@ describe('planMicrovm', () => {
     expect(plan.setup).toBe(`mkdir -p '${repo}' && ln -s /gitdir '${path.join(repo, '.git')}'`)
   })
 
+  it('refuses a plain checkout, whose .git directory would be writable by the agent', () => {
+    const { repo } = repoWithWorktree()
+    expect(() => planMicrovm({ stepId: 's', cwd: repo, skillMounts: [] }, env)).toThrow(/needs a linked worktree/)
+  })
+
   it('mounts skill directories read-only at the same path and widens the shuru directory to hold them', () => {
     const skills = path.join(root, 'skills')
     const wt = path.join(root, 'wt')

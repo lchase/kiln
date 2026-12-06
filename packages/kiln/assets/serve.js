@@ -1136,6 +1136,8 @@
     return document.getElementById("sandbox-mode");
   }
 
+  // The mode the file had, so turning the switch on again keeps microvm instead of becoming docker.
+  var loadedSandboxMode = "off";
   function sandboxOn() {
     var toggle = sandboxSwitch();
     return Boolean(toggle && toggle.getAttribute("aria-checked") === "true");
@@ -1203,7 +1205,8 @@
     var concurrentInput = document.getElementById("max-concurrent");
     if (concurrentInput) concurrentInput.value = data.maxConcurrent != null ? String(data.maxConcurrent) : "";
     setPressed("#adapter-mode [data-adapter]", "data-adapter", data.adapter === "mock" ? "mock" : "claude-code");
-    setSandboxSwitch(Boolean(data.sandbox && data.sandbox.mode === "docker"));
+    loadedSandboxMode = data.sandbox && data.sandbox.mode ? data.sandbox.mode : "off";
+    setSandboxSwitch(loadedSandboxMode !== "off");
     var domains = document.getElementById("sandbox-domains");
     if (domains) domains.value = data.sandbox && data.sandbox.allowDomains ? data.sandbox.allowDomains.join("\n") : "";
     fillSpend(data.spentToday);
@@ -1875,7 +1878,7 @@
     var cap = optionalNumber(inputValue("daily-dollar-cap"));
     if (fingerprint !== undefined) body.maxSameFingerprint = fingerprint;
     if (cap !== undefined) body.dailyDollarCap = cap;
-    var mode = sandboxOn() ? "docker" : "off";
+    var mode = sandboxOn() ? (loadedSandboxMode !== "off" ? loadedSandboxMode : "docker") : "off";
     var domains = domainList(inputValue("sandbox-domains"));
     var sandbox = {};
     if (mode) sandbox.mode = mode;

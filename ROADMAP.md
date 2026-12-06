@@ -131,6 +131,13 @@ Build button, and a failed check names the one command to run. A repo that needs
 Claude CLI (node, python, a test runner) gets its own checkpoint derived from `kiln-agent`, built from the repo's
 profile. The two checkpoints take about 1.3 GB, so say so before building.
 
+Host steps in the agent's worktree. A microVM contains the agent, but `verify` and `land` run on the host over a
+worktree the agent could write. `verify` runs the repo's tests over agent-written code, and `land` runs `git add` and
+`git commit` there. The verify wrapper's commit checks that the worktree's `.git` is a registered linked worktree before
+it runs git, and the provider refuses a plain checkout. The `land` steps are plain yak commands and are not checked
+yet. Close this by running `verify` in the VM (a command step with `sandbox: microvm` already works) and by
+committing from the host with a git dir Kiln knows and trusts, not the one the worktree's `.git` file names.
+
 Setup budget. How much a new user has to do decides whether they adopt this, so the target is fixed up front and a
 change that adds a step needs a reason. Today's Docker sandbox needs: install Docker or Podman, build two images, and
 export a token in the shell that runs serve. The `microvm` target is two commands, one paste and one wait:

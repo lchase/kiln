@@ -45,7 +45,7 @@ export interface SettingsDocument {
   maxConcurrent?: number;
   adapter?: "mock" | "claude-code";
   sandbox?: {
-    mode?: "off" | "docker";
+    mode?: "off" | "docker" | "microvm";
     allowDomains?: string[];
   };
   /** Effective triggers, including built-ins. A PUT sends the config shape. */

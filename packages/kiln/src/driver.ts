@@ -121,7 +121,9 @@ import {
   jobIsSandboxed,
   probeSandboxEnvironment,
   PROXY_SANDBOX_IMAGE,
+  requiredMicrovmCheckpoints,
   requiredSandboxImages,
+  MICROVM_CHECKPOINT,
   resolveSandbox,
   sandboxIsEnabled,
   sandboxPreflight,
@@ -227,7 +229,8 @@ export function runTick(
   return withTickLock(config.kilnDir, () => {
     const notes = recoverRuns(config, observe(config, host, now).observation.jobs, { startup, now });
     const facts = sandboxIsEnabled(config)
-      ? (options.sandboxFacts ?? probeSandboxEnvironment(process.env, requiredSandboxImages(config)))
+      ? (options.sandboxFacts ??
+        probeSandboxEnvironment(process.env, requiredSandboxImages(config), requiredMicrovmCheckpoints(config)))
       : undefined;
     const midway = observe(config, host, now);
     bindOpenFixRuns(config, midway);
@@ -1651,7 +1654,7 @@ function launchFixRun(
   const sourceWorkflow = readFileSync(assertWorkflowName("fix", config.overlay.workflowsDir), "utf8");
   const held = settleLaunchPrecondition(config, job, sourceWorkflow);
   if (held) return { ...held, kind: "fix" };
-  const workflow = materializeWorkflow(config.kilnDir, job.id, "fix", overlayMaterialize(config));
+  const workflow = materializeWorkflow(config.kilnDir, job.id, "fix", materializeOptions(config, "fix"));
   const repo = config.repos[job.repo];
   const logPath = join(config.kilnDir, "logs", `${jobBasename(job.id)}.log`);
   mkdirSync(dirname(logPath), { recursive: true });
@@ -1698,11 +1701,19 @@ function sandboxBlock(
   sandboxFacts?: SandboxFacts,
 ): string | undefined {
   const sandbox = resolveSandbox(config.sandbox, config.workflowSandbox[workflowName]);
-  if (sandbox.mode !== "docker") return undefined;
+  if (sandbox.mode === "off") return undefined;
   const checked =
     sandboxFacts ??
-    probeSandboxEnvironment(process.env, [PROXY_SANDBOX_IMAGE, sandbox.image ?? AGENT_SANDBOX_IMAGE]);
+    (sandbox.mode === "microvm"
+      ? probeSandboxEnvironment(process.env, [], [sandbox.image ?? MICROVM_CHECKPOINT])
+      : probeSandboxEnvironment(process.env, [PROXY_SANDBOX_IMAGE, sandbox.image ?? AGENT_SANDBOX_IMAGE]));
   return sandboxPreflightFor(sandbox, config.adapter, checked);
+}
+
+/** Overlay options, plus the host-commit note when this workflow runs agents in a microVM. */
+function materializeOptions(config: LoadedKilnConfig, workflowName: string): MaterializeOptions {
+  const microvm = resolveSandbox(config.sandbox, config.workflowSandbox[workflowName]).mode === "microvm";
+  return { ...overlayMaterialize(config), ...(microvm ? { hostCommits: true } : {}) };
 }
 
 /** Materialize options for a launch: the overlay workflows, prompts and skills, plus the shipped skills. */
@@ -1752,7 +1763,7 @@ function commitAgentSandbox(
   sandboxFacts?: SandboxFacts,
 ): string | undefined {
   const sandbox = resolveSandbox(config.sandbox, config.workflowSandbox[workflowName]);
-  if (sandbox.mode !== "docker") return undefined;
+  if (sandbox.mode === "off") return undefined;
   writeFileSync(workflowPath, injectAgentSandbox(readFileSync(workflowPath, "utf8"), sandbox));
   const problem = sandboxBlock(config, workflowName, sandboxFacts);
   if (!problem) return undefined;
@@ -1955,7 +1966,7 @@ function launchJob(
   const held = settleLaunchPrecondition(config, job, sourceWorkflow);
   if (held) return held;
   const testCommand = repo.test;
-  const workflow = materializeWorkflow(config.kilnDir, job.id, job.workflow, overlayMaterialize(config));
+  const workflow = materializeWorkflow(config.kilnDir, job.id, job.workflow, materializeOptions(config, job.workflow));
   const logPath = join(config.kilnDir, "logs", `${jobBasename(job.id)}.log`);
   mkdirSync(dirname(logPath), { recursive: true });
   ensureCheckoutExcludes(repo.path);
@@ -2013,6 +2024,10 @@ function launchJob(
     KILN_TEST: testCommand,
     KILN_TASK_TITLE: job.title,
     KILN_VERIFY_WRAPPER: join(packageRoot(), "dist", "truncate-output.js"),
+    // A microVM agent cannot write git state, so verify commits what the agent wrote first.
+    ...(resolveSandbox(config.sandbox, config.workflowSandbox[job.workflow]).mode === "microvm"
+      ? { KILN_COMMIT_BEFORE_VERIFY: "1" }
+      : {}),
     ...(reviewBase ? { KILN_REVIEW_BASE: reviewBase } : {}),
   };
   return spawnLogged(config, host, { jobId: job.id, repo: job.repo, cwd: repo.path, args, env, logPath });

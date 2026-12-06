@@ -1,6 +1,7 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { writeSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { untrustedWorktreeGit } from "./worktree-git.js";
 
 /** Last lines of verify output kept for later prompts. */
 export const VERIFY_MAX_LINES = 200;
@@ -8,6 +9,9 @@ export const VERIFY_MAX_LINES = 200;
 export const VERIFY_MAX_BYTES = 20 * 1024;
 
 const RAW_CAP = 1024 * 1024;
+
+/** The feature workflow's `land` command. An empty index commits nothing and succeeds. */
+export const COMMIT_COMMAND = 'git add -A && git diff --cached --quiet || git commit -m "kiln: $KILN_TASK_TITLE"';
 
 /**
  * Keep the tail of a verify stream so a long test log cannot land whole in
@@ -86,6 +90,21 @@ function main(): void {
   if (!command?.trim()) {
     writeAll(2, "KILN_TEST is empty\n");
     process.exit(1);
+  }
+  // In a sandbox git is read-only for the agent, so the host commits what it wrote before the test
+  // runs. Reviewers then see it in `git diff <base>...HEAD`. Same command as the `land` step.
+  if (process.env.KILN_COMMIT_BEFORE_VERIFY === "1") {
+    // The agent could have rewritten the worktree's .git to run its own config on the host's git.
+    const untrusted = untrustedWorktreeGit(process.cwd());
+    if (untrusted) {
+      writeAll(2, `refusing to run git on the host after the agent: ${untrusted}\n`);
+      process.exit(1);
+    }
+    const committed = spawnSync(COMMIT_COMMAND, { shell: true, encoding: "utf8" });
+    if (committed.status !== 0) {
+      writeAll(2, `could not commit the agent's changes before verify:\n${committed.stderr ?? ""}${committed.error?.message ?? ""}\n`);
+      process.exit(1);
+    }
   }
   const child = spawn(command, { shell: true, stdio: ["ignore", "pipe", "pipe"] });
   let stdout = "";
