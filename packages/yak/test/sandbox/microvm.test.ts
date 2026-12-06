@@ -64,6 +64,14 @@ describe('linkedWorktreeGit', () => {
     expect(() => linkedWorktreeGit(worktree)).toThrow(/refused to mount/)
   })
 
+  it('refuses a forged git dir inside a worktree that is itself named "worktrees"', () => {
+    const cwd = path.join(root, 'worktrees')
+    mkdirSync(path.join(cwd, 'x'), { recursive: true })
+    writeFileSync(path.join(cwd, 'x', 'gitdir'), path.join(cwd, '.git'))
+    writeFileSync(path.join(cwd, '.git'), `gitdir: ${path.join(cwd, 'x')}\n`)
+    expect(() => linkedWorktreeGit(cwd)).toThrow(/inside the worktree/)
+  })
+
   it('refuses a .git file that names another repo or another worktree', () => {
     const { worktree } = repoWithWorktree()
     const other = path.join(root, 'other')

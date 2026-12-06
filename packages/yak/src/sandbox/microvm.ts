@@ -68,8 +68,9 @@ export function linkedWorktreeGit(cwd: string): { commonDir: string; gitdir: str
   const commonDir = path.dirname(worktrees)
   const inside = (child: string, parent: string) => child === parent || child.startsWith(parent + path.sep)
   if (path.basename(worktrees) !== 'worktrees') return refuse('its git dir is not <common>/worktrees/<name>')
-  if (inside(commonDir, realpathSync(cwd))) return refuse('its git dir is inside the worktree')
-  if (backRef !== path.join(realpathSync(cwd), '.git')) return refuse('that git dir belongs to another worktree')
+  const realCwd = realpathSync(cwd)
+  if (inside(gitdir, realCwd) || inside(commonDir, realCwd)) return refuse('its git dir is inside the worktree')
+  if (backRef !== path.join(realCwd, '.git')) return refuse('that git dir belongs to another worktree')
   return { commonDir, gitdir }
 }
 
