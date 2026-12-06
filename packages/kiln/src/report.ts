@@ -363,7 +363,7 @@ export function statusDetails(job: StatusJobView): string[] {
   if (job.sandboxError && (job.state === "failed" || job.state === "dead" || job.state === "needs-human")) {
     lines.push(`sandbox ${job.sandboxError}`);
   }
-  if (job.sandboxed) lines.push("sandbox docker");
+  if (job.sandboxed) lines.push("sandbox on");
   if (job.ledgerError) lines.push(job.ledgerError);
   if (job.feedbackLedgerError) lines.push(job.feedbackLedgerError);
   if ((job.feedbackRounds?.length ?? 0) > 0) lines.push(`feedback ${job.feedbackRounds?.length}`);

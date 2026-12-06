@@ -119,8 +119,9 @@ recommended local mode. The commands, the working call and every gotcha are in `
   for it (the SDK waits for the CLI to exit). The one-shot `claude -p` per step stays as a fallback.
 
 Still to check: the shim under Node 22 (the shuru SDK uses `Bun.spawn`, so yak either runs it under Bun or drives
-`shuru run --stdio` itself), a full job end to end, per-repo toolchain checkpoints, and shuru's stability (it is at
-v0.13).
+`shuru run --stdio` itself), a repo that needs a real toolchain (the shared `kiln-dev` checkpoint below), and shuru's
+stability (it is at v0.13). A full `feature` job on a throwaway repo has run end to end through `microvm` (about $1,
+one round, details in the spike doc).
 
 Last, once the provider works: one-command setup for anyone using Kiln. The images are what takes effort, and they
 are two `shuru checkpoint create` calls (see the spike doc): the official `claude-code` recipe (about 8 minutes, once)

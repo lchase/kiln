@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -10,6 +10,8 @@ import {
   linkedWorktreeGit,
   microvmRunCommand,
   planMicrovm,
+  planWorktree,
+  stageSkills,
   vmSpawnedProcess,
 } from '../../src/sandbox/microvm.js'
 import type { ShuruProcess, ShuruVm } from '../../src/sandbox/shuru-client.js'
@@ -166,6 +168,57 @@ describe('planMicrovm', () => {
     expect(plan.start.mounts?.[skills]).toBe(`${skills}:ro`)
     expect(plan.start.cwd).toBe(root)
     expect(plan.setup).toBeUndefined()
+  })
+})
+
+describe('stageSkills', () => {
+  /** A skill directory somewhere else on the machine, as Kiln's own skills and the private wrapper are. */
+  function outsideSkill(): string {
+    const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'skills-outside-')))
+    mkdirSync(path.join(dir, 'tdd'))
+    writeFileSync(path.join(dir, 'tdd', 'SKILL.md'), 'skill')
+    writeFileSync(path.join(dir, 'real.txt'), 'real')
+    symlinkSync(path.join(dir, 'real.txt'), path.join(dir, 'link.txt'))
+    return dir
+  }
+
+  it('copies a skill directory from outside the root under it, and removes the copy on cleanup', () => {
+    const outside = outsideSkill()
+    try {
+      const { staged, cleanup } = stageSkills(root, [outside], 'id1')
+      const copy = staged.get(outside)!
+      expect(copy.startsWith(path.join(root, '.yak', 'sandbox-skills', 'id1'))).toBe(true)
+      expect(readFileSync(path.join(copy, 'tdd', 'SKILL.md'), 'utf8')).toBe('skill')
+      expect(readFileSync(path.join(copy, 'link.txt'), 'utf8')).toBe('real')
+      cleanup()
+      expect(existsSync(copy)).toBe(false)
+    } finally {
+      rmSync(outside, { recursive: true, force: true })
+    }
+  })
+
+  it('mounts a directory already under the root as it is', () => {
+    const inside = path.join(root, 'skills')
+    mkdirSync(inside)
+    expect(stageSkills(root, [inside], 'id2').staged.size).toBe(0)
+  })
+
+  it('lets a skill outside the repo keep the shuru directory at the repo, not at /', () => {
+    const { repo, worktree } = repoWithWorktree()
+    const outside = outsideSkill()
+    try {
+      const unstaged = planWorktree(worktree, [outside])
+      expect(unstaged.root).not.toBe(repo)
+      const { staged, cleanup } = stageSkills(repo, [outside], 'id3')
+      const plan = planWorktree(worktree, [outside], staged)
+      expect(plan.root).toBe(repo)
+      // The copy is mounted at the original path, which is what the skill wrapper refers to.
+      expect(plan.mounts[staged.get(outside)!]).toBe(`${outside}:ro`)
+      expect(plan.mounts[outside]).toBeUndefined()
+      cleanup()
+    } finally {
+      rmSync(outside, { recursive: true, force: true })
+    }
   })
 })
 
