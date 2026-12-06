@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { writeSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { untrustedWorktreeGit } from "./worktree-git.js";
 
 /** Last lines of verify output kept for later prompts. */
 export const VERIFY_MAX_LINES = 200;
@@ -93,6 +94,12 @@ function main(): void {
   // In a sandbox git is read-only for the agent, so the host commits what it wrote before the test
   // runs. Reviewers then see it in `git diff <base>...HEAD`. Same command as the `land` step.
   if (process.env.KILN_COMMIT_BEFORE_VERIFY === "1") {
+    // The agent could have rewritten the worktree's .git to run its own config on the host's git.
+    const untrusted = untrustedWorktreeGit(process.cwd());
+    if (untrusted) {
+      writeAll(2, `refusing to run git on the host after the agent: ${untrusted}\n`);
+      process.exit(1);
+    }
     const committed = spawnSync(COMMIT_COMMAND, { shell: true, encoding: "utf8" });
     if (committed.status !== 0) {
       writeAll(2, `could not commit the agent's changes before verify:\n${committed.stderr ?? ""}${committed.error?.message ?? ""}\n`);

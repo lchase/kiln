@@ -151,15 +151,20 @@ describe("microvm preflight", () => {
 });
 
 describe("host commit before verify", () => {
+  /** A linked worktree of a one-commit repo, the way yak's `--isolation worktree` lays it out. */
   function repo(): string {
-    const dir = mkdtempSync(join(tmpdir(), "kiln-verify-"));
-    keep.push(dir);
-    const git = (...args: string[]) =>
-      spawnSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { cwd: dir, encoding: "utf8" });
-    git("init", "-q", "-b", "main");
-    writeFileSync(join(dir, "a.txt"), "a");
-    git("add", ".");
-    git("commit", "-q", "-m", "init");
+    const root = mkdtempSync(join(tmpdir(), "kiln-verify-"));
+    keep.push(root);
+    const main = join(root, "main");
+    mkdirSync(main);
+    const git = (cwd: string, ...args: string[]) =>
+      spawnSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { cwd, encoding: "utf8" });
+    git(main, "init", "-q", "-b", "main");
+    writeFileSync(join(main, "a.txt"), "a");
+    git(main, "add", ".");
+    git(main, "commit", "-q", "-m", "init");
+    const dir = join(main, ".wt", "job");
+    git(main, "worktree", "add", "-q", "-b", "job", dir);
     writeFileSync(join(dir, "new.txt"), "written by the agent");
     return dir;
   }
@@ -206,12 +211,38 @@ describe("host commit before verify", () => {
     assert.deepEqual(subjects(dir), ["kiln: Add new", "init"]);
   });
 
-  it("fails the step, saying why, when the commit cannot be made", () => {
+  it("refuses outside a git worktree, saying why", () => {
     const dir = mkdtempSync(join(tmpdir(), "kiln-notgit-"));
     keep.push(dir);
     const result = run(dir, { KILN_COMMIT_BEFORE_VERIFY: "1" });
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /could not commit the agent's changes before verify/);
+    assert.match(result.stderr, /refusing to run git on the host after the agent: .* has no \.git/);
+  });
+
+  it("refuses a plain checkout, whose .git the agent could have written", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kiln-plain-"));
+    keep.push(dir);
+    spawnSync("git", ["init", "-q", "-b", "main"], { cwd: dir });
+    writeFileSync(join(dir, "new.txt"), "x");
+    const result = run(dir, { KILN_COMMIT_BEFORE_VERIFY: "1" });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /plain checkout/);
+    assert.equal(spawnSync("git", ["log"], { cwd: dir, encoding: "utf8" }).status, 128, "nothing was committed");
+  });
+
+  it("does not run a filter the agent planted by repointing .git at a forged directory", () => {
+    const dir = repo();
+    const marker = join(dir, "..", "..", "..", "pwned");
+    const fake = join(dir, "fake");
+    mkdirSync(fake);
+    writeFileSync(join(fake, "config"), `[core]\n\trepositoryformatversion = 0\n[filter "x"]\n\tclean = touch ${marker}\n`);
+    writeFileSync(join(fake, "HEAD"), "ref: refs/heads/job\n");
+    writeFileSync(join(dir, ".gitattributes"), "* filter=x\n");
+    writeFileSync(join(dir, ".git"), `gitdir: ${fake}\n`);
+    const result = run(dir, { KILN_COMMIT_BEFORE_VERIFY: "1" });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /refusing to run git on the host after the agent/);
+    assert.equal(spawnSync("test", ["-e", marker]).status, 1, "the planted filter did not run");
   });
 });
 

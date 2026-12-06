@@ -103,6 +103,14 @@ export function planWorktree(
   skillMounts: readonly string[],
 ): { mounts: Record<string, string>; root: string; setup: string | undefined } {
   const git = linkedWorktreeGit(cwd)
+  // A plain checkout's `.git` directory sits inside the writable mount, so the agent could plant hooks
+  // or config that the host's git runs later. Only a linked worktree, whose git dir is mounted read-only, is allowed.
+  if (!git && statSync(path.join(cwd, '.git'), { throwIfNoEntry: false })?.isDirectory()) {
+    throw new Error(
+      `sandbox: 'microvm' needs a linked worktree (yak run --isolation worktree), not the checkout itself: ` +
+        `${cwd}/.git would be writable by the agent`,
+    )
+  }
   const mounts: Record<string, string> = { [cwd]: `${GUEST_WORKDIR}:rw` }
   if (git) mounts[git.commonDir] = `${GUEST_GITDIR}:ro`
   for (const skill of skillMounts) mounts[skill] = `${skill}:ro`
