@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.12.0](https://github.com/lchase/kiln/compare/yak-v0.11.0...yak-v0.12.0) (2026-12-06)
+
+
+### Features
+
+* **kiln:** sandbox mode microvm ([#165](https://github.com/lchase/kiln/issues/165)) ([fdfda9b](https://github.com/lchase/kiln/commit/fdfda9bb3a6d0f6eeb8f34bb00701f97482f8085))
+* **yak:** add a microVM sandbox provider for agent steps ([#163](https://github.com/lchase/kiln/issues/163)) ([0dd7049](https://github.com/lchase/kiln/commit/0dd7049e8361128507b1ab9dd0f76efe90bd8643))
+* **yak:** add validate and inspect commands ([#141](https://github.com/lchase/kiln/issues/141)) ([25c9c5c](https://github.com/lchase/kiln/commit/25c9c5c22b8303108cb830e4a31dcaefe3730890))
+* **yak:** run command steps in a microVM ([#164](https://github.com/lchase/kiln/issues/164)) ([dc9249c](https://github.com/lchase/kiln/commit/dc9249c35ac0eb88e875898a74e1fedacc918734))
+
 ## [0.11.0](https://github.com/lchase/kiln/compare/yak-v0.10.2...yak-v0.11.0) (2026-12-02)
 
 
