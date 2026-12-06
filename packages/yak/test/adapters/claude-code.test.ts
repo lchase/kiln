@@ -350,7 +350,12 @@ describe('ClaudeCodeAdapter', () => {
       )
       expect(createAgentSandboxNetworkMock).not.toHaveBeenCalled()
       const call = queryMock.mock.calls[0]![0]
-      call.options?.spawnClaudeCodeProcess?.({ command: 'x', args: ['--a'], env: {} })
+      call.options?.spawnClaudeCodeProcess?.({
+        command: 'x',
+        args: ['--a'],
+        env: {},
+        signal: new AbortController().signal,
+      })
       expect(spawn).toHaveBeenCalledWith(expect.objectContaining({ args: ['--a'] }))
       expect(teardown).toHaveBeenCalledTimes(1)
     })
