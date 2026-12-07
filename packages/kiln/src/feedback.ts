@@ -69,6 +69,8 @@ const RoundSchema = z.object({
 const LedgerSchema = z.object({
   jobId: z.string().min(1),
   rounds: z.array(RoundSchema),
+  /** Failing checks Kiln already reran once (their item sources). A second failure starts a round. */
+  reruns: z.array(z.string().min(1)).optional(),
   /** Hash of the status comment Kiln last wrote on the pull request. */
   statusHash: z.string().min(1).optional(),
   /** A further round would pass `maxFixRounds`. The job is needs-human. */
@@ -141,6 +143,8 @@ export interface PullRequestFeedback {
   mergeable?: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
   /** `baseRefName`. */
   base?: string;
+  /** Checks on the base branch's tip. A check red there is not this change's fault. Absent when unread. */
+  baseChecks?: FeedbackCheck[];
   /** GitHub's `reviewDecision`: `APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`, or absent when no review is required. */
   reviewDecision?: string;
 }
@@ -160,6 +164,8 @@ export type FeedbackPlan =
   | { action: "none" }
   | { action: "fix"; headSha: string; trigger: FixTrigger; items: FeedbackItem[] }
   | { action: "conflict"; headSha: string; base?: string }
+  /** Failing checks to rerun once before they cost a round. Nothing else is waiting on a fix. */
+  | { action: "rerun"; headSha: string; checks: { name: string; source: string; url?: string }[] }
   | { action: "exhaust"; reason: ExhaustReason }
   | { action: "ambiguous" };
 
@@ -199,9 +205,28 @@ export function openFeedbackRound(ledger: FeedbackLedger | undefined): FeedbackR
   return [...ledger.rounds].reverse().find((round) => round.outcome === undefined);
 }
 
-/** Rounds since the last manual retry. These count against `maxFixRounds`. */
+/** Rounds since the last manual retry. */
 export function roundsSinceRetry(ledger: FeedbackLedger | undefined): FeedbackRound[] {
   return ledger?.rounds.slice(ledger.retryFrom ?? 0) ?? [];
+}
+
+/** Total rounds, counted or not, that stop a job whatever they did. A job that never settles still ends. */
+const ROUND_CAP_FACTOR = 3;
+
+/**
+ * True when another round would pass `maxFixRounds`. Only rounds that changed something count: one that
+ * committed nothing (`unchanged`) or only answered threads (`answered`) did not use up an attempt. A hard cap on
+ * all rounds keeps a job that never settles from running forever.
+ */
+export function roundsExhausted(ledger: FeedbackLedger | undefined, maxFixRounds: number): boolean {
+  const rounds = roundsSinceRetry(ledger);
+  const changed = rounds.filter((round) => round.outcome !== "unchanged" && round.outcome !== "answered");
+  return changed.length >= maxFixRounds || rounds.length >= maxFixRounds * ROUND_CAP_FACTOR;
+}
+
+/** The Actions run id in a check's details url, which `gh run rerun` takes. Other checks cannot be rerun. */
+export function checkRunId(url: string | undefined): string | undefined {
+  return url ? /\/actions\/runs\/(\d+)(?:\/|$)/.exec(url)?.[1] : undefined;
 }
 
 /** Last 40 lines, and at most 2000 characters, keeping the tail. */
@@ -310,6 +335,7 @@ export function planFeedback(input: {
 
   let ambiguous = false;
   const items: FeedbackItem[] = [];
+  const reruns: { name: string; source: string; url?: string }[] = [];
 
   if (shaIsNew) {
     for (const check of input.snapshot.checks) {
@@ -320,6 +346,14 @@ export function planFeedback(input: {
       if (conclusion && FAILING.has(conclusion)) {
         const source = `check:${input.snapshot.headSha}:${check.name}`;
         if (seen.has(source)) continue;
+        // Triage before a round is spent. A check already red on the base branch is not this change's doing, so
+        // it waits for the base to be fixed. Any other failure is rerun once (a flaky test passes the second
+        // time); only a repeat failure starts a round. A check that cannot be rerun is taken as the change's.
+        if (baseIsRed(input.snapshot.baseChecks, check.name)) continue;
+        if (checkRunId(check.url) && !(ledger?.reruns ?? []).includes(source)) {
+          reruns.push({ name: check.name, source, ...(check.url ? { url: check.url } : {}) });
+          continue;
+        }
         const excerpt = check.logExcerpt ? truncateExcerpt(check.logExcerpt) : "";
         const summary = excerpt ? `${check.name} failed\n\n${excerpt}` : `${check.name} failed`;
         items.push({
@@ -420,10 +454,20 @@ export function planFeedback(input: {
     });
   }
 
+  if (items.length === 0 && reruns.length > 0 && !ambiguous) {
+    return { action: "rerun", headSha: input.snapshot.headSha, checks: reruns };
+  }
   if (items.length === 0) return ambiguous ? { action: "ambiguous" } : { action: "none" };
-  if (roundsSinceRetry(ledger).length >= input.maxFixRounds) return { action: "exhaust", reason: "feedback-exhausted" };
+  if (roundsExhausted(ledger, input.maxFixRounds)) return { action: "exhaust", reason: "feedback-exhausted" };
   const trigger = items.some((item) => item.kind === "check") ? "ci" : "review";
   return { action: "fix", headSha: input.snapshot.headSha, trigger, items };
+}
+
+function baseIsRed(baseChecks: readonly FeedbackCheck[] | undefined, name: string): boolean {
+  return (baseChecks ?? []).some((check) => {
+    const conclusion = check.conclusion ? normalize(check.conclusion) : null;
+    return check.name === name && conclusion !== null && FAILING.has(conclusion);
+  });
 }
 
 /** Item source for a conflict on one head commit. */
@@ -660,6 +704,8 @@ export const realPullRequestFeedback: PullRequestFeedbackSource = {
     const mergeable = raw === "MERGEABLE" || raw === "CONFLICTING" ? raw : "UNKNOWN";
     const base = stringField(view, "baseRefName");
     const reviewDecision = stringField(view, "reviewDecision");
+    const failing = checks.some((check) => check.conclusion !== null && FAILING.has(normalize(check.conclusion)));
+    const baseChecks = failing && base ? readBaseChecks(checkout, repo, base) : undefined;
     return {
       operatorLogin,
       headSha,
@@ -668,10 +714,35 @@ export const realPullRequestFeedback: PullRequestFeedbackSource = {
       comments,
       mergeable,
       ...(base ? { base } : {}),
+      ...(baseChecks ? { baseChecks } : {}),
       ...(reviewDecision ? { reviewDecision } : {}),
     };
   },
 };
+
+/** Checks on the base branch's tip, read only when something is failing. An unreadable answer is no answer. */
+function readBaseChecks(checkout: string, repo: { owner: string; name: string }, base: string): FeedbackCheck[] | undefined {
+  const result = runGh(checkout, ["api", `repos/${repo.owner}/${repo.name}/commits/${encodeURIComponent(base)}/check-runs`, "--paginate"]);
+  if (result.status !== 0) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(result.stdout);
+    const pages = Array.isArray(parsed) ? parsed : [parsed];
+    const checks: FeedbackCheck[] = [];
+    for (const page of pages) {
+      const list = typeof page === "object" && page !== null ? (page as Record<string, unknown>).check_runs : undefined;
+      if (!Array.isArray(list)) continue;
+      for (const entry of list) {
+        if (typeof entry !== "object" || entry === null) continue;
+        const record = entry as Record<string, unknown>;
+        const name = stringField(record, "name");
+        if (name) checks.push({ name, status: stringField(record, "status") || "completed", conclusion: stringField(record, "conclusion") || null });
+      }
+    }
+    return checks;
+  } catch {
+    return undefined;
+  }
+}
 
 function ghLogin(checkout: string): string {
   const result = runGh(checkout, ["api", "user", "--jq", ".login"]);

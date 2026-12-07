@@ -233,8 +233,11 @@ disposition for every thread from the fix step, kept in the feedback ledger. A t
 `needs-you` stops the job with "A review thread needs your answer". With `answerReviews` on (top level or per repo, off
 by default), after a round Kiln replies in each thread it fixed ("Fixed in `sha`") or declined (the reason), resolves
 the fixed ones, and keeps one status comment up to date. Its comments carry a hidden marker so it never reads them as
-feedback. Still to build: the CI triage, the round count and the ready stamp, the delta review, the panel and Inbox
-items.
+feedback. CI is triaged before it costs a round: a failing Actions check is rerun once, a check already red on the
+base branch waits and spends nothing, and only a repeat failure starts a round. Only rounds that changed something count
+toward `maxFixRounds` (default now 4); a hard cap of three times that ends a job that never settles. Still to build: the
+ready stamp (Kiln does not open pull requests as drafts yet, so it comes with the delta review), the delta review, the
+panel and Inbox items.
 
 The engine does not wait for screens. A pull request panel on the job page (each thread and its disposition) and
 `needs-you` threads in the Inbox (item 10) follow it. The replies and resolves are effects (item 22); until that item

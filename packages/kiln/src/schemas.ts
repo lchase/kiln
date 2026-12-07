@@ -151,7 +151,7 @@ export const DEFAULT_STALL_TIMEOUT_MS = 15 * 60 * 1000;
 /** Transient failures retry until this many attempts, then the job needs a person. */
 export const DEFAULT_MAX_ATTEMPTS = 3;
 /** Pull request fix rounds before the job is needs-human (`feedback-exhausted`). */
-export const DEFAULT_MAX_FIX_ROUNDS = 2;
+export const DEFAULT_MAX_FIX_ROUNDS = 4;
 /** Identical failure fingerprints before the job needs a person. */
 export const DEFAULT_MAX_SAME_FINGERPRINT = 3;
 

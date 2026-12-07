@@ -1094,7 +1094,7 @@
     // A blank limit uses the built-in default, so the placeholder shows it.
     var placeholders = [
       ["max-attempts", settingsDefaults.maxAttempts != null ? settingsDefaults.maxAttempts : 3],
-      ["max-fix-rounds", settingsDefaults.maxFixRounds != null ? settingsDefaults.maxFixRounds : 2],
+      ["max-fix-rounds", settingsDefaults.maxFixRounds != null ? settingsDefaults.maxFixRounds : 4],
       ["max-same-fingerprint", settingsDefaults.maxSameFingerprint != null ? settingsDefaults.maxSameFingerprint : 3],
       ["max-concurrent", settingsDefaults.maxConcurrent != null ? settingsDefaults.maxConcurrent : 2],
     ];
@@ -1176,7 +1176,7 @@
   function fillRepoHints() {
     var doc = settingsDoc || {};
     var attempts = doc.maxAttempts != null ? doc.maxAttempts : settingsDefaults.maxAttempts != null ? settingsDefaults.maxAttempts : 3;
-    var rounds = doc.maxFixRounds != null ? doc.maxFixRounds : settingsDefaults.maxFixRounds != null ? settingsDefaults.maxFixRounds : 2;
+    var rounds = doc.maxFixRounds != null ? doc.maxFixRounds : settingsDefaults.maxFixRounds != null ? settingsDefaults.maxFixRounds : 4;
     var attemptsHint = document.getElementById("hint-repo-attempts");
     var roundsHint = document.getElementById("hint-repo-rounds");
     if (attemptsHint) attemptsHint.textContent = "Empty uses the global setting, " + attempts + ".";

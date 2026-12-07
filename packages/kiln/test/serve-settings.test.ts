@@ -247,7 +247,7 @@ describe("serve settings", () => {
       assert.equal(before.defaults.branch, "{issue}-{slug}");
       assert.equal(before.defaults.maxAttempts, 3);
       assert.equal(before.defaults.stallTimeoutMs, 15 * 60 * 1000);
-      assert.equal(before.defaults.maxFixRounds, 2);
+      assert.equal(before.defaults.maxFixRounds, 4);
       assert.equal(before.defaults.sandboxMode, "off");
       const loadedDoc = JSON.parse(loaded.body) as SettingsDoc & {
         jira: { token: string };
