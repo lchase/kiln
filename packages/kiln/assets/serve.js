@@ -32,8 +32,8 @@
   var workflow = "";
   try { workflow = localStorage.getItem("kiln-workflow") || ""; } catch (err) { workflow = ""; }
   // The Done column shows the newest few; the rest sit behind "Show N more".
-  var DONE_LIMIT = 6;
-  var LIST_DONE_LIMIT = 3;
+  // Finished work older than this is folded away. Anything not finished is always shown.
+  var DONE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
   var doneAll = false;
   try { doneAll = localStorage.getItem("kiln-done-all") === "on"; } catch (err) { doneAll = false; }
 
@@ -187,17 +187,19 @@
       cards[i].hidden = hideRepo || hideWorkflow;
     }
     var doneCards = document.querySelectorAll('.board .col[data-column="done"] .card, .pipeline-list .pl-row[data-column="done"]');
-    var doneLimit = listMode ? LIST_DONE_LIMIT : DONE_LIMIT;
-    var shown = 0;
+    var cutoff = Date.now() - DONE_WINDOW_MS;
+    var older = 0;
     for (var d = 0; d < doneCards.length; d++) {
       if (doneCards[d].hidden) { doneCards[d].classList.remove("beyond"); continue; }
-      shown += 1;
-      doneCards[d].classList.toggle("beyond", !doneAll && shown > doneLimit);
+      var latest = Date.parse(doneCards[d].getAttribute("data-latest") || "");
+      var isOlder = Number.isFinite(latest) && latest < cutoff;
+      if (isOlder) older += 1;
+      doneCards[d].classList.toggle("beyond", !doneAll && isOlder);
     }
     var more = document.getElementById("done-more");
     if (more) {
-      more.hidden = shown <= doneLimit;
-      more.textContent = doneAll ? "Show fewer" : "Show " + (shown - doneLimit) + " more";
+      more.hidden = older === 0;
+      more.textContent = doneAll ? "Show this week only" : "Show " + older + " older";
       more.setAttribute("aria-pressed", doneAll ? "true" : "false");
     }
     // In the list, each lane shows how many of its rows pass the filters, and a lane with none disappears.

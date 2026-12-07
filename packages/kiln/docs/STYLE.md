@@ -157,7 +157,7 @@ refresh uses it to ask for its own view.
 - A row is a status icon, the title (a link), a state line, the cost, and the action, on hairline separators with no
   box. A row for a job in flight, running or stuck, carries the phase chain (see Job page). Board pills do not link:
   the title does.
-- Finished shows the newest three, with `Show N more`. The filters and Retry all work on rows as on cards.
+- Finished shows the last seven days, with `Show N older` to unfold the rest. Anything not finished is always shown. The filters and Retry all work on rows as on cards.
 - There is no Compact toggle. The keyboard keys (`j`, `k`) move through the rows.
 
 ### Step track
