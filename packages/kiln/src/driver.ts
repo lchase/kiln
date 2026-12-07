@@ -16,7 +16,7 @@ import {
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { claudeCredentialPreflight } from "./auth.js";
 import { buildAttention, type KilnStatus } from "./attention.js";
-import { attemptsFor, fixRoundsFor, type LoadedKilnConfig } from "./config.js";
+import { attemptsFor, fixRoundsFor, reviewBotsFor, type LoadedKilnConfig } from "./config.js";
 import {
   clearLaunchError,
   deliverJob,
@@ -1421,7 +1421,7 @@ function watchPullRequests(config: LoadedKilnConfig, world: World, host: KilnHos
       maxFixRounds: fixRoundsFor(config, job.repo),
       ledger,
       snapshot,
-      reviewBots: config.repos[job.repo]?.reviewBots ?? [],
+      reviewBots: reviewBotsFor(config, job.repo),
     });
     recordOwnedPullRequest(
       config,

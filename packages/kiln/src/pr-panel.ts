@@ -28,7 +28,11 @@ export interface PullRequestPanel {
 
 const ORDER: Record<CheckOutcome, number> = { failing: 0, pending: 1, passed: 2, skipped: 3 };
 
-export function pullRequestPanel(snapshot: PullRequestFeedback, readAt: number): PullRequestPanel {
+export function pullRequestPanel(
+  snapshot: PullRequestFeedback,
+  readAt: number,
+  reviewBots: readonly string[] = [],
+): PullRequestPanel {
   const checks = snapshot.checks
     .map((check) => ({
       name: check.name,
@@ -37,7 +41,9 @@ export function pullRequestPanel(snapshot: PullRequestFeedback, readAt: number):
       ...(check.url ? { url: check.url } : {}),
     }))
     .sort((a, b) => ORDER[a.outcome] - ORDER[b.outcome]);
-  const humanComments = snapshot.comments.filter((comment) => !isIgnoredAuthor(comment.author));
+  const humanComments = snapshot.comments.filter(
+    (comment) => !isIgnoredAuthor(comment.author, reviewBots, comment.isBot),
+  );
   return {
     readAt,
     headSha: snapshot.headSha,
@@ -45,7 +51,7 @@ export function pullRequestPanel(snapshot: PullRequestFeedback, readAt: number):
     ...(snapshot.reviewDecision ? { reviewDecision: snapshot.reviewDecision } : {}),
     checks,
     reviews: snapshot.reviews
-      .filter((review) => !isIgnoredAuthor(review.author))
+      .filter((review) => !isIgnoredAuthor(review.author, reviewBots, review.isBot))
       .map((review) => ({ author: review.author, state: review.state, ...(review.url ? { url: review.url } : {}) })),
     comments: {
       human: humanComments.length,

@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, describe, it } from "node:test";
+import { loadKilnConfig, reviewBotsFor, type LoadedKilnConfig } from "../src/config.js";
+import { readSettings, saveSettings } from "../src/settings.js";
 import {
   applyThreadResults,
   feedbackRoundText,
@@ -13,6 +18,10 @@ import {
 } from "../src/feedback.js";
 
 const HEAD = "a".repeat(40);
+const keep: string[] = [];
+after(() => {
+  for (const dir of keep) rmSync(dir, { recursive: true, force: true });
+});
 
 function comment(id: string, extra: Partial<FeedbackComment> = {}): FeedbackComment {
   return {
@@ -64,12 +73,31 @@ describe("one work item per unresolved review thread", () => {
     assert.deepEqual(plan([comment("c1"), comment("c2", { author: "kiln" })]), { action: "none" });
   });
 
-  it("ignores a bot the repo does not list and acts on one it does", () => {
+  it("ignores a bot the config does not list and acts on one it does", () => {
     const bot = comment("c1", { author: "coderabbitai[bot]", body: "nit: rename this" });
     assert.deepEqual(plan([bot]), { action: "none" });
     assert.deepEqual(plan([bot], { reviewBots: ["someone-else[bot]"] }), { action: "none" });
     const listed = plan([bot], { reviewBots: ["CodeRabbit[bot]", "coderabbitai[bot]"] });
     assert.equal(listed.action, "fix");
+  });
+
+  it("knows a bot the way GitHub shows it: no [bot] suffix, but GraphQL says it is a Bot", () => {
+    const copilot = comment("c1", { author: "copilot-pull-request-reviewer", isBot: true, body: "consider a guard" });
+    const other = comment("c2", { threadId: "T_2", author: "sourcery-ai", isBot: true });
+    // Nothing is listed, so no bot counts, whatever its login looks like.
+    assert.deepEqual(plan([copilot, other]), { action: "none" });
+    // Listing a bot with or without the suffix, in any case, matches it.
+    for (const listed of ["copilot-pull-request-reviewer", "Copilot-Pull-Request-Reviewer[bot]"]) {
+      const result = plan([copilot, other], { reviewBots: [listed] });
+      assert.equal(result.action, "fix");
+      if (result.action === "fix") assert.deepEqual(result.items.map((item) => item.threadId), ["PRRT_1"]);
+    }
+  });
+
+  it("does not let a person pass as a bot, or a bot as a person", () => {
+    const person = comment("c1", { author: "copilot-pull-request-reviewer" });
+    // Same login but GraphQL says it is a User: an ordinary reviewer, so it counts without being listed.
+    assert.equal(plan([person]).action, "fix");
   });
 
   it("does not start another round for a thread a round already holds, but does for a new reply", () => {
@@ -171,5 +199,55 @@ describe("the fix task and what the agent answers", () => {
     });
     assert.match(text, /src\/a\.ts:1 \(fixed abcdef0\)/);
     assert.match(text, /src\/b\.ts:2 \(declined: by design\)/);
+  });
+});
+
+describe("reviewBots in the config", () => {
+  function configWith(extra: Record<string, unknown>, repo: Record<string, unknown> = {}): LoadedKilnConfig {
+    const dir = mkdtempSync(join(tmpdir(), "kiln-bots-"));
+    keep.push(dir);
+    const checkout = join(dir, "web");
+    mkdirSync(checkout);
+    const path = join(dir, "kiln.config.json");
+    writeFileSync(path, JSON.stringify({ repos: { web: { path: checkout, ...repo } }, ...extra }));
+    return loadKilnConfig(path);
+  }
+
+  it("lists no bot unless the config does", () => {
+    assert.deepEqual(reviewBotsFor(configWith({}), "web"), []);
+  });
+
+  it("adds a repo's bots to the top-level ones, each once, with or without [bot]", () => {
+    const config = configWith(
+      { reviewBots: ["copilot-pull-request-reviewer", "coderabbitai"] },
+      { reviewBots: ["CodeRabbitAI[bot]", "sourcery-ai"] },
+    );
+    assert.deepEqual(reviewBotsFor(config, "web"), ["copilot-pull-request-reviewer", "coderabbitai", "sourcery-ai"]);
+  });
+
+  it("survives a save from the settings screen, which does not edit the list", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kiln-bots-save-"));
+    keep.push(dir);
+    const checkout = join(dir, "web");
+    mkdirSync(checkout);
+    const path = join(dir, "kiln.config.json");
+    writeFileSync(
+      path,
+      JSON.stringify({ reviewBots: ["copilot-pull-request-reviewer"], repos: { web: { path: checkout, reviewBots: ["coderabbitai"] } } }),
+    );
+    const read = readSettings(path, {}, dir);
+    assert.equal(read.ok, true);
+    if (!read.ok) return;
+    const saved = saveSettings(path, { revision: read.document.revision, repos: read.document.repos, maxFixRounds: 4 }, dir, {});
+    assert.equal(saved.ok, true, JSON.stringify(saved));
+    const written = JSON.parse(readFileSync(path, "utf8")) as { reviewBots?: string[]; maxFixRounds?: number; repos: { web: { reviewBots?: string[] } } };
+    assert.equal(written.maxFixRounds, 4);
+    assert.deepEqual(written.reviewBots, ["copilot-pull-request-reviewer"]);
+    assert.deepEqual(written.repos.web.reviewBots, ["coderabbitai"]);
+  });
+
+  it("refuses a malformed list", () => {
+    assert.throws(() => configWith({ reviewBots: "copilot" }));
+    assert.throws(() => configWith({ reviewBots: [""] }));
   });
 });

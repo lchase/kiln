@@ -227,7 +227,7 @@ Done when a pull request with human and bot comments and one flaky check reaches
 answering the `needs-you` threads.
 
 Built so far: one work item per unresolved review thread (a thread is one item however many comments it has, and a
-new reply opens it again), bot reviewers listed per repo in `repos.<name>.reviewBots`, and a disposition for every
+new reply opens it again), bot reviewers named in the config (`reviewBots`, top level and per repo, none by default), and a disposition for every
 thread from the fix step, kept in the feedback ledger. A thread the agent leaves out is `needs-you`, never "done". A
 round where every thread was declined closes as `answered` and the job carries on; any `needs-you` stops the job with
 "A review thread needs your answer". Still to build: replies, resolves and the status comment, the CI triage, the

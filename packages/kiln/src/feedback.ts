@@ -91,6 +91,8 @@ export interface FeedbackReview {
   body: string;
   submittedAt: string;
   url?: string;
+  /** The author is a GitHub App. See `FeedbackComment.isBot`. */
+  isBot?: boolean;
 }
 
 export interface FeedbackComment {
@@ -104,6 +106,8 @@ export interface FeedbackComment {
   resolved: boolean;
   /** GraphQL node id of the review thread this comment belongs to. Absent for conversation comments. */
   threadId?: string;
+  /** The author is a GitHub App (GraphQL `__typename: Bot`), whatever the login looks like. */
+  isBot?: boolean;
 }
 
 /** One read of an open pull request. Tests stub this. The gh implementation only reads. */
@@ -200,12 +204,24 @@ export function truncateExcerpt(text: string): string {
  * The operator is not ignored: they open the pull request, and GitHub will
  * not let them request changes on it.
  */
-export function isIgnoredAuthor(author: string, reviewBots: readonly string[] = []): boolean {
+export function isIgnoredAuthor(author: string, reviewBots: readonly string[] = [], isBot = false): boolean {
   const login = author.trim().toLowerCase();
   if (!login) return false;
-  if (reviewBots.some((bot) => bot.trim().toLowerCase() === login)) return false;
-  return login === "kiln" || login.endsWith("[bot]");
+  if (login === "kiln") return true;
+  if (!isBot && !login.endsWith("[bot]")) return false;
+  const name = botName(login);
+  return !reviewBots.some((bot) => botName(bot) === name);
 }
+
+/**
+ * GitHub shows a bot as `name[bot]` in its REST API but as plain `name` in GraphQL and `gh pr view`, which is where
+ * Kiln reads from, so a login alone does not say whether an author is a bot: GraphQL's `__typename` does.
+ * Compare names without the suffix.
+ */
+function botName(login: string): string {
+  return login.trim().toLowerCase().replace(/\[bot\]$/, "");
+}
+
 
 function isOperator(author: string, operatorLogin: string | null): boolean {
   if (!operatorLogin) return false;
@@ -237,7 +253,7 @@ export function planFeedback(input: {
   maxFixRounds: number;
   ledger: FeedbackLedger | undefined;
   snapshot: PullRequestFeedback;
-  /** Bot logins the repo lists as reviewers. Their comments count like a person's. */
+  /** Bot logins the config lists as reviewers (`reviewBotsFor`). Their comments count like a person's. */
   reviewBots?: readonly string[];
 }): FeedbackPlan {
   const bots = input.reviewBots ?? [];
@@ -303,7 +319,7 @@ export function planFeedback(input: {
   }
 
   for (const review of input.snapshot.reviews) {
-    if (isIgnoredAuthor(review.author, bots)) continue;
+    if (isIgnoredAuthor(review.author, bots, review.isBot)) continue;
     const source = `review:${review.id}`;
     if (isOperator(review.author, input.snapshot.operatorLogin)) {
       const request = kilnRequest(review.body);
@@ -341,7 +357,7 @@ export function planFeedback(input: {
   for (const [threadId, comments] of threads) {
     const latest = comments.at(-1)!;
     // The last word is Kiln's own reply, or a bot the repo does not list: nothing is waiting on a fix.
-    if (isIgnoredAuthor(latest.author, bots)) continue;
+    if (isIgnoredAuthor(latest.author, bots, latest.isBot)) continue;
     // A new reply is a new source, so a thread that was answered and then replied to opens again.
     const source = `thread:${threadId}:${latest.id}`;
     if (!isNew(source, latest.submittedAt)) continue;
@@ -361,7 +377,7 @@ export function planFeedback(input: {
   for (const comment of input.snapshot.comments) {
     if (comment.threadId) continue;
     if (comment.resolved) continue;
-    if (isIgnoredAuthor(comment.author, bots)) continue;
+    if (isIgnoredAuthor(comment.author, bots, comment.isBot)) continue;
     const source = `comment:${comment.id}`;
     if (!isNew(source, comment.submittedAt)) continue;
     const operator = isOperator(comment.author, input.snapshot.operatorLogin);
@@ -570,8 +586,10 @@ export const realPullRequestFeedback: PullRequestFeedbackSource = {
     const prUrl = stringField(view, "url");
     const checks = checksFrom(view);
     attachCheckExcerpts(checkout, repo, headSha, checks);
-    const reviews = reviewsFrom(view, prUrl);
-    const comments = threadsFrom(checkout, repo, prNumber);
+    const { comments, botReviewIds } = threadsFrom(checkout, repo, prNumber);
+    const reviews = reviewsFrom(view, prUrl).map((review) =>
+      botReviewIds.has(review.id) ? { ...review, isBot: true } : review,
+    );
     const raw = stringField(view, "mergeable");
     const mergeable = raw === "MERGEABLE" || raw === "CONFLICTING" ? raw : "UNKNOWN";
     const base = stringField(view, "baseRefName");
@@ -742,7 +760,13 @@ query($owner: String!, $name: String!, $number: Int!) {
           body
           createdAt
           url
-          author { login }
+          author { login __typename }
+        }
+      }
+      reviews(first: 100) {
+        nodes {
+          id
+          author { login __typename }
         }
       }
       reviewThreads(first: 100) {
@@ -757,7 +781,7 @@ query($owner: String!, $name: String!, $number: Int!) {
               url
               path
               line
-              author { login }
+              author { login __typename }
             }
           }
         }
@@ -766,7 +790,13 @@ query($owner: String!, $name: String!, $number: Int!) {
   }
 }`.trim();
 
-function threadsFrom(checkout: string, repo: { owner: string; name: string }, prNumber: number): FeedbackComment[] {
+interface ThreadRead {
+  comments: FeedbackComment[];
+  /** Node ids of the reviews whose author is a GitHub App. */
+  botReviewIds: Set<string>;
+}
+
+function threadsFrom(checkout: string, repo: { owner: string; name: string }, prNumber: number): ThreadRead {
   const result = runGh(checkout, [
     "api",
     "graphql",
@@ -791,6 +821,15 @@ function threadsFrom(checkout: string, repo: { owner: string; name: string }, pr
     throw new HostError("gh api graphql returned data that is not JSON.");
   }
   const comments: FeedbackComment[] = [];
+  const botReviewIds = new Set<string>();
+  const reviewNodes = dig(parsed, ["data", "repository", "pullRequest", "reviews", "nodes"]);
+  if (Array.isArray(reviewNodes)) {
+    for (const node of reviewNodes) {
+      if (typeof node !== "object" || node === null) continue;
+      const record = node as Record<string, unknown>;
+      if (dig(record, ["author", "__typename"]) === "Bot" && typeof record.id === "string") botReviewIds.add(record.id);
+    }
+  }
   const conversation = dig(parsed, ["data", "repository", "pullRequest", "comments", "nodes"]);
   if (Array.isArray(conversation)) {
     for (const node of conversation) {
@@ -799,7 +838,7 @@ function threadsFrom(checkout: string, repo: { owner: string; name: string }, pr
     }
   }
   const threads = dig(parsed, ["data", "repository", "pullRequest", "reviewThreads", "nodes"]);
-  if (!Array.isArray(threads)) return comments;
+  if (!Array.isArray(threads)) return { comments, botReviewIds };
   for (const thread of threads) {
     if (typeof thread !== "object" || thread === null) continue;
     const resolved = (thread as Record<string, unknown>).isResolved === true;
@@ -811,7 +850,7 @@ function threadsFrom(checkout: string, repo: { owner: string; name: string }, pr
       if (comment) comments.push({ ...comment, ...(threadId ? { threadId } : {}) });
     }
   }
-  return comments;
+  return { comments, botReviewIds };
 }
 
 function commentFrom(node: unknown, resolved: boolean): FeedbackComment | undefined {
@@ -831,6 +870,7 @@ function commentFrom(node: unknown, resolved: boolean): FeedbackComment | undefi
     submittedAt: stringField(record, "createdAt"),
     ...(url ? { url } : {}),
     resolved,
+    ...(dig(record, ["author", "__typename"]) === "Bot" ? { isBot: true } : {}),
   };
 }
 
