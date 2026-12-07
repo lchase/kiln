@@ -99,12 +99,18 @@ export function newestActivityAt(runDir: string): string | undefined {
 export function newestActivity(runDir: string): { at?: string; note?: { text: string; at: string } } {
   try {
     if (!existsSync(runDir)) return {};
-    const feed = readRunActivity(runDir, { running: false });
-    const note = feed.events.reduce<ActivityEvent | undefined>(
-      (latest, event) => (event.role === "note" && (!latest || event.at >= latest.at) ? event : latest),
-      undefined,
-    );
-    return { ...(feed.lastActivityAt ? { at: feed.lastActivityAt } : {}), ...(note ? { note: { text: note.summary, at: note.at } } : {}) };
+    // Only the newest time and the newest note are wanted, so publish (redact and clip) just that one note,
+    // not every event of the run and its raw log, which the board did for every run on every page load.
+    let at: string | undefined;
+    let newest: Sourced | undefined;
+    for (const source of loadSources(runDir)) {
+      for (const event of source.events) {
+        if (!at || event.at > at) at = event.at;
+        if (event.kind === "message" && (!newest || event.at >= newest.at)) newest = event;
+      }
+    }
+    const note = newest ? publish(newest) : undefined;
+    return { ...(at ? { at } : {}), ...(note ? { note: { text: note.summary, at: note.at } } : {}) };
   } catch {
     return {};
   }

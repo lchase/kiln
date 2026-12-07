@@ -45,7 +45,14 @@ export function projectRunJournal(input: ProjectRunInput): void {
  * Walks up from the running module so a parent package.json (the workspace
  * root has none) cannot supply a stale or missing version.
  */
+let kilnVersionCache: string | undefined;
+
 export function kilnVersion(): string {
+  kilnVersionCache ??= readKilnVersion();
+  return kilnVersionCache;
+}
+
+function readKilnVersion(): string {
   let dir = dirname(fileURLToPath(import.meta.url));
   for (let i = 0; i < 8; i += 1) {
     const pkgPath = join(dir, "package.json");
@@ -66,7 +73,14 @@ export function kilnVersion(): string {
   return packageVersion(join(packageRoot(), "package.json"));
 }
 
+let yakVersionCache: string | undefined;
+
 export function yakVersion(): string {
+  yakVersionCache ??= readYakVersion();
+  return yakVersionCache;
+}
+
+function readYakVersion(): string {
   const require = createRequire(import.meta.url);
   return packageVersion(require.resolve("@lchase/yak/package.json"));
 }
@@ -112,6 +126,23 @@ function project(input: ProjectRunInput): void {
   }
 }
 
+/**
+ * A run's prompts hash is fixed once it starts, but the board projects every run's journal on every request.
+ * Hashing meant reading each prompt and every skill file again per run per request, which was most of a page's
+ * time. Computed once per run in this process.
+ */
+const promptsHashes = new Map<string, string>();
+
+function runPromptsHash(input: ProjectRunInput, workflow: string): string {
+  const key = `${input.kilnDir}\0${input.jobId}\0${input.runId}`;
+  let hash = promptsHashes.get(key);
+  if (hash === undefined) {
+    hash = promptsHash(workflow, input.kilnDir, input.jobId);
+    promptsHashes.set(key, hash);
+  }
+  return hash;
+}
+
 function recordRunStarted(input: ProjectRunInput, workflow: string): void {
   appendEvent(input.kilnDir, {
     job_id: input.jobId,
@@ -121,7 +152,7 @@ function recordRunStarted(input: ProjectRunInput, workflow: string): void {
       kiln_version: kilnVersion(),
       yak_version: yakVersion(),
       workflow,
-      prompts_hash: promptsHash(workflow, input.kilnDir, input.jobId),
+      prompts_hash: runPromptsHash(input, workflow),
       repo: input.repo || "unknown",
       once: "run.started",
     },
