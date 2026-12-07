@@ -114,7 +114,8 @@ the icon: the color only helps the eye group cards.
 
 ## Pipeline board
 
-`/` is the board: Queued, Running, Needs you, Needs a hand, and Done. `/inbox` and `/hand` redirect to it.
+`/` is the board: Queued, Running, Needs you, Needs a hand, and Done. `/inbox` lists what waits on a person beside
+the open item's card, and `/hand` redirects to its Stuck filter.
 
 - Header: `Pipeline`, then one status line, `2 running, 2 need you, 1 needs a hand`. A dot in `--state-running`
   pulses before it only while something runs.

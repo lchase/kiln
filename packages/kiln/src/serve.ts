@@ -1,4 +1,5 @@
 import { parseActivityCursor, readRunActivity, type ActivityFeed } from "./activity.js";
+import { parseInboxKind, type InboxKind } from "./inbox-view.js";
 import { readRunArtifacts, type ArtifactSet } from "./artifacts.js";
 import { groupsFromPlan } from "./phase-groups.js";
 import { fork } from "node:child_process";
@@ -575,8 +576,14 @@ async function handle(
   }
 
   // The board has Needs you and Needs a hand as columns. Old links land there.
-  if (path === "/inbox" || path === "/hand") {
-    redirect(res, "/");
+  if (path === "/hand") {
+    redirect(res, "/inbox?kind=stuck");
+    return;
+  }
+  if (path === "/inbox") {
+    const kind = parseInboxKind(url.searchParams.get("kind"));
+    const job = url.searchParams.get("job") ?? undefined;
+    sendHtml(res, 200, renderShell(state, css, csrf, "inbox", { ...(kind ? { inboxKind: kind } : {}), ...(job ? { inboxJob: job } : {}) }), secrets);
     return;
   }
 
@@ -1280,6 +1287,8 @@ function renderShell(
     boardView?: BoardView;
     step?: StepPage;
     settingsSection?: SettingsSectionId;
+    inboxKind?: InboxKind;
+    inboxJob?: string;
   } = {},
 ): string {
   const status = readStatus(state.config, undefined, pageHost());
@@ -1299,6 +1308,7 @@ function renderShell(
     ...(section === "stats" && extra.window ? { stats: statsDocument(state, extra.window) } : {}),
     ...(section === "pipeline" ? { stats: statsDocument(state, "today") } : {}),
     ...(section === "report" ? { report: reportDocument(state) } : {}),
+    ...(section === "inbox" ? { ...(extra.inboxKind ? { inboxKind: extra.inboxKind } : {}), ...(extra.inboxJob ? { inboxJob: extra.inboxJob } : {}) } : {}),
     ...(extra.detail ? { detail: extra.detail, ...(extra.tab ? { tab: extra.tab } : {}), ...(extra.activity ? { activity: extra.activity } : {}), ...(extra.artifacts ? { artifacts: extra.artifacts } : {}), ...(extra.phasePlan ? { phasePlan: extra.phasePlan } : {}), ...(extra.step ? { step: extra.step } : {}) } : {}),
     ...(section === "settings"
       ? { settingsSection: extra.settingsSection ?? "repos", settingsFacts: settingsFacts(state.config) }

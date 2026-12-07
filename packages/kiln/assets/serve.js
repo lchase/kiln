@@ -2853,7 +2853,7 @@
     return tag === "input" || tag === "textarea" || tag === "select" || Boolean(el.isContentEditable);
   }
   function jobLinks() {
-    return Array.prototype.slice.call(document.querySelectorAll(".board .card:not([hidden]):not(.beyond) .job-title, .pipeline-list .pl-row:not([hidden]):not(.beyond) .pl-title, .job:not([hidden]) .job-title"));
+    return Array.prototype.slice.call(document.querySelectorAll(".board .card:not([hidden]):not(.beyond) .job-title, .pipeline-list .pl-row:not([hidden]):not(.beyond) .pl-title, .job:not([hidden]) .job-title, .in-list .in-link"));
   }
   function showShortcuts(open) {
     var panel = document.getElementById("shortcuts");
@@ -2879,7 +2879,7 @@
     var now = Date.now();
     if (chordUntil > now) {
       chordUntil = 0;
-      var go = { p: "/", r: "/repos", h: "/history", t: "/triggers", s: "/settings" }[event.key];
+      var go = { p: "/", i: "/inbox", r: "/repos", h: "/history", t: "/triggers", s: "/settings" }[event.key];
       if (go) { event.preventDefault(); location.href = go; return true; }
       return false;
     }

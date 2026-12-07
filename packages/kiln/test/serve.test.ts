@@ -712,15 +712,24 @@ describe("kiln serve", () => {
       assert.match(band, /class="ph-pill human" aria-current="step"/);
       assert.match(asList.body, /data-lane="queued"/);
       const nav = landing.body.slice(landing.body.indexOf('<nav class="side"'), landing.body.indexOf("</nav>"));
-      assert.match(nav, /<a class="nav-link" href="\/" title="Pipeline" aria-current="page"><span class="nav-label">[^]*?<span class="nav-text">Pipeline<\/span><\/span><span class="badge">1<\/span><\/a>/);
+      assert.match(nav, /<a class="nav-link" href="\/" title="Pipeline" aria-current="page"><span class="nav-label">[^]*?<span class="nav-text">Pipeline<\/span><\/span><\/a>/);
+      assert.match(nav, /<a class="nav-link" href="\/inbox" title="Inbox">[^]*?<span class="nav-text">Inbox<\/span><\/span><span class="badge">\d+<\/span><\/a>/);
       assert.match(nav, /href="\/report"/);
-      assert.doesNotMatch(nav, /href="\/inbox"|href="\/hand"/);
-      for (const old of ["/inbox", "/hand"]) {
-        const moved = await fetch(`${server.url}${old}`, { redirect: "manual" });
-        assert.equal(moved.status, 303, old);
-        assert.equal(moved.headers.get("location"), "/", old);
-        await moved.text();
-      }
+      assert.doesNotMatch(nav, /href="\/hand"/);
+      const moved = await fetch(`${server.url}/hand`, { redirect: "manual" });
+      assert.equal(moved.status, 303);
+      assert.equal(moved.headers.get("location"), "/inbox?kind=stuck");
+      await moved.text();
+      // The Inbox lists the job waiting on a decision and opens its decision card beside the list.
+      const waiting = await text(`${server.url}/inbox`);
+      assert.equal(waiting.status, 200);
+      assert.match(waiting.body, /<h2>Inbox<\/h2>/);
+      assert.match(waiting.body, /<span class="chip in-kind decide">Decide<\/span><span class="in-title">Show the weekly summary/);
+      assert.match(waiting.body, new RegExp(`href="/inbox\\?job=${upstream}"`));
+      assert.match(waiting.body, new RegExp(`action="/api/jobs/${upstream}/approve"`));
+      assert.doesNotMatch(waiting.body, new RegExp(TOKEN));
+      const none = await text(`${server.url}/inbox?kind=merge`);
+      assert.match(none.body, /Nothing of this kind is waiting on you\./);
       assert.match(landing.body, new RegExp(`<a class="card-btn" href="/jobs/${upstream}">Review</a>`));
       const inbox = await text(`${server.url}/jobs/${upstream}`);
       assert.equal(inbox.status, 200);
@@ -745,7 +754,6 @@ describe("kiln serve", () => {
       const board = await text(`${server.url}/board`);
       assert.equal(board.status, 200);
       assert.match(board.body, /Needs a hand/);
-      assert.doesNotMatch(board.body, /href="\/inbox"/);
       assert.match(board.body, /id="drawer"/);
       assert.doesNotMatch(board.body, /id="graph-panel"/);
       const repos = await text(`${server.url}/repos`);
