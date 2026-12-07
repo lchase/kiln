@@ -393,7 +393,7 @@ function assertNoStaleCwdConfig(cwd: string, homeConfig: string): void {
 }
 
 function readConfigObject(configPath: string): Record<string, unknown> {
-  if (!existsSync(configPath)) return { repos: {}, board: { theme: "kiln" } };
+  if (!existsSync(configPath)) return { repos: {}, board: { theme: "dark" } };
   let raw: unknown;
   try {
     raw = JSON.parse(readFileSync(configPath, "utf8"));

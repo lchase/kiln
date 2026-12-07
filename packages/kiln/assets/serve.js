@@ -990,7 +990,7 @@
   }
 
   var settingsEpoch = 0;
-  var themeApplied = document.documentElement.getAttribute("data-theme") || "kiln";
+  var themeApplied = document.documentElement.getAttribute("data-theme") || "dark";
   var themeQueued = null;
   var themeSaving = false;
   var triggerRows;

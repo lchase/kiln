@@ -13,3 +13,6 @@ dist-test/
 .runs/
 .yak/
 .DS_Store
+
+# The React UI bundle, built by `npm run build:ui` (Vite).
+packages/kiln/assets/app/

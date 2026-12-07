@@ -305,7 +305,7 @@ function boot(options: BootOptions = {}) {
     Notification = Ctor;
   }
   const documentElement = element("html", "html");
-  documentElement.attrs["data-theme"] = "kiln";
+  documentElement.attrs["data-theme"] = "dark";
   const document = {
     body,
     documentElement,

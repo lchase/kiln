@@ -92,7 +92,7 @@ describe("board style", () => {
   it("gives every theme the same color tokens and paints the appearance grid", () => {
     const blocks = themeBlocks(css);
     assert.deepEqual([...blocks.keys()], [...BOARD_THEME_IDS]);
-    const kiln = blocks.get("kiln");
+    const kiln = blocks.get("dark");
     assert.ok(kiln);
     assert.match(kiln, /:where\(:root\)/);
     assert.match(kiln, /color-scheme:\s*dark/);
@@ -126,7 +126,7 @@ describe("board style", () => {
       "--state-cancelled",
     ];
     for (const name of required) assert.equal(expected.includes(name), true, name);
-    const light = new Set(["gruvbox-light", "catppuccin-latte", "monospace-light"]);
+    const light = new Set(["light"]);
     for (const [id, block] of blocks) {
       assert.deepEqual(colorProps(block), expected, id);
       assert.equal(/\d+px\b/.test(block), false, id);
@@ -140,9 +140,9 @@ describe("board style", () => {
       repos: repos(["web", "api"]),
       workflows,
       section: "settings",
-      theme: "nord",
+      theme: "gruvbox",
     });
-    assert.match(html, /<html lang="en" data-theme="nord">/);
+    assert.match(html, /<html lang="en" data-theme="gruvbox">/);
     assert.match(html, /<a href="\/settings\/appearance"><span>Appearance<\/span><\/a>/);
     assert.match(html, /id="theme-pick"/);
     const picker = html.slice(html.indexOf('id="theme-pick"'), html.indexOf('data-error="board.theme"'));
@@ -152,9 +152,9 @@ describe("board style", () => {
       assert.match(html, new RegExp(`data-theme-choice="${id}"`));
       assert.match(html, new RegExp(`class="theme-swatch" data-theme="${id}"`));
     }
-    assert.match(html, /data-theme-choice="nord" aria-pressed="true"/);
+    assert.match(html, /data-theme-choice="gruvbox" aria-pressed="true"/);
     const fallback = renderConsole(css, attention, { csrf: "abc", repos: repos(["web"]), workflows, section: "pipeline" });
-    assert.match(fallback, /<html lang="en" data-theme="kiln">/);
+    assert.match(fallback, /<html lang="en" data-theme="dark">/);
   });
 
   it("pads the drawer, pins the footer, and switches the repo picker past five", () => {

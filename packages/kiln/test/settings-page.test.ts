@@ -342,7 +342,7 @@ function fixture(): Fixture {
       apiToken: TOKEN,
     },
     overlay: { workflows: "workflows", prompts: "prompts", skills: "skills", skillPaths: [join(home, "skills-extra")] },
-    board: { theme: "nord" },
+    board: { theme: "gruvbox" },
   };
   writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
   return { home, configPath };
@@ -721,7 +721,7 @@ describe("settings page script", () => {
     assert.equal(bar(page).hidden, true);
     assert.equal(page.unload().defaultPrevented, false);
 
-    page.click(page.byId("theme-pick").querySelector('[data-theme-choice="kiln"]') as Node);
+    page.click(page.byId("theme-pick").querySelector('[data-theme-choice="dark"]') as Node);
     await settle();
     assert.equal(bar(page).hidden, true, "a theme saves on click and is not an unsaved change");
   });
@@ -1188,7 +1188,7 @@ describe("limits and sandbox sections", () => {
       keepWorktrees: true,
       adapter: "mock",
       sandbox: { mode: "docker", allowDomains: ["example.com", "api.example.com"] },
-      board: { theme: "nord" },
+      board: { theme: "gruvbox" },
     };
     const contents = `${JSON.stringify(config, null, 2)}\n`;
     writeFileSync(fx.configPath, contents);
