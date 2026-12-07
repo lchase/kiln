@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { readFileSync, realpathSync, statSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { PassThrough, Writable } from 'node:stream'
 import { promisify } from 'node:util'
@@ -101,6 +102,8 @@ export function commonRoot(paths: readonly string[]): string {
 export function planWorktree(
   cwd: string,
   skillMounts: readonly string[],
+  /** Host skill directory to the copy under the shuru directory that stands in for it. */
+  staged: ReadonlyMap<string, string> = new Map(),
 ): { mounts: Record<string, string>; root: string; setup: string | undefined } {
   const git = linkedWorktreeGit(cwd)
   // A plain checkout's `.git` directory sits inside the writable mount, so the agent could plant hooks
@@ -113,7 +116,7 @@ export function planWorktree(
   }
   const mounts: Record<string, string> = { [cwd]: `${GUEST_WORKDIR}:rw` }
   if (git) mounts[git.commonDir] = `${GUEST_GITDIR}:ro`
-  for (const skill of skillMounts) mounts[skill] = `${skill}:ro`
+  for (const skill of skillMounts) mounts[staged.get(skill) ?? skill] = `${skill}:ro`
   return {
     mounts,
     root: commonRoot(Object.keys(mounts)),
@@ -130,7 +133,11 @@ export interface MicrovmPlan {
 }
 
 /** Pure. Everything about how the VM is started, from the launch and the host environment. */
-export function planMicrovm(launch: AgentLaunch, env: NodeJS.ProcessEnv): MicrovmPlan {
+export function planMicrovm(
+  launch: AgentLaunch,
+  env: NodeJS.ProcessEnv,
+  staged?: ReadonlyMap<string, string>,
+): MicrovmPlan {
   const credential = CREDENTIAL_ENV.find((name) => env[name]?.trim())
   if (!credential) {
     throw new Error(
@@ -139,7 +146,7 @@ export function planMicrovm(launch: AgentLaunch, env: NodeJS.ProcessEnv): Microv
     )
   }
   const hosts = launch.allowedDomains ?? DEFAULT_ALLOWED_DOMAINS
-  const { mounts, root, setup } = planWorktree(launch.cwd, launch.skillMounts)
+  const { mounts, root, setup } = planWorktree(launch.cwd, launch.skillMounts, staged)
   return {
     start: {
       from: launch.image ?? MICROVM_DEFAULT_CHECKPOINT,
@@ -158,6 +165,54 @@ export function planMicrovm(launch: AgentLaunch, env: NodeJS.ProcessEnv): Microv
 
 function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`
+}
+
+/** shuru only mounts directories under the one it runs in, and the skill directories (Kiln's own, a private
+ * wrapper in the temp directory) usually sit elsewhere, which would push that directory up to `/`, where shuru
+ * refuses to mount at all. So copy each outside skill directory under `root` and mount the copy at the original
+ * path. A directory already under `root` is mounted as it is. */
+export function stageSkills(
+  root: string,
+  skills: readonly string[],
+  id: string = randomBytes(6).toString('hex'),
+): { staged: Map<string, string>; cleanup: () => void } {
+  const staged = new Map<string, string>()
+  const base = path.join(root, '.yak', 'sandbox-skills', id)
+  const cleanup = () => rmSync(base, { recursive: true, force: true })
+  // A symlink is followed only into another configured skill directory (yak's wrapper is made of such links).
+  // One that leaves them could expose any host file to the agent, so it fails the step.
+  const allowed = skills.map((skill) => realpathSync(skill))
+  try {
+    skills.forEach((skill, i) => {
+      if (skill === root || skill.startsWith(root + path.sep)) return
+      const copy = path.join(base, String(i))
+      copyTree(skill, copy, allowed, [])
+      staged.set(skill, copy)
+    })
+  } catch (err) {
+    cleanup()
+    throw err
+  }
+  return { staged, cleanup }
+}
+
+/** Copies `src` to `dest`, following symlinks only where the target stays inside `allowed` (real paths). */
+function copyTree(src: string, dest: string, allowed: readonly string[], onStack: string[]): void {
+  const real = realpathSync(src)
+  if (!allowed.some((dir) => real === dir || real.startsWith(dir + path.sep))) {
+    throw new Error(
+      `sandbox: 'microvm' will not copy ${src}: it resolves to ${real}, outside the configured skill directories`,
+    )
+  }
+  const stat = statSync(src)
+  if (stat.isDirectory()) {
+    if (onStack.includes(real)) return
+    mkdirSync(dest, { recursive: true })
+    for (const name of readdirSync(src)) copyTree(path.join(src, name), path.join(dest, name), allowed, [...onStack, real])
+  } else if (stat.isFile()) {
+    mkdirSync(path.dirname(dest), { recursive: true })
+    copyFileSync(src, dest)
+  }
 }
 
 type ExitListener = (code: number | null, signal: NodeJS.Signals | null) => void
@@ -290,8 +345,16 @@ export const microvmProvider: SandboxProvider = {
   id: 'microvm',
   runCommand: (launch) => microvmRunCommand(launch),
   async prepareAgent(launch: AgentLaunch): Promise<AgentSandbox> {
-    const plan = planMicrovm(launch, process.env)
-    const vm = await ShuruVm.start(plan.start)
+    const { staged, cleanup } = stageSkills(planWorktree(launch.cwd, []).root, launch.skillMounts)
+    let vm: ShuruVm
+    let plan: MicrovmPlan
+    try {
+      plan = planMicrovm(launch, process.env, staged)
+      vm = await ShuruVm.start(plan.start)
+    } catch (err) {
+      cleanup()
+      throw err
+    }
     try {
       if (plan.setup) {
         const setup = await vm.run(['sh', '-c', plan.setup], { user: 'root' })
@@ -299,6 +362,7 @@ export const microvmProvider: SandboxProvider = {
       }
     } catch (err) {
       await vm.stop()
+      cleanup()
       throw err
     }
     return {
@@ -312,7 +376,10 @@ export const microvmProvider: SandboxProvider = {
           signal: o.signal,
         })
       },
-      teardown: () => vm.stop(),
+      teardown: async () => {
+        await vm.stop()
+        cleanup()
+      },
     }
   },
 }

@@ -88,6 +88,15 @@ function show(path = "/") {
       event.preventDefault();
       openOutside(url);
     });
+    // A load can fail while serve restarts (dev rebuilds restart it, and a restart shorter than the poll in
+    // reloadWhenServeRestarts is never seen as down). Without a retry the window stays blank until it is reloaded by
+    // hand. -3 is a load another navigation cancelled, which is not a failure.
+    win.webContents.on("did-fail-load", (_event, code, _description, url, isMainFrame) => {
+      if (!isMainFrame || code === -3 || !base || !sameOrigin(url, base)) return;
+      setTimeout(() => {
+        if (win && !win.isDestroyed() && !win.webContents.isLoading()) void win.loadURL(url);
+      }, 1000);
+    });
     win.on("closed", () => (win = undefined));
   }
   if (!base || !externalUp) {
