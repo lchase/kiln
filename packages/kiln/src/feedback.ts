@@ -379,7 +379,10 @@ export function planFeedback(input: {
     if (!isNew(source, latest.submittedAt)) continue;
     const first = comments[0]!;
     const where = first.path ? (typeof first.line === "number" ? `${first.path}:${first.line}` : first.path) : "";
-    const lines = comments.map((comment) => `${comment.author || "someone"}: ${comment.body.trim()}`);
+    // Comments from unlisted bots stay out of the agent's prompt, not just out of the trigger.
+    const lines = comments
+      .filter((comment) => !isIgnoredAuthor(comment.author, bots, comment.isBot))
+      .map((comment) => `${comment.author || "someone"}: ${comment.body.trim()}`);
     const summary = [where, ...lines].filter((part) => part.length > 0).join("\n\n");
     items.push({
       kind: "thread",
