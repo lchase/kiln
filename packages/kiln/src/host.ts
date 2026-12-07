@@ -48,6 +48,18 @@ export interface GitHubHost {
    * Optional so older test doubles keep compiling. Production always sets it.
    */
   postCommentReview?(input: PullRequestCommentReview): PostedPullRequestReview;
+  /**
+   * Reply in a review thread. `threadId` is the thread's GraphQL node id. Writes one comment and nothing else.
+   * Optional so older test doubles keep compiling. Production always sets it.
+   */
+  replyToThread?(input: { checkout: string; threadId: string; body: string }): void;
+  /** Mark a review thread resolved. Optional like `replyToThread`. */
+  resolveThread?(input: { checkout: string; threadId: string }): void;
+  /**
+   * Write the one status comment: edit the pull request comment that carries `marker` and was written by the
+   * gh user, or post it when there is none. Optional like `replyToThread`.
+   */
+  upsertStatusComment?(input: { checkout: string; number: number; marker: string; body: string }): { url: string };
 }
 
 /** One inline comment. `line` is a line that was already in the draft. */
@@ -627,7 +639,106 @@ export const realGitHub: GitHubHost = {
   postCommentReview(input) {
     return submitCommentReview(input);
   },
+
+  replyToThread(input) {
+    graphql(
+      input.checkout,
+      "mutation($threadId: ID!, $body: String!) { addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $threadId, body: $body }) { comment { id } } }",
+      { threadId: input.threadId, body: input.body },
+      "reply in the review thread",
+    );
+  },
+
+  resolveThread(input) {
+    graphql(
+      input.checkout,
+      "mutation($threadId: ID!) { resolveReviewThread(input: { threadId: $threadId }) { thread { id } } }",
+      { threadId: input.threadId },
+      "resolve the review thread",
+    );
+  },
+
+  upsertStatusComment(input) {
+    return upsertStatusComment(input);
+  },
 };
+
+/** One GraphQL call with string variables. The mutation text is fixed; only variables vary. */
+function graphql(checkout: string, query: string, variables: Record<string, string>, what: string): unknown {
+  const args = ["api", "graphql", "-f", `query=${query}`];
+  for (const [key, value] of Object.entries(variables)) args.push("-f", `${key}=${value}`);
+  const result = runGh(checkout, args);
+  if (result.status !== 0) {
+    throw new HostError(`Could not ${what}: ${(result.stderr || result.stdout).trim() || "gh api graphql failed"}`);
+  }
+  try {
+    const parsed = JSON.parse(result.stdout) as { errors?: { message?: string }[] };
+    if (Array.isArray(parsed.errors) && parsed.errors.length > 0) {
+      throw new HostError(`Could not ${what}: ${parsed.errors.map((e) => e.message ?? "error").join("; ")}`);
+    }
+    return parsed;
+  } catch (error) {
+    if (error instanceof HostError) throw error;
+    throw new HostError(`gh api graphql returned data that is not JSON (${what}).`);
+  }
+}
+
+/**
+ * Edit the comment that has `marker` and was written by the gh user, else post a new one. Only the user's own
+ * comment is ever edited, so a comment from someone else that happens to quote the marker is left alone.
+ */
+export function upsertStatusComment(input: {
+  checkout: string;
+  number: number;
+  marker: string;
+  body: string;
+}): { url: string } {
+  const repo = githubOwnerRepo(input.checkout);
+  const who = runGh(input.checkout, ["api", "user", "--jq", ".login"]);
+  const login = who.stdout.trim();
+  if (who.status !== 0 || !login) throw new HostError("Could not read the gh login to find Kiln's status comment.");
+  const listed = runGh(input.checkout, [
+    "api",
+    "--paginate",
+    `repos/${repo.owner}/${repo.name}/issues/${input.number}/comments`,
+    "--jq",
+    ".[] | {id, login: .user.login, body}",
+  ]);
+  if (listed.status !== 0) {
+    throw new HostError(`Could not list pull request comments: ${(listed.stderr || listed.stdout).trim() || "gh api failed"}`);
+  }
+  let existing: string | undefined;
+  for (const line of listed.stdout.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const row = JSON.parse(line) as { id?: number; login?: string; body?: string };
+      if (row.login === login && typeof row.body === "string" && row.body.includes(input.marker) && row.id) {
+        existing = String(row.id);
+        break;
+      }
+    } catch {
+      // A line that is not a comment row is skipped.
+    }
+  }
+  const path = existing
+    ? `repos/${repo.owner}/${repo.name}/issues/comments/${existing}`
+    : `repos/${repo.owner}/${repo.name}/issues/${input.number}/comments`;
+  const sent = runGh(
+    input.checkout,
+    ["api", "--method", existing ? "PATCH" : "POST", path, "--input", "-"],
+    JSON.stringify({ body: input.body }),
+  );
+  if (sent.status !== 0) {
+    throw new HostError(`Could not write the status comment: ${(sent.stderr || sent.stdout).trim() || "gh api failed"}`);
+  }
+  let url = "";
+  try {
+    url = String((JSON.parse(sent.stdout) as { html_url?: unknown }).html_url ?? "");
+  } catch {
+    // The comment was written; the url is only for the log.
+  }
+  return { url };
+}
 
 /**
  * `POST /repos/{owner}/{repo}/pulls/{number}/reviews` with `event: COMMENT`.
