@@ -46,6 +46,14 @@ class ClosedGitHub implements GitHubHost {
   posts: string[] = [];
   statusBodies: string[] = [];
   failReplies = false;
+  /** Run ids Kiln asked GitHub to rerun. */
+  reruns: string[] = [];
+  failReruns = false;
+
+  rerunFailedChecks(input: { runId: string }): void {
+    if (this.failReruns) throw new Error("GitHub said no");
+    this.reruns.push(input.runId);
+  }
 
   replyToThread(input: { threadId: string; body: string }): void {
     if (this.failReplies) throw new Error("GitHub said no");
@@ -231,6 +239,70 @@ function failingCheck(head: string): PullRequestFeedback {
     comments: [],
   };
 }
+
+function failingActionsCheck(head: string): PullRequestFeedback {
+  return {
+    operatorLogin: "kiln-operator",
+    headSha: head,
+    checks: [
+      {
+        name: "sample-check",
+        status: "completed",
+        conclusion: "failure",
+        url: "https://github.com/sample/widget/actions/runs/777/job/1",
+      },
+    ],
+    reviews: [],
+    comments: [],
+  };
+}
+
+describe("a failing check before it costs a round", { concurrency: 1 }, () => {
+  it("is rerun once and spends no round; a second failure then starts one", () => {
+    const box = world();
+    box.reads.push(failingActionsCheck(box.head));
+    const first = runTick(box.config, box.host, { now: new Date("2026-10-26T01:00:00.000Z") });
+    assert.match(first, /reran sample-check for widget/);
+    assert.deepEqual(box.github.reruns, ["777"]);
+    assert.equal(box.starts.length, 0);
+    const ledger = readFeedbackLedger(box.config.kilnDir, box.jobId);
+    assert.ok(ledger && ledger !== "corrupt");
+    assert.equal(ledger.rounds.length, 0);
+    assert.deepEqual(ledger.reruns, [`check:${box.head}:sample-check`]);
+
+    box.reads.push(failingActionsCheck(box.head));
+    const second = runTick(box.config, box.host, { now: new Date("2026-10-26T01:05:00.000Z") });
+    assert.match(second, /fix widget/);
+    assert.deepEqual(box.github.reruns, ["777"], "never rerun twice");
+    assert.equal(box.starts.length, 1);
+  });
+
+  it("tries the rerun again next tick when GitHub refused it, without starting a round", () => {
+    const box = world();
+    box.github.failReruns = true;
+    box.reads.push(failingActionsCheck(box.head));
+    const first = runTick(box.config, box.host, { now: new Date("2026-10-26T01:00:00.000Z") });
+    assert.match(first, /rerun widget failed for sample-check: GitHub said no/);
+    assert.equal(box.starts.length, 0);
+    box.github.failReruns = false;
+    box.reads.push(failingActionsCheck(box.head));
+    runTick(box.config, box.host, { now: new Date("2026-10-26T01:05:00.000Z") });
+    assert.deepEqual(box.github.reruns, ["777"]);
+    assert.equal(box.starts.length, 0);
+  });
+
+  it("waits with no rerun and no round when the base branch is red on the same check", () => {
+    const box = world();
+    box.reads.push({
+      ...failingActionsCheck(box.head),
+      baseChecks: [{ name: "sample-check", status: "completed", conclusion: "failure" }],
+    });
+    runTick(box.config, box.host, { now: new Date("2026-10-26T01:00:00.000Z") });
+    assert.deepEqual(box.github.reruns, []);
+    assert.equal(box.starts.length, 0);
+    assert.equal(readFeedbackLedger(box.config.kilnDir, box.jobId), undefined);
+  });
+});
 
 describe("pull request feedback", { concurrency: 1 }, () => {
   it("starts one fix run for a failing check and ignores the same state on the next tick", () => {

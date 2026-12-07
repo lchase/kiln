@@ -41,7 +41,8 @@ import {
   parseThreadResults,
   planFeedback,
   readFeedbackLedger,
-  roundsSinceRetry,
+  roundsExhausted,
+  checkRunId,
   statusBody,
   threadReply,
   writeFeedbackLedger,
@@ -252,6 +253,7 @@ export function runTick(
     const world = observe(config, host, now);
     const feedbackNotes = watchPullRequests(config, world, host, now);
     feedbackNotes.push(...updateConflictingBranches(config, world, host));
+    feedbackNotes.push(...rerunFlakyChecks(config, world, host));
     const actions = decide(world.observation, now);
     if (world.observation.spendBlocked) {
       recordDailyCap(config.kilnDir, spendSnapshot(readEvents(config.kilnDir, { warn: () => {} }), config.dailyDollarCap, now), now);
@@ -1583,7 +1585,7 @@ function updateConflictingBranches(config: LoadedKilnConfig, world: World, host:
     ledger.conflict = { headSha: plan.headSha, base, files };
     writeFeedbackLedger(config.kilnDir, ledger);
     job.prConflict = { base, files };
-    if (roundsSinceRetry(ledger).length >= fixRoundsFor(config, job.repo)) {
+    if (roundsExhausted(ledger, fixRoundsFor(config, job.repo))) {
       job.feedbackPlan = { action: "exhaust", reason: "pr-conflict" };
       continue;
     }
@@ -1593,6 +1595,39 @@ function updateConflictingBranches(config: LoadedKilnConfig, world: World, host:
       trigger: "conflict",
       items: [{ kind: "conflict", source: conflictSource(plan.headSha), summary: conflictSummary(base, result) }],
     };
+  }
+  return notes;
+}
+
+/**
+ * Rerun each failing check once before it costs a round. A pass the second time was flaky and spends nothing; a
+ * repeat failure then starts a round. The rerun is recorded in the ledger after it succeeds, so a failed call is
+ * tried again next tick and a successful one is never repeated.
+ */
+function rerunFlakyChecks(config: LoadedKilnConfig, world: World, host: KilnHost): string[] {
+  const notes: string[] = [];
+  for (const job of world.observation.jobs) {
+    const plan = job.feedbackPlan;
+    if (plan?.action !== "rerun") continue;
+    job.feedbackPlan = { action: "none" };
+    const checkout = config.repos[job.repo]?.path;
+    if (!checkout || !host.github.rerunFailedChecks) continue;
+    const existing = readFeedbackLedger(config.kilnDir, job.jobId);
+    if (existing === "corrupt") continue;
+    const ledger: FeedbackLedger = existing ?? { jobId: job.jobId, rounds: [] };
+    for (const check of plan.checks) {
+      const runId = checkRunId(check.url);
+      if (!runId) continue;
+      try {
+        host.github.rerunFailedChecks({ checkout, runId });
+      } catch (error) {
+        notes.push(`rerun ${job.jobId} failed for ${check.name}: ${errorMessage(error)}`);
+        continue;
+      }
+      ledger.reruns = [...(ledger.reruns ?? []), check.source];
+      writeFeedbackLedger(config.kilnDir, ledger);
+      notes.push(`reran ${check.name} for ${job.jobId} before spending a round`);
+    }
   }
   return notes;
 }

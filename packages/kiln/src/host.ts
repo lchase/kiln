@@ -60,6 +60,11 @@ export interface GitHubHost {
    * gh user, or post it when there is none. Optional like `replyToThread`.
    */
   upsertStatusComment?(input: { checkout: string; number: number; marker: string; body: string }): { url: string };
+  /**
+   * Rerun the failed jobs of one GitHub Actions run (`runId` is digits). Used once per failing check before it
+   * costs a fix round. Optional like `replyToThread`.
+   */
+  rerunFailedChecks?(input: { checkout: string; runId: string }): void;
 }
 
 /** One inline comment. `line` is a line that was already in the draft. */
@@ -660,6 +665,14 @@ export const realGitHub: GitHubHost = {
 
   upsertStatusComment(input) {
     return upsertStatusComment(input);
+  },
+
+  rerunFailedChecks(input) {
+    if (!/^\d+$/.test(input.runId)) throw new HostError(`Not a run id: ${input.runId}`);
+    const result = runGh(input.checkout, ["run", "rerun", input.runId, "--failed"]);
+    if (result.status !== 0) {
+      throw new HostError(`Could not rerun the failed checks: ${(result.stderr || result.stdout).trim() || "gh failed"}`);
+    }
   },
 };
 
