@@ -138,6 +138,27 @@ it runs git, and the provider refuses a plain checkout. The `land` steps are pla
 yet. Close this by running `verify` in the VM (a command step with `sandbox: microvm` already works) and by
 committing from the host with a git dir Kiln knows and trusts, not the one the worktree's `.git` file names.
 
+Where this stands, and what is left, in order. Built and merged: the yak provider interface and Docker provider
+(#162), the microVM agent provider (#163), command steps in a VM (#164), Kiln's `sandbox.mode: microvm` with preflight,
+the host commit before verify and the host-commit prompt note (#165). A full `feature` job has run end to end on a
+throwaway repo. Left:
+
+1. `kiln sandbox setup`: checks the machine, builds the `kiln-agent` and a shared `kiln-dev` checkpoint (current Node
+   LTS, Python 3, git, build-essential), asks for the Claude token once, stores it in the macOS Keychain, sets
+   `sandbox.mode`. One command, see the setup budget below.
+2. `verify` in the VM, on `kiln-dev`. A repo's dependencies are not baked into a checkpoint (that goes stale on every
+   dependency change): the checkpoint holds the toolchain, and the test command installs dependencies at run time
+   through an allowlist of registries (npm, PyPI). An optional `testCheckpoint` per repo overrides `kiln-dev` for an
+   unusual stack. Needs the guest to truncate test output (the host script is not there), the repo's test command
+   passed in, and the host commit moved off the worktree's own `.git`.
+3. Trusted host git: commit and `land` from a git dir Kiln knows, not the one the worktree's `.git` file names, so a
+   rewritten `.git` cannot make host git run agent-written config. Replaces the check in the verify wrapper and covers
+   the unchecked `land` steps (see "Host steps in the agent's worktree").
+4. Map the VM's `/work/...` paths in `filesChanged` back to the worktree. Check who reads `filesChanged` first.
+5. A microvm option on the settings screen, and the Keychain read in preflight (it reads the environment only today).
+6. Unrelated flake seen while building this: yak's `worktree-from`, `map-isolation` and `run-isolation` tests
+   sometimes hit a 5s timeout when the machine is busy. They pass alone.
+
 Setup budget. How much a new user has to do decides whether they adopt this, so the target is fixed up front and a
 change that adds a step needs a reason. Today's Docker sandbox needs: install Docker or Podman, build two images, and
 export a token in the shell that runs serve. The `microvm` target is two commands, one paste and one wait:
