@@ -429,8 +429,8 @@ describe("pipeline board style", () => {
   it("applies the filters, the Finished cap, Retry all, the keys, and the refresh to list rows too", () => {
     assert.match(script, /var listMode = Boolean\(board && board\.classList\.contains\("pipeline-list"\)\);/);
     assert.match(script, /querySelectorAll\("\.board \.card, \.pipeline-list \.pl-row"\)/);
-    assert.match(script, /var LIST_DONE_LIMIT = 3;/);
-    assert.match(script, /var doneLimit = listMode \? LIST_DONE_LIMIT : DONE_LIMIT;/);
+    assert.match(script, /var DONE_WINDOW_MS = 7 \* 24 \* 60 \* 60 \* 1000;/);
+    assert.match(script, /var cutoff = Date\.now\(\) - DONE_WINDOW_MS;/);
     assert.match(script, /\.pipeline-list \.pl-row\[data-column="needs-hand"\]:not\(\[hidden\]\)/);
     assert.match(script, /\.pipeline-list \.pl-row:not\(\[hidden\]\):not\(\.beyond\) \.pl-title/);
     assert.match(script, /lanes\[l\]\.hidden = visibleRows === 0;/);
