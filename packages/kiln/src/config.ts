@@ -44,6 +44,7 @@ export interface LoadedKilnConfig {
       maxFixRounds?: number;
       /** GitHub label for `review-requests` in this checkout. Overrides the trigger label. */
       reviewLabel?: string;
+      reviewBots?: string[];
     }
   >;
   /**
@@ -75,6 +76,8 @@ export interface LoadedKilnConfig {
   dailyDollarCap?: number;
   /** Passed to `yak run --adapter`. Default `claude-code`. */
   adapter: "mock" | "claude-code";
+  /** Review bots to act on in every repo, as written in the file. See `reviewBotsFor`. */
+  reviewBots?: string[];
   /** Global sandbox settings. Every field is optional; omitted mode is off. */
   sandbox: SandboxSettings;
   /** Per-workflow sandbox overrides, keyed by workflow name. */
@@ -121,6 +124,19 @@ export interface ResolveKilnConfigOptions extends LoadKilnConfigOptions {
 
 const CONFIG_NAME = "kiln.config.json";
 
+/** The review bots to act on in a repo: the top-level list plus the repo's own, each once. */
+export function reviewBotsFor(config: Pick<LoadedKilnConfig, "reviewBots" | "repos">, repoName: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const bot of [...(config.reviewBots ?? []), ...(config.repos[repoName]?.reviewBots ?? [])]) {
+    const key = bot.trim().toLowerCase().replace(/\[bot\]$/, "");
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(bot.trim());
+  }
+  return out;
+}
+
 export function loadKilnConfig(configPath: string, options: LoadKilnConfigOptions = {}): LoadedKilnConfig {
   const home = options.home ?? homedir();
   const resolvedPath = resolve(configPath);
@@ -151,6 +167,7 @@ export function loadKilnConfig(configPath: string, options: LoadKilnConfigOption
       ...(entry.maxAttempts !== undefined ? { maxAttempts: entry.maxAttempts } : {}),
       ...(entry.maxFixRounds !== undefined ? { maxFixRounds: entry.maxFixRounds } : {}),
       ...(entry.reviewLabel ? { reviewLabel: entry.reviewLabel } : {}),
+      ...(entry.reviewBots && entry.reviewBots.length > 0 ? { reviewBots: entry.reviewBots } : {}),
     };
   }
 
@@ -171,6 +188,7 @@ export function loadKilnConfig(configPath: string, options: LoadKilnConfigOption
     maxSameFingerprint: parsed.data.maxSameFingerprint ?? DEFAULT_MAX_SAME_FINGERPRINT,
     ...(parsed.data.dailyDollarCap !== undefined ? { dailyDollarCap: parsed.data.dailyDollarCap } : {}),
     adapter: parsed.data.adapter ?? "claude-code",
+    ...(parsed.data.reviewBots && parsed.data.reviewBots.length > 0 ? { reviewBots: parsed.data.reviewBots } : {}),
     sandbox: parsed.data.sandbox ?? {},
     workflowSandbox: workflowSandboxFrom(parsed.data.workflows),
     ...(jira ? { jira } : {}),

@@ -9,7 +9,7 @@ import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AUTH_PREFLIGHT_PREFIX } from "./auth.js";
-import { loadKilnConfig, type LoadedKilnConfig } from "./config.js";
+import { loadKilnConfig, reviewBotsFor, type LoadedKilnConfig } from "./config.js";
 import {
   answerJob,
   cancelJob,
@@ -1400,7 +1400,7 @@ function detailDocument(state: LiveConfig, job: StatusJobView) {
     ...(files ? { diffFiles: files } : {}),
     ...(range ? { reviewRange: range } : {}),
     ...(removedBranch ? { removedBranch } : {}),
-    ...(read ? { pullRequest: pullRequestPanel(read.snapshot, read.at) } : {}),
+    ...(read ? { pullRequest: pullRequestPanel(read.snapshot, read.at, reviewBotsFor(state.config, job.repo)) } : {}),
   });
 }
 

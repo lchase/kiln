@@ -289,7 +289,12 @@ export interface StatusJobView {
   /** Pull request feedback rounds. Separate from the factory reviewer rounds. */
   feedbackRounds?: FeedbackRound[];
   /** Set when the job is needs-human because feedback is exhausted or ambiguous, or conflict rounds ran out. */
-  feedbackReason?: "feedback-exhausted" | "feedback-ambiguous" | "feedback-no-change" | "pr-conflict";
+  feedbackReason?:
+    | "feedback-exhausted"
+    | "feedback-ambiguous"
+    | "feedback-no-change"
+    | "feedback-needs-you"
+    | "pr-conflict";
   /** The pull request conflicts with its base. Kiln is fixing it, or the rounds ran out. */
   prConflict?: { base: string; files: string[] };
   /** `<kilnDir>/feedback/<id>.json` could not be parsed. */
@@ -455,7 +460,9 @@ function toStatusJob(job: ObservedJob, observation: Observation): StatusJobView 
       ? "pr-conflict"
       : job.feedbackRounds?.at(-1)?.outcome === "unchanged"
         ? "feedback-no-change"
-        : "feedback-exhausted"
+        : job.feedbackRounds?.at(-1)?.outcome === "answered"
+          ? "feedback-needs-you"
+          : "feedback-exhausted"
     : job.feedbackAmbiguous
       ? "feedback-ambiguous"
       : undefined;

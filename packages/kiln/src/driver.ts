@@ -16,7 +16,7 @@ import {
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { claudeCredentialPreflight } from "./auth.js";
 import { buildAttention, type KilnStatus } from "./attention.js";
-import { attemptsFor, fixRoundsFor, type LoadedKilnConfig } from "./config.js";
+import { attemptsFor, fixRoundsFor, reviewBotsFor, type LoadedKilnConfig } from "./config.js";
 import {
   clearLaunchError,
   deliverJob,
@@ -31,11 +31,13 @@ import {
   isMerged,
 } from "./delivery.js";
 import {
+  applyThreadResults,
   conflictSource,
   conflictSummary,
   feedbackLedgerPath,
   feedbackSpec,
   openFeedbackRound,
+  parseThreadResults,
   planFeedback,
   readFeedbackLedger,
   roundsSinceRetry,
@@ -45,6 +47,7 @@ import {
   type FixTrigger,
   type PullRequestFeedback,
 } from "./feedback.js";
+import { readLatestArtifact } from "./step-result.js";
 import {
   activeLaunchBlock,
   activeLaunchBlocks,
@@ -1260,6 +1263,20 @@ function publishReadyFixes(config: LoadedKilnConfig, host: KilnHost, world: Worl
       notes.push(`feedback-ambiguous ${job.jobId}  ${errorMessage(error)}`);
       continue;
     }
+    // What the agent said about each review thread, kept in the ledger whatever happens next.
+    const threadResults = parseThreadResults(readLatestArtifact(join(checkout, ".runs", job.run.runId), "build"));
+    const hasThreads = open.items.some((item) => item.threadId);
+    if (hasThreads) applyThreadResults(open, threadResults, sha === open.headSha ? undefined : sha);
+    if (sha === open.headSha && hasThreads && open.items.every((item) => item.threadId)) {
+      // Nothing to commit because every thread was declined or left to the operator. That is an answer.
+      const needsYou = open.items.some((item) => item.disposition?.status === "needs-you");
+      open.outcome = "answered";
+      writeFeedbackLedger(config.kilnDir, ledger);
+      recordFeedbackOutcome(config.kilnDir, job.jobId, job.run.runId, open, "answered");
+      if (needsYou) markFeedback(config.kilnDir, job.jobId, "feedback-needs-you");
+      notes.push(`${needsYou ? "feedback-needs-you" : "feedback-answered"} ${job.jobId}  ${sha}`);
+      continue;
+    }
     if (sha === open.headSha) {
       // The agent committed nothing, so the head did not move and the same feedback would be seen again.
       // Settling the round as fixed left the job in review with red CI and no way out.
@@ -1326,7 +1343,7 @@ function recordFeedbackOutcome(
   jobId: string,
   runId: string,
   round: { round: number; trigger: FixTrigger; items: readonly unknown[] },
-  outcome: "fixed" | "pushed" | "unchanged",
+  outcome: "fixed" | "pushed" | "unchanged" | "answered",
 ): void {
   appendEvent(kilnDir, {
     job_id: jobId,
@@ -1404,6 +1421,7 @@ function watchPullRequests(config: LoadedKilnConfig, world: World, host: KilnHos
       maxFixRounds: fixRoundsFor(config, job.repo),
       ledger,
       snapshot,
+      reviewBots: reviewBotsFor(config, job.repo),
     });
     recordOwnedPullRequest(
       config,
@@ -1512,7 +1530,7 @@ function shouldWatch(job: ObservedJob): boolean {
 function markFeedback(
   kilnDir: string,
   jobId: string,
-  reason: ExhaustReason | "feedback-ambiguous" | "feedback-no-change",
+  reason: ExhaustReason | "feedback-ambiguous" | "feedback-no-change" | "feedback-needs-you",
 ): void {
   const existing = readFeedbackLedger(kilnDir, jobId);
   const ledger: FeedbackLedger = existing && existing !== "corrupt" ? existing : { jobId, rounds: [] };

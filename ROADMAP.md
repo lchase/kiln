@@ -226,6 +226,13 @@ request ready. The operator does that by hand. Turn the open pull request into a
 Done when a pull request with human and bot comments and one flaky check reaches ready with no operator action besides
 answering the `needs-you` threads.
 
+Built so far: one work item per unresolved review thread (a thread is one item however many comments it has, and a new
+reply opens it again), bot reviewers named in the config (`reviewBots`, top level and per repo, none by default), and a
+disposition for every thread from the fix step, kept in the feedback ledger. A thread the agent leaves out is
+`needs-you`, never "done". A round where every thread was declined closes as `answered` and the job carries on; any
+`needs-you` stops the job with "A review thread needs your answer". Still to build: replies, resolves and the status
+comment, the CI triage, the round count and the ready stamp, the delta review, the panel and Inbox items.
+
 The engine does not wait for screens. A pull request panel on the job page (each thread and its disposition) and
 `needs-you` threads in the Inbox (item 10) follow it. The replies and resolves are effects (item 22); until that item
 lands they are written as host-side code beside the existing fix loop.

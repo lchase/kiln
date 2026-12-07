@@ -25,6 +25,14 @@ export function parseIssueKey(raw: string): string {
 
 export const REPO_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
+/**
+ * Review bots whose comments Kiln acts on, by login, for example `copilot-pull-request-reviewer` (GitHub Copilot's
+ * code review) or `coderabbitai`. With or without `[bot]`, any case. Kiln ignores every other bot, since most are
+ * not reviewers (dependabot, release bots, CI) and a bot's text goes to an agent that can run commands.
+ * Empty by default: Kiln acts on no bot until one is listed.
+ */
+const reviewBotsField = z.array(z.string().min(1)).optional();
+
 export const RepoEntrySchema = z.object({
   path: z.string().min(1, "Path is required."),
   test: z.string().min(1, "Test command is empty.").optional(),
@@ -58,6 +66,10 @@ export const RepoEntrySchema = z.object({
    * Overrides the trigger `label`. Omitted uses that label, which defaults to `kiln-review`.
    */
   reviewLabel: z.string().min(1).optional(),
+  /**
+   * Review bots to act on in this repo, in addition to the top-level `reviewBots`. See `reviewBotsField`.
+   */
+  reviewBots: reviewBotsField,
 });
 export type RepoEntry = z.infer<typeof RepoEntrySchema>;
 
@@ -285,6 +297,8 @@ export const KilnConfigFileSchema = z.object({
   maxSameFingerprint,
   dailyDollarCap,
   adapter,
+  /** Review bots to act on in every repo. A repo's own `reviewBots` adds to this list. */
+  reviewBots: reviewBotsField,
   sandbox: SandboxSettingsSchema.optional(),
   /** Per-workflow sandbox override. A set field replaces the global one; an omitted field inherits. */
   workflows: z.record(z.string().regex(WORKFLOW_KEY), z.object({ sandbox: SandboxSettingsSchema.optional() })).optional(),

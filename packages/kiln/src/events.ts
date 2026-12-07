@@ -188,7 +188,7 @@ const PrOpened = z.object({
 const PrFeedback = z.object({
   round: z.number().int().positive(),
   trigger: z.enum(["ci", "review", "conflict"]),
-  outcome: z.enum(["fixed", "pushed", "unchanged"]).optional(),
+  outcome: z.enum(["fixed", "pushed", "unchanged", "answered"]).optional(),
   items: z.number().int().nonnegative().optional(),
   once,
 });
