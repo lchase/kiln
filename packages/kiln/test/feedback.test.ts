@@ -654,6 +654,145 @@ describe("pull request feedback", { concurrency: 1 }, () => {
     assert.match(repos, /CI failed · no change/);
   });
 
+  /** A finished fix run for a round of review threads. `commit` makes the fix branch move past the pull request head. */
+  function finishedThreadFix(
+    box: World,
+    options: { commit: boolean; threads: unknown[] },
+  ): { fixSha: string; remoteName: string } {
+    const remoteName = "kiln/sample-widget-widget";
+    writeDelivery(box.config.kilnDir, {
+      jobId: box.jobId,
+      runId: "base01",
+      branch: remoteName,
+      base: "main",
+      sha: box.head,
+      pushed: true,
+      prNumber: 4,
+      prUrl: "https://example.com/sample/widget/pull/4",
+    });
+    git(box.checkout, ["branch", "yak/base01", "HEAD"]);
+    git(box.checkout, ["push", "-q", "origin", `yak/base01:${remoteName}`]);
+    let fixSha = box.head;
+    if (options.commit) {
+      const work = mkdtempSync(join(tmpdir(), "kiln-fix-wt-"));
+      keep.push(work);
+      git(box.checkout, ["worktree", "add", "-q", "-b", "yak/fix01", work, "HEAD"]);
+      writeFileSync(join(work, "widget.txt"), "fixed\n");
+      git(work, ["add", "widget.txt"]);
+      git(work, ["commit", "-q", "-m", "kiln: Sample widget"]);
+      fixSha = git(work, ["rev-parse", "HEAD"]).trim();
+      git(box.checkout, ["worktree", "remove", "--force", work]);
+    } else {
+      git(box.checkout, ["branch", "yak/fix01", box.head]);
+    }
+    const fixDir = join(box.checkout, ".runs", "fix01");
+    mkdirSync(join(fixDir, "artifacts"), { recursive: true });
+    writeFileSync(
+      join(fixDir, "journal.jsonl"),
+      [
+        JSON.stringify({ t: "run.started", tag: "kiln:widget", pid: 1, at: "2026-10-26T08:00:00.000Z" }),
+        JSON.stringify({ t: "run.finished", status: "ok", at: "2026-10-26T08:05:00.000Z" }),
+        "",
+      ].join("\n"),
+    );
+    writeFileSync(
+      join(fixDir, "artifacts", "build.json"),
+      `${JSON.stringify({ summary: "answered the reviewers", status: "READY", threads: options.threads })}\n`,
+    );
+    writeFeedbackLedger(box.config.kilnDir, {
+      jobId: box.jobId,
+      rounds: [
+        {
+          round: 1,
+          headSha: box.head,
+          trigger: "review",
+          items: [
+            { kind: "thread", source: "thread:T_A:c1", threadId: "T_A", summary: "src/a.ts:1\n\nreviewer: rename" },
+            { kind: "thread", source: "thread:T_B:c2", threadId: "T_B", summary: "src/b.ts:2\n\nreviewer: remove" },
+          ],
+          fixRunId: "fix01",
+          at: "2026-10-26T08:00:00.000Z",
+        },
+      ],
+    });
+    box.reads.push({
+      operatorLogin: "kiln-operator",
+      headSha: fixSha,
+      checks: [{ name: "sample-check", status: "in_progress", conclusion: null }],
+      reviews: [],
+      comments: [],
+    });
+    return { fixSha, remoteName };
+  }
+
+  it("keeps what the fix agent said about each thread in the ledger when it pushes a fix", () => {
+    const box = world();
+    const { fixSha } = finishedThreadFix(box, {
+      commit: true,
+      threads: [
+        { id: "T_A", status: "fixed" },
+        { id: "T_B", status: "declined", reason: "this is intentional" },
+      ],
+    });
+    const tick = runTick(box.config, box.host, { now: new Date("2026-10-26T08:06:00.000Z") });
+    assert.match(tick, /pushed widget/);
+    const ledger = readFeedbackLedger(box.config.kilnDir, box.jobId);
+    assert.ok(ledger && ledger !== "corrupt");
+    const [round] = ledger.rounds;
+    assert.equal(round?.outcome, "pushed");
+    assert.deepEqual(round?.items[0]?.disposition, { status: "fixed", sha: fixSha });
+    assert.deepEqual(round?.items[1]?.disposition, { status: "declined", reason: "this is intentional" });
+  });
+
+  it("closes a round as answered, without stopping the job, when every thread was declined", () => {
+    const box = world();
+    finishedThreadFix(box, {
+      commit: false,
+      threads: [
+        { id: "T_A", status: "declined", reason: "by design" },
+        { id: "T_B", status: "declined", reason: "covered by a test" },
+      ],
+    });
+    const tick = runTick(box.config, box.host, { now: new Date("2026-10-26T08:06:00.000Z") });
+    assert.match(tick, /feedback-answered widget/);
+    const ledger = readFeedbackLedger(box.config.kilnDir, box.jobId);
+    assert.ok(ledger && ledger !== "corrupt");
+    assert.equal(ledger.rounds[0]?.outcome, "answered");
+    assert.equal(ledger.exhausted, undefined, "declining is a result, not a stop");
+    assert.equal(readStatus(box.config, box.jobId, box.host).jobs[0]?.state === "needs-human", false);
+    // The same threads start no further round.
+    runTick(box.config, box.host, { now: new Date("2026-10-26T08:07:00.000Z") });
+    assert.equal(box.starts.length, 0);
+  });
+
+  it("stops for the operator, naming the thread, when the agent says a thread needs a person", () => {
+    const box = world();
+    finishedThreadFix(box, {
+      commit: false,
+      threads: [
+        { id: "T_A", status: "declined", reason: "by design" },
+        { id: "T_B", status: "needs-you", reason: "should this be public API?" },
+      ],
+    });
+    const tick = runTick(box.config, box.host, { now: new Date("2026-10-26T08:06:00.000Z") });
+    assert.match(tick, /feedback-needs-you widget/);
+    const status = readStatus(box.config, box.jobId, box.host);
+    assert.equal(status.jobs[0]?.state, "needs-human");
+    assert.equal(status.jobs[0]?.feedbackReason, "feedback-needs-you");
+    const html = renderConsole("", buildAttention(status.jobs), { csrf: "", repos: [], workflows: [], section: "pipeline" });
+    assert.match(html, /A review thread needs your answer/);
+  });
+
+  it("treats a thread the agent never mentioned as needing the operator, not as done", () => {
+    const box = world();
+    finishedThreadFix(box, { commit: false, threads: [{ id: "T_A", status: "declined", reason: "by design" }] });
+    const tick = runTick(box.config, box.host, { now: new Date("2026-10-26T08:06:00.000Z") });
+    assert.match(tick, /feedback-needs-you widget/);
+    const ledger = readFeedbackLedger(box.config.kilnDir, box.jobId);
+    assert.ok(ledger && ledger !== "corrupt");
+    assert.equal(ledger.rounds[0]?.items[1]?.disposition?.status, "needs-you");
+  });
+
   it("renders feedback rounds on the PR review card and Needs a decision only when exhausted", () => {
     const box = world();
     writeFeedbackLedger(box.config.kilnDir, {

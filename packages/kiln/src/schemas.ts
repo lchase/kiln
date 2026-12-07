@@ -58,6 +58,11 @@ export const RepoEntrySchema = z.object({
    * Overrides the trigger `label`. Omitted uses that label, which defaults to `kiln-review`.
    */
   reviewLabel: z.string().min(1).optional(),
+  /**
+   * Review bots whose comments Kiln acts on, by login (for example `coderabbitai[bot]`). Any other
+   * `[bot]` account stays ignored. Matching is case-insensitive.
+   */
+  reviewBots: z.array(z.string().min(1)).optional(),
 });
 export type RepoEntry = z.infer<typeof RepoEntrySchema>;
 

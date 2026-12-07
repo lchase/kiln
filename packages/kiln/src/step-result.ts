@@ -91,6 +91,12 @@ export function findStep(steps: unknown, stepId: string): PlanStep | undefined {
 }
 
 /** The highest `<name>.<n>.json` (a loop round), else `<name>.json`. */
+/** The newest artifact `name` of a run (`name.json`, or `name.<round>.json` with the highest round), unvalidated. */
+export function readLatestArtifact(runDir: string, name: string): unknown {
+  if (!STEP_NAME.test(name)) return undefined;
+  return latestArtifact(join(runDir, "artifacts"), name);
+}
+
 function latestArtifact(dir: string, name: string): unknown {
   let names: string[];
   try {

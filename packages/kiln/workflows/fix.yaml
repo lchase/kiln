@@ -37,6 +37,18 @@ steps:
           properties:
             summary: { type: string }
             status: { type: string, enum: [READY, BLOCKED] }
+            # One entry per review thread the task lists under "Thread". Empty when it lists none.
+            threads:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                properties:
+                  id: { type: string }
+                  status: { type: string, enum: [fixed, declined, needs-you] }
+                  sha: { type: string }
+                  reason: { type: string }
+                required: [id, status]
           required: [summary, status]
       tools: [Read, Grep, Glob, Bash, Write, Edit, Skill]
     produces: build

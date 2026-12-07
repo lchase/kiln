@@ -44,6 +44,7 @@ export interface LoadedKilnConfig {
       maxFixRounds?: number;
       /** GitHub label for `review-requests` in this checkout. Overrides the trigger label. */
       reviewLabel?: string;
+      reviewBots?: string[];
     }
   >;
   /**
@@ -151,6 +152,7 @@ export function loadKilnConfig(configPath: string, options: LoadKilnConfigOption
       ...(entry.maxAttempts !== undefined ? { maxAttempts: entry.maxAttempts } : {}),
       ...(entry.maxFixRounds !== undefined ? { maxFixRounds: entry.maxFixRounds } : {}),
       ...(entry.reviewLabel ? { reviewLabel: entry.reviewLabel } : {}),
+      ...(entry.reviewBots && entry.reviewBots.length > 0 ? { reviewBots: entry.reviewBots } : {}),
     };
   }
 
