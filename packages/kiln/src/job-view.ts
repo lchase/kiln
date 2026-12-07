@@ -200,6 +200,10 @@ export interface JobView {
   canRemove: boolean;
   /** `kiln hold`. The board says "Held" in words. */
   held: boolean;
+  /** Jobs waiting on this one. The Inbox ranks by it. */
+  unblocks?: number;
+  /** Why a pull request job stopped for a person, such as `feedback-needs-you`. */
+  feedbackReason?: string;
   /** 1-based place in launch order. Set only for a job that has not started. */
   queuePosition?: number;
   attemptCount: number;
@@ -417,6 +421,8 @@ export function projectJob(job: StatusJobView, events: readonly KilnEvent[]): Jo
     canStop: !["done", "rejected", "cancelled"].includes(job.state),
     canRemove: !["running", "approved", "needs-human", "in-review"].includes(job.state) && !job.dependents?.length,
     held: job.held === true,
+    ...(job.dependents?.length ? { unblocks: job.dependents.length } : {}),
+    ...(job.feedbackReason ? { feedbackReason: job.feedbackReason } : {}),
     ...(job.queuePosition !== undefined ? { queuePosition: job.queuePosition } : {}),
     ...(job.queueReason ? { queueReason: job.queueReason } : {}),
     attemptCount: job.attemptCount,

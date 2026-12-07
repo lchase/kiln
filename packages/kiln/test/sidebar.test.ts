@@ -103,7 +103,7 @@ describe("sidebar", () => {
     assert.match(notifyBtn, /class="icon icon-bell-off"/);
 
     const links = side.match(/<a class="nav-link"[\s\S]*?<\/a>/g) ?? [];
-    const labels = ["Pipeline", "By repo", "History", "Stats", "Today", "Triggers", "Settings"];
+    const labels = ["Pipeline", "Inbox", "By repo", "History", "Stats", "Today", "Triggers", "Settings"];
     assert.equal(links.length, labels.length);
     for (const label of labels) {
       const link = links.find((item) => item.includes(`>${label}</span>`));
@@ -123,9 +123,11 @@ describe("sidebar", () => {
     assert.doesNotMatch(side, /stroke="#[0-9a-fA-F]/);
     assert.doesNotMatch(side, /var\(--primary\)/);
 
-    assert.doesNotMatch(side, /href="\/inbox"|href="\/hand"|id="inbox-unseen"|>Inbox<|>Needs a hand</);
-    // The Pipeline badge is the waiting count, the same number as the `(N) Kiln` title.
-    assert.match(pipeline ?? "", /<span class="badge">1<\/span>/);
+    assert.doesNotMatch(side, /href="\/hand"|id="inbox-unseen"|>Needs a hand</);
+    // The Inbox badge is what waits on you; the `(N) Kiln` title still counts only the decisions.
+    const inbox = links.find((item) => item.includes(">Inbox</span>"));
+    assert.match(inbox ?? "", /href="\/inbox"[^]*<span class="badge">1<\/span>/);
+    assert.doesNotMatch(pipeline ?? "", /class="badge"/);
     assert.match(html, /<title>\(1\) Kiln<\/title>/);
     const repos = sidebar(board({ section: "repos", spend }));
     assert.match(repos, /href="\/repos" title="By repo" aria-current="page"/);

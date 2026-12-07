@@ -316,9 +316,12 @@ state.
   cannot derive is left out, not shown as zero. Lines and files come from the branch diff against the pull request
   base, read once per job while serve runs; once the branch is gone they are left out.
 
-`/inbox` and `/hand` redirect to `/` (303), because Needs you and Needs a hand are columns on the board. The
-sidebar has Pipeline, with the count of jobs waiting on you, then Repos, History, Stats, Today, Triggers, and
-Settings. Repo and workflow chips filter the cards. An empty column can collapse to a narrow strip with its name
+`/inbox` lists everything waiting on a person, most blocking first (the jobs a job holds up, then the longest wait),
+with the open item's decision card, failure card, or pull request link beside the list. Each row has a kind chip
+(Decide, Merge, Answer for a pull request thread only you can answer, Stuck), an age, a reason, and a one-line
+suggestion. `?kind=` filters it and `?job=` opens a row. `/hand` redirects to `/inbox?kind=stuck` (303). The
+sidebar has Pipeline, Inbox with the count of jobs waiting on you, then Repos, History, Stats, Today, Triggers, and
+Settings. `g i` goes to the Inbox. Repo and workflow chips filter the cards. An empty column can collapse to a narrow strip with its name
 written down it; the choice is stored in `localStorage`. On a window narrower than 960px the columns stack and
 nothing scrolls sideways. With `prefers-reduced-motion: reduce` the track and the dots stay still. The Repos and
 History lists keep one row per job with the stepper, review rounds, and pull request feedback rounds (`CI failed`,

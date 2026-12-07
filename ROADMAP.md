@@ -303,7 +303,13 @@ Built: the Pipeline page has a "Needs you" column and a "Needs a hand" column, t
 with approve, revise, and reject (a note is required to revise), and the spend header, the `j` and `k` keys, and the
 data to count what a job unblocks all exist. `/inbox` redirects to the Pipeline today.
 
-Delta: an Inbox route with a list on the left and a detail pane on the right. Rank the list by how many jobs each item
+Built so far: the `/inbox` route, a list on the left and the open item's card on the right, ranked by the jobs each
+one holds up, with a kind chip, age, reason and suggestion per row, kind filters with counts, `needs-you` pull
+request threads as `Answer` items, a rule for stuck jobs' suggestions, and `g i`. Left: keys to approve, revise and
+reject from the list (a one-key approve needs a confirm first), the read-only sandbox chip in the header, and the
+approver's recommendation as its own field rather than the first line of the ask.
+
+Original delta: an Inbox route with a list on the left and a detail pane on the right. Rank the list by how many jobs each item
 unblocks. Each row gets a kind chip (decide, merge, stuck), an age, a one-line reason, and the approver's recommendation
 with its reason. Show `needs-you` pull request threads from item 4 as items. Add filters by kind with counts, keys to
 approve, revise, reject, and open the selected row, and a read-only sandbox chip in the header. Mostly composition of
