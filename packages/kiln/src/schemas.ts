@@ -33,6 +33,13 @@ export const REPO_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
  */
 const reviewBotsField = z.array(z.string().min(1)).optional();
 
+/**
+ * Whether Kiln writes on the pull request after a fix round: a reply in each review thread it fixed or declined,
+ * resolving the fixed ones, and one status comment. Off by default, because these are public comments under your
+ * login. A repo's own setting overrides the top-level one.
+ */
+const answerReviewsField = z.boolean().optional();
+
 export const RepoEntrySchema = z.object({
   path: z.string().min(1, "Path is required."),
   test: z.string().min(1, "Test command is empty.").optional(),
@@ -70,6 +77,8 @@ export const RepoEntrySchema = z.object({
    * Review bots to act on in this repo, in addition to the top-level `reviewBots`. See `reviewBotsField`.
    */
   reviewBots: reviewBotsField,
+  /** Overrides the top-level `answerReviews` for this repo. */
+  answerReviews: answerReviewsField,
 });
 export type RepoEntry = z.infer<typeof RepoEntrySchema>;
 
@@ -299,6 +308,7 @@ export const KilnConfigFileSchema = z.object({
   adapter,
   /** Review bots to act on in every repo. A repo's own `reviewBots` adds to this list. */
   reviewBots: reviewBotsField,
+  answerReviews: answerReviewsField,
   sandbox: SandboxSettingsSchema.optional(),
   /** Per-workflow sandbox override. A set field replaces the global one; an omitted field inherits. */
   workflows: z.record(z.string().regex(WORKFLOW_KEY), z.object({ sandbox: SandboxSettingsSchema.optional() })).optional(),

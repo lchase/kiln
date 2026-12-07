@@ -20,11 +20,24 @@ import { jobBasename } from "./paths.js";
 const EXCERPT_LINES = 40;
 const EXCERPT_CHARS = 2_000;
 
+/** Starts every comment Kiln posts, so Kiln never mistakes its own reply, left under the operator's login, for feedback. */
+export const KILN_MARKER = "<!-- kiln:";
+
+export function isKilnMarked(body: string): boolean {
+  return body.includes(KILN_MARKER);
+}
+
 /** What the fix agent did with one review thread. `fixed` carries the commit that fixed it. */
 const DispositionSchema = z.object({
   status: z.enum(["fixed", "declined", "needs-you"]),
   sha: z.string().min(1).optional(),
   reason: z.string().min(1).optional(),
+});
+
+/** What Kiln has already posted to GitHub for one thread, so a retry never posts twice. */
+const PostedSchema = z.object({
+  reply: z.boolean().optional(),
+  resolved: z.boolean().optional(),
 });
 
 const ItemSchema = z.object({
@@ -35,6 +48,7 @@ const ItemSchema = z.object({
   /** The review thread this item is, when it is one (`kind: "thread"`). GraphQL node id. */
   threadId: z.string().min(1).optional(),
   disposition: DispositionSchema.optional(),
+  posted: PostedSchema.optional(),
 });
 
 const RoundSchema = z.object({
@@ -55,6 +69,8 @@ const RoundSchema = z.object({
 const LedgerSchema = z.object({
   jobId: z.string().min(1),
   rounds: z.array(RoundSchema),
+  /** Hash of the status comment Kiln last wrote on the pull request. */
+  statusHash: z.string().min(1).optional(),
   /** A further round would pass `maxFixRounds`. The job is needs-human. */
   exhausted: z.boolean().optional(),
   /** Feedback Kiln could not classify. The job is needs-human. No fix is launched. */
@@ -357,13 +373,16 @@ export function planFeedback(input: {
   for (const [threadId, comments] of threads) {
     const latest = comments.at(-1)!;
     // The last word is Kiln's own reply, or a bot the repo does not list: nothing is waiting on a fix.
-    if (isIgnoredAuthor(latest.author, bots, latest.isBot)) continue;
+    if (isIgnoredAuthor(latest.author, bots, latest.isBot) || isKilnMarked(latest.body)) continue;
     // A new reply is a new source, so a thread that was answered and then replied to opens again.
     const source = `thread:${threadId}:${latest.id}`;
     if (!isNew(source, latest.submittedAt)) continue;
     const first = comments[0]!;
     const where = first.path ? (typeof first.line === "number" ? `${first.path}:${first.line}` : first.path) : "";
-    const lines = comments.map((comment) => `${comment.author || "someone"}: ${comment.body.trim()}`);
+    // Comments from unlisted bots stay out of the agent's prompt, not just out of the trigger.
+    const lines = comments
+      .filter((comment) => !isIgnoredAuthor(comment.author, bots, comment.isBot))
+      .map((comment) => `${comment.author || "someone"}: ${comment.body.trim()}`);
     const summary = [where, ...lines].filter((part) => part.length > 0).join("\n\n");
     items.push({
       kind: "thread",
@@ -377,7 +396,7 @@ export function planFeedback(input: {
   for (const comment of input.snapshot.comments) {
     if (comment.threadId) continue;
     if (comment.resolved) continue;
-    if (isIgnoredAuthor(comment.author, bots, comment.isBot)) continue;
+    if (isIgnoredAuthor(comment.author, bots, comment.isBot) || isKilnMarked(comment.body)) continue;
     const source = `comment:${comment.id}`;
     if (!isNew(source, comment.submittedAt)) continue;
     const operator = isOperator(comment.author, input.snapshot.operatorLogin);
@@ -487,7 +506,8 @@ export function parseThreadResults(result: unknown): Map<string, ThreadDispositi
 
 /**
  * Sets each thread item's disposition from what the fix agent said. A thread it left out is `needs-you`:
- * Kiln never reads silence as "done". `fixed` takes `pushedSha` when the agent gave no commit.
+ * Kiln never reads silence as "done". `fixed` takes `pushedSha` when the agent gave no commit. With no `pushedSha`
+ * nothing was committed, so a `fixed` claim cannot be true and becomes `needs-you` too.
  * Returns true when any item changed.
  */
 export function applyThreadResults(
@@ -499,15 +519,61 @@ export function applyThreadResults(
   for (const item of round.items) {
     if (!item.threadId) continue;
     const said = results.get(item.threadId);
-    const next: ThreadDisposition = said
-      ? { ...said, ...(said.status === "fixed" && !said.sha && pushedSha ? { sha: pushedSha } : {}) }
-      : { status: "needs-you", reason: "The fix agent did not say what it did with this thread." };
+    const next: ThreadDisposition = !said
+      ? { status: "needs-you", reason: "The fix agent did not say what it did with this thread." }
+      : said.status === "fixed" && !pushedSha
+        ? { status: "needs-you", reason: "The fix agent said this was fixed but committed nothing." }
+        : { ...said, ...(said.status === "fixed" && !said.sha && pushedSha ? { sha: pushedSha } : {}) };
     if (JSON.stringify(item.disposition) !== JSON.stringify(next)) {
       item.disposition = next;
       changed = true;
     }
   }
   return changed;
+}
+
+/** Agent text for a public comment: no control characters, no @-mentions that would notify someone, bounded. */
+export function cleanReply(text: string, max = 800): string {
+  const flat = text
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "")
+    .replace(/@/g, "@\u200b")
+    .trim();
+  return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
+}
+
+/** What Kiln says in a thread for one disposition, or undefined when it says nothing (`needs-you`). */
+export function threadReply(disposition: ThreadDisposition, pushedSha?: string): string | undefined {
+  if (disposition.status === "fixed") {
+    const sha = (disposition.sha ?? pushedSha)?.slice(0, 7);
+    return `${KILN_MARKER}reply -->\nFixed${sha ? ` in \`${sha}\`` : ""}.`;
+  }
+  if (disposition.status === "declined") {
+    const reason = disposition.reason ? cleanReply(disposition.reason) : "";
+    return `${KILN_MARKER}reply -->\nNot changing this${reason ? `: ${reason}` : "."}`;
+  }
+  return undefined;
+}
+
+/** The one status comment on the pull request, rebuilt from the ledger. */
+export function statusBody(ledger: FeedbackLedger): string {
+  const lines = [`${KILN_MARKER}status -->`, "**Kiln**", ""];
+  for (const round of ledger.rounds) {
+    const threads = round.items.filter((item) => item.threadId);
+    const count = (status: ThreadDisposition["status"]) => threads.filter((item) => item.disposition?.status === status).length;
+    const parts: string[] = [];
+    if (threads.length > 0) {
+      const fixed = count("fixed");
+      const declined = count("declined");
+      const needs = count("needs-you");
+      parts.push(`${threads.length} review thread${threads.length === 1 ? "" : "s"}: ${fixed} fixed, ${declined} declined, ${needs} waiting on a person`);
+    }
+    const others = round.items.length - threads.length;
+    if (others > 0) parts.push(`${others} other item${others === 1 ? "" : "s"}`);
+    const outcome = round.outcome ? ` (${feedbackRoundLabel(round)})` : " (in progress)";
+    lines.push(`- Round ${round.round}${outcome}: ${parts.join("; ") || "no items"}`);
+  }
+  return lines.join("\n");
 }
 
 /** One line for a disposition, for the round drawer. */

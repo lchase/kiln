@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import { loadKilnConfig, type LoadedKilnConfig } from "./config.js";
 import { appendEvent, readEvents, type KilnEvent } from "./events.js";
-import { isIgnoredAuthor } from "./feedback.js";
+import { isIgnoredAuthor, isKilnMarked } from "./feedback.js";
 import { DEFAULT_REVIEW_LABEL, type ReviewRequest, type ReviewRequestSource } from "./host.js";
 import { searchJiraIssues, type JiraPollIssue } from "./intake/jira.js";
 import { listValidJobs, writeJob } from "./jobs.js";
@@ -246,6 +246,8 @@ export function isKilnOwnActivity(input: { author?: string; body?: string }): bo
   if (input.author && isIgnoredAuthor(input.author)) return true;
   const text = input.body ?? "";
   if (!text.trim()) return false;
+  // A reply or status comment Kiln wrote, which sits under the operator's login.
+  if (isKilnMarked(text)) return true;
   const subject = text.split("\n")[0]?.trim() ?? "";
   if (subject.startsWith("kiln:")) return true;
   return text.split("\n").some((line) => line.trim().startsWith("Kiln-Job:"));

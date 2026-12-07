@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
   existsSync,
@@ -16,7 +16,7 @@ import {
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { claudeCredentialPreflight } from "./auth.js";
 import { buildAttention, type KilnStatus } from "./attention.js";
-import { attemptsFor, fixRoundsFor, reviewBotsFor, type LoadedKilnConfig } from "./config.js";
+import { answersReviews, attemptsFor, fixRoundsFor, reviewBotsFor, type LoadedKilnConfig } from "./config.js";
 import {
   clearLaunchError,
   deliverJob,
@@ -36,11 +36,14 @@ import {
   conflictSummary,
   feedbackLedgerPath,
   feedbackSpec,
+  KILN_MARKER,
   openFeedbackRound,
   parseThreadResults,
   planFeedback,
   readFeedbackLedger,
   roundsSinceRetry,
+  statusBody,
+  threadReply,
   writeFeedbackLedger,
   type ExhaustReason,
   type FeedbackLedger,
@@ -238,6 +241,7 @@ export function runTick(
     const midway = observe(config, host, now);
     bindOpenFixRuns(config, midway);
     const published = publishReadyFixes(config, host, midway);
+    published.push(...answerReviewThreads(config, host, midway));
     evaluateTriggers({
       config,
       now,
@@ -1321,6 +1325,75 @@ function publishReadyFixes(config: LoadedKilnConfig, host: KilnHost, world: Worl
     recordFeedbackOutcome(config.kilnDir, job.jobId, job.run.runId, open, "pushed");
     if (open.trigger === "conflict") recordUpdated(config.kilnDir, job.jobId, open.headSha, sha, true);
     notes.push(`pushed ${job.jobId}  ${record.branch}  ${sha}`);
+  }
+  return notes;
+}
+
+/**
+ * After a fix round, answer on the pull request: a reply in each thread the agent fixed or declined, resolve the
+ * fixed ones, and keep one status comment. Only for a repo that turned `answerReviews` on, only once a round has
+ * its outcome, and each thing at most once: what was posted is written to the ledger after every call, so a
+ * failure retries on the next tick without repeating anything. A `needs-you` thread gets no reply.
+ */
+function answerReviewThreads(config: LoadedKilnConfig, host: KilnHost, world: World): string[] {
+  const notes: string[] = [];
+  const github = host.github;
+  if (!github.replyToThread || !github.resolveThread || !github.upsertStatusComment) return notes;
+  for (const job of world.observation.jobs) {
+    if (job.cancelled || !answersReviews(config, job.repo)) continue;
+    const prNumber = job.delivery?.prNumber;
+    const checkout = config.repos[job.repo]?.path;
+    if (!prNumber || !checkout) continue;
+    const ledger = readFeedbackLedger(config.kilnDir, job.jobId);
+    if (!ledger || ledger === "corrupt") continue;
+    let changed = false;
+    const failed = (what: string, error: unknown): void => {
+      notes.push(`answer ${job.jobId} failed to ${what}: ${errorMessage(error)}`);
+    };
+    for (const round of ledger.rounds) {
+      if (!round.outcome || round.outcome === "unchanged") continue;
+      for (const item of round.items) {
+        if (!item.threadId || !item.disposition) continue;
+        const posted = item.posted ?? {};
+        const body = threadReply(item.disposition);
+        if (body && !posted.reply) {
+          try {
+            github.replyToThread({ checkout, threadId: item.threadId, body });
+          } catch (error) {
+            failed("reply in a thread", error);
+            continue;
+          }
+          item.posted = { ...posted, reply: true };
+          changed = true;
+          writeFeedbackLedger(config.kilnDir, ledger);
+        }
+        const done = item.posted ?? posted;
+        if (item.disposition.status === "fixed" && round.outcome === "pushed" && done.reply && !done.resolved) {
+          try {
+            github.resolveThread({ checkout, threadId: item.threadId });
+          } catch (error) {
+            failed("resolve a thread", error);
+            continue;
+          }
+          item.posted = { ...done, resolved: true };
+          changed = true;
+          writeFeedbackLedger(config.kilnDir, ledger);
+        }
+      }
+    }
+    const body = statusBody(ledger);
+    const hash = createHash("sha256").update(body).digest("hex").slice(0, 16);
+    if (ledger.rounds.length > 0 && ledger.statusHash !== hash) {
+      try {
+        github.upsertStatusComment({ checkout, number: prNumber, marker: `${KILN_MARKER}status`, body });
+        ledger.statusHash = hash;
+        changed = true;
+        writeFeedbackLedger(config.kilnDir, ledger);
+      } catch (error) {
+        failed("write the status comment", error);
+      }
+    }
+    if (changed) notes.push(`answered ${job.jobId}  #${prNumber}`);
   }
   return notes;
 }

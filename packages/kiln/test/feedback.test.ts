@@ -42,6 +42,25 @@ after(() => {
 
 class ClosedGitHub implements GitHubHost {
   creates = 0;
+  /** Everything Kiln wrote on the pull request, in order. */
+  posts: string[] = [];
+  statusBodies: string[] = [];
+  failReplies = false;
+
+  replyToThread(input: { threadId: string; body: string }): void {
+    if (this.failReplies) throw new Error("GitHub said no");
+    this.posts.push(`reply ${input.threadId}\n${input.body}`);
+  }
+
+  resolveThread(input: { threadId: string }): void {
+    this.posts.push(`resolve ${input.threadId}`);
+  }
+
+  upsertStatusComment(input: { body: string }): { url: string } {
+    this.posts.push("status");
+    this.statusBodies.push(input.body);
+    return { url: "https://example.com/sample/widget/pull/4#issuecomment-1" };
+  }
 
   findByHead(): null {
     return null;
@@ -99,6 +118,7 @@ interface WorldOptions {
   test?: string;
   deliver?: "pr" | "local";
   prState?: PullRequestState;
+  answerReviews?: boolean;
 }
 
 function world(options: WorldOptions = {}): World {
@@ -115,6 +135,7 @@ function world(options: WorldOptions = {}): World {
         adapter: "mock",
         maxConcurrent: 2,
         maxFixRounds: options.maxFixRounds ?? 2,
+        ...(options.answerReviews !== undefined ? { answerReviews: options.answerReviews } : {}),
         repos: {
           sample: {
             path: checkout,
@@ -791,6 +812,93 @@ describe("pull request feedback", { concurrency: 1 }, () => {
     const ledger = readFeedbackLedger(box.config.kilnDir, box.jobId);
     assert.ok(ledger && ledger !== "corrupt");
     assert.equal(ledger.rounds[0]?.items[1]?.disposition?.status, "needs-you");
+  });
+
+  describe("answering on the pull request", () => {
+    const fixedAndDeclined = [
+      { id: "T_A", status: "fixed" },
+      { id: "T_B", status: "declined", reason: "this is intentional, see @someone" },
+    ];
+
+    it("replies in each thread, resolves only the fixed one, and writes one status comment", () => {
+      const box = world({ answerReviews: true });
+      const { fixSha } = finishedThreadFix(box, { commit: true, threads: fixedAndDeclined });
+      const tick = runTick(box.config, box.host, { now: new Date("2026-10-26T08:06:00.000Z") });
+      assert.match(tick, /pushed widget/);
+      assert.match(tick, /answered widget/);
+      const [first, second, third, fourth] = box.github.posts;
+      assert.match(first ?? "", new RegExp(`^reply T_A\\n<!-- kiln:reply -->\\nFixed in \`${fixSha.slice(0, 7)}\`\\.$`));
+      assert.equal(second, "resolve T_A");
+      assert.match(third ?? "", /^reply T_B\n<!-- kiln:reply -->\nNot changing this: this is intentional, see @\u200bsomeone$/);
+      assert.equal(fourth, "status");
+      assert.equal(box.github.posts.length, 4, "a declined thread is not resolved, and nothing else is written");
+      assert.match(box.github.statusBodies[0] ?? "", /^<!-- kiln:status -->\n\*\*Kiln\*\*\n\n- Round 1 \(.*\): 2 review threads: 1 fixed, 1 declined, 0 waiting on a person/);
+    });
+
+    it("writes each thing once: the next tick posts nothing again", () => {
+      const box = world({ answerReviews: true });
+      finishedThreadFix(box, { commit: true, threads: fixedAndDeclined });
+      runTick(box.config, box.host, { now: new Date("2026-10-26T08:06:00.000Z") });
+      const written = box.github.posts.length;
+      runTick(box.config, box.host, { now: new Date("2026-10-26T08:07:00.000Z") });
+      assert.equal(box.github.posts.length, written);
+    });
+
+    it("writes nothing unless the repo turned answerReviews on", () => {
+      const box = world();
+      finishedThreadFix(box, { commit: true, threads: fixedAndDeclined });
+      runTick(box.config, box.host, { now: new Date("2026-10-26T08:06:00.000Z") });
+      assert.deepEqual(box.github.posts, []);
+      const off = world({ answerReviews: false });
+      finishedThreadFix(off, { commit: true, threads: fixedAndDeclined });
+      runTick(off.config, off.host, { now: new Date("2026-10-26T08:06:00.000Z") });
+      assert.deepEqual(off.github.posts, []);
+    });
+
+    it("retries a reply that failed on the next tick, without repeating the ones that went through", () => {
+      const box = world({ answerReviews: true });
+      finishedThreadFix(box, { commit: true, threads: fixedAndDeclined });
+      box.github.failReplies = true;
+      const first = runTick(box.config, box.host, { now: new Date("2026-10-26T08:06:00.000Z") });
+      assert.match(first, /answer widget failed to reply in a thread: GitHub said no/);
+      assert.deepEqual(box.github.posts, ["status"], "only the status comment got through");
+      box.github.failReplies = false;
+      runTick(box.config, box.host, { now: new Date("2026-10-26T08:07:00.000Z") });
+      const replies = box.github.posts.filter((post) => post.startsWith("reply"));
+      assert.equal(replies.length, 2);
+      assert.equal(box.github.posts.filter((post) => post === "resolve T_A").length, 1);
+    });
+
+    it("does not reply to a thread that needs the operator, and says so in the status", () => {
+      const box = world({ answerReviews: true });
+      finishedThreadFix(box, {
+        commit: false,
+        threads: [
+          { id: "T_A", status: "declined", reason: "by design" },
+          { id: "T_B", status: "needs-you", reason: "public API?" },
+        ],
+      });
+      runTick(box.config, box.host, { now: new Date("2026-10-26T08:06:00.000Z") });
+      assert.deepEqual(
+        box.github.posts.map((post) => post.split("\n")[0]),
+        ["reply T_A", "status"],
+      );
+      assert.match(box.github.statusBodies[0] ?? "", /1 declined, 1 waiting on a person/);
+    });
+
+    it("never claims a fix that was not committed", () => {
+      const box = world({ answerReviews: true });
+      finishedThreadFix(box, {
+        commit: false,
+        threads: [
+          { id: "T_A", status: "fixed" },
+          { id: "T_B", status: "declined", reason: "by design" },
+        ],
+      });
+      runTick(box.config, box.host, { now: new Date("2026-10-26T08:06:00.000Z") });
+      assert.equal(box.github.posts.some((post) => /Fixed/.test(post)), false);
+      assert.equal(box.github.posts.some((post) => post.startsWith("resolve")), false);
+    });
   });
 
   it("renders feedback rounds on the PR review card and Needs a decision only when exhausted", () => {

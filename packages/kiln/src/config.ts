@@ -45,6 +45,7 @@ export interface LoadedKilnConfig {
       /** GitHub label for `review-requests` in this checkout. Overrides the trigger label. */
       reviewLabel?: string;
       reviewBots?: string[];
+      answerReviews?: boolean;
     }
   >;
   /**
@@ -78,6 +79,8 @@ export interface LoadedKilnConfig {
   adapter: "mock" | "claude-code";
   /** Review bots to act on in every repo, as written in the file. See `reviewBotsFor`. */
   reviewBots?: string[];
+  /** Write on pull requests after a fix round, in every repo that does not say otherwise. Default off. */
+  answerReviews?: boolean;
   /** Global sandbox settings. Every field is optional; omitted mode is off. */
   sandbox: SandboxSettings;
   /** Per-workflow sandbox overrides, keyed by workflow name. */
@@ -124,6 +127,11 @@ export interface ResolveKilnConfigOptions extends LoadKilnConfigOptions {
 
 const CONFIG_NAME = "kiln.config.json";
 
+/** Whether Kiln writes on this repo's pull requests: the repo's setting, else the top-level one, else off. */
+export function answersReviews(config: Pick<LoadedKilnConfig, "answerReviews" | "repos">, repoName: string): boolean {
+  return config.repos[repoName]?.answerReviews ?? config.answerReviews ?? false;
+}
+
 /** The review bots to act on in a repo: the top-level list plus the repo's own, each once. */
 export function reviewBotsFor(config: Pick<LoadedKilnConfig, "reviewBots" | "repos">, repoName: string): string[] {
   const seen = new Set<string>();
@@ -168,6 +176,7 @@ export function loadKilnConfig(configPath: string, options: LoadKilnConfigOption
       ...(entry.maxFixRounds !== undefined ? { maxFixRounds: entry.maxFixRounds } : {}),
       ...(entry.reviewLabel ? { reviewLabel: entry.reviewLabel } : {}),
       ...(entry.reviewBots && entry.reviewBots.length > 0 ? { reviewBots: entry.reviewBots } : {}),
+      ...(entry.answerReviews !== undefined ? { answerReviews: entry.answerReviews } : {}),
     };
   }
 
@@ -189,6 +198,7 @@ export function loadKilnConfig(configPath: string, options: LoadKilnConfigOption
     ...(parsed.data.dailyDollarCap !== undefined ? { dailyDollarCap: parsed.data.dailyDollarCap } : {}),
     adapter: parsed.data.adapter ?? "claude-code",
     ...(parsed.data.reviewBots && parsed.data.reviewBots.length > 0 ? { reviewBots: parsed.data.reviewBots } : {}),
+    ...(parsed.data.answerReviews !== undefined ? { answerReviews: parsed.data.answerReviews } : {}),
     sandbox: parsed.data.sandbox ?? {},
     workflowSandbox: workflowSandboxFrom(parsed.data.workflows),
     ...(jira ? { jira } : {}),
