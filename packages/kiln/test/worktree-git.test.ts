@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
-import { untrustedWorktreeGit } from "../src/worktree-git.js";
+import { hostGitRefusal, untrustedWorktreeGit } from "../src/worktree-git.js";
 
 const keep: string[] = [];
 after(() => {
@@ -65,5 +65,27 @@ describe("untrustedWorktreeGit", () => {
     assert.match(untrustedWorktreeGit(wt) ?? "", /no gitdir line/);
     writeFileSync(join(wt, ".git"), `gitdir: ${join(root, "missing")}\n`);
     assert.match(untrustedWorktreeGit(wt) ?? "", /does not name a registered worktree/);
+  });
+});
+
+describe("hostGitRefusal", () => {
+  const root = mkdtempSync(join(tmpdir(), "kiln-wtgit-refusal-"));
+  keep.push(root);
+  const microvm = { sandbox: { mode: "microvm" as const }, workflowSandbox: {} };
+  const docker = { sandbox: { mode: "docker" as const }, workflowSandbox: {} };
+  const perWorkflow = { sandbox: {}, workflowSandbox: { fix: { mode: "microvm" as const } } };
+
+  it("refuses a forged worktree when a workflow runs in a microVM, and lets a real one through", () => {
+    const { wt } = repo("forge", root);
+    assert.equal(hostGitRefusal(microvm, wt), undefined);
+    writeFileSync(join(wt, ".git"), `gitdir: ${join(wt, "evil")}\n`);
+    assert.ok(hostGitRefusal(microvm, wt));
+    assert.ok(hostGitRefusal(perWorkflow, wt));
+  });
+
+  it("changes nothing without a microVM, including for a plain checkout", () => {
+    const { main } = repo("plain2", root);
+    assert.equal(hostGitRefusal(docker, main), undefined);
+    assert.equal(hostGitRefusal({ sandbox: {}, workflowSandbox: {} }, main), undefined);
   });
 });

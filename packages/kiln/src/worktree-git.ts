@@ -1,5 +1,7 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
+import type { LoadedKilnConfig } from "./config.js";
+import { sandboxTargets } from "./sandbox.js";
 
 /**
  * Names why git should not be run on the host in `cwd`, or `undefined` when it is safe to.
@@ -35,4 +37,14 @@ export function untrustedWorktreeGit(cwd: string): string | undefined {
   if (inside(gitdir, realCwd) || inside(commonDir, realCwd)) return "its git dir is inside the worktree";
   if (backRef !== join(realCwd, ".git")) return "that git dir belongs to another worktree";
   return undefined;
+}
+
+/**
+ * The guard every host git call on an agent-written worktree goes through. A microVM agent can rewrite the
+ * worktree's `.git`, so when any workflow runs in a microVM the host refuses to run git there unless
+ * `untrustedWorktreeGit` accepts it. With no microVM configured nothing changes.
+ */
+export function hostGitRefusal(config: Pick<LoadedKilnConfig, "sandbox" | "workflowSandbox">, cwd: string): string | undefined {
+  if (!sandboxTargets(config).some((target) => target.mode === "microvm")) return undefined;
+  return untrustedWorktreeGit(cwd);
 }

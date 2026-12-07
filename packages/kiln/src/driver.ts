@@ -62,6 +62,7 @@ import {
 } from "./events.js";
 import { costFromJournal } from "./failure.js";
 import { ensureFixTrailers } from "./fix-commit.js";
+import { hostGitRefusal } from "./worktree-git.js";
 import {
   holdDetail,
   pausedFrom,
@@ -893,7 +894,7 @@ function observe(config: LoadedKilnConfig, host: KilnHost, now = new Date()): Wo
       run &&
       run.status === "suspended" &&
       entry.job?.workflow !== INVESTIGATION_WORKFLOW
-        ? readDiffSummary(run.checkout, run.runId)
+        ? readDiffSummary(config, run.checkout, run.runId)
         : undefined;
     jobs.push({
       jobId: entry.meta.jobId,
@@ -1243,6 +1244,12 @@ function publishReadyFixes(config: LoadedKilnConfig, host: KilnHost, world: Worl
     const checkout = job.run.checkout;
     const source = `yak/${job.run.runId}`;
     const worktree = join(checkout, ".yak", "worktrees", job.run.runId);
+    const refusal = existsSync(worktree) ? hostGitRefusal(config, worktree) : undefined;
+    if (refusal) {
+      notes.push(`feedback ${job.jobId} not published: refusing to run git on the host after the agent: ${refusal}`);
+      markFeedback(config.kilnDir, job.jobId, "feedback-ambiguous");
+      continue;
+    }
     if (existsSync(worktree)) {
       ensureFixTrailers(
         worktree,
@@ -2269,9 +2276,9 @@ function readRunStepPlan(runDir: string): string[] {
   }
 }
 
-function readDiffSummary(checkout: string, runId: string): string | undefined {
+function readDiffSummary(config: LoadedKilnConfig, checkout: string, runId: string): string | undefined {
   const worktree = join(checkout, ".yak", "worktrees", runId);
-  if (existsSync(worktree)) {
+  if (existsSync(worktree) && !hostGitRefusal(config, worktree)) {
     const result = spawnSync("git", ["diff", "--stat", "HEAD"], {
       cwd: worktree,
       encoding: "utf8",
