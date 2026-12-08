@@ -8,7 +8,7 @@ import type { BoardThemeId } from "./theme.js";
  * Routes the React UI (`ui/`, built by Vite into `assets/app/`) serves. Every other route still renders the old
  * pages in `serve-page.ts`. Each migration ticket adds its routes here and deletes the old page.
  */
-export const UI_ROUTES: ReadonlySet<string> = new Set(["/", "/board", "/pipeline", "/inbox", "/stats", "/report", "/triggers"]);
+export const UI_ROUTES: ReadonlySet<string> = new Set(["/", "/board", "/pipeline", "/inbox", "/stats", "/report", "/triggers", "/history", "/repos"]);
 
 const APP_FILES: Readonly<Record<string, string>> = {
   "app.js": "text/javascript; charset=utf-8",

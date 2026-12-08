@@ -519,7 +519,7 @@ describe("kiln serve", () => {
       const homePage = await text(`${server.url}/history`);
       assert.equal(homePage.status, 200);
       assert.match(homePage.body, /<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml,/);
-      assert.match(homePage.body, /kiln-serve/);
+      assert.match(homePage.body, /<div id="root">/);
       const favicon = await text(`${server.url}/favicon.ico`);
       assert.equal(favicon.status, 204);
       assert.equal(favicon.body, "");
@@ -589,7 +589,7 @@ describe("kiln serve", () => {
     try {
       const landing = await text(`${server.url}/history`);
       assert.equal(landing.status, 200);
-      assert.match(landing.body, /<title>\(1\) Kiln<\/title>/);
+      assert.match(landing.body, /<div id="root">/);
       // The Pipeline is the React page: /api/pipeline carries the cards, with the chain read from the run's own folder.
       const pipeline = (await (await fetch(`${server.url}/api/pipeline`)).json()) as { cards: CardView[] };
       const waitingCard = pipeline.cards.find((card) => card.jobId === upstream);
@@ -598,11 +598,6 @@ describe("kiln serve", () => {
       assert.ok(waitingCard?.chain?.some((group) => group.kind === "parallel"));
       assert.ok(waitingCard?.chain?.some((group) => group.kind === "pill" && group.pill.state === "human"));
       assert.equal(pipeline.cards.find((card) => card.jobId === downstream)?.column, "queued");
-      const nav = landing.body.slice(landing.body.indexOf('<nav class="side"'), landing.body.indexOf("</nav>"));
-      assert.match(nav, /<a class="nav-link" href="\/" title="Pipeline"><span class="nav-label">[^]*?<span class="nav-text">Pipeline<\/span><\/span><\/a>/);
-      assert.match(nav, /<a class="nav-link" href="\/inbox" title="Inbox">[^]*?<span class="nav-text">Inbox<\/span><\/span><span class="badge">\d+<\/span><\/a>/);
-      assert.match(nav, /href="\/report"/);
-      assert.doesNotMatch(nav, /href="\/hand"/);
       const moved = await fetch(`${server.url}/hand`, { redirect: "manual" });
       assert.equal(moved.status, 303);
       assert.equal(moved.headers.get("location"), "/inbox?kind=stuck");
@@ -665,16 +660,14 @@ describe("kiln serve", () => {
       const board = await text(`${server.url}/board`);
       assert.equal(board.status, 200);
       assert.match(board.body, /<div id="root">/);
-      const oldPage = await text(`${server.url}/history`);
-      assert.match(oldPage.body, /id="drawer"/);
-      assert.doesNotMatch(oldPage.body, /id="graph-panel"/);
-      const repos = await text(`${server.url}/repos`);
-      assert.equal(repos.status, 200);
-      assert.match(repos.body, new RegExp(`id="job-${downstream}"`));
-      assert.match(repos.body, new RegExp(`href="/jobs/${upstream}"`));
-      assert.match(repos.body, /List the weekly summary/);
-      assert.match(repos.body, /depends on/);
-      assert.match(repos.body, new RegExp(`Waiting on ${upstream} \\(needs-human\\)`));
+      // History and By repo are React pages; the dependent job's card says what it waits for.
+      assert.equal((await text(`${server.url}/repos`)).status, 200);
+      assert.equal((await text(`${server.url}/history`)).status, 200);
+      const queuedCard = ((await (await fetch(`${server.url}/api/pipeline`)).json()) as { cards: CardView[] }).cards.find((card) => card.jobId === downstream);
+      assert.equal(queuedCard?.column, "queued");
+      assert.match(queuedCard?.title ?? "", /List the weekly summary/);
+      assert.equal(queuedCard?.queued?.why.kind, "waits");
+      assert.match(queuedCard?.queued?.why.text ?? "", /Show the weekly summary/);
       for (const tab of ["live", "changes", "timeline"]) {
         assert.equal((await text(`${server.url}/jobs/${upstream}?tab=${tab}`)).status, 200, tab);
       }
@@ -890,16 +883,7 @@ describe("kiln serve", () => {
       try {
         const html = await text(`${server.url}/history`);
         assert.equal(html.status, 200);
-        assert.match(html.body, /<title>(\(\d+\) )?Kiln<\/title>/);
-        const repos = await text(`${server.url}/repos`);
-        assert.match(repos.body, /verify: expected 1 received 0/);
-        assert.match(repos.body, new RegExp(`action="/api/jobs/${id}/retry"`));
-        assert.match(repos.body, new RegExp(`id="job-${id}"`));
-        assert.match(repos.body, /class="job retrying"/);
-        assert.match(repos.body, /retrying <time /);
-        assert.match(repos.body, /attempt 1\/3 · failed/);
-        const rowStart = repos.body.indexOf(`id="job-${id}"`);
-        const row = repos.body.slice(rowStart, repos.body.indexOf("</article>", rowStart));
+        assert.equal((await text(`${server.url}/repos`)).status, 200);
         const cards = ((await (await fetch(`${server.url}/api/pipeline`)).json()) as { cards: CardView[] }).cards;
         assert.notEqual(cards.find((card) => card.jobId === id)?.column, "needs-hand");
 
@@ -1049,13 +1033,7 @@ describe("queue routes and board", () => {
     const events = () => readFileSync(join(home, ".kiln", "events.jsonl"), "utf8").split("\n").filter(Boolean).length;
     const server = await startServe(["--port", "0", "--no-tick"], { cwd, home });
     try {
-      const repos = await text(`${server.url}/repos`);
-      const csrf = csrfFrom(repos.body);
-      for (const id of ids) {
-        assert.match(repos.body, new RegExp(`action="/api/jobs/${id}/next" class="act next">.*?<button type="submit">Run next</button>`));
-        assert.match(repos.body, new RegExp(`action="/api/jobs/${id}/hold" class="act hold">.*?<button type="submit">Hold</button>`));
-      }
-      assert.doesNotMatch(repos.body, /Release/);
+      const csrf = csrfFrom((await text(`${server.url}/repos`)).body);
 
       const before = events();
       for (const action of ["next", "hold", "release"]) {
@@ -1089,11 +1067,6 @@ describe("queue routes and board", () => {
       });
       assert.equal((JSON.parse(again.body) as { changed: boolean }).changed, false);
       assert.equal(events(), before + 1);
-
-      const after = await text(`${server.url}/repos`);
-      assert.match(after.body, new RegExp(`action="/api/jobs/${b}/release" class="act release">.*?<button type="submit">Release</button>`));
-      assert.doesNotMatch(after.body, new RegExp(`/api/jobs/${b}/hold"`));
-      assert.match(after.body, /<span class="chip">Held<\/span>/);
 
       const queuedCards = ((await (await fetch(`${server.url}/api/pipeline`)).json()) as { cards: CardView[] }).cards.filter((card) => card.column === "queued");
       assert.deepEqual(queuedCards.map((card) => card.jobId), [c, a, b]);

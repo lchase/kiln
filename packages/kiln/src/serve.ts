@@ -58,9 +58,6 @@ import { SANDBOX_PREFLIGHT_PREFIX, sandboxTargets } from "./sandbox.js";
 import type { StatusJobView } from "./report.js";
 import {
   isSettingsSection,
-  renderApp,
-  type AppSection,
-  type ServePageOptions,
   shellFaviconHref,
   allJobs,
   renderMessagePage,
@@ -78,10 +75,8 @@ import { UI_ROUTES, readUiAsset, renderUiShell } from "./ui-shell.js";
 import { buildPipelineView, type PipelineView } from "./pipeline-view.js";
 import {
   WORKFLOW_NAME,
-  listWorkflowNames,
   overlayLoadCounts,
   workflowEntries,
-  workflowNamesNeedingTest,
 } from "./workflow.js";
 import { listWorkflowViews, workflowView } from "./workflow-view.js";
 
@@ -328,7 +323,7 @@ async function handle(
     return;
   }
 
-  // The React Pipeline serves the Columns view. The List view stays on the old page until it is ported.
+  // Pages the React app serves.
   if (method === "GET" && UI_ROUTES.has(path)) {
     sendUiShell(res, renderUiShell(config.boardTheme, csrf), secrets);
     return;
@@ -671,12 +666,6 @@ async function handle(
     return;
   }
 
-  const listed = listSection(path);
-  if (listed) {
-    sendHtml(res, 200, renderShell(state, css, csrf, listed), secrets);
-    return;
-  }
-
   const repoPage = /^\/repos\/([^/]+)$/.exec(path);
   if (repoPage?.[1]) {
     let name: string;
@@ -690,7 +679,7 @@ async function handle(
       sendHtml(res, 404, renderMessagePage(css, "Not found", `No repo ${name}.`, config.boardTheme), secrets);
       return;
     }
-    sendHtml(res, 200, renderShell(state, css, csrf, "repos", { repo: name }), secrets);
+    sendUiShell(res, renderUiShell(config.boardTheme, csrf), secrets);
     return;
   }
 
@@ -1246,21 +1235,6 @@ function repoList(config: LoadedKilnConfig): ServeRepo[] {
     .sort((left, right) => left.name.localeCompare(right.name));
 }
 
-function pageOptions(state: LiveConfig, csrf: string): ServePageOptions {
-  const spend = spendFor(state.config.kilnDir, state.config.dailyDollarCap);
-  return {
-    csrf,
-    repos: repoList(state.config),
-    workflows: listWorkflowNames(state.config.overlay.workflowsDir),
-    workflowsNeedingTest: workflowNamesNeedingTest(state.config.overlay.workflowsDir),
-    paused: isPaused(state.config.kilnDir),
-    spend,
-    ...(state.configError ? { configError: state.configError } : {}),
-    theme: state.config.boardTheme,
-    stallTimeoutMs: state.config.stallTimeoutMs,
-  };
-}
-
 function statusDocument(state: LiveConfig): unknown {
   const spend = spendFor(state.config.kilnDir, state.config.dailyDollarCap);
   return {
@@ -1270,13 +1244,6 @@ function statusDocument(state: LiveConfig): unknown {
     paused: isPaused(state.config.kilnDir),
     spend: { day: spend.day, usd: spend.usd, cap: spend.cap, blocked: spend.blocked },
   };
-}
-
-function listSection(path: string): AppSection | undefined {
-  if (path === "/" || path === "" || path === "/board" || path === "/pipeline") return "pipeline";
-  if (path === "/repos") return "repos";
-  if (path === "/history") return "history";
-  return undefined;
 }
 
 /** Grouped step ids for each job in flight, from its run folder, for the Pipeline list rows' phase chains. */
@@ -1296,29 +1263,6 @@ function runDirOf(config: LoadedKilnConfig, job: StatusJobView): string | undefi
   const checkout = config.repos[job.repo]?.path;
   if (!runId || !checkout || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(runId)) return undefined;
   return join(checkout, ".runs", runId);
-}
-
-function renderShell(
-  state: LiveConfig,
-  css: string,
-  csrf: string,
-  section: AppSection,
-  extra: {
-    repo?: string;
-  } = {},
-): string {
-  const status = readStatus(state.config, undefined, pageHost());
-  const events = readEvents(state.config.kilnDir, { warn: () => {} });
-  const board = buildBoard(status.jobs, events);
-  const page = pageOptions(state, csrf);
-  return renderApp({
-    css,
-    section,
-    board,
-    attention: status.attention,
-    page: extra.repo ? { ...page, repo: extra.repo } : page,
-    ...(extra.repo ? { repo: extra.repo } : {}),
-  });
 }
 
 function pipelinePayload(state: LiveConfig): PipelineView {

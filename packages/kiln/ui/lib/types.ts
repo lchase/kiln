@@ -36,6 +36,7 @@ export interface CardView {
   column: Column;
   latestEventAt?: string;
   cost?: string;
+  canRemove?: boolean;
   chain?: ChainGroup[];
   track?: { segs: { cls: "done" | "failed" | "current" | "upcoming"; label: string }[]; label: string };
   launchFix?: { repo: string; field: string };
