@@ -523,6 +523,10 @@ async function handle(
     sendJson(res, 200, reportDocument(state), secrets);
     return;
   }
+  if (path === "/api/triggers") {
+    sendJson(res, 200, triggerRows(state.config, readEvents(state.config.kilnDir, { warn: () => {} })), secrets);
+    return;
+  }
   if (path === "/api/unseen") {
     sendJson(res, 200, unseenDocument(state, url.searchParams.getAll("seen")), secrets);
     return;
@@ -669,15 +673,6 @@ async function handle(
 
   const listed = listSection(path);
   if (listed) {
-    if (listed === "stats") {
-      const window = parseStatsWindow(url.searchParams.get("window"));
-      if (!window) {
-        sendHtml(res, 400, renderMessagePage(css, "Stats", "window must be today, 7d, or 30d.", config.boardTheme), secrets);
-        return;
-      }
-      sendHtml(res, 200, renderShell(state, css, csrf, "stats", { window }), secrets);
-      return;
-    }
     sendHtml(res, 200, renderShell(state, css, csrf, listed), secrets);
     return;
   }
@@ -1281,9 +1276,6 @@ function listSection(path: string): AppSection | undefined {
   if (path === "/" || path === "" || path === "/board" || path === "/pipeline") return "pipeline";
   if (path === "/repos") return "repos";
   if (path === "/history") return "history";
-  if (path === "/stats") return "stats";
-  if (path === "/report") return "report";
-  if (path === "/triggers") return "triggers";
   return undefined;
 }
 
@@ -1312,7 +1304,6 @@ function renderShell(
   csrf: string,
   section: AppSection,
   extra: {
-    window?: StatWindow;
     repo?: string;
   } = {},
 ): string {
@@ -1327,11 +1318,6 @@ function renderShell(
     attention: status.attention,
     page: extra.repo ? { ...page, repo: extra.repo } : page,
     ...(extra.repo ? { repo: extra.repo } : {}),
-    ...(section === "stats" && extra.window ? { stats: statsDocument(state, extra.window) } : {}),
-    ...(section === "report" ? { report: reportDocument(state) } : {}),
-    ...(section === "triggers"
-      ? { triggers: triggerRows(state.config, readEvents(state.config.kilnDir, { warn: () => {} })) }
-      : {}),
   });
 }
 

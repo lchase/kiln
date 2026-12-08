@@ -515,23 +515,6 @@ describe("review request label", () => {
     assert.equal(row?.maxNew, 1);
     assert.equal(row?.maxQueued, 2);
     assert.deepEqual(row?.repoLabels, [{ repo: "web", label: "needs-eyes" }]);
-    const html = renderApp({
-      css: "/* kiln */",
-      section: "triggers",
-      board: buildBoard([], []),
-      attention: buildAttention([]),
-      page: { csrf: "abc", repos: [], workflows: ["review"] },
-      triggers: triggerRows(reloaded, readEvents(reloaded.kilnDir, { warn: () => {} }), local(2026, 11, 9, 5, 0)),
-    });
-    assert.match(html, /label kiln-review/);
-    assert.match(html, /1 new\/fire/);
-    assert.match(html, /2 queued or running/);
-    assert.match(html, /web label needs-eyes/);
-    assert.match(html, /<time datetime="[^"]+" data-time>/);
-    const script = readFileSync(join(packageRoot(), "assets", "serve.js"), "utf8");
-    const stamp = script.slice(script.indexOf("function stamp"), script.indexOf("function poll"));
-    assert.ok(stamp.indexOf("localizeTimes") !== -1 && stamp.indexOf("localizeTimes") < stamp.indexOf('getElementById("status")'));
-    assert.match(script, /dateStyle: "medium"/);
   });
 });
 

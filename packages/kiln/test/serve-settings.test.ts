@@ -615,9 +615,9 @@ describe("serve settings", () => {
     try {
       const page = await text(`${server.url}/settings`);
       const csrf = csrfFrom(page.body);
-      const triggersPage = await text(`${server.url}/triggers`);
-      assert.equal(triggersPage.body.includes("data-trigger-toggle"), false);
-      assert.match(triggersPage.body, /<a href="\/settings\/triggers">Edit triggers in Settings/);
+      assert.match((await text(`${server.url}/triggers`)).body, /<div id="root">/);
+      const triggerRowsDoc = JSON.parse((await text(`${server.url}/api/triggers`)).body) as { id: string; recent: unknown[] }[];
+      assert.ok(triggerRowsDoc.some((row) => row.id === "review-requests" && Array.isArray(row.recent)));
       const before = JSON.parse((await text(`${server.url}/api/settings`)).body) as SettingsDoc & {
         file: Record<string, unknown>;
       };

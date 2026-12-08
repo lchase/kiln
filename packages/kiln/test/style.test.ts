@@ -305,7 +305,7 @@ describe("board style", () => {
     assert.match(block(".state-group h3"), /margin:\s*0/);
     assert.match(block(".state-group h3"), /text-transform:\s*none/);
     assert.doesNotMatch(block(".state-group h3"), /uppercase|letter-spacing:\s*\.04em/);
-    assert.match(block(".job, .card, .trigger, .stat-grid .stat"), /border-radius:\s*var\(--radius-lg\)/);
+    assert.match(block(".job, .card, .trigger"), /border-radius:\s*var\(--radius-lg\)/);
     assert.doesNotMatch(block(".job"), /border-left/);
     assert.equal(css.includes(".repo-block h3"), false);
   });

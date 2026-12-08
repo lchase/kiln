@@ -613,6 +613,16 @@ describe("kiln serve", () => {
       assert.match(waiting.body, /<div id="root">/);
       const inboxDoc = await text(`${server.url}/api/inbox`);
       assert.equal(inboxDoc.status, 200);
+      // Stats, Today and Triggers are React pages too: the shell at each route, JSON behind it.
+      for (const route of ["/stats", "/stats?window=7d", "/report", "/triggers"]) {
+        const shell = await text(`${server.url}${route}`);
+        assert.equal(shell.status, 200);
+        assert.match(shell.body, /<div id="root">/);
+      }
+      assert.equal((await text(`${server.url}/api/stats?window=7d`)).status, 200);
+      assert.equal((await text(`${server.url}/api/stats?window=1y`)).status, 400);
+      assert.equal((await text(`${server.url}/api/report`)).status, 200);
+      assert.equal((await text(`${server.url}/api/triggers`)).status, 200);
       const view = JSON.parse(inboxDoc.body) as { items: { jobId: string; kind: string; title: string; decision?: { approve: boolean; reject: boolean; verdicts: unknown[] } }[]; counts: { all: number; decide: number; merge: number } };
       const row = view.items.find((item) => item.jobId === upstream);
       assert.equal(row?.kind, "decide");

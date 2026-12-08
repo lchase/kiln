@@ -6,8 +6,6 @@ import {
   buildBoard,
   type BoardDocument,
   type BoardJob,
-  type DayReport,
-  type StatsDocument,
 } from "./board-view.js";
 import {
   COLUMN_LABEL,
@@ -43,7 +41,6 @@ import type { StatusJobView } from "./report.js";
 import { formatSpend, type SpendSnapshot } from "./rails.js";
 import { DEFAULT_STALL_TIMEOUT_MS } from "./schemas.js";
 import { DEFAULT_BOARD_THEME, type BoardThemeId } from "./theme.js";
-import type { TriggerRow } from "./triggers.js";
 import { listWorkflowNames } from "./workflow.js";
 
 export interface ServeRepoOption {
@@ -105,9 +102,6 @@ export interface AppModel {
   attention: AttentionView;
   page?: ServePageOptions;
   repo?: string;
-  stats?: StatsDocument;
-  report?: DayReport;
-  triggers?: TriggerRow[];
 }
 
 const LIVE_SCRIPT = readFileSync(join(packageRoot(), "assets", "serve.js"), "utf8");
@@ -299,15 +293,6 @@ ${item("/settings", "open-settings", "Settings", "settings", "settings")}
 
 function mainHtml(model: AppModel, page: ServePageOptions): string {
   const error = `<p class="meta config-error" id="config-error" role="status"${page.configError ? "" : " hidden"}>${escapeHtml(page.configError ?? "")}</p>`;
-  if (model.section === "stats" && model.stats) {
-    return `${error}<main class="main">${statsHtml(model.stats)}</main>`;
-  }
-  if (model.section === "report" && model.report) {
-    return `${error}<main class="main">${reportHtml(model.report)}</main>`;
-  }
-  if (model.section === "triggers") {
-    return `${error}<main class="main">${triggersHtml(model.triggers ?? [])}</main>`;
-  }
   return `${error}<main class="main">${listHtml(model, page.csrf, clockOf(page))}</main>`;
 }
 
@@ -318,64 +303,9 @@ function clockOf(page: ServePageOptions): BoardClock {
   };
 }
 
-function triggersHtml(rows: readonly TriggerRow[]): string {
-  const body =
-    rows.length === 0
-      ? `<p class="empty">No triggers.</p>`
-      : rows.map((row) => triggerCard(row)).join("\n");
-  return `<header class="list-head"><h2>Triggers</h2><p class="meta">The clock, Jira, and pull request activity can start work. A review is posted only after you approve it. Kiln does not approve or merge. <a href="/settings/triggers">Edit triggers in Settings.</a></p></header>${body}`;
-}
-
-/** Plain words for the trigger events on the Triggers page. The raw event name and dedupe key stay in the row's tooltip. */
-const TRIGGER_EVENT_LABEL: Record<string, string> = {
-  "trigger.fired": "Fired",
-  "trigger.routed": "Routed",
-  "trigger.failed": "Failed",
-  "trigger.skipped": "Skipped",
-};
-
-/** "0 * * * *" reads as "every hour"; any cron this does not recognise is shown as written. */
-export function cronPhrase(cron: string): string {
-  if (/^0 \* \* \* \*$/.test(cron)) return "every hour";
-  const minutes = /^\*\/(\d+) \* \* \* \*$/.exec(cron);
-  if (minutes) return `every ${minutes[1]} minutes`;
-  return cron;
-}
-
 /** Browser tab title: the count only shows when something needs the user. */
 export function tabTitle(count: number): string {
   return count > 0 ? `(${count}) Kiln` : "Kiln";
-}
-
-function triggerCard(row: TriggerRow): string {
-  const on = row.enabled;
-  const bits = [row.kind, row.kind === "schedule" ? cronPhrase(row.schedule) : row.schedule, on ? "enabled" : "disabled"];
-  if (row.label) bits.push(`label ${row.label}`);
-  if (row.maxNew !== undefined) bits.push(`${row.maxNew} new/fire`);
-  if (row.maxQueued !== undefined) bits.push(`${row.maxQueued} queued or running`);
-  if (row.repoLabels && row.repoLabels.length > 0) {
-    bits.push(row.repoLabels.map((item) => `${item.repo} label ${item.label}`).join(", "));
-  }
-  const next = row.nextFire ? `<p class="meta">next <time datetime="${escapeHtml(row.nextFire)}" data-time>${escapeHtml(row.nextFire)}</time></p>` : "";
-  const last = row.lastFire ? `<p class="meta">last fire <time datetime="${escapeHtml(row.lastFire)}" data-time>${escapeHtml(row.lastFire)}</time></p>` : `<p class="meta">last fire none</p>`;
-  const error = row.lastError
-    ? `<p class="err">last error${row.lastErrorAt ? ` <time datetime="${escapeHtml(row.lastErrorAt)}" data-time>${escapeHtml(row.lastErrorAt)}</time>` : ""}: ${escapeHtml(row.lastError)}</p>`
-    : "";
-  const recent =
-    row.recent.length === 0
-      ? `<p class="empty">No routed events yet.</p>`
-      : `<ul class="recent">${row.recent
-          .map(
-            (item) =>
-              `<li title="${escapeHtml(item.summary)}"><time datetime="${escapeHtml(item.ts)}" data-time>${escapeHtml(item.ts)}</time> <span class="ev">${escapeHtml(TRIGGER_EVENT_LABEL[item.event] ?? item.event)}</span>${item.event === "trigger.fired" ? "" : ` ${escapeHtml(item.summary)}`}</li>`,
-          )
-          .join("")}</ul>`;
-  return `<article class="trigger" id="trigger-${escapeHtml(row.id)}">
-<h3>${escapeHtml(row.id)}</h3>
-<p class="meta">${escapeHtml(bits.join(" · "))}</p>
-${next}${last}${error}
-${recent}
-</article>`;
 }
 
 export function allJobs(board: BoardDocument): JobView[] {
@@ -913,84 +843,8 @@ export function phaseDetailHtml(detail: string): string {
   return `<p>${escapeHtml(detail)}</p>`;
 }
 
-function statsHtml(stats: StatsDocument): string {
-  const windows = (["today", "7d", "30d"] as const)
-    .map((window) => {
-      const current = stats.window === window ? ` aria-current="page"` : "";
-      const label = window === "today" ? "Today" : window;
-      return `<a href="/stats?window=${window}"${current}>${label}</a>`;
-    })
-    .join("");
-  const cap = stats.spend.cap === null ? "no cap" : formatDollars(stats.spend.cap);
-  const repoRows = tableRows(
-    stats.costByRepo.map((row) => [row.repo, formatDollars(row.usd)]),
-    "No recorded cost in this window.",
-  );
-  const workflowRows = tableRows(
-    stats.costByWorkflow.map((row) => [row.workflow, formatDollars(row.usd)]),
-    "No recorded cost in this window.",
-  );
-  const classRows = tableRows(
-    stats.failuresByClass.map((row) => [row.class, String(row.count)]),
-    "No failures in this window.",
-  );
-  const interventions =
-    stats.interventions.total === 0
-      ? `<p class="empty">0 interventions</p>`
-      : `<ul class="ledger">${stats.interventions.rows
-          .map((row) => {
-            const reasons = row.reasons.map((reason) => `<li>${escapeHtml(reason.reason)} ${reason.count}</li>`).join("");
-            return `<li><span class="mono">${escapeHtml(row.repo)} / ${escapeHtml(row.jobId)}</span> ${row.total}<ul>${reasons}</ul></li>`;
-          })
-          .join("")}</ul><p class="meta">${stats.interventions.total} ${stats.interventions.total === 1 ? "intervention" : "interventions"}</p>`;
-  return `<header class="list-head"><h2>Stats</h2><nav class="range-links" aria-label="Window">${windows}</nav><p class="meta">Since ${timeHtml(stats.since, "local")}</p></header>
-<div class="stat-grid">
-<section class="stat"><h3>Spend</h3><p class="stat-num">${escapeHtml(formatDollars(stats.spend.usd))}</p><p class="meta">Today ${escapeHtml(stats.spend.day)} / ${escapeHtml(cap)}</p><p class="meta">This window ${escapeHtml(formatDollars(stats.windowUsd))}</p></section>
-<section class="stat"><h3>Runs</h3><p class="stat-num">${stats.runs.finished}</p><p class="meta">${stats.runs.started} started · ${stats.runs.finished} finished · ${stats.runs.failed} failed</p>${classRows}</section>
-<section class="stat"><h3>Interventions</h3>${interventions}</section>
-</div>
-<section class="stat"><h3>Cost by repo</h3>${repoRows}</section>
-<section class="stat"><h3>Cost by workflow</h3>${workflowRows}</section>`;
-}
-
-function reportHtml(report: DayReport): string {
-  const cap = report.spend.cap === null ? "no cap" : formatDollars(report.spend.cap);
-  const runs =
-    report.runs.length === 0
-      ? `<p class="empty">Nothing ran today.</p>`
-      : `<ul class="runs">${report.runs
-          .map((run) => {
-            const cost = run.usd === null ? "" : ` · ${escapeHtml(formatDollars(run.usd))}`;
-            const klass = run.failureClass ? ` · ${escapeHtml(run.failureClass)}` : "";
-            return `<li><a href="/jobs/${encodeURIComponent(run.jobId)}">${escapeHtml(run.title)}</a> <span class="chip ${escapeHtml(run.outcome)}">${escapeHtml(run.outcome)}</span> <span class="meta">${escapeHtml(run.repo)}${klass}${cost}</span> ${timeHtml(run.at, "rel")}</li>`;
-          })
-          .join("")}</ul>`;
-  const interventions =
-    report.interventions.total === 0
-      ? `<p class="empty">0 interventions</p>`
-      : `<ul class="ledger">${report.interventions.rows
-          .map((row) => `<li><span class="mono">${escapeHtml(row.repo)} / ${escapeHtml(row.jobId)}</span> ${row.total}</li>`)
-          .join("")}</ul>`;
-  return `<header class="list-head"><h2>Today</h2><p class="meta">${escapeHtml(report.day)}</p></header>
-<div class="stat-grid">
-<section class="stat"><h3>Spend</h3><p class="stat-num">${escapeHtml(formatDollars(report.spend.usd))}</p><p class="meta">of ${escapeHtml(cap)}</p></section>
-<section class="stat"><h3>Runs</h3><p class="stat-num">${report.runs.length}</p></section>
-<section class="stat"><h3>Interventions</h3>${interventions}</section>
-</div>
-<section class="stat"><h3>What ran</h3>${runs}</section>`;
-}
-
 /** Chips wrap up to this many choices. Past it, use a select or combobox. */
 const PICK_CHIP_MAX = 5;
-
-function tableRows(rows: string[][], empty: string): string {
-  if (rows.length === 0) return `<p class="empty">${escapeHtml(empty)}</p>`;
-  return `<table><tbody>${rows.map((row) => `<tr><td>${escapeHtml(row[0] ?? "")}</td><td class="num">${escapeHtml(row[1] ?? "")}</td></tr>`).join("")}</tbody></table>`;
-}
-
-function formatDollars(value: number): string {
-  return `$${value.toFixed(2)}`;
-}
 
 function intakeSheet(intake: ServePageOptions, attention: AttentionView): string {
   const items = [...attention.needsYou, ...attention.inFlight, ...attention.doneRecently];
