@@ -1,5 +1,6 @@
-import { buildInbox, inboxCounts, type InboxKind } from "./inbox-view.js";
-import type { JobView } from "./job-view.js";
+import { buildInbox, inboxCounts, type InboxExtras, type InboxItem, type InboxKind, type Recommendation } from "./inbox-view.js";
+import { previewOf } from "./artifacts.js";
+import { formatCost, formatDuration, type JobView } from "./job-view.js";
 import { VERDICT_STEPS, decisionBody, phaseDetailHtml, safeUrl } from "./view-helpers.js";
 
 /**
@@ -13,7 +14,13 @@ export interface InboxRowView {
   workflow: string;
   kind: InboxKind;
   reason: string;
-  recommendation?: string;
+  recommendation?: Recommendation;
+  /** One line: repo, workflow, run time, cost and diff size. A part Kiln cannot read is left out. */
+  meta: string;
+  /** What to look at before deciding. A fact with no data is left out. */
+  facts: { label: string; value: string }[];
+  /** The jobs that wait on this one. */
+  waitingOn: { jobId: string; title: string }[];
   unblocks: number;
   since?: string;
   pr?: { href: string; number?: number };
@@ -46,11 +53,64 @@ export function failureOf(job: JobView): NonNullable<InboxRowView["failure"]> {
   };
 }
 
-export function buildInboxView(jobs: readonly JobView[]): InboxView {
-  const all = buildInbox(jobs);
+function metaOf(job: JobView, extras: InboxExtras): string {
+  const diff = extras.diff;
+  const parts = [
+    job.repo,
+    job.workflow,
+    extras.runMs !== undefined ? `${formatDuration(extras.runMs)} run` : undefined,
+    formatCost(job.costUsd),
+    diff ? `+${diff.added} \u2212${diff.removed} in ${diff.files} ${diff.files === 1 ? "file" : "files"}` : undefined,
+  ];
+  return parts.filter(Boolean).join(" \u00b7 ");
+}
+
+function factsOf(item: InboxItem, waitingOn: { title: string }[]): { label: string; value: string }[] {
+  const { job, kind, extras } = item;
+  const facts: (readonly [string, string | undefined])[] = [];
+  const evidence = extras.evidence ? `${extras.evidence.proven} of ${extras.evidence.total} claims proven` : undefined;
+  const waiting = waitingOn.length ? waitingOn.map((dep) => `\u201c${dep.title}\u201d`).join(", ") : undefined;
+  if (kind === "decide") {
+    const reviews = decisionOf(job).verdicts.filter((v) => v.label !== "Approver" && v.label !== "Merged review");
+    facts.push(
+      ["Approver", extras.approver ? `${extras.approver.decision} \u00b7 ${previewOf(extras.approver.reason)}` : undefined],
+      ["Reviews", reviews.length ? reviews.map((v) => `${v.label} ${v.verdict}`).join(" \u00b7 ") : undefined],
+      ["Evidence", evidence],
+      ["Waiting on this", waiting],
+    );
+  } else if (kind === "merge") {
+    facts.push(
+      ["Fix rounds", job.prNumber !== undefined && job.feedback.length > 0 ? String(job.feedback.length) : undefined],
+      ["Evidence", evidence],
+      ["Waiting on this", waiting],
+    );
+  } else if (kind === "answer") {
+    facts.push(
+      ["Thread", job.reason],
+      ["Pull request", job.prNumber !== undefined ? `#${job.prNumber}` : undefined],
+      ["Evidence", evidence],
+      ["Waiting on this", waiting],
+    );
+  } else {
+    const failure = failureOf(job);
+    facts.push(
+      ["Failed step", failure.step],
+      ["Pattern", failure.tag || undefined],
+      ["Attempts", job.maxAttempts > 0 ? `${job.attemptCount} of ${job.maxAttempts}` : undefined],
+      ["Spent", formatCost(job.costUsd)],
+      ["Waiting on this", waiting],
+    );
+  }
+  return facts.flatMap(([label, value]) => (value ? [{ label, value }] : []));
+}
+
+export function buildInboxView(jobs: readonly JobView[], extrasOf?: (job: JobView) => InboxExtras): InboxView {
+  const all = buildInbox(jobs, extrasOf);
+  const titles = new Map(jobs.map((job) => [job.jobId, job.title]));
   const items = all.map((item): InboxRowView => {
     const job = item.job;
     const href = job.prUrl ? safeUrl(job.prUrl) : undefined;
+    const waitingOn = (job.dependents ?? []).map((jobId) => ({ jobId, title: titles.get(jobId) ?? jobId }));
     return {
       jobId: job.jobId,
       title: job.title,
@@ -58,6 +118,9 @@ export function buildInboxView(jobs: readonly JobView[]): InboxView {
       workflow: job.workflow,
       kind: item.kind,
       reason: job.reason,
+      meta: metaOf(job, item.extras),
+      facts: factsOf(item, waitingOn),
+      waitingOn,
       unblocks: item.unblocks,
       ...(item.recommendation ? { recommendation: item.recommendation } : {}),
       ...(job.since ? { since: job.since } : {}),

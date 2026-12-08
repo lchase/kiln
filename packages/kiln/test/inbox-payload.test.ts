@@ -20,6 +20,7 @@ function job(id: string, extra: Partial<JobView> = {}): JobView {
     canApprove: false,
     canReject: false,
     canRevise: false,
+    feedback: [],
     since: "2026-10-26T01:00:00.000Z",
     ...extra,
   } as unknown as JobView;
@@ -58,6 +59,58 @@ describe("the Inbox payload", () => {
     });
     const failure = buildInboxView([stuck]).items[0]?.failure;
     assert.deepEqual(failure, { tag: "transient · abc123", step: "Build", detailHtml: "<p>Timed out</p>", retry: true });
+  });
+
+  it("builds the meta line and the facts for a decision, leaving out what it cannot read", () => {
+    const gate = job("gate", {
+      inbox: true,
+      column: "needs-you",
+      costUsd: 1.84,
+      dependents: ["next", "gone"],
+      unblocks: 2,
+      phases: [
+        { id: "approver", label: "Approver", status: "done", verdict: "Approve" },
+        { id: "security", label: "Security", status: "done", verdict: "PASS" },
+        { id: "ux", label: "UX", status: "done", verdict: "1 note" },
+      ] as never,
+    });
+    const next = job("next", { title: "Scheduled report emails" });
+    const row = buildInboxView([gate, next], () => ({
+      approver: { decision: "APPROVE", reason: "Matches the spec." },
+      evidence: { proven: 4, total: 4 },
+      diff: { added: 184, removed: 22, files: 7 },
+      runMs: 14 * 60_000,
+    })).items.find((item) => item.jobId === "gate");
+    assert.equal(row?.meta, "web \u00b7 feature \u00b7 14m run \u00b7 $1.84 \u00b7 +184 \u221222 in 7 files");
+    assert.deepEqual(row?.facts, [
+      { label: "Approver", value: "APPROVE \u00b7 Matches the spec." },
+      { label: "Reviews", value: "Security PASS \u00b7 UX 1 note" },
+      { label: "Evidence", value: "4 of 4 claims proven" },
+      { label: "Waiting on this", value: "\u201cScheduled report emails\u201d, \u201cgone\u201d" },
+    ]);
+    assert.deepEqual(row?.waitingOn, [{ jobId: "next", title: "Scheduled report emails" }, { jobId: "gone", title: "gone" }]);
+    const bare = buildInboxView([job("bare", { inbox: true, costUsd: null })]).items[0];
+    assert.equal(bare?.meta, "web \u00b7 feature");
+    assert.deepEqual(bare?.facts, []);
+  });
+
+  it("gives a stuck job its failed step, pattern, attempts and spend", () => {
+    const stuck = job("stuck", {
+      hand: true,
+      column: "needs-hand",
+      failureClass: "deterministic",
+      fingerprint: "abc123",
+      attemptCount: 3,
+      maxAttempts: 3,
+      costUsd: 2.1,
+      phases: [{ id: "verify", label: "Verify", status: "failed" }] as never,
+    });
+    assert.deepEqual(buildInboxView([stuck]).items[0]?.facts, [
+      { label: "Failed step", value: "Verify" },
+      { label: "Pattern", value: "deterministic \u00b7 abc123" },
+      { label: "Attempts", value: "3 of 3" },
+      { label: "Spent", value: "$2.10" },
+    ]);
   });
 
   it("links the pull request only when its address is a safe one", () => {

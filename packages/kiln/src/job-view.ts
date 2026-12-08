@@ -194,6 +194,8 @@ export interface JobView {
   held: boolean;
   /** Jobs waiting on this one. The Inbox ranks by it. */
   unblocks?: number;
+  /** Ids of the jobs that wait on this one. */
+  dependents?: string[];
   /** Why a pull request job stopped for a person, such as `feedback-needs-you`. */
   feedbackReason?: string;
   /** 1-based place in launch order. Set only for a job that has not started. */
@@ -413,7 +415,7 @@ export function projectJob(job: StatusJobView, events: readonly KilnEvent[]): Jo
     canStop: !["done", "rejected", "cancelled"].includes(job.state),
     canRemove: !["running", "approved", "needs-human", "in-review"].includes(job.state) && !job.dependents?.length,
     held: job.held === true,
-    ...(job.dependents?.length ? { unblocks: job.dependents.length } : {}),
+    ...(job.dependents?.length ? { unblocks: job.dependents.length, dependents: job.dependents } : {}),
     ...(job.feedbackReason ? { feedbackReason: job.feedbackReason } : {}),
     ...(job.queuePosition !== undefined ? { queuePosition: job.queuePosition } : {}),
     ...(job.queueReason ? { queueReason: job.queueReason } : {}),

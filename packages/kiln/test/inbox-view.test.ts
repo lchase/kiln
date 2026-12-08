@@ -31,7 +31,7 @@ describe("the Inbox", () => {
       items.map((item) => [item.job.jobId, item.kind]).sort(),
       [["gate", "decide"], ["pr", "merge"], ["stuck", "stuck"], ["thread", "answer"]],
     );
-    assert.equal(items.find((item) => item.kind === "decide")?.recommendation, "Approve: tests pass.");
+    assert.deepEqual(items.find((item) => item.kind === "decide")?.recommendation, { verdict: "Decide", why: "Approve: tests pass." });
     assert.equal(inboxKindOf(job("running")), undefined);
   });
 
@@ -61,15 +61,30 @@ describe("what to do with a stuck job", () => {
   const stuckJob = (extra: Partial<JobView>) => job("s", { hand: true, retry: true, ...extra });
 
   it("follows the failure class, and says nothing when it has nothing to add", () => {
-    assert.match(stuckRecommendation(stuckJob({ failureClass: "transient" })) ?? "", /^Retry\./);
-    assert.match(stuckRecommendation(stuckJob({ failureClass: "budget" })) ?? "", /cap/);
-    assert.match(stuckRecommendation(stuckJob({ failureClass: "deterministic" })) ?? "", /same way/);
+    assert.equal(stuckRecommendation(stuckJob({ failureClass: "transient" }))?.verdict, "Retry");
+    assert.match(stuckRecommendation(stuckJob({ failureClass: "budget" }))?.verdict ?? "", /cap/);
+    assert.match(stuckRecommendation(stuckJob({ failureClass: "deterministic" }))?.why ?? "", /same way/);
     assert.equal(stuckRecommendation(stuckJob({})), undefined);
     assert.equal(stuckRecommendation(job("s", { hand: true, failureClass: "transient" })), undefined, "no retry offered, so no advice to retry");
   });
 
   it("knows the pull request stops", () => {
-    assert.match(stuckRecommendation(stuckJob({ feedbackReason: "pr-conflict" })) ?? "", /merges the base/);
-    assert.match(stuckRecommendation(stuckJob({ feedbackReason: "feedback-exhausted" })) ?? "", /retry for more rounds/);
+    assert.match(stuckRecommendation(stuckJob({ feedbackReason: "pr-conflict" }))?.why ?? "", /merges the base/);
+    assert.match(stuckRecommendation(stuckJob({ feedbackReason: "feedback-exhausted" }))?.why ?? "", /retry for more rounds/);
+  });
+});
+
+describe("a decide row's recommendation", () => {
+  const gate = job("g", { inbox: true, ask: "Ship it?" });
+  const approver = (decision: string) => ({ approver: { decision, reason: "## Verdict\nEvery criterion has proof." } });
+
+  it("is the approver's decision and reason when the run has one", () => {
+    const [item] = buildInbox([gate], () => approver("APPROVE"));
+    assert.deepEqual(item?.recommendation, { verdict: "Approve", why: "Every criterion has proof." });
+  });
+
+  it("does not tell the operator to approve what the approver escalated", () => {
+    const [item] = buildInbox([gate], () => approver("ESCALATE"));
+    assert.equal(item?.recommendation?.verdict, "Read it before you decide");
   });
 });

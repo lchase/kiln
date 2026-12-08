@@ -461,12 +461,18 @@ describe("kiln serve", () => {
       assert.equal((await text(`${server.url}/api/stats?window=1y`)).status, 400);
       assert.equal((await text(`${server.url}/api/report`)).status, 200);
       assert.equal((await text(`${server.url}/api/triggers`)).status, 200);
-      const view = JSON.parse(inboxDoc.body) as { items: { jobId: string; kind: string; title: string; decision?: { approve: boolean; reject: boolean; verdicts: unknown[] } }[]; counts: { all: number; decide: number; merge: number } };
+      const view = JSON.parse(inboxDoc.body) as { items: { jobId: string; kind: string; title: string; decision?: { approve: boolean; reject: boolean; verdicts: unknown[] }; recommendation?: { verdict: string; why: string }; meta: string; facts: { label: string; value: string }[]; waitingOn: { jobId: string }[] }[]; counts: { all: number; decide: number; merge: number } };
       const row = view.items.find((item) => item.jobId === upstream);
       assert.equal(row?.kind, "decide");
       assert.match(row?.title ?? "", /Show the weekly summary/);
       assert.equal(row?.decision?.approve, true);
       assert.equal(row?.decision?.reject, true);
+      // The row carries the approver's recommendation read from the run folder, the meta line, and who waits on it.
+      assert.equal(row?.recommendation?.verdict, "Approve");
+      assert.ok(row?.recommendation?.why);
+      assert.match(row?.meta ?? "", /^web · feature/);
+      assert.deepEqual(row?.waitingOn.map((dep) => dep.jobId), [downstream]);
+      assert.ok(row?.facts.some((fact) => fact.label === "Approver" && /^APPROVE/.test(fact.value)));
       assert.equal(view.counts.merge, 0);
       assert.doesNotMatch(inboxDoc.body, new RegExp(TOKEN));
       assert.equal(waitingCard?.needsYou?.action.href, `/jobs/${upstream}`);

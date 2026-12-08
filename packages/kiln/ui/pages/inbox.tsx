@@ -29,7 +29,7 @@ function Detail({ row, done }: { row: InboxRow; done: () => void }) {
         </p>
       </header>
       {row.recommendation && row.kind !== "decide" && (
-        <p className="text-sm break-words"><strong>Suggested:</strong> {row.recommendation}</p>
+        <p className="text-sm break-words"><strong>Suggested:</strong> {row.recommendation.verdict}. {row.recommendation.why}</p>
       )}
       {row.decision ? (
         <section aria-label="Your decision" className="flex flex-col gap-3">
@@ -149,7 +149,7 @@ export function InboxPage() {
                     <span className="min-w-0 break-words font-medium">{item.title}</span>
                   </span>
                   <span className="break-words text-sm text-muted-foreground">{item.reason}</span>
-                  {item.recommendation && <span className="break-words text-sm">{item.recommendation}</span>}
+                  {item.recommendation && <span className="break-words text-sm">{item.recommendation.why}</span>}
                   <span className="flex flex-wrap gap-3 text-xs text-muted-foreground">
                     <span>{item.repo}</span>
                     {item.unblocks > 0 && <span>holds up {item.unblocks} {item.unblocks === 1 ? "job" : "jobs"}</span>}

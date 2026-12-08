@@ -1,5 +1,6 @@
 import { parseActivityCursor, readRunActivity, type ActivityFeed } from "./activity.js";
 import { buildInboxView, type InboxView } from "./inbox-payload.js";
+import type { InboxExtras } from "./inbox-view.js";
 import { buildJobPageView } from "./job-page-view.js";
 import { buildStepPageView } from "./step-page-view.js";
 import { readRunArtifacts } from "./artifacts.js";
@@ -59,7 +60,7 @@ import type { StatusJobView } from "./report.js";
 import { shellFaviconHref } from "./favicon.js";
 import { renderMessagePage } from "./message-page.js";
 import { allJobs, isSettingsSection } from "./view-helpers.js";
-import { startedPhaseIds } from "./job-view.js";
+import { doneMetrics, startedPhaseIds } from "./job-view.js";
 import { STEP_NAME, planOf, readStepResult } from "./step-result.js";
 import { formatSpend, isPaused, pauseFactory, resumeFactory, spendFor } from "./rails.js";
 import { kilnVersion } from "./project.js";
@@ -1274,7 +1275,29 @@ function pipelinePayload(state: LiveConfig): PipelineView {
 function inboxPayload(state: LiveConfig): InboxView {
   const status = readStatus(state.config, undefined, pageHost());
   const events = readEvents(state.config.kilnDir, { warn: () => {} });
-  return buildInboxView(allJobs(buildBoard(status.jobs, events)));
+  const raw = new Map(status.jobs.map((job) => [job.jobId, job]));
+  return buildInboxView(allJobs(buildBoard(status.jobs, events)), (job) => {
+    const source = raw.get(job.jobId);
+    return source ? inboxExtras(state, source, events) : {};
+  });
+}
+
+/** What an Inbox row reads beyond the board: the approver and evidence artifacts, the branch's diff, the run's length. */
+function inboxExtras(state: LiveConfig, job: StatusJobView, events: ReturnType<typeof readEvents>): InboxExtras {
+  const set = readRunArtifacts(runDirOf(state.config, job));
+  const entries = [...set.start, ...(set.rounds[0]?.entries ?? [])];
+  const approver = entries.find((entry) => entry.kind === "approver");
+  const evidence = entries.find((entry) => entry.kind === "evidence")?.claims;
+  const files = doneDiffFiles(state, job, events);
+  const { runMs } = doneMetrics({ jobId: job.jobId, costUsd: null, prNumber: job.prNumber }, events);
+  return {
+    ...(approver ? { approver: { decision: approver.chip, reason: approver.body } } : {}),
+    ...(evidence ? { evidence } : {}),
+    ...(files
+      ? { diff: { added: files.reduce((n, f) => n + f.added, 0), removed: files.reduce((n, f) => n + f.removed, 0), files: files.length } }
+      : {}),
+    ...(runMs !== undefined ? { runMs } : {}),
+  };
 }
 
 function boardPayload(state: LiveConfig): unknown {
