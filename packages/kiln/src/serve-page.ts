@@ -626,11 +626,11 @@ ${actionsHtml(job, section, csrf)}
 }
 
 /** The state as a person reads it. Only the one that is jargon changes: the rest already read plainly. */
-function stateWord(state: string): string {
+export function stateWord(state: string): string {
   return state === "needs-human" ? "needs you" : state;
 }
 
-function showReason(job: JobView): boolean {
+export function showReason(job: JobView): boolean {
   if (!job.ask) return true;
   const norm = (value: string) => value.replace(/^Gate:\s*/i, "").replace(/\s+/g, " ").trim().toLowerCase();
   const ask = norm(job.ask);
@@ -1168,12 +1168,12 @@ function progressRowHtml(job: JobView, started: ReadonlySet<string>, plan?: read
   return `<section class="job-progress" aria-label="Progress">${chain}${outcome}</section>`;
 }
 
-function currentStepLabel(job: JobView): string | undefined {
+export function currentStepLabel(job: JobView): string | undefined {
   return job.steps.find((step) => step.status === "running")?.label ?? job.phases.find((phase) => phase.status === "running")?.label ?? job.currentPhase;
 }
 
 /** Same strip as showNow in assets/serve.js; change both together. */
-function commandText(event: ActivityEvent | undefined): string {
+export function commandText(event: ActivityEvent | undefined): string {
   if (!event) return "";
   return event.summary.replace(/^Ran\s+/, "");
 }

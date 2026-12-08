@@ -28,7 +28,7 @@ export interface InboxView {
   counts: Record<InboxKind | "all", number>;
 }
 
-function decisionOf(job: JobView): NonNullable<InboxRowView["decision"]> {
+export function decisionOf(job: JobView): NonNullable<InboxRowView["decision"]> {
   const verdicts = VERDICT_STEPS.flatMap((id) => {
     const phase = job.phases.find((item) => item.id === id && item.verdict);
     return phase?.verdict ? [{ label: phase.label, verdict: phase.verdict }] : [];
@@ -36,7 +36,7 @@ function decisionOf(job: JobView): NonNullable<InboxRowView["decision"]> {
   return { verdicts, html: decisionBody(job), approve: job.canApprove, reject: job.canReject, revise: job.canRevise };
 }
 
-function failureOf(job: JobView): NonNullable<InboxRowView["failure"]> {
+export function failureOf(job: JobView): NonNullable<InboxRowView["failure"]> {
   const failed = [...job.phases].reverse().find((phase) => phase.status === "failed");
   return {
     tag: [job.failureClass, job.fingerprint].filter(Boolean).join(" · "),

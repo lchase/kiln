@@ -1,5 +1,6 @@
 import { parseActivityCursor, readRunActivity, type ActivityFeed } from "./activity.js";
 import { buildInboxView, type InboxView } from "./inbox-payload.js";
+import { buildJobPageView } from "./job-page-view.js";
 import { readRunArtifacts, type ArtifactSet } from "./artifacts.js";
 import { groupsFromPlan } from "./phase-groups.js";
 import { fork } from "node:child_process";
@@ -593,6 +594,25 @@ async function handle(
     return;
   }
 
+  const apiPage = /^\/api\/jobs\/([^/]+)\/page$/.exec(path);
+  if (apiPage?.[1]) {
+    const jobId = parseJobId(apiPage[1]);
+    const job = jobId ? findJob(config, jobId) : undefined;
+    if (!job) {
+      sendJson(res, 404, { error: jobId ? `No job ${jobId}.` : "Not found." }, secrets);
+      return;
+    }
+    const detail = detailDocument(state, job);
+    const runDir = runDirOf(config, job);
+    const activity = readRunActivity(runDir, {
+      running: detail.job.state === "running" || detail.job.state === "approved",
+      ...(job.logTail ? { logText: job.logTail } : {}),
+    });
+    const plan = runDir ? groupsFromPlan(planOf(runDir)) : [];
+    sendJson(res, 200, buildJobPageView(detail, activity, plan, { stallTimeoutMs: config.stallTimeoutMs }), secrets);
+    return;
+  }
+
   const apiJob = /^\/api\/jobs\/([^/]+)$/.exec(path);
   if (apiJob?.[1]) {
     const jobId = parseJobId(apiJob[1]);
@@ -655,6 +675,11 @@ async function handle(
     const job = jobId ? findJob(config, jobId) : undefined;
     if (!job) {
       sendHtml(res, 404, renderMessagePage(css, "Not found", jobId ? `No job ${jobId}.` : "Not found.", config.boardTheme), secrets);
+      return;
+    }
+    // The React job page, opt-in until the rest of the job pages are ported (ticket 04c flips it).
+    if (url.searchParams.get("ui") === "next") {
+      sendUiShell(res, renderUiShell(config.boardTheme, csrf), secrets);
       return;
     }
     const detail = detailDocument(state, job);

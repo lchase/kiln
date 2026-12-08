@@ -719,6 +719,18 @@ describe("kiln serve", () => {
       assert.equal(view.counts.merge, 0);
       assert.doesNotMatch(inboxDoc.body, new RegExp(TOKEN));
       assert.equal(waitingCard?.needsYou?.action.href, `/jobs/${upstream}`);
+      // The React job page is opt-in (?ui=next) and reads /api/jobs/:id/page.
+      const optIn = await text(`${server.url}/jobs/${upstream}?ui=next`);
+      assert.equal(optIn.status, 200);
+      assert.match(optIn.body, /<div id="root">/);
+      assert.equal((await text(`${server.url}/jobs/no-such-job?ui=next`)).status, 404);
+      const pageDoc = await text(`${server.url}/api/jobs/${upstream}/page`);
+      assert.equal(pageDoc.status, 200);
+      const jobPage = JSON.parse(pageDoc.body) as { jobId: string; decision?: { approve: boolean }; actions: { approve: boolean } };
+      assert.equal(jobPage.jobId, upstream);
+      assert.equal(jobPage.decision?.approve, true);
+      assert.doesNotMatch(pageDoc.body, new RegExp(TOKEN));
+      assert.equal((await text(`${server.url}/api/jobs/no-such-job/page`)).status, 404);
       const inbox = await text(`${server.url}/jobs/${upstream}`);
       assert.equal(inbox.status, 200);
       assert.match(inbox.body, /Show the weekly summary/);
