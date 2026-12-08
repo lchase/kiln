@@ -18,7 +18,6 @@ import { loadKilnConfig } from "../src/config.js";
 import { readStatus } from "../src/driver.js";
 import { activeLaunchBlock, readEvents } from "../src/events.js";
 import { packageRoot } from "../src/paths.js";
-import { renderApp } from "../src/serve-page.js";
 import { reapLaunches } from "./reap.js";
 
 const root = packageRoot();
@@ -497,29 +496,13 @@ describe("kiln tick", { concurrency: 1 }, () => {
     assert.equal(detail.job.reason, "Blocked: web has no test command");
     assert.equal(detail.job.retry, false);
     assert.equal(detail.job.timeline[0]?.entries.some((entry) => entry.summary === "Blocked · web has no test command"), true);
-    const page = {
-      csrf: "token",
-      repos: [
-        { name: "web", path: web, hasTest: false },
-        { name: "api", path: api, hasTest: true },
-      ],
-      workflows: ["feature", "investigation"],
-      workflowsNeedingTest: ["feature"],
-    };
     const board = buildBoard(status.jobs, events);
     const jobPage = buildJobPageView(detail, { running: false, cursor: "", events: [], raw: "" }, undefined, { stallTimeoutMs: 15 * 60 * 1000 });
     assert.match(jobPage.failure?.reason ?? jobPage.reason ?? "", /Blocked: web has no test command/);
     assert.deepEqual(jobPage.launchFix, { repo: "web", field: "test" });
-    const pipeline = renderApp({ css: "", section: "repos", board, attention: status.attention, page });
     const blockedJob = board.hand.find((item) => item.jobId === blockedId);
     assert.equal(blockedJob?.reason, "Blocked: web has no test command");
     assert.deepEqual(blockedJob?.launchBlock?.fix, { kind: "repo-setting", repo: "web", field: "test" });
-    const hand = pipeline;
-    assert.match(hand, /Blocked: web has no test command/);
-    assert.match(hand, /id="intake-warn"/);
-    assert.match(hand, /data-workflow="feature"[^>]*data-needs-test="true"/);
-    assert.match(hand, /data-repo="web"[^>]*data-has-test="false"/);
-    assert.match(hand, /has no test command\. You can still add this job/);
 
     raw.repos.web.test = testCommand;
     writeFileSync(path, `${JSON.stringify(raw, null, 2)}\n`);

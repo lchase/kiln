@@ -1,6 +1,6 @@
 import { buildInbox, inboxCounts, type InboxKind } from "./inbox-view.js";
 import type { JobView } from "./job-view.js";
-import { VERDICT_STEPS, decisionBody, phaseDetailHtml, safeUrl } from "./serve-page.js";
+import { VERDICT_STEPS, decisionBody, phaseDetailHtml, safeUrl } from "./view-helpers.js";
 
 /**
  * What the React Inbox needs, already decided. The ask, the deliverable and a failed step's detail are markdown the

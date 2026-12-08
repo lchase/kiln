@@ -56,12 +56,9 @@ import { isJobId, jobBasename, packageRoot } from "./paths.js";
 import { pullRequestPanel, snapshotKey, type PullRequestSnapshotCache } from "./pr-panel.js";
 import { SANDBOX_PREFLIGHT_PREFIX, sandboxTargets } from "./sandbox.js";
 import type { StatusJobView } from "./report.js";
-import {
-  isSettingsSection,
-  shellFaviconHref,
-  allJobs,
-  renderMessagePage,
-} from "./serve-page.js";
+import { shellFaviconHref } from "./favicon.js";
+import { renderMessagePage } from "./message-page.js";
+import { allJobs, isSettingsSection } from "./view-helpers.js";
 import { startedPhaseIds } from "./job-view.js";
 import { STEP_NAME, planOf, readStepResult } from "./step-result.js";
 import { formatSpend, isPaused, pauseFactory, resumeFactory, spendFor } from "./rails.js";
@@ -116,14 +113,13 @@ export function startServe(options: ServeOptions): Promise<void> {
   // With ticks on, the first tick (a child process) does startup recovery after serve is listening: its `gh` calls
   // take ~0.6s per open PR, and running them here held the port closed for 20s+. Without ticks nothing else would.
   if (options.tickSeconds === undefined) startupRecovery(options.config);
-  const css = loadServeCss();
   const csrf = randomBytes(32).toString("hex");
   const state = openLiveConfig(options.config);
   let port = options.port;
 
   return new Promise((resolvePromise, reject) => {
     const server = createServer((req, res) => {
-      void handle(req, res, state, () => port, css, csrf).catch((error: unknown) => {
+      void handle(req, res, state, () => port, csrf).catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
         const status = statusCode(error) ?? 500;
         sendJson(res, status, { error: redact(message, state.secrets) }, state.secrets);
@@ -192,14 +188,6 @@ export function startServe(options: ServeOptions): Promise<void> {
       timer = setInterval(tick, options.tickSeconds * 1000);
     });
   });
-}
-
-export function loadServeCss(): string {
-  const path = join(packageRoot(), "assets", "serve.css");
-  if (!existsSync(path)) {
-    throw new Error(`Kiln serve stylesheet is missing at ${path}.`);
-  }
-  return readFileSync(path, "utf8");
 }
 
 /**
@@ -284,7 +272,6 @@ async function handle(
   res: ServerResponse,
   state: LiveConfig,
   boundPort: () => number,
-  css: string,
   csrf: string,
 ): Promise<void> {
   refreshLiveConfig(state);
@@ -463,26 +450,26 @@ async function handle(
       return;
     }
     if (action[2] === "retry") {
-      await retry(req, res, config, css, secrets, jobId);
+      await retry(req, res, config, secrets, jobId);
       return;
     }
     if (action[2] === "cancel" || action[2] === "remove") {
-      stopOrRemove(req, res, config, css, secrets, jobId, action[2]);
+      stopOrRemove(req, res, config, secrets, jobId, action[2]);
       return;
     }
     if (action[2] === "next" || action[2] === "hold" || action[2] === "release") {
-      queueAction(req, res, config, css, secrets, jobId, action[2]);
+      queueAction(req, res, config, secrets, jobId, action[2]);
       return;
     }
     if (action[2] === "revise") {
-      await revise(req, res, config, css, secrets, jobId, raw);
+      await revise(req, res, config, secrets, jobId, raw);
       return;
     }
     if (action[2] !== "approve" && action[2] !== "reject") {
       sendJson(res, 404, { error: "Not found." }, secrets);
       return;
     }
-    await answer(req, res, config, css, secrets, jobId, action[2]);
+    await answer(req, res, config, secrets, jobId, action[2]);
     return;
   }
 
@@ -678,11 +665,11 @@ async function handle(
     try {
       name = decodeURIComponent(repoPage[1]);
     } catch {
-      sendHtml(res, 404, renderMessagePage(css, "Not found", "Not found.", config.boardTheme), secrets);
+      sendHtml(res, 404, renderMessagePage("Not found", "Not found.", config.boardTheme), secrets);
       return;
     }
     if (!state.config.repos[name]) {
-      sendHtml(res, 404, renderMessagePage(css, "Not found", `No repo ${name}.`, config.boardTheme), secrets);
+      sendHtml(res, 404, renderMessagePage("Not found", `No repo ${name}.`, config.boardTheme), secrets);
       return;
     }
     sendUiShell(res, renderUiShell(config.boardTheme, csrf), secrets);
@@ -694,12 +681,12 @@ async function handle(
     const jobId = parseJobId(jobPage[1]);
     const job = jobId ? findJob(config, jobId) : undefined;
     if (!job) {
-      sendHtml(res, 404, renderMessagePage(css, "Not found", jobId ? `No job ${jobId}.` : "Not found.", config.boardTheme), secrets);
+      sendHtml(res, 404, renderMessagePage("Not found", jobId ? `No job ${jobId}.` : "Not found.", config.boardTheme), secrets);
       return;
     }
     const tabRaw = url.searchParams.get("tab");
     if (tabRaw && tabRaw !== "overview" && tabRaw !== "live" && tabRaw !== "changes" && tabRaw !== "timeline") {
-      sendHtml(res, 400, renderMessagePage(css, "Job", "tab must be overview, live, changes, or timeline.", config.boardTheme), secrets);
+      sendHtml(res, 400, renderMessagePage("Job", "tab must be overview, live, changes, or timeline.", config.boardTheme), secrets);
       return;
     }
     sendUiShell(res, renderUiShell(config.boardTheme, csrf), secrets);
@@ -710,7 +697,7 @@ async function handle(
   if (stepPage?.[1] && stepPage[2]) {
     const found = resolveStep(state, stepPage[1], stepPage[2], url.searchParams.get("view"));
     if (found.error) {
-      sendHtml(res, found.error.status, renderMessagePage(css, found.error.status === 400 ? "Step" : "Not found", found.error.message, config.boardTheme), secrets);
+      sendHtml(res, found.error.status, renderMessagePage(found.error.status === 400 ? "Step" : "Not found", found.error.message, config.boardTheme), secrets);
       return;
     }
     sendUiShell(res, renderUiShell(config.boardTheme, csrf), secrets);
@@ -722,12 +709,12 @@ async function handle(
     const jobId = parseJobId(page[1]);
     const job = jobId ? findJob(config, jobId) : undefined;
     if (!job) {
-      sendHtml(res, 404, renderMessagePage(css, "Not found", jobId ? `No job ${jobId}.` : "Not found.", config.boardTheme), secrets);
+      sendHtml(res, 404, renderMessagePage("Not found", jobId ? `No job ${jobId}.` : "Not found.", config.boardTheme), secrets);
       return;
     }
     const text = textOf(config, job, page[2]);
     if (text.error !== undefined) {
-      sendHtml(res, 404, renderMessagePage(css, "Not found", text.error, config.boardTheme), secrets);
+      sendHtml(res, 404, renderMessagePage("Not found", text.error, config.boardTheme), secrets);
       return;
     }
     sendUiShell(res, renderUiShell(config.boardTheme, csrf), secrets);
@@ -735,7 +722,7 @@ async function handle(
   }
 
   if (path.startsWith("/api/")) sendJson(res, 404, { error: "Not found." }, secrets);
-  else sendHtml(res, 404, renderMessagePage(css, "Not found", "Not found.", config.boardTheme), secrets);
+  else sendHtml(res, 404, renderMessagePage("Not found", "Not found.", config.boardTheme), secrets);
 }
 
 async function cancelQueued(
@@ -785,7 +772,6 @@ async function answer(
   req: IncomingMessage,
   res: ServerResponse,
   config: LoadedKilnConfig,
-  css: string,
   secrets: string[],
   jobId: string,
   choice: "approve" | "reject",
@@ -796,7 +782,7 @@ async function answer(
     const message = error instanceof Error ? error.message : String(error);
     const status = message.startsWith("No job ") ? 404 : 409;
     if (wantsJson(req)) sendJson(res, status, { error: message }, secrets);
-    else sendHtml(res, status, renderMessagePage(css, "Could not answer", message, config.boardTheme), secrets);
+    else sendHtml(res, status, renderMessagePage("Could not answer", message, config.boardTheme), secrets);
     return;
   }
   const job = findJob(config, jobId);
@@ -811,7 +797,6 @@ async function revise(
   req: IncomingMessage,
   res: ServerResponse,
   config: LoadedKilnConfig,
-  css: string,
   secrets: string[],
   jobId: string,
   raw: string,
@@ -820,7 +805,7 @@ async function revise(
   if (!note) {
     const message = "A revise note is required.";
     if (wantsJson(req)) sendJson(res, 400, { error: message }, secrets);
-    else sendHtml(res, 400, renderMessagePage(css, "Could not revise", message, config.boardTheme), secrets);
+    else sendHtml(res, 400, renderMessagePage("Could not revise", message, config.boardTheme), secrets);
     return;
   }
   try {
@@ -829,7 +814,7 @@ async function revise(
     const message = error instanceof Error ? error.message : String(error);
     const status = message.startsWith("No job ") ? 404 : 409;
     if (wantsJson(req)) sendJson(res, status, { error: message }, secrets);
-    else sendHtml(res, status, renderMessagePage(css, "Could not revise", message, config.boardTheme), secrets);
+    else sendHtml(res, status, renderMessagePage("Could not revise", message, config.boardTheme), secrets);
     return;
   }
   const job = findJob(config, jobId);
@@ -857,7 +842,6 @@ async function retry(
   req: IncomingMessage,
   res: ServerResponse,
   config: LoadedKilnConfig,
-  css: string,
   secrets: string[],
   jobId: string,
 ): Promise<void> {
@@ -867,7 +851,7 @@ async function retry(
     const message = error instanceof Error ? error.message : String(error);
     const status = message.startsWith("No job ") ? 404 : 409;
     if (wantsJson(req)) sendJson(res, status, { error: message }, secrets);
-    else sendHtml(res, status, renderMessagePage(css, "Could not retry", message, config.boardTheme), secrets);
+    else sendHtml(res, status, renderMessagePage("Could not retry", message, config.boardTheme), secrets);
     return;
   }
   const job = findJob(config, jobId);
@@ -882,7 +866,6 @@ function stopOrRemove(
   req: IncomingMessage,
   res: ServerResponse,
   config: LoadedKilnConfig,
-  css: string,
   secrets: string[],
   jobId: string,
   kind: "cancel" | "remove",
@@ -901,7 +884,7 @@ function stopOrRemove(
     const status = message.startsWith("No job ") ? 404 : 409;
     const title = kind === "cancel" ? "Could not stop" : "Could not remove";
     if (wantsJson(req)) sendJson(res, status, { error: message }, secrets);
-    else sendHtml(res, status, renderMessagePage(css, title, message, config.boardTheme), secrets);
+    else sendHtml(res, status, renderMessagePage(title, message, config.boardTheme), secrets);
     return;
   }
   if (wantsJson(req)) {
@@ -916,7 +899,6 @@ function queueAction(
   req: IncomingMessage,
   res: ServerResponse,
   config: LoadedKilnConfig,
-  css: string,
   secrets: string[],
   jobId: string,
   kind: "next" | "hold" | "release",
@@ -929,7 +911,7 @@ function queueAction(
     const message = error instanceof Error ? error.message : String(error);
     const status = message.startsWith("No job ") ? 404 : 409;
     if (wantsJson(req)) sendJson(res, status, { error: message }, secrets);
-    else sendHtml(res, status, renderMessagePage(css, "Could not change the queue", message, config.boardTheme), secrets);
+    else sendHtml(res, status, renderMessagePage("Could not change the queue", message, config.boardTheme), secrets);
     return;
   }
   if (wantsJson(req)) {

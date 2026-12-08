@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-const POLL_MS = 3000; // same cadence as assets/serve.js
+const POLL_MS = 3000;
 
 /** GET a JSON url on a timer. Keeps the last good value while a poll fails; `refresh` pulls now. */
 export function usePoll<T>(url: string): { data: T | undefined; failed: boolean; refresh: () => void } {

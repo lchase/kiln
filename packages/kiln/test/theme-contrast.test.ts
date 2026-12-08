@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { packageRoot } from "../src/paths.js";
 
-const css = readFileSync(join(packageRoot(), "assets", "serve.css"), "utf8");
+const css = readFileSync(join(packageRoot(), "ui", "styles.css"), "utf8");
 
 function channel(value: number): number {
   const c = value / 255;
@@ -23,17 +23,23 @@ function ratio(foreground: string, background: string): number {
 }
 
 describe("theme text contrast", () => {
-  it("keeps muted, faint, code, and accent text at 4.5:1 on the page, panel, and card in every theme", () => {
-    const blocks = [...css.matchAll(/\/\* theme:([a-z0-9-]+) \*\/([\s\S]*?)\/\* theme:end \*\//g)];
-    assert.ok(blocks.length > 0);
+  it("keeps body, muted, and button text at 4.5:1 on the surfaces they sit on in every theme", () => {
+    const blocks = [...css.matchAll(/\[data-theme="([a-z0-9-]+)"\] \{([\s\S]*?)\n\}/g)];
+    assert.equal(blocks.length, 3);
+    const pairs: [string, string[]][] = [
+      ["foreground", ["background", "card"]],
+      ["muted-foreground", ["background", "card", "popover", "muted"]],
+      ["primary-foreground", ["primary"]],
+    ];
     const failures: string[] = [];
     for (const [, id, body] of blocks) {
       const token = (name: string) => new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{3,6})\\s*;`).exec(body ?? "")?.[1];
-      for (const text of ["muted", "faint", "code", "primary-text"]) {
-        for (const surface of ["bg", "panel", "card"]) {
+      for (const [text, surfaces] of pairs) {
+        for (const surface of surfaces) {
           const fg = token(text);
           const bg = token(surface);
-          if (fg && bg && ratio(fg, bg) < 4.5) failures.push(`${id}: ${text} on ${surface} is ${ratio(fg, bg).toFixed(2)}`);
+          assert.ok(fg && bg, `${id}: ${text} on ${surface} is missing`);
+          if (ratio(fg, bg) < 4.5) failures.push(`${id}: ${text} on ${surface} is ${ratio(fg, bg).toFixed(2)}`);
         }
       }
     }

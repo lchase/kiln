@@ -5,7 +5,7 @@ import { buildJobBodyView, type JobBodyView } from "./job-body-view.js";
 import { decisionOf, failureOf, type InboxRowView } from "./inbox-payload.js";
 import { activityLiveness, formatCost, startedPhaseIds, stateTone, stepFocus, type JobView } from "./job-view.js";
 import { chain, type ChainGroup } from "./pipeline-view.js";
-import { commandText, currentStepLabel, safeUrl, showReason, stateWord, type BoardClock } from "./serve-page.js";
+import { commandText, currentStepLabel, safeUrl, showReason, stateWord, type BoardClock } from "./view-helpers.js";
 import { renderMarkdown } from "./markdown.js";
 
 /**

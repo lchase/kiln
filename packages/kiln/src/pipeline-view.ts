@@ -22,7 +22,7 @@ import {
   trackLabel,
   workflowLabel,
   type BoardClock,
-} from "./serve-page.js";
+} from "./view-helpers.js";
 
 /**
  * What the React Pipeline needs, already decided: every sentence and label on a card comes from the same helpers the

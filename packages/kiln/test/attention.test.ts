@@ -14,8 +14,7 @@ import {
 } from "../src/report.js";
 import { buildBoard, jobDetail } from "../src/board-view.js";
 import { buildJobPageView } from "../src/job-page-view.js";
-import { renderApp, renderConsole } from "../src/serve-page.js";
-import { cardsOf, columnIds } from "./pipeline-cards.js";
+import { boardText, cardsOf, columnIds } from "./pipeline-cards.js";
 import type { Observation, ObservedJob } from "../src/reconcile.js";
 import { leafStepIds, workflowLeafSteps, workflowStepPlan } from "../src/workflow.js";
 
@@ -207,11 +206,6 @@ describe("attention view", () => {
     const changed = jobs.map((item) => (item.jobId === "queued" ? { ...item, state: "running" as const } : item));
     assert.notEqual(buildAttention(changed).revision, attention.revision);
 
-    const page = (section: "repos" | "history") =>
-      renderConsole("/* kiln-serve */", attention, { csrf: "", repos: [], workflows: [], section });
-    const html = page("repos");
-    assert.match(html, /\(1\) Kiln/);
-    assert.doesNotMatch(html, /id="graph-panel"/);
     // The Pipeline's columns, as the React page gets them from /api/pipeline.
     const cards = cardsOf(jobs);
     const needsYou = columnIds(jobs, "needs-you");
@@ -222,25 +216,15 @@ describe("attention view", () => {
     assert.equal(cards.find((card) => card.jobId === "failed")?.hand?.retry, true);
     for (const id of ["dead", "failed", "invalid"]) assert.ok(hand.includes(id), id);
     for (const id of ["human", "review", "rejected"]) assert.ok(!hand.includes(id), id);
-    const repos = page("repos");
-    assert.match(repos, /id="job-running"/);
-    assert.match(repos, /id="job-queued"/);
-    assert.match(repos, /id="job-down"/);
-    assert.match(repos, /id="job-stacked"/);
+    // The By repo list, as the React page gets it from /api/board.
+    const repos = boardText(jobs);
+    for (const id of ["running", "queued", "down", "stacked", "review"]) assert.match(repos, new RegExp(`"jobId":"${id}"`), id);
     assert.match(repos, /waiting for PR #3 to merge/);
-    assert.match(repos, /data-job="stacked"/);
-    assert.match(repos, /data-deps="running"/);
-    assert.match(repos, /depends on/);
-    assert.match(repos, /href="\/jobs\/review"/);
-    assert.match(repos, /id="job-review"/);
     assert.match(repos, /Pull request #12 is open/);
-    assert.match(repos, /PR review/);
-    const history = page("history");
-    assert.match(history, /id="job-done-new"/);
+    const history = boardText(jobs);
+    for (const id of ["done-new", "done-old", "rejected"]) assert.match(history, new RegExp(`"jobId":"${id}"`), id);
     assert.match(history, /merged · PR/);
-    assert.match(history, /id="job-done-old"/);
     assert.match(history, /landed locally/);
-    assert.match(history, /id="job-rejected"/);
   });
 
   it("derives a stacked wait and a step strip from the same status view the CLI prints", () => {
@@ -438,14 +422,10 @@ describe("attention view", () => {
     );
     assert.equal(attention.needsYouCount, 1);
 
-    const options = { csrf: "", repos: [], workflows: [] as string[] };
-    const repos = renderConsole("", attention, { ...options, section: "repos" });
-    assert.match(repos, /id="job-again"/);
-    assert.match(repos, /class="job retrying"/);
-    assert.match(repos, /retrying <time datetime="2026-10-26T23:35:46.000Z" data-time="clock">/);
+    const repos = boardText(view.jobs);
+    assert.match(repos, /"jobId":"again"/);
     assert.match(repos, /attempt 1\/3 · stalled/);
-    const row = repos.slice(repos.indexOf('id="job-again"'), repos.indexOf("</article>", repos.indexOf('id="job-again"')));
-    assert.doesNotMatch(row, /Needs a decision/);
+    assert.doesNotMatch(JSON.stringify(cardsOf(view.jobs).find((card) => card.jobId === "again")), /Needs a decision/);
     const hand = columnIds(attention.needsYou.concat(attention.inFlight).map((item) => item.job), "needs-hand");
     assert.ok(hand.includes("spent"));
     assert.ok(!hand.includes("again"));
@@ -468,13 +448,10 @@ describe("attention view", () => {
       ]),
     );
     assert.equal(resumed.jobs[0]?.state, "running");
-    const live = renderConsole("", buildAttention(resumed.jobs), { csrf: "", repos: [], workflows: [], section: "repos" });
-    const liveStart = live.indexOf('id="job-live"');
-    const liveRow = live.slice(liveStart, live.indexOf("</article>", liveStart));
-    assert.match(live, /class="job"[^>]*id="job-live"/);
-    assert.match(liveRow, /data-state="running"/);
-    assert.doesNotMatch(liveRow, /retrying/);
-    assert.match(liveRow, /Running/);
+    const liveCard = JSON.stringify(cardsOf(resumed.jobs).find((card) => card.jobId === "live"));
+    assert.match(liveCard, /"state":"running"/);
+    assert.doesNotMatch(liveCard, /retrying/);
+    assert.match(liveCard, /Running/);
   });
 });
 

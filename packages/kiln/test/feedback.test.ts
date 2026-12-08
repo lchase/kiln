@@ -19,8 +19,7 @@ import {
 } from "../src/feedback.js";
 import { realGitRemote, type GitHubHost, type KilnHost, type PullRequestState } from "../src/host.js";
 import { writeJob } from "../src/jobs.js";
-import { renderConsole } from "../src/serve-page.js";
-import { cardsOf } from "./pipeline-cards.js";
+import { boardText, cardsOf, pipelineText } from "./pipeline-cards.js";
 
 /**
  * Synthetic checkout and pull request only. No company repo, login, or token.
@@ -742,10 +741,8 @@ describe("pull request feedback", { concurrency: 1 }, () => {
     // The same head and the same failing check start no further round.
     runTick(box.config, box.host, { now: new Date("2026-10-26T08:07:00.000Z") });
     assert.equal(box.starts.length, 0);
-    const html = renderConsole("", buildAttention(status.jobs), { csrf: "", repos: [], workflows: [], section: "pipeline" });
-    assert.match(html, /Fix changed nothing/);
-    const repos = renderConsole("", buildAttention(status.jobs), { csrf: "", repos: [], workflows: [], section: "repos" });
-    assert.match(repos, /CI failed · no change/);
+    assert.match(pipelineText(status.jobs), /Fix changed nothing/);
+    assert.match(boardText(status.jobs), /CI failed · no change/);
   });
 
   /** A finished fix run for a round of review threads. `commit` makes the fix branch move past the pull request head. */
@@ -873,8 +870,7 @@ describe("pull request feedback", { concurrency: 1 }, () => {
     const status = readStatus(box.config, box.jobId, box.host);
     assert.equal(status.jobs[0]?.state, "needs-human");
     assert.equal(status.jobs[0]?.feedbackReason, "feedback-needs-you");
-    const html = renderConsole("", buildAttention(status.jobs), { csrf: "", repos: [], workflows: [], section: "pipeline" });
-    assert.match(html, /A review thread needs your answer/);
+    assert.match(pipelineText(status.jobs), /A review thread needs your answer/);
   });
 
   it("treats a thread the agent never mentioned as needing the operator, not as done", () => {
@@ -1014,13 +1010,12 @@ describe("pull request feedback", { concurrency: 1 }, () => {
       ],
     });
     const open = readStatus(box.config, box.jobId, box.host);
-    const openHtml = renderConsole("", buildAttention(open.jobs), { csrf: "", repos: [], workflows: [], section: "repos" });
-    assert.match(openHtml, /CI failed · pushed/);
-    assert.match(openHtml, /changes requested · fixed/);
-    assert.match(openHtml, /https:\/\/example\.com\/sample\/widget\/pull\/4\/checks\/sample-check/);
-    assert.match(openHtml, /data-state="in-review"/);
-    assert.match(openHtml, /PR review/);
-    assert.doesNotMatch(openHtml, /Needs a decision/);
+    const openText = boardText(open.jobs);
+    assert.match(openText, /CI failed · pushed/);
+    assert.match(openText, /changes requested · fixed/);
+    assert.match(openText, /https:\/\/example\.com\/sample\/widget\/pull\/4\/checks\/sample-check/);
+    assert.match(openText, /"state":"in-review"/);
+    assert.doesNotMatch(openText, /Needs a decision/);
 
     const ledger = readFeedbackLedger(box.config.kilnDir, box.jobId);
     assert.ok(ledger && ledger !== "corrupt");
@@ -1256,8 +1251,7 @@ describe("pull request conflicts with the base", { concurrency: 1 }, () => {
     assert.equal(view.column, "needs-hand");
     assert.equal(view.reason, "Conflicts with main: widget.txt");
     assert.equal(view.retry, true);
-    const hand = renderConsole("", buildAttention(status.jobs), { csrf: "", repos: [], workflows: [], section: "pipeline" });
-    assert.match(hand, /Conflicts with main: widget\.txt/);
+    assert.match(pipelineText(status.jobs), /Conflicts with main: widget\.txt/);
     const needsHuman = eventsNamed(box, "needs-human");
     assert.equal(needsHuman.length, 1);
 

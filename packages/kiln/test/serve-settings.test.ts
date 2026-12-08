@@ -563,7 +563,7 @@ describe("serve settings", () => {
         assert.equal(font.headers.get("content-type"), "font/woff2");
         assert.equal(Buffer.from(await font.arrayBuffer()).subarray(0, 4).toString(), "wOF2");
       }
-      const other = await fetch(`${server.url}/assets/fonts/..%2Fserve.css`);
+      const other = await fetch(`${server.url}/assets/fonts/..%2F..%2Fpackage.json`);
       assert.notEqual(other.status, 200);
     } finally {
       await stop(server.child);

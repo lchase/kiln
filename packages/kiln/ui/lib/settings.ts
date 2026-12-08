@@ -404,7 +404,7 @@ export function summary(changes: readonly Change[]): string {
   return [...groups].map(([section, fields]) => `in ${section}: ${fields.join(", ")}`).join("; ");
 }
 
-/** Same ids and titles as SETTINGS_SECTIONS in serve-page.ts. */
+/** Same ids and titles as SETTINGS_SECTIONS in view-helpers.ts. */
 export const SECTIONS = [
   { id: "repos", title: "Repos" },
   { id: "limits", title: "Limits and retries" },

@@ -4,12 +4,10 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
-import { buildAttention } from "../src/attention.js";
 import { loadKilnConfig, resolveKilnConfig } from "../src/config.js";
 import { KilnConfigError } from "../src/errors.js";
 import { intakeJobs } from "../src/intake-http.js";
 import { writeJob } from "../src/jobs.js";
-import { renderConsole } from "../src/serve-page.js";
 import { readSettings, saveSettings } from "../src/settings.js";
 import {
   assertWorkflowName,
@@ -122,14 +120,8 @@ describe("local workflow overlay", () => {
     });
     assert.equal(written.job.workflow, "spike");
 
-    const html = renderConsole("", buildAttention([]), {
-      csrf: "abc",
-      repos: [{ name: "web", path: checkout }],
-      workflows: names,
-      section: "pipeline",
-    });
-    assert.match(html, /data-workflow="spike"/);
-    assert.match(html, /data-workflow="feature"/);
+    assert.ok(names.includes("spike"));
+    assert.ok(names.includes("feature"));
   });
 
   it("accepts a local workflow from the jobs API body", async () => {
