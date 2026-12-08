@@ -1,5 +1,7 @@
 import type { ActivityFeed } from "./activity.js";
+import { EMPTY_ARTIFACTS, type ArtifactSet } from "./artifacts.js";
 import type { JobDetail } from "./board-view.js";
+import { buildJobBodyView, type JobBodyView } from "./job-body-view.js";
 import { decisionOf, failureOf, type InboxRowView } from "./inbox-payload.js";
 import { activityLiveness, formatCost, startedPhaseIds, stateTone, stepFocus } from "./job-view.js";
 import { chain, type ChainGroup } from "./pipeline-view.js";
@@ -60,6 +62,8 @@ export interface JobPageView {
   decision?: NonNullable<InboxRowView["decision"]>;
   failure?: NonNullable<InboxRowView["failure"]> & { reason: string };
   now?: NowView;
+  /** The steps, result, diff, event history and side rail. */
+  body: JobBodyView;
 }
 
 export function buildJobPageView(
@@ -67,6 +71,7 @@ export function buildJobPageView(
   feed: ActivityFeed,
   plan: readonly (readonly string[])[] | undefined,
   clock: BoardClock,
+  artifacts: ArtifactSet = EMPTY_ARTIFACTS,
 ): JobPageView {
   const job = detail.job;
   const deciding = job.column === "needs-you" && job.inbox;
@@ -132,5 +137,6 @@ export function buildJobPageView(
     ...(deciding ? { decision: decisionOf(job) } : {}),
     ...(failing ? { failure: { ...failureOf(job), reason: job.reason } } : {}),
     ...(nowing ? { now } : {}),
+    body: buildJobBodyView(detail, feed, artifacts, clock),
   };
 }

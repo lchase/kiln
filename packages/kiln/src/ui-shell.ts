@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { packageRoot } from "./paths.js";
+import { shellFaviconLink } from "./serve-page.js";
 import type { BoardThemeId } from "./theme.js";
 
 /**
@@ -31,6 +32,7 @@ export function renderUiShell(theme: BoardThemeId, csrf: string): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Kiln</title>
+${shellFaviconLink(theme)}
 ${built ? `<link rel="stylesheet" href="/assets/app/app.css">` : ""}
 </head>
 <body data-csrf="${csrf}">

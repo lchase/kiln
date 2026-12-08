@@ -609,7 +609,7 @@ async function handle(
       ...(job.logTail ? { logText: job.logTail } : {}),
     });
     const plan = runDir ? groupsFromPlan(planOf(runDir)) : [];
-    sendJson(res, 200, buildJobPageView(detail, activity, plan, { stallTimeoutMs: config.stallTimeoutMs }), secrets);
+    sendJson(res, 200, buildJobPageView(detail, activity, plan, { stallTimeoutMs: config.stallTimeoutMs }, readRunArtifacts(runDir)), secrets);
     return;
   }
 

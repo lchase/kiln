@@ -85,14 +85,22 @@ export function AppShell({ section, children }: { section: NavSection; children:
     <div className="flex h-screen">
       <aside aria-label="Kiln" className={cn("flex shrink-0 flex-col border-r bg-card", collapsed ? "w-14" : "w-60")}>
         <div className="flex items-center justify-between gap-2 p-3">
-          {!collapsed && (
-            <div className="flex items-baseline gap-2">
-              <h1 className="text-lg font-semibold">Kiln</h1>
-              {board?.version && board.version !== "unknown" ? (
-                <span className="text-xs text-muted-foreground">v{board.version}</span>
-              ) : null}
-            </div>
-          )}
+          <div className="flex items-center gap-2">
+            <span aria-hidden="true" className="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
+              <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M3 12V6l5-3 5 3v6l-5 3-5-3z" />
+                <path d="M3 6l5 3 5-3M8 9v6" />
+              </svg>
+            </span>
+            {!collapsed && (
+              <div className="flex items-baseline gap-2">
+                <h1 className="text-lg font-semibold">Kiln</h1>
+                {board?.version && board.version !== "unknown" ? (
+                  <span className="text-xs text-muted-foreground">v{board.version}</span>
+                ) : null}
+              </div>
+            )}
+          </div>
           <Button
             variant="ghost"
             size="icon"

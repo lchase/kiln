@@ -204,6 +204,11 @@ function faviconLink(css: string, theme: BoardThemeId): string {
   return `<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,${encodeURIComponent(faviconSvg(accent.fill, accent.stroke))}">`;
 }
 
+/** The tab icon for the React shell: the same badge the old pages draw, in the theme's accent. */
+export function shellFaviconLink(theme: BoardThemeId): string {
+  return faviconLink(boardStylesheet(), theme);
+}
+
 export function renderConsole(css: string, attention: AttentionView, page?: ServePageOptions): string {
   const jobs = [...attention.needsYou, ...attention.inFlight, ...attention.doneRecently].map((item) => item.job);
   const board = buildBoard(jobs, []);
@@ -1273,12 +1278,12 @@ function liveFeedHtml(label: string, events: readonly ActivityEvent[]): string {
 <div class="follow-bar"><span id="follow-status" role="status">Following the latest line</span><button type="button" class="btn" id="jump-latest">Jump to latest</button><button type="button" class="btn" id="expand-log" aria-pressed="false" aria-controls="live-feed">Expand</button></div>`;
 }
 
-function stepHref(job: JobView, stepId: string): string {
+export function stepHref(job: JobView, stepId: string): string {
   return `/jobs/${encodeURIComponent(job.jobId)}/steps/${encodeURIComponent(stepId)}`;
 }
 
 /** Round, then running Nm, done in, failed after, or skipped. */
-function stepStateBits(phase: PhaseView, clock: BoardClock, open: boolean): string[] {
+export function stepStateBits(phase: PhaseView, clock: BoardClock, open: boolean): string[] {
   const bits: string[] = [];
   if (phase.iteration !== undefined) bits.push(`round ${phase.iteration}`);
   if (open && phase.startedAt) {
@@ -1311,12 +1316,12 @@ ${liveFeedHtml(phase.label, events)}
 }
 
 /** A step's name, linked to its page. fix-N and other phases outside the workflow's leaf plan have no step page. */
-function stepNameHtml(job: JobView, phase: PhaseView): string {
+export function stepNameHtml(job: JobView, phase: PhaseView): string {
   return job.steps.some((step) => step.id === phase.id) ? `<a href="${stepHref(job, phase.id)}">${escapeHtml(phase.label)}</a>` : escapeHtml(phase.label);
 }
 
 /** How long a step took, or how it ended. Empty before it has a duration. */
-function stepTimeText(phase: PhaseView): string {
+export function stepTimeText(phase: PhaseView): string {
   if (phase.status === "skipped") return "skipped";
   if (phase.durationMs === undefined) return phase.status === "failed" ? "failed" : "";
   return phase.status === "failed" ? `failed after ${formatDuration(phase.durationMs)}` : formatDuration(phase.durationMs);
@@ -1342,7 +1347,7 @@ function stepTableHtml(job: JobView, phases: readonly PhaseView[]): string {
 }
 
 /** The step has a usage entry: it is an agent step that has run. */
-function hasUsage(phase: PhaseView): boolean {
+export function hasUsage(phase: PhaseView): boolean {
   return phase.status !== "pending" && (phase.model !== undefined || phase.costUsd !== undefined || phase.tokens !== undefined);
 }
 
@@ -1354,9 +1359,9 @@ function producedLink(job: JobView, phase: PhaseView): string {
   return "";
 }
 
-const REVIEW_IDS = ["security", "ux", "ui", "code", "standards", "approver"] as const;
+export const REVIEW_IDS = ["security", "ux", "ui", "code", "standards", "approver"] as const;
 
-function nextSentence(job: JobView): string {
+export function nextSentence(job: JobView): string {
   if (job.finished) return "Nothing. This job is finished.";
   const left = progressSegments(job).filter((segment) => segment.status === "pending").map((segment) => segment.label);
   if (left.length === 0) return "No steps left after this one.";
@@ -1364,7 +1369,7 @@ function nextSentence(job: JobView): string {
 }
 
 /** The label a step shows in the step track, else the artifact's name made readable. */
-function artifactLabel(job: JobView, entry: ArtifactEntry): string {
+export function artifactLabel(job: JobView, entry: ArtifactEntry): string {
   if (entry.kind === "ask") return "The ask";
   const step = job.steps.find((item) => item.id === entry.stepId) ?? job.phases.find((item) => item.id === entry.stepId);
   if (step?.label) return step.label;
@@ -1380,7 +1385,7 @@ function artifactEntryHtml(job: JobView, entry: ArtifactEntry, open: boolean): s
 }
 
 /** What went wrong in a round, in a few words: `Verify failed and Code asked for changes`, else `All passed`. */
-function roundRollup(job: JobView, entries: readonly ArtifactEntry[]): { text: string; tone: string } {
+export function roundRollup(job: JobView, entries: readonly ArtifactEntry[]): { text: string; tone: string } {
   const bad = entries.filter((entry) => entry.tone === "bad").map((entry) => `${artifactLabel(job, entry)} failed`);
   const warn = entries.filter((entry) => entry.tone === "warn").map((entry) => `${artifactLabel(job, entry)} asked for changes`);
   const issues = [...bad, ...warn];
@@ -1448,8 +1453,8 @@ ${facts}
 </aside>`;
 }
 
-const MERGE_WORDS = { MERGEABLE: "Mergeable", CONFLICTING: "Conflicts with base", UNKNOWN: "Checking" } as const;
-const REVIEW_WORDS: Record<string, string> = {
+export const MERGE_WORDS = { MERGEABLE: "Mergeable", CONFLICTING: "Conflicts with base", UNKNOWN: "Checking" } as const;
+export const REVIEW_WORDS: Record<string, string> = {
   APPROVED: "Approved",
   CHANGES_REQUESTED: "Changes requested",
   REVIEW_REQUIRED: "Review required",

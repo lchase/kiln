@@ -115,5 +115,77 @@ export interface JobPageView {
   progress?: { groups: ChainGroup[]; outcome?: string };
   decision?: NonNullable<InboxRow["decision"]>;
   failure?: NonNullable<InboxRow["failure"]> & { reason: string };
-  now?: { step?: string; liveness: { kind: string; label?: string }; lastActivityAt?: string; note?: string; command?: string };
+  now?: { step?: string; liveness: { kind: string; label?: string }; lastActivityAt?: string; note?: string; command?: string };  body: JobBody;
+}
+
+/** Mirrors src/job-body-view.ts: keep the two in step. */
+export interface DiffFileRow {
+  path: string;
+  added: number;
+  removed: number;
+}
+
+export interface StepRow {
+  id: string;
+  label: string;
+  href?: string;
+  round?: number;
+  verdict?: string;
+  time: string;
+  cost: string;
+  rounds?: string;
+  model: string;
+  produced?: { label: string; href: string };
+}
+
+export interface ArtifactRow {
+  label: string;
+  chip: string;
+  tone: string;
+  detail?: string;
+  preview: string;
+  open: boolean;
+  html?: string;
+  text?: string;
+}
+
+export interface JobBody {
+  open?: { id: string; label: string; href?: string; bits: string[]; events: { at: string; kind: string; summary: string; detail?: string }[] };
+  steps: StepRow[];
+  result?: {
+    pr?: { label: string; href?: string; sha?: string };
+    verdict?: string;
+    html?: string;
+    notes: string[];
+    findings?: { severity: string; file?: string; line?: number; comment: string }[];
+    raw?: string;
+  };
+  changes: {
+    branch?: string;
+    base?: string;
+    pr?: { label: string; href?: string };
+    diffStat?: { html?: string; text?: string };
+    files: DiffFileRow[];
+    commits: { sha: string; subject: string; round?: number }[];
+    unavailable?: string;
+  };
+  timeline: { label: string; entries: { ts: string; summary: string }[] }[];
+  side: {
+    start: ArtifactRow[];
+    files?: { added: number; removed: number; files: DiffFileRow[] };
+    rounds: { round: number; latest: boolean; rollup?: { text: string; tone: string }; entries: ArtifactRow[] }[];
+    pr?: {
+      number?: number;
+      href?: string;
+      rows: { label: string; value: string; href?: string }[];
+      checks: { name: string; href?: string; outcome: "failing" | "pending"; conclusion?: string }[];
+      tally: string;
+      noChecks: boolean;
+      comments: { human: number; bot: number; open: { text: string; href?: string }[] };
+      readAt: number;
+    };
+    next: string;
+    links: { label: string; href: string }[];
+    facts: { label: string; value: string }[];
+  };
 }
