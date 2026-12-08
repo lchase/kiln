@@ -54,3 +54,26 @@ export interface PipelineView {
   counts: { running: number; needsYou: number; hand: number };
   stats: { spendUsd: number; cap: number | null; runsStarted: number; runsFinished: number; runsFailed: number; interventions: number };
 }
+
+/** GET /api/inbox. Mirrors src/inbox-payload.ts: keep the two in step. */
+export type InboxKind = "decide" | "merge" | "answer" | "stuck";
+
+export interface InboxRow {
+  jobId: string;
+  title: string;
+  repo: string;
+  workflow: string;
+  kind: InboxKind;
+  reason: string;
+  recommendation?: string;
+  unblocks: number;
+  since?: string;
+  pr?: { href: string; number?: number };
+  decision?: { verdicts: { label: string; verdict: string }[]; html: string; approve: boolean; reject: boolean; revise: boolean };
+  failure?: { tag: string; step?: string; detailHtml: string; retry: boolean };
+}
+
+export interface InboxPayload {
+  items: InboxRow[];
+  counts: Record<InboxKind | "all", number>;
+}

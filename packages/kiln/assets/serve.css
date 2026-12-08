@@ -1965,35 +1965,3 @@ a.step-row:hover { background: var(--card); color: var(--ink); }
 .diff-patch .dl-del { color: var(--state-failed); }
 .diff-patch .dl-hunk { color: var(--muted); }
 .diff-patch .dnote { padding: var(--space-1) var(--space-2); color: var(--muted); }
-
-/* Inbox: a ranked list beside the open item. */
-.inbox-main { max-width: var(--content-max); }
-.in-filters { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0 0 var(--space-4); }
-.in-filters .chip.filter { height: var(--control-h); color: var(--muted); }
-.in-filters .chip.filter:hover { background: var(--card-hover); color: var(--ink); text-decoration: none; }
-.in-filters .chip.filter[aria-current="page"] { background: var(--card-hover); color: var(--ink); }
-.inbox { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: var(--space-4); align-items: start; }
-.in-listing { min-width: 0; }
-.in-list { list-style: none; margin: 0; padding: 0; border: var(--hairline) solid var(--line); border-radius: var(--radius-lg); background: var(--card); }
-.in-row + .in-row { border-top: var(--hairline) solid var(--line); }
-.in-link { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-3) var(--space-4); color: var(--ink); text-decoration: none; }
-.in-link:hover { background: var(--card-hover); text-decoration: none; }
-.in-row.selected .in-link { background: var(--card-hover); }
-.in-top { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
-.in-title { font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
-.in-kind.decide { color: var(--state-needs-you); }
-.in-kind.merge { color: var(--state-running); }
-.in-kind.answer { color: var(--state-needs-you); }
-.in-kind.stuck { color: var(--state-needs-hand); }
-.in-reason { color: var(--muted); font-size: var(--text-sm); line-height: var(--leading-sm); overflow-wrap: anywhere; }
-.in-rec { color: var(--ink); font-size: var(--text-sm); line-height: var(--leading-sm); overflow-wrap: anywhere; }
-.in-meta { display: flex; flex-wrap: wrap; gap: var(--space-3); font-size: var(--text-xs); line-height: var(--leading-xs); }
-.in-pane { min-width: 0; position: sticky; top: var(--space-4); }
-.in-detail { display: flex; flex-direction: column; gap: var(--space-3); }
-.in-detail h2 { margin: 0; font-size: var(--text-md); line-height: var(--leading-md); }
-.in-detail header > * { margin: 0; }
-.in-advice { margin: 0; color: var(--ink); }
-@media (max-width: 960px) {
-  .inbox { grid-template-columns: 1fr; }
-  .in-pane { position: static; }
-}

@@ -45,7 +45,6 @@ import type { ActivityEvent, ActivityFeed } from "./activity.js";
 import { EMPTY_ARTIFACTS, type ArtifactEntry, type ArtifactSet } from "./artifacts.js";
 import { phaseGroups, type PhaseNode } from "./phase-groups.js";
 import { icon, type IconName } from "./icons.js";
-import { buildInbox, inboxCounts, INBOX_KINDS, type InboxItem, type InboxKind } from "./inbox-view.js";
 import { DEFAULT_SANDBOX_DOMAINS } from "./sandbox.js";
 import { renderMarkdown } from "./markdown.js";
 import type { StepRead } from "./step-result.js";
@@ -153,8 +152,6 @@ export interface AppModel {
   step?: StepPage;
   triggers?: TriggerRow[];
   /** The Inbox's kind filter, and the row open in its detail pane. */
-  inboxKind?: InboxKind;
-  inboxJob?: string;
   /** Open Settings section. Missing is `repos`. */
   settingsSection?: SettingsSectionId;
   settingsFacts?: SettingsFacts;
@@ -376,9 +373,6 @@ function mainHtml(model: AppModel, page: ServePageOptions): string {
   if (model.section === "triggers") {
     return `${error}<main class="main">${triggersHtml(model.triggers ?? [])}</main>`;
   }
-  if (model.section === "inbox") {
-    return `${error}<main class="main inbox-main">${inboxHtml(allJobs(model.board), model.inboxKind, model.inboxJob, page.csrf, clockOf(page))}</main>`;
-  }
   if (model.section === "pipeline") {
     return `${error}<main class="main">${pipelineHtml(allJobs(model.board), clockOf(page), page.csrf, model.boardView ?? "columns", model.phasePlans ?? {}, model.stats)}</main>`;
   }
@@ -450,65 +444,6 @@ function triggerCard(row: TriggerRow): string {
 ${next}${last}${error}
 ${recent}
 </article>`;
-}
-
-const INBOX_KIND_LABEL: Record<InboxKind, string> = { decide: "Decide", merge: "Merge", answer: "Answer", stuck: "Stuck" };
-
-function inboxHref(kind: InboxKind | undefined, job?: string): string {
-  const query = new URLSearchParams();
-  if (kind) query.set("kind", kind);
-  if (job) query.set("job", job);
-  const text = query.toString();
-  return text ? `/inbox?${text}` : "/inbox";
-}
-
-/** One row of the Inbox list. The row is a link, so j, k and Enter work on it like on any job link. */
-function inboxRowHtml(item: InboxItem, kind: InboxKind | undefined, selected: boolean): string {
-  const job = item.job;
-  const unblocks = item.unblocks > 0 ? `<span class="meta">holds up ${item.unblocks} ${item.unblocks === 1 ? "job" : "jobs"}</span>` : "";
-  const age = job.since ? timeHtml(job.since, "rel") : "";
-  const recommendation = item.recommendation ? `<span class="in-rec">${escapeHtml(item.recommendation)}</span>` : "";
-  return `<li class="in-row${selected ? " selected" : ""}"><a class="job-title in-link" href="${escapeHtml(inboxHref(kind, job.jobId))}"${selected ? ` aria-current="true"` : ""}>
-<span class="in-top"><span class="chip in-kind ${item.kind}">${INBOX_KIND_LABEL[item.kind]}</span><span class="in-title">${escapeHtml(job.title)}</span></span>
-<span class="in-reason">${escapeHtml(job.reason)}</span>${recommendation}
-<span class="in-meta"><span class="meta">${escapeHtml(job.repo)}</span>${unblocks}<span class="meta">${age}</span></span>
-</a></li>`;
-}
-
-/** What the detail pane shows for the open row: the same card the job page has, and a link to the whole job. */
-function inboxDetailHtml(item: InboxItem, csrf: string): string {
-  const job = item.job;
-  const href = job.prUrl ? safeUrl(job.prUrl) : undefined;
-  const prLink = href ? `<p class="links"><a href="${escapeHtml(href)}">Open the pull request${job.prNumber !== undefined ? ` #${job.prNumber}` : ""}</a></p>` : "";
-  const card =
-    item.kind === "decide"
-      ? decisionCardHtml(job, csrf)
-      : item.kind === "merge" || item.kind === "answer"
-        ? `<section class="mid-card" aria-label="Waiting on you"><h2>Waiting on you</h2><p class="reason">${escapeHtml(job.reason)}</p>${prLink}</section>`
-        : failureCardHtml(job, csrf);
-  // The decision card already shows the approver's line.
-  const advice = item.recommendation && item.kind !== "decide" ? `<p class="in-advice"><strong>Suggested:</strong> ${escapeHtml(item.recommendation)}</p>` : "";
-  return `<article class="in-detail" aria-label="${escapeHtml(job.title)}">
-<header><h2>${escapeHtml(job.title)}</h2><p class="meta">${escapeHtml(job.repo)} · ${escapeHtml(job.workflow)} · <a href="/jobs/${encodeURIComponent(job.jobId)}">Open the job</a></p></header>
-${advice}${card}
-</article>`;
-}
-
-/** `/inbox`: everything waiting on a person, most blocking first, with the open item beside it. */
-function inboxHtml(jobs: readonly JobView[], kind: InboxKind | undefined, selectedId: string | undefined, csrf: string, _clock: BoardClock): string {
-  const all = buildInbox(jobs);
-  const counts = inboxCounts(all);
-  const shown = kind ? all.filter((item) => item.kind === kind) : all;
-  const open = shown.find((item) => item.job.jobId === selectedId) ?? shown[0];
-  const chip = (value: InboxKind | undefined, label: string, count: number) =>
-    `<a class="chip filter" href="${escapeHtml(inboxHref(value))}"${value === kind ? ` aria-current="page"` : ""}>${label}<span class="badge">${count}</span></a>`;
-  const filters = `<nav class="in-filters" aria-label="Filter by kind">${chip(undefined, "All", counts.all)}${INBOX_KINDS.map((value) => chip(value, INBOX_KIND_LABEL[value], counts[value])).join("")}</nav>`;
-  const rows = shown.map((item) => inboxRowHtml(item, kind, item === open)).join("");
-  const list = shown.length === 0 ? `<p class="empty">${kind ? "Nothing of this kind is waiting on you." : "Nothing is waiting on you."}</p>` : `<ol class="in-list">${rows}</ol>`;
-  const detail = open ? inboxDetailHtml(open, csrf) : "";
-  return `<header class="list-head"><h2>Inbox</h2><p class="meta">What is waiting on you, with the jobs it holds up first.</p></header>
-${filters}
-<div class="inbox"><section class="in-listing" aria-label="Waiting on you">${list}</section><section class="in-pane" aria-label="Detail">${detail}</section></div>`;
 }
 
 export function allJobs(board: BoardDocument): JobView[] {
@@ -878,7 +813,7 @@ function visibleNotes(job: JobView): string {
   return `<div class="note">${lines.map((line) => escapeHtml(line)).join("<br>")}</div>`;
 }
 
-function decisionBody(job: JobView): string {
+export function decisionBody(job: JobView): string {
   const ask = job.ask ? `<div class="ask prose">${renderMarkdown(job.ask)}</div>` : "";
   const policy =
     job.workflow === "review" && job.canApprove
@@ -1460,7 +1395,7 @@ function nowCardHtml(job: JobView, feed: ActivityFeed, clock: BoardClock): strin
 </section>`;
 }
 
-const VERDICT_STEPS = ["approver", "merge", "security", "ux", "ui", "code", "standards"] as const;
+export const VERDICT_STEPS = ["approver", "merge", "security", "ux", "ui", "code", "standards"] as const;
 
 function decisionCardHtml(job: BoardJob, csrf: string): string {
   const verdicts = VERDICT_STEPS.flatMap((id) => {
@@ -1768,7 +1703,7 @@ function eventHtml(event: ActivityEvent): string {
   return `<li class="live-event ${escapeHtml(event.kind)}" data-kind="${escapeHtml(event.kind)}" data-summary="${summary}">${timeHtml(event.at, "clock")}${body}</li>`;
 }
 
-function phaseDetailHtml(detail: string): string {
+export function phaseDetailHtml(detail: string): string {
   if (looksLikeLog(detail)) return logDisclosure(detail);
   if (detail.includes("\n") || detail.length > 280) return `<div class="prose">${renderMarkdown(detail)}</div>`;
   return `<p>${escapeHtml(detail)}</p>`;

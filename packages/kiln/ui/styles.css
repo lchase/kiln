@@ -163,3 +163,12 @@
     @apply bg-background text-foreground font-sans antialiased;
   }
 }
+
+/* Server-rendered markdown (the ask, a deliverable, a failed step's detail) arrives as plain HTML. */
+.rendered > * + * { margin-top: 0.75rem; }
+.rendered h1, .rendered h2, .rendered h3, .rendered h4 { font-weight: 600; }
+.rendered ul { list-style: disc; padding-left: 1.25rem; }
+.rendered ol { list-style: decimal; padding-left: 1.25rem; }
+.rendered a { text-decoration: underline; }
+.rendered pre, .rendered code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.8125rem; }
+.rendered pre { overflow-x: auto; border-radius: 0.375rem; background: var(--muted); padding: 0.75rem; }
