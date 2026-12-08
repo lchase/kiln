@@ -552,7 +552,8 @@ describe("serve settings", () => {
     const server = await startServe({ cwd, home });
     try {
       const page = await fetch(`${server.url}/history`);
-      const html = await (await fetch(`${server.url}/assets/app/app.css`)).text();
+      // The UI bundle is a build output CI does not have, so read the stylesheet it is built from.
+      const html = readFileSync(join(root, "ui", "styles.css"), "utf8");
       assert.match(html, /@font-face/);
       assert.doesNotMatch(html, /fonts\.googleapis\.com|fonts\.gstatic\.com/);
       assert.match(page.headers.get("content-security-policy") ?? "", /font-src 'self'/);
