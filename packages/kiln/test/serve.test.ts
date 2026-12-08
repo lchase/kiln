@@ -714,16 +714,20 @@ describe("kiln serve", () => {
       assert.equal(moved.status, 303);
       assert.equal(moved.headers.get("location"), "/inbox?kind=stuck");
       await moved.text();
-      // The Inbox lists the job waiting on a decision and opens its decision card beside the list.
+      // The Inbox is the React page: its route serves the shell, and /api/inbox lists the job waiting on a decision.
       const waiting = await text(`${server.url}/inbox`);
       assert.equal(waiting.status, 200);
-      assert.match(waiting.body, /<h2>Inbox<\/h2>/);
-      assert.match(waiting.body, /<span class="chip in-kind decide">Decide<\/span><span class="in-title">Show the weekly summary/);
-      assert.match(waiting.body, new RegExp(`href="/inbox\\?job=${upstream}"`));
-      assert.match(waiting.body, new RegExp(`action="/api/jobs/${upstream}/approve"`));
-      assert.doesNotMatch(waiting.body, new RegExp(TOKEN));
-      const none = await text(`${server.url}/inbox?kind=merge`);
-      assert.match(none.body, /Nothing of this kind is waiting on you\./);
+      assert.match(waiting.body, /<div id="root">/);
+      const inboxDoc = await text(`${server.url}/api/inbox`);
+      assert.equal(inboxDoc.status, 200);
+      const view = JSON.parse(inboxDoc.body) as { items: { jobId: string; kind: string; title: string; decision?: { approve: boolean; reject: boolean; verdicts: unknown[] } }[]; counts: { all: number; decide: number; merge: number } };
+      const row = view.items.find((item) => item.jobId === upstream);
+      assert.equal(row?.kind, "decide");
+      assert.match(row?.title ?? "", /Show the weekly summary/);
+      assert.equal(row?.decision?.approve, true);
+      assert.equal(row?.decision?.reject, true);
+      assert.equal(view.counts.merge, 0);
+      assert.doesNotMatch(inboxDoc.body, new RegExp(TOKEN));
       assert.match(landing.body, new RegExp(`<a class="btn primary" href="/jobs/${upstream}">Review</a>`));
       const inbox = await text(`${server.url}/jobs/${upstream}`);
       assert.equal(inbox.status, 200);

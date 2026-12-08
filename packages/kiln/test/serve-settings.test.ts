@@ -585,7 +585,7 @@ describe("serve settings", () => {
     writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
     const server = await startServe({ cwd, home });
     try {
-      for (const path of ["/", "/pipeline", "/board"]) {
+      for (const path of ["/", "/pipeline", "/board", "/inbox", "/inbox?kind=stuck&job=x"]) {
         const shell = await fetch(`${server.url}${path}`);
         const html = await shell.text();
         assert.equal(shell.status, 200, path);
@@ -604,6 +604,10 @@ describe("serve settings", () => {
       assert.deepEqual(view.cards, []);
       assert.deepEqual(view.counts, { running: 0, needsYou: 0, hand: 0 });
       assert.equal(view.stats.cap, null);
+
+      const inbox = (await (await fetch(`${server.url}/api/inbox`)).json()) as { items: unknown[]; counts: unknown };
+      assert.deepEqual(inbox.items, []);
+      assert.deepEqual(inbox.counts, { all: 0, decide: 0, merge: 0, answer: 0, stuck: 0 });
 
       const payload = (await (await fetch(`${server.url}/api/board`)).json()) as { spendText?: string; version?: string; paused?: boolean };
       assert.match(payload.spendText ?? "", /^today \d{4}-\d{2}-\d{2} {2}\$0\.00 \/ /);

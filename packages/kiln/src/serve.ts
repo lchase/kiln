@@ -1,5 +1,5 @@
 import { parseActivityCursor, readRunActivity, type ActivityFeed } from "./activity.js";
-import { parseInboxKind, type InboxKind } from "./inbox-view.js";
+import { buildInboxView, type InboxView } from "./inbox-payload.js";
 import { readRunArtifacts, type ArtifactSet } from "./artifacts.js";
 import { groupsFromPlan } from "./phase-groups.js";
 import { fork } from "node:child_process";
@@ -330,7 +330,7 @@ async function handle(
   }
 
   // The React Pipeline serves the Columns view. The List view stays on the old page until it is ported.
-  if (method === "GET" && UI_ROUTES.has(path) && boardViewOf(req, url) === "columns") {
+  if (method === "GET" && UI_ROUTES.has(path) && (path === "/inbox" || boardViewOf(req, url) === "columns")) {
     sendUiShell(res, renderUiShell(config.boardTheme, csrf), secrets);
     return;
   }
@@ -491,6 +491,10 @@ async function handle(
     sendJson(res, 200, pipelinePayload(state), secrets);
     return;
   }
+  if (path === "/api/inbox") {
+    sendJson(res, 200, inboxPayload(state), secrets);
+    return;
+  }
   if (path === "/api/board") {
     sendJson(res, 200, boardPayload(state), secrets);
     return;
@@ -605,12 +609,6 @@ async function handle(
   // The board has Needs you and Needs a hand as columns. Old links land there.
   if (path === "/hand") {
     redirect(res, "/inbox?kind=stuck");
-    return;
-  }
-  if (path === "/inbox") {
-    const kind = parseInboxKind(url.searchParams.get("kind"));
-    const job = url.searchParams.get("job") ?? undefined;
-    sendHtml(res, 200, renderShell(state, css, csrf, "inbox", { ...(kind ? { inboxKind: kind } : {}), ...(job ? { inboxJob: job } : {}) }), secrets);
     return;
   }
 
@@ -1314,8 +1312,6 @@ function renderShell(
     boardView?: BoardView;
     step?: StepPage;
     settingsSection?: SettingsSectionId;
-    inboxKind?: InboxKind;
-    inboxJob?: string;
   } = {},
 ): string {
   const status = readStatus(state.config, undefined, pageHost());
@@ -1335,7 +1331,6 @@ function renderShell(
     ...(section === "stats" && extra.window ? { stats: statsDocument(state, extra.window) } : {}),
     ...(section === "pipeline" ? { stats: statsDocument(state, "today") } : {}),
     ...(section === "report" ? { report: reportDocument(state) } : {}),
-    ...(section === "inbox" ? { ...(extra.inboxKind ? { inboxKind: extra.inboxKind } : {}), ...(extra.inboxJob ? { inboxJob: extra.inboxJob } : {}) } : {}),
     ...(extra.detail ? { detail: extra.detail, ...(extra.tab ? { tab: extra.tab } : {}), ...(extra.activity ? { activity: extra.activity } : {}), ...(extra.artifacts ? { artifacts: extra.artifacts } : {}), ...(extra.phasePlan ? { phasePlan: extra.phasePlan } : {}), ...(extra.step ? { step: extra.step } : {}) } : {}),
     ...(section === "settings"
       ? { settingsSection: extra.settingsSection ?? "repos", settingsFacts: settingsFacts(state.config) }
@@ -1360,6 +1355,12 @@ function pipelinePayload(state: LiveConfig): PipelineView {
   const events = readEvents(state.config.kilnDir, { warn: () => {} });
   const board = buildBoard(status.jobs, events, (job) => doneDiffFiles(state, job, events));
   return buildPipelineView(allJobs(board), { stallTimeoutMs: state.config.stallTimeoutMs }, statsDocument(state, "today"));
+}
+
+function inboxPayload(state: LiveConfig): InboxView {
+  const status = readStatus(state.config, undefined, pageHost());
+  const events = readEvents(state.config.kilnDir, { warn: () => {} });
+  return buildInboxView(allJobs(buildBoard(status.jobs, events)));
 }
 
 function boardPayload(state: LiveConfig): unknown {
