@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { buildAttention } from "../src/attention.js";
 import { QUIET_AFTER_MS, activityLiveness, progressSegments, projectJob, stepFocus, type JobView, type PipelineColumn, type StepMark } from "../src/job-view.js";
 import type { ActivityFeed } from "../src/activity.js";
 import type { ArtifactEntry, ArtifactSet } from "../src/artifacts.js";
-import { groupsFromPlan } from "../src/phase-groups.js";
+import { buildAttention } from "../src/attention.js";
 import { buildBoard, jobDetail } from "../src/board-view.js";
 import { renderApp } from "../src/serve-page.js";
+import { buildJobPageView, type JobPageView } from "../src/job-page-view.js";
 import { renderMarkdown } from "../src/markdown.js";
 import { kilnVersion } from "../src/project.js";
 import type { StatusJobView } from "../src/report.js";
@@ -17,6 +17,8 @@ import { workflowStepPlan } from "../src/workflow.js";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+const pillsOf = (view: JobPageView) => (view.progress?.groups ?? []).flatMap((group) => (group.kind === "pill" ? [group.pill] : group.kind === "parallel" ? group.pills : []));
 
 const FP = "abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890";
 
@@ -72,62 +74,68 @@ function event(partial: Pick<KilnEvent, "event" | "properties"> & Partial<KilnEv
   } as KilnEvent;
 }
 
+const REVIEW_MARKDOWN = [
+  "# Draft review",
+  "",
+  "The helper swallows errors.",
+  "",
+  "**Verdict:** Request changes",
+  "",
+  "- **warning** `src/app.ts:12` — Rename the helper.",
+  "- **blocking** `src/auth.ts:4` — Do not log the token.",
+].join("\n");
+const REVIEW_RAW = JSON.stringify({
+  markdown: REVIEW_MARKDOWN,
+  findings: [
+    { severity: "warning", file: "src/app.ts", line: 12, comment: "Rename the helper." },
+    { severity: "blocking", file: "src/auth.ts", line: 4, comment: "Do not log the token." },
+  ],
+});
+
+function reviewDecisionJob(): StatusJobView {
+  const rendered = `Draft review for "SAMPLE-1"?\n\nApproving posts this draft as a pull request comment. Kiln does not approve the pull request or merge it.\n\n${REVIEW_MARKDOWN}`;
+  return job({
+    jobId: "SAMPLE-1",
+    title: "SAMPLE-1 Tighten the helper",
+    repo: "web",
+    workflow: "review",
+    state: "needs-human",
+    canApprove: true,
+    canReject: true,
+    canRevise: true,
+    source: { kind: "trigger", ref: "review:web:18:abcdef1234567890" },
+    gates: [
+      {
+        stepId: "approve",
+        prompt: 'Draft review for "SAMPLE-1"?',
+        rendered,
+        choices: ["approve", "reject"],
+        artifacts: [
+          { name: "input", summary: "title: SAMPLE-1 Tighten the helper" },
+          { name: "draft", summary: REVIEW_RAW },
+        ],
+        reviews: [],
+      },
+    ],
+    steps: [
+      { id: "draft", phase: "done" },
+      { id: "approve", phase: "current" },
+    ],
+    files: [
+      {
+        id: "spec",
+        group: "Job",
+        label: "spec.md",
+        text: "Pull request: https://example.com/web/pull/18\nNumber: 18\nHead: abcdef1234567890\n",
+      },
+    ],
+  });
+}
+
 describe("job view", () => {
   it("projects a review job into one deliverable with findings", () => {
-    const markdown = [
-      "# Draft review",
-      "",
-      "The helper swallows errors.",
-      "",
-      "**Verdict:** Request changes",
-      "",
-      "- **warning** `src/app.ts:12` — Rename the helper.",
-      "- **blocking** `src/auth.ts:4` — Do not log the token.",
-    ].join("\n");
-    const raw = JSON.stringify({
-      markdown,
-      findings: [
-        { severity: "warning", file: "src/app.ts", line: 12, comment: "Rename the helper." },
-        { severity: "blocking", file: "src/auth.ts", line: 4, comment: "Do not log the token." },
-      ],
-    });
-    const rendered = `Draft review for "SAMPLE-1"?\n\nApproving posts this draft as a pull request comment. Kiln does not approve the pull request or merge it.\n\n${markdown}`;
-    const reviewJob = job({
-      jobId: "SAMPLE-1",
-      title: "SAMPLE-1 Tighten the helper",
-      repo: "web",
-      workflow: "review",
-      state: "needs-human",
-      canApprove: true,
-      canReject: true,
-      canRevise: true,
-      source: { kind: "trigger", ref: "review:web:18:abcdef1234567890" },
-      gates: [
-        {
-          stepId: "approve",
-          prompt: 'Draft review for "SAMPLE-1"?',
-          rendered,
-          choices: ["approve", "reject"],
-          artifacts: [
-            { name: "input", summary: "title: SAMPLE-1 Tighten the helper" },
-            { name: "draft", summary: raw },
-          ],
-          reviews: [],
-        },
-      ],
-      steps: [
-        { id: "draft", phase: "done" },
-        { id: "approve", phase: "current" },
-      ],
-      files: [
-        {
-          id: "spec",
-          group: "Job",
-          label: "spec.md",
-          text: "Pull request: https://example.com/web/pull/18\nNumber: 18\nHead: abcdef1234567890\n",
-        },
-      ],
-    });
+    const raw = REVIEW_RAW;
+    const reviewJob = reviewDecisionJob();
     const view = projectJob(
       reviewJob,
       [
@@ -184,31 +192,6 @@ describe("job view", () => {
     assert.equal(view.deliverable.raw, raw);
     assert.equal(view.evidence.filter((line) => line.includes("title:")).length, 0);
     assert.equal(view.evidence.filter((line) => line === raw).length, 0);
-
-    // The gate's draft, findings, and forms are on the job page. The board card links there.
-    const html = renderApp({
-      css: "",
-      section: "job",
-      board: buildBoard([reviewJob], []),
-      attention: buildAttention([reviewJob]),
-      detail: jobDetail({ job: reviewJob, events: [], maxFixRounds: 2 }),
-      page: { csrf: "token", repos: [], workflows: [] },
-    });
-    const card = html.slice(html.indexOf('id="decision"'), html.indexOf("\n</section>", html.indexOf('id="decision"')));
-    const ask = "Draft review for &quot;SAMPLE-1&quot;?";
-    assert.equal(card.split(ask).length - 1, 1);
-    assert.equal(card.split("Approving posts this draft").length - 1, 1);
-    assert.match(card, /<h1>Draft review<\/h1>/);
-    assert.match(card, /src\/auth\.ts:4/);
-    assert.match(card, /<h3>blocking<\/h3>[\s\S]*<h3>warning<\/h3>/);
-    assert.match(card, /<details class="raw"><summary>Raw output<\/summary><pre class="text">/);
-    assert.equal((card.match(/<pre/g) ?? []).length, 1);
-    assert.match(card, /web#18/);
-    assert.match(card, />abcdef1</);
-    assert.match(card, /href="https:\/\/example\.com\/web\/pull\/18"/);
-    assert.match(card, /action="\/api\/jobs\/SAMPLE-1\/approve"/);
-    assert.doesNotMatch(card, /title:/);
-    assert.doesNotMatch(card, /<script>/);
   });
 
   it("projects a failed job with a fingerprint into needs a hand", () => {
@@ -419,19 +402,12 @@ describe("activity liveness", () => {
     assert.equal(running("API-23")?.liveness.label, "stalled");
     assert.equal(running("WEB-104"), undefined);
 
-    const detail = jobDetail({ job: working, events: [], maxFixRounds: 2 });
-    const jobHtml = renderApp({ css: "", section: "job", board, attention, page, detail });
-    const progress = jobHtml.slice(jobHtml.indexOf('aria-label="Progress"'), jobHtml.indexOf("</section>", jobHtml.indexOf('aria-label="Progress"')));
-    assert.match(progress, /Spec/);
-    assert.match(progress, /aria-current="step"[\s\S]*Build/);
-    assert.match(progress, /Verify/);
-    assert.match(progress, /Land/);
-    assert.match(jobHtml, /class="liveness working"/);
-    assert.match(jobHtml, /class="text-btn" href="\/jobs\/WEB-118\/spec"/);
-    assert.match(jobHtml, /class="text-btn" href="\/jobs\/WEB-118\/log"/);
-    assert.match(jobHtml, /<span>Spec<\/span>/);
-    assert.match(jobHtml, /<span>Raw log<\/span>/);
-    assert.doesNotMatch(jobHtml, />spec</);
+    const view = buildJobPageView(jobDetail({ job: working, events: [], maxFixRounds: 2 }), { running: false, cursor: "", events: [], raw: "" }, undefined, { stallTimeoutMs: stall, now });
+    const pills = pillsOf(view);
+    for (const label of ["Spec", "Build", "Verify", "Land"]) assert.ok(pills.some((pill) => pill.label === label), label);
+    assert.equal(pills.find((pill) => pill.label === "Build")?.state, "current");
+    assert.equal(view.now?.liveness.kind, "working");
+    assert.deepEqual(view.body.side.links.map((link) => [link.label, link.href]), [["Spec", "/jobs/WEB-118/spec"], ["Raw log", "/jobs/WEB-118/log"]]);
   });
 });
 
@@ -541,29 +517,17 @@ describe("step list", () => {
     );
   });
 
-  it("renders Approver and Your decision once and no Revise in each step list", () => {
+  it("lists Approver and Your decision once and no Revise in the step list", () => {
     const featured = featureJob("build");
     const events = loopEvents();
-    const attention = buildAttention([featured]);
-    const board = buildBoard([featured], events);
-    const page = { csrf: "token", repos: [{ name: "web", path: "/repos/web" }], workflows: ["feature"] };
-    const count = (html: string, text: string) => html.replace(/<title>.*?<\/title>/g, "").split(`>${text}<`).length - 1;
-    const between = (html: string, start: string) => {
-      const from = html.indexOf(start);
-      assert.ok(from >= 0, `missing ${start}`);
-      return html.slice(from, html.indexOf("</ol>", from));
-    };
-
-    const detail = jobDetail({ job: featured, events, maxFixRounds: 2 });
-    const jobHtml = renderApp({ css: "", section: "job", board, attention, page, detail });
-    const lists = { page: between(jobHtml, 'class="ph-flow"') };
-    for (const [name, html] of Object.entries(lists)) {
-      assert.equal(count(html, "Approver"), 1, `${name} Approver`);
-      assert.equal(count(html, "Your decision"), 1, `${name} Your decision`);
-      assert.equal(count(html, "Approve"), 0, `${name} Approve`);
-      assert.doesNotMatch(html, /Revise/, `${name} Revise`);
-    }
-    assert.match(jobHtml, /<h2 id="step-build"><a href="\/jobs\/SAMPLE-1\/steps\/build">Build<\/a><\/h2><span class="meta">round 2, /);
+    const view = buildJobPageView(jobDetail({ job: featured, events, maxFixRounds: 2 }), { running: false, cursor: "", events: [], raw: "" }, undefined, { stallTimeoutMs: 15 * 60 * 1000 });
+    const labels = pillsOf(view).map((pill) => pill.label);
+    assert.equal(labels.filter((label) => label === "Approver").length, 1);
+    assert.equal(labels.filter((label) => label === "Your decision").length, 1);
+    assert.equal(labels.includes("Approve"), false);
+    assert.equal(labels.some((label) => /Revise/.test(label)), false);
+    assert.equal(view.body.open?.label, "Build");
+    assert.equal(view.body.open?.bits[0], "round 2");
   });
 
   it("leaves a local overlay workflow's loop out of the step list", () => {
@@ -727,91 +691,6 @@ describe("finished rows on the job lists", () => {
   });
 });
 
-describe("phase chain", () => {
-  const plan = workflowStepPlan("feature");
-  const planGroups = groupsFromPlan([
-    { kind: "agent", id: "spec", needs: ["input"], produces: "spec" },
-    {
-      kind: "loop",
-      body: [
-        { id: "build", needs: ["spec", "verify", "security"], produces: "build" },
-        { id: "verify", needs: ["build"], produces: "verify" },
-        ...["security", "ux", "ui", "code"].map((id) => ({ id, needs: ["spec", "build", "verify"], produces: id })),
-      ],
-    },
-    { id: "approver", needs: ["rounds"], produces: "decision" },
-    { id: "approve", needs: ["decision"], produces: "approval" },
-    { id: "land", needs: ["approval"] },
-  ]);
-  const phases = (by: Record<string, "done" | "current" | "pending" | "failed">) => plan.map((id) => ({ id, phase: by[id] ?? ("pending" as const) }));
-  const chain = (status: StatusJobView, withPlan = true) => {
-    const detail = jobDetail({ job: status, events: [], maxFixRounds: 2 });
-    const html = renderApp({
-      css: "",
-      section: "job",
-      board: buildBoard([status], []),
-      attention: buildAttention([status]),
-      page: { csrf: "token", repos: [{ name: "web", path: "/repos/web" }], workflows: ["feature"] },
-      detail,
-      ...(withPlan ? { phasePlan: planGroups } : {}),
-    });
-    const at = html.indexOf('aria-label="Progress"');
-    return html.slice(at, html.indexOf("</section>", at));
-  };
-  const pill = (html: string, name: string) => html.match(new RegExp(`<g class="fl-node [^"]*"[^>]*aria-label="${name} \\([^]*?</g>`))?.[0] ?? "";
-  const doneUpTo = { spec: "done", build: "done", verify: "done" } as const;
-
-  it("stacks the reviews that run together in one column between Verify and Approver, each with its own state", () => {
-    const html = chain(job({ jobId: "SAMPLE-1", state: "running", steps: phases({ ...doneUpTo, security: "done", ux: "current", ui: "current" }) }));
-    assert.match(html, /<svg class="ph-flow"/);
-    assert.equal((html.match(/class="fl-par"/g) ?? []).length, 1);
-    const y = (name: string) => Number(/<rect x="[\d.]+" y="([\d.]+)"/.exec(pill(html, name))?.[1]);
-    const x = (name: string) => Number(/<rect x="([\d.]+)"/.exec(pill(html, name))?.[1]);
-    assert.equal(x("Security"), x("Code"));
-    assert.ok(y("Security") < y("UX") && y("UX") < y("UI"));
-    assert.ok(x("Verify") < x("Security") && x("Security") < x("Approver"));
-    assert.match(pill(html, "Security"), /class="fl-node done"[^]*\(done\)/);
-    assert.match(pill(html, "UX"), /class="fl-node current"[^>]*aria-current="step"/);
-    assert.match(pill(html, "UI"), /class="fl-node current"[^>]*aria-current="step"/);
-    assert.match(pill(html, "Code"), /class="fl-node upcoming"/);
-    assert.equal((html.match(/aria-current="step"/g) ?? []).length, 2);
-  });
-
-  it("shows a failed reviewer with an x while the others keep their state", () => {
-    const html = chain(job({ jobId: "SAMPLE-1", state: "failed", steps: phases({ ...doneUpTo, security: "done", ux: "done", ui: "done", code: "failed" }) }));
-    assert.match(pill(html, "Code"), /class="fl-node failed"[^>]*aria-current="step"[^]*fl-tick/);
-    assert.match(pill(html, "UI"), /class="fl-node done"/);
-    assert.match(html, /\(failed\)/);
-  });
-
-  it("highlights the step that waits on you, and only that one", () => {
-    const html = chain(
-      job({ jobId: "SAMPLE-1", state: "needs-human", canApprove: true, steps: phases({ ...doneUpTo, security: "done", ux: "done", ui: "done", code: "done", approver: "done", approve: "current" }) }),
-    );
-    assert.match(pill(html, "Your decision"), /class="fl-node human"[^>]*aria-current="step"/);
-    assert.match(pill(html, "Your decision"), /\(waiting for you\)/);
-    assert.equal((html.match(/class="fl-node human"/g) ?? []).length, 1);
-  });
-
-  it("draws the reviews that have not started as a column too, so the parallel shape is visible", () => {
-    const html = chain(job({ jobId: "SAMPLE-1", state: "running", steps: phases({ spec: "done", build: "current" }) }));
-    assert.equal((html.match(/class="fl-par"/g) ?? []).length, 1);
-    assert.match(pill(html, "Standards"), /class="fl-node upcoming"/);
-  });
-
-  it("marks no pill as current for a finished job, and says the outcome under the chain", () => {
-    const html = chain(job({ jobId: "SAMPLE-1", state: "done", prNumber: 88, steps: plan.map((id) => ({ id, phase: "done" as const })) }));
-    assert.doesNotMatch(html, /aria-current|fl-node current|fl-node human/);
-    assert.equal((html.match(/class="fl-node done"/g) ?? []).length, 13);
-    assert.match(html, /<p class="prog-outcome">Merged #88<\/p>/);
-  });
-
-  it("groups the reviews without a plan too, as a queued job with no run folder has none", () => {
-    const html = chain(job({ jobId: "SAMPLE-1", state: "running", steps: phases({ ...doneUpTo, security: "current" }) }), false);
-    assert.match(html, /class="fl-par"/);
-  });
-});
-
 describe("keyboard shortcuts panel", () => {
   it("is on every page, hidden, listing the keys serve.js handles, with a sidebar button to open it", () => {
     const jobs = [job({ jobId: "WEB-1", state: "done", steps: workflowStepPlan("feature").map((id) => ({ id, phase: "done" as const })) })];
@@ -863,26 +742,10 @@ describe("job list filter box", () => {
 });
 
 describe("job page", () => {
-  const page = { csrf: "token", repos: [{ name: "web", path: "/repos/web" }], workflows: ["feature"], now: Date.parse("2026-11-09T04:12:00.000Z") };
-  const render = (status: StatusJobView, events: KilnEvent[], activity?: ActivityFeed, extra: Partial<Parameters<typeof jobDetail>[0]> = {}) => {
-    const detail = jobDetail({ job: status, events, maxFixRounds: 2, ...extra });
-    return renderApp({
-      css: "",
-      section: "job",
-      board: buildBoard([status], events),
-      attention: buildAttention([status]),
-      page,
-      detail,
-      ...(activity ? { activity } : {}),
-    });
-  };
-  const section = (html: string, label: string) => {
-    const at = html.indexOf(`aria-label="${label}"`);
-    assert.ok(at >= 0, `missing ${label}`);
-    return html.slice(at, html.indexOf("</section>", at));
-  };
-  const sideOf = (html: string) => html.slice(html.indexOf('aria-label="Job facts"'), html.indexOf("</aside>", html.indexOf('aria-label="Job facts"')));
-  const mainOf = (html: string) => html.slice(html.indexOf('<main class="main detail">'), html.indexOf("</main>"));
+  const now = Date.parse("2026-11-09T04:12:00.000Z");
+  const idle: ActivityFeed = { running: false, cursor: "", events: [], raw: "" };
+  const pageOf = (status: StatusJobView, events: KilnEvent[], activity: ActivityFeed = idle, extra: Partial<Parameters<typeof jobDetail>[0]> = {}, artifacts?: ArtifactSet) =>
+    buildJobPageView(jobDetail({ job: status, events, maxFixRounds: 2, ...extra }), activity, undefined, { stallTimeoutMs: 15 * 60 * 1000, now }, artifacts);
   const loopFeed: ActivityFeed = {
     running: true,
     phase: "build",
@@ -894,76 +757,49 @@ describe("job page", () => {
       { at: "2026-11-09T04:10:20.000Z", phase: "build", kind: "command", role: "action", summary: "Ran npm test" },
     ],
   };
+  const doneJob = (extra: Partial<StatusJobView> = {}) =>
+    job({ jobId: "SAMPLE-1", state: "done", steps: workflowStepPlan("feature").map((id) => ({ id, phase: "done" as const })), ...extra });
 
-  it("reads top to bottom for a running job, with no tabs and the current step open", () => {
+  it("reads top to bottom for a running job: the open step first, finished steps as rows, then the side column", () => {
     const status = { ...featureJob("build"), specPath: "/k/spec.md", logPath: "/k/log.txt", attemptCount: 1, maxAttempts: 5, startedAt: "2026-11-09T04:00:00.000Z" };
-    const html = render(status, loopEvents(), loopFeed, { diffFiles: [{ path: "src/a.ts", added: 84, removed: 12 }], diffStat: "1 file changed" });
-    const main = mainOf(html);
-    assert.doesNotMatch(main, /class="tabs"/);
-    assert.doesNotMatch(main, /progress-meta|step-now/);
-    assert.match(main, /aria-label="Progress"/);
-    assert.match(main, /class="step-section open"/);
-    assert.match(main, /aria-label="Now"/);
-    assert.match(main, /aria-label="Job facts"/);
-    assert.match(main, /attempt 1 of 5/);
-    assert.match(main, /started <time/);
-
-    const now = section(main, "Now");
-    assert.match(now, /Now, in Build/);
-    assert.match(now, /<code class="now-command" id="now-command">npm test<\/code>/);
-    assert.match(now, /id="now-note"/);
-
-    assert.match(main, /<ol id="live-feed" class="activity" tabindex="0" aria-label="Build activity, scrolls">/);
-    assert.match(main, /id="jump-latest">Jump to latest</);
-    assert.match(main, /id="expand-log" aria-pressed="false"/);
-    assert.match(main, /<h2 id="step-build"><a href="\/jobs\/SAMPLE-1\/steps\/build">Build<\/a><\/h2><span class="meta">round 2, running 2m, 1 command<\/span>/);
-    // A step that is not running is one row of the steps table, not a card with its own activity.
-    const table = section(main, "Steps");
-    assert.match(table, /<th scope="row" id="step-spec"><a href="\/jobs\/SAMPLE-1\/steps\/spec">Spec<\/a><\/th><td class="num">1m<\/td>/);
-    assert.match(table, /<a href="\/jobs\/SAMPLE-1\/spec">Read the spec<\/a>/);
-    assert.doesNotMatch(main, /step-activity|Show activity/);
-    assert.doesNotMatch(table, /id="step-build"/);
-    assert.ok(main.indexOf('id="step-build"') < main.indexOf('id="step-spec"'), "the running step comes first");
-    assert.match(main, /data-running="true" data-cursor="c1" data-phase="build"/);
-
-    const progressAt = main.indexOf('aria-label="Progress"');
-    // The side column's "Spec" is the spec file link, not the step.
-    const outside = main.slice(0, progressAt) + main.slice(main.indexOf("</section>", progressAt), main.indexOf('aria-label="Job facts"'));
-    for (const label of ["Spec", "Build"]) assert.equal(outside.split(`>${label}<`).length - 1, 1, label);
-    assert.doesNotMatch(main, /pending/i);
-    assert.match(section(main, "Progress"), /<g class="fl-node upcoming" role="listitem" aria-label="Verify \(not started\)">/);
-    assert.match(section(main, "Progress"), /<g class="fl-node done" role="listitem" aria-label="Spec \(done\)"><title>Spec, 1m<\/title>[^]*?<a href="\/jobs\/SAMPLE-1\/steps\/spec"><text class="fl-name"[^>]*>Spec<\/text><\/a>/);
-    // The reviews have not started but still show as one column of five.
-    assert.match(section(main, "Progress"), /class="fl-par"/);
-
-    const side = sideOf(html);
-    assert.match(side, /src\/a\.ts<\/span><span class="mono file-count">\+84 -12</);
-    assert.match(side, /href="#changes">Open the diff</);
-    assert.match(side, /href="\/jobs\/SAMPLE-1\/spec"/);
-    assert.match(side, /href="\/jobs\/SAMPLE-1\/log"/);
-    // Event history is the section below the steps, not a second link to it.
-    assert.doesNotMatch(side, /href="#timeline"/);
-    assert.match(side, /Verify, then Reviews, then Merged review, then Evidence, then Approver, then Your decision, then Land\./);
-    assert.match(main, /<details class="job-more" id="changes">/);
-    assert.match(main, /<details class="job-more" id="timeline">/);
-    assert.match(main, /action="\/api\/jobs\/SAMPLE-1\/cancel"/);
-    assert.doesNotMatch(main, /\/approve"|\/reject"|\/revise"|\/retry"/);
+    const view = pageOf(status, loopEvents(), loopFeed, { diffFiles: [{ path: "src/a.ts", added: 84, removed: 12 }], diffStat: "1 file changed" });
+    assert.deepEqual(view.facts.attempt, { n: 1, max: 5 });
+    assert.ok(view.facts.since);
+    assert.equal(view.now?.step, "Build");
+    assert.equal(view.now?.command, "npm test");
+    assert.deepEqual([view.body.open?.id, view.body.open?.href], ["build", "/jobs/SAMPLE-1/steps/build"]);
+    assert.deepEqual(view.body.open?.bits, ["round 2", "running 2m", "1 command"]);
+    assert.equal(view.body.open?.running, true);
+    assert.deepEqual(view.body.open?.events.map((item) => item.summary), ["Reading the helper.", "Ran npm test"]);
+    // A step that is not running is one row, not a card with its own activity.
+    assert.equal(view.body.steps.some((row) => row.id === "build"), false);
+    const spec = view.body.steps.find((row) => row.id === "spec");
+    assert.deepEqual([spec?.href, spec?.time, spec?.produced], ["/jobs/SAMPLE-1/steps/spec", "1m", { label: "Read the spec", href: "/jobs/SAMPLE-1/spec" }]);
+    assert.deepEqual(view.body.side.files, { added: 84, removed: 12, files: [{ path: "src/a.ts", added: 84, removed: 12 }] });
+    assert.deepEqual(view.body.side.links, [
+      { label: "Spec", href: "/jobs/SAMPLE-1/spec" },
+      { label: "Raw log", href: "/jobs/SAMPLE-1/log" },
+    ]);
+    assert.equal(view.body.side.next, "Verify, then Reviews, then Merged review, then Evidence, then Approver, then Your decision, then Land.");
+    assert.ok((view.progress?.groups ?? []).some((group) => group.kind !== "pill"), "the reviews are grouped, not a plain row of pills");
+    assert.deepEqual([view.actions.stop, view.actions.approve, view.actions.reject, view.actions.revise, view.actions.retry], [true, false, false, false, false]);
   });
 
   it("renders a markdown build summary in the Diff as markdown, and a real diffstat as plain text", () => {
-    const md = render(featureJob("build"), loopEvents(), loopFeed, { diffStat: "# Build: x\n\n## Changes\n- `a.ts` (new)" });
-    assert.match(md, /<div class="prose"><h1>Build: x<\/h1><h2>Changes<\/h2><ul><li><code>a\.ts<\/code> \(new\)<\/li><\/ul><\/div>/);
-    const stat = render(featureJob("build"), loopEvents(), loopFeed, { diffStat: " a.ts | 3 ++-\n 1 file changed" });
-    assert.match(stat, /<pre class="text">\s*a\.ts \| 3 \+\+-/);
+    const md = pageOf(featureJob("build"), loopEvents(), loopFeed, { diffStat: "# Build: x\n\n## Changes\n- `a.ts` (new)" }).body.changes.diffStat;
+    assert.match(md?.html ?? "", /<h1>Build: x<\/h1><h2>Changes<\/h2><ul><li><code>a\.ts<\/code> \(new\)<\/li><\/ul>/);
+    assert.equal(md?.text, undefined);
+    const stat = pageOf(featureJob("build"), loopEvents(), loopFeed, { diffStat: " a.ts | 3 ++-\n 1 file changed" }).body.changes.diffStat;
+    assert.match(stat?.text ?? "", /a\.ts \| 3 \+\+-/);
+    assert.equal(stat?.html, undefined);
   });
 
-  it("shows no Artifacts column and no placeholder when the run has produced nothing yet", () => {
-    const html = render(featureJob("build"), loopEvents(), loopFeed);
-    assert.doesNotMatch(sideOf(html), /No changes yet/);
-    assert.doesNotMatch(sideOf(html), /class="artifacts"/);
+  it("has no Artifacts and no changed files when the run has produced nothing yet", () => {
+    const side = pageOf(featureJob("build"), loopEvents(), loopFeed).body.side;
+    assert.deepEqual([side.start, side.rounds, side.files], [[], [], undefined]);
   });
 
-  it("shows the Artifacts column with Start, Changes, and each round, newest first", () => {
+  it("gives the Artifacts Start, Changes, and each round, newest first", () => {
     const entry = (name: string, kind: ArtifactEntry["kind"], chip: string, tone: ArtifactEntry["tone"], extra: Partial<ArtifactEntry> = {}): ArtifactEntry => ({
       name,
       stepId: name === "decision" ? "approver" : name,
@@ -983,56 +819,47 @@ describe("job page", () => {
       ],
     };
     const status = { ...featureJob("approve"), state: "needs-human" as const };
-    const detail = jobDetail({ job: status, events: loopEvents(), maxFixRounds: 2, diffFiles: [{ path: "src/a.ts", added: 84, removed: 12 }] });
-    const html = renderApp({ css: "", section: "job", board: buildBoard([status], loopEvents()), attention: buildAttention([status]), page, detail, artifacts: set });
-    const side = sideOf(html);
-    assert.match(side, /<section class="artifacts" aria-label="Artifacts">/);
-    // Start first, then Changes, then rounds newest first.
-    const at = (text: string) => side.indexOf(text);
-    assert.ok(at("Start") > 0 && at("Start") < at("Changes") && at("Changes") < at("Round 2") && at("Round 2") < at("Round 1"));
-    assert.match(side, /<details class="art-round" open><summary class="art-group"><span>Round 2 <span class="art-tag">latest<\/span><\/span>/);
-    assert.match(side, /<details class="art-round"><summary class="art-group"><span>Round 1<\/span><span class="art-chip bad">Verify failed and Code asked for changes<\/span>/);
-    assert.match(side, /<span class="art-chip pass">All passed<\/span>/);
-    // Markdown is rendered, text is escaped, the net diff is one entry, and failed entries open themselves.
-    assert.match(side, /<div class="art-md"><h2>input heading<\/h2>/);
-    assert.match(side, /<pre class="art-text">ok &lt;b&gt;<\/pre>/);
-    assert.match(side, /Files changed[\s\S]*src\/a\.ts[\s\S]*\+84 -12/);
-    assert.match(side, /<details class="art" open><summary><span class="art-head"><span class="art-name">Code<\/span><span class="art-chip warn">CHANGES/);
-    assert.match(side, /<details class="art" open><summary><span class="art-head"><span class="art-name">Approver<\/span><span class="art-chip pass">APPROVE/);
-    assert.doesNotMatch(side, /No changes yet/);
+    const side = pageOf(status, loopEvents(), idle, { diffFiles: [{ path: "src/a.ts", added: 84, removed: 12 }] }, set).body.side;
+    assert.deepEqual(side.rounds.map((round) => [round.round, round.latest]), [[2, true], [1, false]]);
+    assert.deepEqual(side.rounds[0]?.rollup, { text: "All passed", tone: "pass" });
+    assert.deepEqual(side.rounds[1]?.rollup, { text: "Verify failed and Code asked for changes", tone: "bad" });
+    // Markdown is rendered, text is kept as text for the page to escape, and the net diff is one entry.
+    assert.match(side.start[0]?.html ?? "", /<h2>input heading<\/h2>/);
+    const verify = side.rounds[0]?.entries[0];
+    assert.deepEqual([verify?.text, verify?.html, verify?.detail], ["ok <b>", undefined, "9 passed"]);
+    assert.equal(side.files?.added, 84);
+    // Failed and changes-requested entries open themselves, and so does the latest round's approver.
+    assert.equal(side.rounds[1]?.entries.every((item) => item.open), true);
+    assert.deepEqual(side.rounds[0]?.entries.map((item) => item.open), [false, false, true]);
   });
 
   it("shows the decision with verdicts and the three gate actions for a needs-you job", () => {
     const status = { ...featureJob("approve"), state: "needs-human" as const, canApprove: true, canReject: true, canRevise: true };
-    const verdict = (step: string, text: string) =>
-      event({ id: `${step}-v`, event: "phase.finished", step, properties: { outcome: "completed", verdict: text } });
-    const events = [
-      ...loopEvents(),
-      verdict("security", "No must-fix findings"),
-      verdict("ux", "Pass"),
-      verdict("ui", "Pass with nits"),
-      verdict("code", "Pass"),
-      verdict("approver", "APPROVE"),
-    ];
-    const html = render(status, events, { ...loopFeed, running: false });
-    const main = mainOf(html);
-    assert.doesNotMatch(main, /aria-label="Now"/);
-    const decision = main.slice(main.indexOf('aria-label="Your decision"'), main.indexOf("</section>", main.indexOf('aria-label="Your decision"')));
-    for (const [label, text] of [
-      ["Approver", "APPROVE"],
-      ["Security", "No must-fix findings"],
-      ["UX", "Pass"],
-      ["UI", "Pass with nits"],
-      ["Code", "Pass"],
-    ]) {
-      assert.match(decision, new RegExp(`<dt>${label}</dt><dd>${text}</dd>`));
-    }
-    for (const action of ["approve", "reject", "revise"]) {
-      assert.match(decision, new RegExp(`<form method="post" action="/api/jobs/SAMPLE-1/${action}" class="act ${action}"><input type="hidden" name="csrf" value="token">`));
-      assert.equal(main.split(`action="/api/jobs/SAMPLE-1/${action}"`).length - 1, 1, action);
-    }
-    assert.match(decision, /<input name="note" type="text" required/);
-    assert.doesNotMatch(main, /id="live-feed"/);
+    const verdict = (step: string, text: string) => event({ id: `${step}-v`, event: "phase.finished", step, properties: { outcome: "completed", verdict: text } });
+    const events = [...loopEvents(), verdict("security", "No must-fix findings"), verdict("ux", "Pass"), verdict("ui", "Pass with nits"), verdict("code", "Pass"), verdict("approver", "APPROVE")];
+    const view = pageOf(status, events, { ...loopFeed, running: false });
+    assert.equal(view.now, undefined);
+    assert.equal(view.body.open, undefined);
+    const verdicts = Object.fromEntries((view.decision?.verdicts ?? []).map((item) => [item.label, item.verdict]));
+    assert.deepEqual(verdicts, { Approver: "APPROVE", Security: "No must-fix findings", UX: "Pass", UI: "Pass with nits", Code: "Pass" });
+    assert.deepEqual([view.actions.approve, view.actions.reject, view.actions.revise], [true, true, true]);
+  });
+
+  it("puts the draft review, its findings and the pull request in the decision, escaped", () => {
+    const view = pageOf(reviewDecisionJob(), []);
+    const html = view.decision?.html ?? "";
+    assert.equal(html.split("Draft review for &quot;SAMPLE-1&quot;?").length - 1, 1);
+    assert.equal(html.split("Approving posts this draft").length - 1, 1);
+    assert.match(html, /<h1>Draft review<\/h1>/);
+    assert.match(html, /src\/auth\.ts:4/);
+    assert.match(html, /<h3>blocking<\/h3>[\s\S]*<h3>warning<\/h3>/);
+    assert.match(html, /<summary>Raw output<\/summary><pre class="text">/);
+    assert.equal((html.match(/<pre/g) ?? []).length, 1);
+    assert.match(html, /web#18/);
+    assert.match(html, />abcdef1</);
+    assert.match(html, /href="https:\/\/example\.com\/web\/pull\/18"/);
+    assert.doesNotMatch(html, /title:|<script>/);
+    assert.equal(view.actions.approve, true);
   });
 
   it("shows the failure and Retry for a failed job", () => {
@@ -1042,85 +869,61 @@ describe("job page", () => {
       event({ id: "b2", event: "phase.finished", step: "build", properties: { outcome: "failed", detail: "npm test exited 1" }, ts: "2026-11-09T04:03:00.000Z" }),
       event({ id: "f1", event: "run.failed", properties: { class: "deterministic", fingerprint: FP, detail: "npm test exited 1" } }),
     ];
-    const main = mainOf(render(status, events));
-    assert.doesNotMatch(main, /aria-label="Now"/);
-    const failure = section(main, "What went wrong");
-    assert.match(failure, /deterministic · abcdef123456/);
-    assert.match(failure, /In the Build step/);
-    assert.doesNotMatch(failure, /Failed in Build/);
-    assert.match(failure, /npm test exited 1/);
-    assert.match(failure, /<form method="post" action="\/api\/jobs\/SAMPLE-1\/retry" class="act retry"><input type="hidden" name="csrf" value="token">/);
-    assert.equal(main.split('action="/api/jobs/SAMPLE-1/retry"').length - 1, 1);
-    assert.match(main, /Remove job/);
+    const view = pageOf(status, events);
+    assert.equal(view.now, undefined);
+    assert.equal(view.failure?.tag, "deterministic · abcdef123456");
+    assert.equal(view.failure?.step, "Build");
+    assert.match(view.failure?.detailHtml ?? "", /npm test exited 1/);
+    assert.equal(view.failure?.retry, true);
+    assert.deepEqual([view.actions.retry, view.actions.remove], [true, true]);
   });
 
   it("shows no middle card and no gate or retry actions for a done job", () => {
-    const plan = workflowStepPlan("feature");
-    const status = job({ jobId: "SAMPLE-1", state: "done", steps: plan.map((id) => ({ id, phase: "done" as const })) });
-    const main = mainOf(render(status, loopEvents()));
-    assert.doesNotMatch(main, /aria-label="Now"|aria-label="Your decision"|aria-label="What went wrong"/);
-    assert.doesNotMatch(main, /\/approve"|\/reject"|\/revise"|\/retry"/);
-    assert.doesNotMatch(main, /Stop job/);
-    assert.match(main, /action="\/api\/jobs\/SAMPLE-1\/remove"/);
-    assert.doesNotMatch(main, /class="step-section open"/);
-    assert.match(sideOf(main), /Nothing\. This job is finished\./);
+    const view = pageOf(doneJob(), loopEvents());
+    assert.deepEqual([view.decision, view.failure, view.now, view.body.open], [undefined, undefined, undefined, undefined]);
+    assert.deepEqual([view.actions.approve, view.actions.reject, view.actions.revise, view.actions.retry, view.actions.stop], [false, false, false, false, false]);
+    assert.equal(view.actions.remove, true);
+    assert.equal(view.body.side.next, "Nothing. This job is finished.");
   });
 
-  it("opens the pull request in a new tab from a button beside Stop job", () => {
-    const plan = workflowStepPlan("feature");
-    const status = job({ jobId: "SAMPLE-2", state: "in-review", prNumber: 3100, prUrl: "https://example.test/pull/3100", steps: plan.map((id) => ({ id, phase: "done" as const })) });
-    const meta = mainOf(render(status, loopEvents()));
-    assert.match(meta, /<a class="btn primary" href="https:\/\/example\.test\/pull\/3100" target="_blank" rel="noopener">[\s\S]*?Open PR #3100/);
-  });
-
-  it("shows the whole job id, so it can be copied", () => {
-    const plan = workflowStepPlan("feature");
+  it("links the pull request in a new tab from the facts, and keeps the whole job id", () => {
     const id = "j20261126201609ec9c";
-    const status = job({ jobId: id, state: "done", steps: plan.map((step) => ({ id: step, phase: "done" as const })) });
-    const meta = mainOf(render(status, loopEvents()));
-    assert.match(meta, new RegExp(`data-copy="${id}" title="Copy job id"><span>${id}</span>`));
-    assert.doesNotMatch(meta, /j2026…/);
+    const view = pageOf(doneJob({ jobId: id, state: "in-review", prNumber: 3100, prUrl: "https://example.test/pull/3100" }), loopEvents());
+    assert.deepEqual(view.facts.pr, { href: "https://example.test/pull/3100", number: 3100 });
+    assert.equal(view.jobId, id);
   });
 
-  it("keeps a finished job's page to its outcome: no empty changes card, no stale failure, no card for a step that did no agent work", () => {
-    const plan = workflowStepPlan("feature");
-    const status = job({ jobId: "SAMPLE-1", state: "done", steps: plan.map((id) => ({ id, phase: "done" as const })) });
-    const main = mainOf(render(status, loopEvents()));
-    assert.doesNotMatch(sideOf(main), /Changes so far/);
-    assert.doesNotMatch(sideOf(main), /<dt>Failure<\/dt>/);
-    assert.doesNotMatch(main, /<section class="step-section"[^>]*data-phase="land"/);
-    assert.equal(main.split("prog-outcome").length - 1, 1);
-    assert.doesNotMatch(main, /<p class="reason">/);
+  it("keeps a finished job's page to its outcome: no changes card, no stale failure, no row for a step that did no agent work", () => {
+    const view = pageOf(doneJob(), loopEvents());
+    assert.equal(view.body.side.files, undefined);
+    assert.equal(view.body.side.facts.some((fact) => fact.label === "Failure"), false);
+    assert.equal(view.body.steps.some((row) => row.id === "land"), false);
+    assert.ok(view.progress?.outcome);
+    assert.equal(view.reason, undefined);
   });
 
-  it("lists a finished job's steps as a table of time, cost and model", () => {
-    const plan = workflowStepPlan("feature");
-    const status = job({
-      jobId: "SAMPLE-1",
-      state: "done",
-      steps: plan.map((id) => ({ id, phase: "done" as const })),
-      stepUsage: [
-        { stepId: "spec", model: "claude-opus-5-5", modelSource: "session", rounds: [{ usd: 0.4, tokens: 1200 }], usd: 0.4, tokens: 1200 },
-        { stepId: "build", model: "opus", modelSource: "workflow", rounds: [{ usd: undefined }], tokens: undefined },
-      ],
-    });
-    const main = mainOf(render(status, loopEvents()));
-    const table = section(main, "Steps");
-    assert.match(table, /<th scope="col">Step<\/th><th scope="col" class="num">Time<\/th><th scope="col" class="num">Cost<\/th><th scope="col">Model<\/th>/);
-    assert.match(table, /<tr data-phase="spec"><th scope="row" id="step-spec">[^]*?Spec<\/a><\/th><td class="num">1m<\/td><td class="num">\$0\.40<\/td><td class="mono model">claude-opus-5-5<\/td>/);
+  it("lists a finished job's steps as time, cost and model", () => {
+    const view = pageOf(
+      doneJob({
+        stepUsage: [
+          { stepId: "spec", model: "claude-opus-5-5", modelSource: "session", rounds: [{ usd: 0.4, tokens: 1200 }], usd: 0.4, tokens: 1200 },
+          { stepId: "build", model: "opus", modelSource: "workflow", rounds: [{ usd: undefined }], tokens: undefined },
+        ],
+      }),
+      loopEvents(),
+    );
+    const row = (id: string) => view.body.steps.find((item) => item.id === id);
+    assert.deepEqual([row("spec")?.time, row("spec")?.cost, row("spec")?.model], ["1m", "$0.40", "claude-opus-5-5"]);
     // A missing cost is said so, and a model that came from the workflow says it was configured.
-    assert.match(table, /<tr data-phase="build">[^]*?<td class="num">cost unknown<\/td><td class="mono model">opus \(configured\)<\/td>/);
-    assert.doesNotMatch(main, /class="step-section"/);
+    assert.deepEqual([row("build")?.cost, row("build")?.model], ["cost unknown", "opus (configured)"]);
+    assert.equal(view.body.open, undefined);
   });
 
   it("keeps Run next, Hold, Release, Stop job, and Remove job for a queued job", () => {
     const queued = job({ jobId: "SAMPLE-1", state: "queued", queuePosition: 2 });
-    const main = mainOf(render(queued, []));
-    for (const action of ["next", "hold", "cancel", "remove"]) {
-      assert.match(main, new RegExp(`action="/api/jobs/SAMPLE-1/${action}"`), action);
-    }
-    const held = mainOf(render({ ...queued, held: true }, []));
-    assert.match(held, /action="\/api\/jobs\/SAMPLE-1\/release"/);
+    const view = pageOf(queued, []);
+    assert.deepEqual([view.actions.next, view.actions.hold, view.actions.release], [true, true, false]);
+    assert.equal(pageOf({ ...queued, held: true }, []).actions.release, true);
   });
 });
 
@@ -1187,20 +990,9 @@ describe("stepFocus", () => {
 });
 
 describe("job page outcome", () => {
-  const page = { csrf: "token", repos: [{ name: "web", path: "/repos/web" }], workflows: ["feature"], now: Date.parse("2026-11-09T04:12:00.000Z") };
-  const progressOf = (status: StatusJobView): string => {
-    const html = renderApp({
-      css: "",
-      section: "job",
-      board: buildBoard([status], []),
-      attention: buildAttention([status]),
-      page,
-      detail: jobDetail({ job: status, events: [], maxFixRounds: 2 }),
-    });
-    const at = html.indexOf('aria-label="Progress"');
-    assert.ok(at >= 0, "missing Progress");
-    return html.slice(at, html.indexOf("</section>", at));
-  };
+  const now = Date.parse("2026-11-09T04:12:00.000Z");
+  const outcomeOf = (status: StatusJobView) =>
+    buildJobPageView(jobDetail({ job: status, events: [], maxFixRounds: 2 }), { running: false, cursor: "", events: [], raw: "" }, undefined, { stallTimeoutMs: 15 * 60 * 1000, now }).progress;
   const plan = workflowStepPlan("feature");
 
   for (const [state, extra, word] of [
@@ -1210,16 +1002,17 @@ describe("job page outcome", () => {
   ] as const) {
     it(`says ${word} under the progress row, with no current segment`, () => {
       const steps = plan.map((id, index) => ({ id, phase: state === "done" || index < 3 ? ("done" as const) : index === 3 ? ("current" as const) : ("pending" as const) }));
-      const progress = progressOf(job({ jobId: "SAMPLE-1", state, steps, ...extra }));
-      assert.match(progress, new RegExp(`<p class="prog-outcome">${word}</p>`));
-      assert.doesNotMatch(progress, /aria-current/);
-      assert.doesNotMatch(progress, /prog-outcome">Land</);
+      const progress = outcomeOf(job({ jobId: "SAMPLE-1", state, steps, ...extra }));
+      assert.equal(progress?.outcome, word);
+      const pills = (progress?.groups ?? []).flatMap((group) => (group.kind === "pill" ? [group.pill] : group.kind === "parallel" ? group.pills : []));
+      assert.equal(pills.some((pill) => pill.state === "current" || pill.state === "human"), false);
     });
   }
 
   it("adds no outcome line while a step runs", () => {
-    const progress = progressOf(featureJob("build"));
-    assert.doesNotMatch(progress, /prog-outcome/);
-    assert.match(progress, /aria-current="step"/);
+    const progress = outcomeOf(featureJob("build"));
+    assert.equal(progress?.outcome, undefined);
+    const pills = (progress?.groups ?? []).flatMap((group) => (group.kind === "pill" ? [group.pill] : group.kind === "parallel" ? group.pills : []));
+    assert.ok(pills.some((pill) => pill.state === "current"));
   });
 });

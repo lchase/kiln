@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { LiveFeed } from "@/components/live-feed";
 import { Rendered } from "@/components/rendered";
 import { Badge } from "@/components/ui/badge";
@@ -6,9 +6,22 @@ import type { DiffFileRow, JobBody } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 
+/** A collapsible block. It opens when asked to, when the address names it (`#changes`, `?tab=changes`), or when a link to it is followed. */
 export function Section({ id, title, open, children }: { id: string; title: string; open?: boolean; children: React.ReactNode }) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const named = () => location.hash === `#${id}` || new URLSearchParams(location.search).get("tab") === id;
+    const show = () => {
+      if (!named() || !ref.current) return;
+      ref.current.open = true;
+      ref.current.scrollIntoView();
+    };
+    show();
+    window.addEventListener("hashchange", show);
+    return () => window.removeEventListener("hashchange", show);
+  }, [id]);
   return (
-    <details id={id} open={open || undefined} className="group rounded-lg border bg-card">
+    <details ref={ref} id={id} open={open || undefined} className="group rounded-lg border bg-card">
       <summary className="cursor-pointer select-none px-4 py-3 text-sm font-semibold">{title}</summary>
       <div className="flex flex-col gap-3 border-t p-4">{children}</div>
     </details>

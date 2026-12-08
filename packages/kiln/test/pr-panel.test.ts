@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { buildAttention } from "../src/attention.js";
-import { buildBoard, jobDetail } from "../src/board-view.js";
+import { jobDetail } from "../src/board-view.js";
+import { buildJobPageView } from "../src/job-page-view.js";
 import type { PullRequestFeedback } from "../src/feedback.js";
 import { pullRequestPanel, recordingFeedback, snapshotKey, type PullRequestSnapshotCache } from "../src/pr-panel.js";
 import type { StatusJobView } from "../src/report.js";
-import { renderApp } from "../src/serve-page.js";
 
 /** Synthetic pull request: the shape of a red Jenkins build, a bot comment, and no human reviewer. */
 const HEAD = "dd51077c01965a2fdc676bda4a7804a656259f44";
@@ -99,48 +98,37 @@ function job(overrides: Partial<StatusJobView> = {}): StatusJobView {
   };
 }
 
-function render(status: StatusJobView, pullRequest?: ReturnType<typeof pullRequestPanel>): string {
+function render(status: StatusJobView, pullRequest?: ReturnType<typeof pullRequestPanel>) {
   const detail = jobDetail({ job: status, events: [], maxFixRounds: 2, ...(pullRequest ? { pullRequest } : {}) });
-  const html = renderApp({
-    css: "",
-    section: "job",
-    board: buildBoard([status], []),
-    attention: buildAttention([status]),
-    page: { csrf: "t", repos: [], workflows: ["feature"], now: Date.parse("2026-12-02T03:00:00.000Z") },
-    detail,
-  });
-  return html.slice(html.indexOf('<main class="main detail">'), html.indexOf("</main>"));
+  return buildJobPageView(detail, { running: false, cursor: "", events: [], raw: "" }, undefined, { stallTimeoutMs: 15 * 60 * 1000, now: Date.parse("2026-12-02T03:00:00.000Z") }).body.side.pr;
 }
 
 describe("pull request card on the job page", () => {
-  it("shows head, merge state, review decision, failing check with its link, tally, and bot versus human comments", () => {
-    const html = render(job(), pullRequestPanel(snapshot(), Date.parse("2026-12-02T02:58:00.000Z")));
-    const card = html.slice(html.indexOf('<section class="side-card pr-card"'), html.indexOf("</section>", html.indexOf("pr-card")));
-    assert.match(card, /Pull request <a href="https:\/\/github\.com\/example\/web\/pull\/3100">#3100<\/a>/);
-    assert.match(card, /<dt>Head<\/dt><dd><span class="mono">dd51077<\/span>/);
-    assert.match(card, /Mergeable/);
-    assert.match(card, /Review required/);
-    assert.match(card, /<a href="https:\/\/ci\.example\.com\/job\/PR-1\/1">ci\/pr-merge<\/a><span class="art-chip bad">error<\/span>/);
-    assert.match(card, /integration<span class="art-chip warn">running<\/span>/);
-    assert.match(card, /1 passed · 1 skipped/);
-    assert.match(card, /Comments: 0 from people, 1 from bots/);
-    assert.doesNotMatch(card, /<a [^>]*>lint</);
+  it("gives head, merge state, review decision, failing check with its link, tally, and bot versus human comments", () => {
+    const card = render(job(), pullRequestPanel(snapshot(), Date.parse("2026-12-02T02:58:00.000Z")));
+    assert.ok(card);
+    assert.equal(card.number, 3100);
+    assert.equal(card.href, "https://github.com/example/web/pull/3100");
+    const rows = Object.fromEntries(card.rows.map((row) => [row.label, row.value]));
+    assert.deepEqual(rows, { Head: "dd51077", Merge: "Mergeable", Review: "Review required" });
+    assert.deepEqual(card.checks, [
+      { name: "ci/pr-merge", href: "https://ci.example.com/job/PR-1/1", outcome: "failing", conclusion: "error" },
+      { name: "integration", outcome: "pending" },
+    ]);
+    assert.equal(card.tally, "1 passed · 1 skipped");
+    assert.deepEqual([card.comments.human, card.comments.bot, card.comments.open], [0, 1, []]);
+    assert.equal(card.checks.some((check) => check.name === "lint"), false);
   });
 
   it("leaves the card out when no tick has read the pull request", () => {
-    assert.doesNotMatch(render(job()), /pr-card/);
+    assert.equal(render(job()), undefined);
   });
 
-  it("escapes names and drops a non-http link", () => {
-    const html = render(
+  it("keeps names as plain text for the page to escape, and drops a non-http link", () => {
+    const card = render(
       job(),
-      pullRequestPanel(
-        snapshot({ checks: [{ name: "<img src=x>", status: "completed", conclusion: "failure", url: "javascript:alert(1)" }] }),
-        0,
-      ),
+      pullRequestPanel(snapshot({ checks: [{ name: "<img src=x>", status: "completed", conclusion: "failure", url: "javascript:alert(1)" }] }), 0),
     );
-    assert.doesNotMatch(html, /<img src=x>/);
-    assert.doesNotMatch(html, /javascript:/);
-    assert.match(html, /&lt;img src=x&gt;/);
+    assert.deepEqual(card?.checks, [{ name: "<img src=x>", outcome: "failing", conclusion: "failure" }]);
   });
 });

@@ -552,13 +552,12 @@ describe("a finished job after cleanup", () => {
 
     const server = await serve(b.configPath);
     try {
-      const page = await fetch(`${server}/jobs/${jobId}?tab=changes`);
+      const page = await fetch(`${server}/api/jobs/${jobId}/page`);
       const body = await page.text();
       assert.equal(page.status, 200, body);
-      assert.match(body, new RegExp(`Branch yak/${runId} was removed after the job finished; changes are no longer available locally\\.`));
-      const overview = await fetch(`${server}/jobs/${jobId}?tab=timeline`);
-      assert.equal(overview.status, 200);
-      assert.match(await overview.text(), /Worktree cleaned · branch deleted/);
+      const view = JSON.parse(body) as { body: { changes: { unavailable?: string } } };
+      assert.equal(view.body.changes.unavailable, `Branch yak/${runId} was removed after the job finished; changes are no longer available locally.`);
+      assert.match(body, /Worktree cleaned · branch deleted/);
     } finally {
       for (const child of children.splice(0)) child.kill("SIGKILL");
     }

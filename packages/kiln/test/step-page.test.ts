@@ -1,16 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import type { ActivityFeed } from "../src/activity.js";
-import { buildAttention } from "../src/attention.js";
-import { buildBoard, jobDetail } from "../src/board-view.js";
 import type { KilnEvent } from "../src/events.js";
 import { projectJob, startedPhaseIds } from "../src/job-view.js";
-import { packageRoot } from "../src/paths.js";
 import type { StatusJobView } from "../src/report.js";
-import { renderApp, type StepPage } from "../src/serve-page.js";
 import { readStepResult, type StepRead } from "../src/step-result.js";
 import { workflowStepPlan } from "../src/workflow.js";
 
@@ -222,158 +218,7 @@ const FEED: ActivityFeed = {
   ],
 };
 
-const page = { csrf: "token", repos: [{ name: "web", path: "/repos/web" }], workflows: ["feature"], now: Date.parse("2026-11-09T04:10:00.000Z") };
-
-function render(step: StepPage | undefined, status = featureJob("ux"), feed: ActivityFeed = FEED): string {
-  const detail = jobDetail({ job: status, events: EVENTS, maxFixRounds: 2, diffFiles: [{ path: "src/a.ts", added: 3, removed: 1 }] });
-  const html = renderApp({
-    css: "",
-    section: "job",
-    board: buildBoard([status], EVENTS),
-    attention: buildAttention([status]),
-    page,
-    detail,
-    activity: feed,
-    ...(step ? { step } : {}),
-  });
-  return html.slice(html.indexOf('<main class="main detail">'), html.indexOf("</main>"));
-}
-
-const NONE: StepRead = { result: { kind: "none" } };
-
-function slice(html: string, from: string, to: string): string {
-  const at = html.indexOf(from);
-  assert.ok(at >= 0, `missing ${from}`);
-  return html.slice(at, html.indexOf(to, at));
-}
-
-describe("step page", () => {
-  it("lists every plan step in order, links started steps only, and marks the selected one", () => {
-    const main = render({ id: "build", view: "activity", result: { ...NONE, model: "opus", stepKind: "agent" } });
-    const nav = slice(main, '<nav class="step-nav" aria-label="Steps">', "</nav>");
-    const names = [...nav.matchAll(/<span class="step-row-name">([^<]+)<\/span>/g)].map((match) => match[1]);
-    assert.deepEqual(names, ["Spec", "Build", "Verify", "Security", "UX", "UI", "Code", "Standards", "Merged review", "Evidence", "Approver", "Your decision", "Land"]);
-    const reviews = slice(nav, '<li class="step-group">', "</ol>");
-    assert.match(reviews, /<span class="step-group-label" id="step-group-reviews">Reviews<\/span>/);
-    for (const name of ["Security", "UX", "UI", "Code", "Standards"]) assert.match(reviews, new RegExp(`>${name}<`));
-    assert.doesNotMatch(reviews, />Approver</);
-
-    assert.equal(nav.split('aria-current="page"').length - 1, 1);
-    assert.match(nav, /<a class="step-row done" href="\/jobs\/SAMPLE-1\/steps\/build" aria-current="page">/);
-    for (const id of ["spec", "verify", "security", "ux"]) assert.match(nav, new RegExp(`href="/jobs/SAMPLE-1/steps/${id}"`), id);
-    for (const id of ["ui", "code", "standards", "evidence", "approver", "approve", "land"]) {
-      assert.doesNotMatch(nav, new RegExp(`/steps/${id}"`), id);
-    }
-    assert.match(nav, /<span class="step-row upcoming"><span class="step-ring" aria-hidden="true"><\/span><span class="step-row-name">Land<\/span>/);
-    assert.match(nav, /<a class="step-row current" href="\/jobs\/SAMPLE-1\/steps\/ux"><span class="step-dot" aria-hidden="true"><\/span>/);
-    assert.match(nav, /href="\/jobs\/SAMPLE-1#changes">Changes so far, 1 file</);
-    assert.match(nav, /href="\/jobs\/SAMPLE-1#timeline">Event history</);
-
-    assert.ok(main.indexOf('aria-label="Steps"') < main.indexOf('<section class="step-view"'), "the step list comes before the step");
-    assert.match(main, /<h1><a class="title-link" href="\/jobs\/SAMPLE-1">SAMPLE-1<\/a><\/h1>/);
-    assert.match(main, /attempt 1 of 5/);
-  });
-
-  it("shows round, state, duration, agent and model, counts, and the view links", () => {
-    const main = render({ id: "build", view: "activity", result: { ...NONE, model: "opus", stepKind: "agent" } });
-    assert.match(
-      main,
-      /<h2 id="step-title">Build<\/h2><span class="meta">round 1, done in 3m 54s<\/span><span class="step-agent">builder, opus<\/span>/,
-    );
-    assert.match(main, /<dt>Commands run<\/dt><dd>2<\/dd>/);
-    assert.match(main, /<dt>Files edited<\/dt><dd>2<\/dd>/);
-    const views = slice(main, '<nav class="step-views" aria-label="Build views">', "</nav>");
-    assert.match(views, /<a href="\/jobs\/SAMPLE-1\/steps\/build" aria-current="page">Activity<\/a>/);
-    assert.match(views, /<a href="\/jobs\/SAMPLE-1\/steps\/build\?view=result">Result<\/a>/);
-    assert.match(views, /<a href="\/jobs\/SAMPLE-1\/log">Raw log<\/a>/);
-    assert.doesNotMatch(views, /Prompt/);
-
-    const running = render({ id: "ux", view: "activity", result: { ...NONE, model: "sonnet" } });
-    assert.match(running, /<h2 id="step-title">UX<\/h2><span class="meta">round 1, running 4m<\/span><span class="step-agent">review-ux, sonnet<\/span>/);
-    const verify = render({ id: "verify", view: "activity", result: { ...NONE, stepKind: "command" } });
-    assert.match(verify, /<span class="step-agent">command<\/span>/);
-  });
-
-  it("emits the job page's live log markup, filtered to the step, and pins it", () => {
-    const main = render({ id: "build", view: "activity", result: NONE });
-    assert.match(main, /<div class="step-live" id="live" data-running="false" data-cursor="c1" data-phase="build" data-pin="true">/);
-    assert.match(main, /<ol id="live-feed" class="activity" tabindex="0" aria-label="Build activity, scrolls">/);
-    assert.match(main, /<span id="follow-status" role="status">Following the latest line<\/span><button type="button" class="btn" id="jump-latest">Jump to latest<\/button><button type="button" class="btn" id="expand-log" aria-pressed="false" aria-controls="live-feed">Expand<\/button>/);
-    const feed = slice(main, '<ol id="live-feed"', "</ol>");
-    assert.match(feed, /Ran npm test/);
-    assert.doesNotMatch(feed, /Ran ls|Looking at the page/);
-    assert.doesNotMatch(main, /<script>alert/);
-    assert.match(main, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
-
-    const running = render({ id: "ux", view: "activity", result: NONE });
-    assert.match(running, /id="live" data-running="true" data-cursor="c1" data-phase="ux" data-pin="true"/);
-
-    // The job page's open step uses the same feed markup, without the pin.
-    const jobPage = render(undefined);
-    const shared = (html: string) => slice(html, '<div class="follow-bar">', "</div>");
-    assert.equal(shared(jobPage), shared(main));
-    assert.match(jobPage, /<ol id="live-feed" class="activity" tabindex="0" aria-label="UX activity, scrolls">/);
-    assert.doesNotMatch(jobPage, /data-pin/);
-  });
-
-  it("renders each result kind, escaped", () => {
-    const result = (read: StepRead["result"], id = "build") => slice(render({ id, view: "result", result: { result: read } }), '<div class="step-result">', '</section>');
-    const spec = result({ kind: "spec", goal: "Goal <script>x</script>", design: "Use **tokens**.", acceptance: "- [ ] AC1: works" }, "spec");
-    assert.match(spec, /<h3>Goal<\/h3>/);
-    assert.match(spec, /Goal &lt;script&gt;x&lt;\/script&gt;/);
-    assert.doesNotMatch(spec, /<script>/);
-    assert.match(spec, /<strong>tokens<\/strong>/);
-    assert.match(spec, /AC1: works/);
-
-    const build = result({ kind: "build", status: "READY", summary: "Changed <b>two</b> files." });
-    assert.match(build, /<dt>Status<\/dt><dd>READY<\/dd>/);
-    assert.match(build, /Changed &lt;b&gt;two&lt;\/b&gt; files\./);
-
-    const failed = result({ kind: "verify", exitCode: 1, tail: "not ok 1 <img src=x>" }, "verify");
-    assert.match(failed, /<dd>failed, exit 1<\/dd>/);
-    assert.match(failed, /<pre class="text">not ok 1 &lt;img src=x&gt;<\/pre>/);
-    const killed = result({ kind: "verify", exitCode: null, tail: "" }, "verify");
-    assert.match(killed, /<dd>killed, no exit code<\/dd>/);
-    assert.match(killed, /No output\./);
-    assert.match(result({ kind: "verify", exitCode: 0, tail: "ok" }, "verify"), /<dd>passed, exit 0<\/dd>/);
-
-    const review = result({ kind: "review", verdict: "CHANGES", findings: "- **blocking** `src/a.ts:3` fix <this>\n- nit: rename" }, "security");
-    assert.match(review, /<dt>Verdict<\/dt><dd>CHANGES<\/dd>/);
-    assert.match(review, /fix &lt;this&gt;/);
-    assert.match(review, /nit: rename/);
-
-    const decision = result({ kind: "approver", decision: "ESCALATE", reason: "Needs a person <now>." }, "approver");
-    assert.match(decision, /<dt>Decision<\/dt><dd>ESCALATE<\/dd>/);
-    assert.match(decision, /Needs a person &lt;now&gt;\./);
-
-    assert.match(result({ kind: "none" }, "land"), /<p class="empty">This step has no result to show\.<\/p>/);
-    const main = render({ id: "build", view: "result", result: NONE });
-    assert.doesNotMatch(main, /id="live-feed"/);
-    assert.match(main, /<a href="\/jobs\/SAMPLE-1\/steps\/build\?view=result" aria-current="page">Result<\/a>/);
-  });
-
-  it("links the job page's progress names and step headings for started steps only", () => {
-    const main = render(undefined);
-    const progress = slice(main, 'aria-label="Progress"', "</section>");
-    assert.match(progress, /<a href="\/jobs\/SAMPLE-1\/steps\/spec"><text[^>]*>Spec<\/text><\/a>/);
-    const link = (step: string, label: string) => new RegExp(`<a href="/jobs/SAMPLE-1/steps/${step}"><text[^>]*>${label}</text></a>`);
-    assert.match(progress, link("verify", "Verify"));
-    // Each review is its own pill. A started one links to its step, one that has not started is plain text.
-    for (const [step, label] of [["security", "Security"], ["ux", "UX"]]) {
-      assert.match(progress, link(step as string, label as string), label);
-    }
-    for (const label of ["UI", "Code"]) {
-      assert.match(progress, new RegExp(`<text[^>]*>${label}</text></g>`), label);
-      assert.doesNotMatch(progress, new RegExp(`>${label}</text></a>`), label);
-    }
-    for (const label of ["Approver", "Your decision", "Land"]) {
-      assert.match(progress, new RegExp(`<text[^>]*>${label}</text></g>`), label);
-    }
-    // The running step keeps its live card. A step that is not running is a table row.
-    assert.match(main, /<h2 id="step-ux"><a href="\/jobs\/SAMPLE-1\/steps\/ux">UX<\/a><\/h2>/);
-    assert.match(main, /<th scope="row" id="step-spec"><a href="\/jobs\/SAMPLE-1\/steps\/spec">Spec<\/a><\/th>/);
-  });
-
+describe("started steps", () => {
   it("uses one started rule for sections, the step list, and the route", () => {
     const view = projectJob(featureJob("ux"), EVENTS);
     assert.deepEqual([...startedPhaseIds(view, FEED)].sort(), ["build", "security", "spec", "ux", "verify"]);
@@ -381,18 +226,5 @@ describe("step page", () => {
     const quiet = projectJob({ ...featureJob("ux"), state: "queued" }, []);
     assert.deepEqual([...startedPhaseIds(quiet, { phase: "ux", events: [] })], []);
     assert.deepEqual([...startedPhaseIds(quiet, { phase: "ux", events: [FEED.events[0]!] })], ["spec"]);
-  });
-});
-
-describe("step page script", () => {
-  const script = readFileSync(join(packageRoot(), "assets", "serve.js"), "utf8");
-  it("has one follow implementation and skips the reload when pinned", () => {
-    assert.equal(script.split("function startLive(").length - 1, 1);
-    assert.equal(script.split("function follow(").length - 1, 1);
-    assert.match(script, /var pinned = root\.getAttribute\("data-pin"\) === "true";/);
-    const place = script.slice(script.indexOf("function place(event)"));
-    const skip = place.indexOf("if (pinned) return;");
-    assert.ok(skip > 0, "place() drops another phase's event when pinned");
-    assert.ok(skip < place.indexOf("location.reload()"), "the pin check comes before the reload");
   });
 });

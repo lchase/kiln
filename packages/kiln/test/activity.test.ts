@@ -409,41 +409,32 @@ describe("activity endpoint", () => {
         ["Pushed the helper."],
       );
 
-      const page = await text(`${server.url}/jobs/${jobId}`);
+      // The job page is the React shell; what it shows is the page payload.
+      const shell = await text(`${server.url}/jobs/${jobId}`);
+      assert.equal(shell.status, 200);
+      assert.match(shell.body, /<div id="root">/);
+      const page = await text(`${server.url}/api/jobs/${jobId}/page`);
       assert.equal(page.status, 200);
-      assert.doesNotMatch(page.body, /class="tabs"/);
-      assert.doesNotMatch(page.body, /data-target=/);
-      assert.match(page.body, /Read src\/foo\.ts/);
-      assert.match(page.body, /Edit src\/foo\.ts \(\+12 -3\)/);
-      assert.match(page.body, /Ran npm test - 3 failed/);
-      assert.match(page.body, /<section class="now-card" aria-label="Now" id="now">[\s\S]*Now, in Build/);
-      assert.match(page.body, /<ol id="live-feed" class="activity" tabindex="0" aria-label="Build activity, scrolls">/);
-      const feed = page.body.slice(page.body.indexOf('id="live-feed"'), page.body.indexOf('class="follow-bar"'));
-      assert.match(feed, /data-time="clock"/);
-      assert.doesNotMatch(feed, /data-time="rel"/);
-      assert.doesNotMatch(feed, /class="live-detail"/);
+      const view = JSON.parse(page.body) as { now?: { step?: string }; body: { open?: { id: string; events: { summary: string; at: string }[] } } };
+      const summaries = (view.body.open?.events ?? []).map((event) => event.summary);
+      assert.ok(summaries.some((line) => /Read src\/foo\.ts/.test(line)), "the read");
+      assert.ok(summaries.some((line) => /Edit src\/foo\.ts \(\+12 -3\)/.test(line)), "the edit");
+      assert.ok(summaries.some((line) => /Ran npm test - 3 failed/.test(line)), "the command");
+      assert.equal(view.now?.step, "Build");
+      assert.equal(view.body.open?.id, "build");
       assert.equal(page.body.includes("tool_use"), false);
       assert.equal(page.body.includes(TOKEN), false);
       assert.equal(page.body.includes(MODEL_KEY), false);
 
-      const finished = await text(`${server.url}/jobs/${doneId}?tab=live`);
-      assert.equal(finished.status, 200);
-      assert.match(finished.body, /data-target="live"/);
-      assert.match(finished.body, /id="live"/);
-      assert.doesNotMatch(finished.body, /id="live-feed"/);
-      assert.match(finished.body, /<table class="step-table">/);
-      assert.doesNotMatch(finished.body, /Show activity/);
-      for (const tab of ["changes", "timeline"]) {
+      // A finished job opens the same page. `?tab=` still names a section, and an unknown tab is refused.
+      for (const tab of ["live", "changes", "timeline", "overview"]) {
         const linked = await text(`${server.url}/jobs/${doneId}?tab=${tab}`);
         assert.equal(linked.status, 200, tab);
-        assert.match(linked.body, new RegExp(`data-target="${tab}"`));
-        assert.match(linked.body, new RegExp(`<details class="job-more" id="${tab}" open>`));
-        const other = tab === "changes" ? "timeline" : "changes";
-        assert.match(linked.body, new RegExp(`<details class="job-more" id="${other}">`));
+        assert.match(linked.body, /<div id="root">/);
       }
-      const overview = await text(`${server.url}/jobs/${doneId}?tab=overview`);
-      assert.equal(overview.status, 200);
-      assert.doesNotMatch(overview.body, /data-target=/);
+      const finished = JSON.parse((await text(`${server.url}/api/jobs/${doneId}/page`)).body) as { body: { open?: unknown; steps: unknown[] } };
+      assert.equal(finished.body.open, undefined);
+      assert.ok(finished.body.steps.length > 0, "a finished job lists its steps as rows");
       const unknown = await text(`${server.url}/jobs/${doneId}?tab=bogus`);
       assert.equal(unknown.status, 400);
     } finally {

@@ -13,6 +13,7 @@ import {
   type StepEvent,
 } from "../src/report.js";
 import { buildBoard, jobDetail } from "../src/board-view.js";
+import { buildJobPageView } from "../src/job-page-view.js";
 import { renderApp, renderConsole } from "../src/serve-page.js";
 import { cardsOf, columnIds } from "./pipeline-cards.js";
 import type { Observation, ObservedJob } from "../src/reconcile.js";
@@ -362,19 +363,18 @@ describe("attention view", () => {
     assert.equal(attention.needsYou[1]?.findings, undefined);
     // The gate text lives on each job page. The board card links there.
     const jobs = attention.needsYou.map((item) => item.job);
-    const jobPage = (id: string) => {
+    const pageOf = (id: string) => {
       const job = jobs.find((item) => item.jobId === id);
       assert.ok(job);
-      return renderApp({ css: "", section: "job", board: buildBoard(jobs, []), attention, detail: jobDetail({ job, events: [], maxFixRounds: 2 }) });
+      return buildJobPageView(jobDetail({ job, events: [], maxFixRounds: 2 }), { running: false, cursor: "", events: [], raw: "" }, undefined, { stallTimeoutMs: 15 * 60 * 1000 });
     };
-    const probePage = jobPage("probe");
-    const featPage = jobPage("feat");
-    assert.match(probePage, /Which runner\?/);
-    assert.match(featPage, /src\/summary\.ts/);
-    assert.match(featPage, /No must-fix findings/);
-    const decision = probePage.slice(probePage.indexOf('id="decision"'), probePage.indexOf("\n</section>", probePage.indexOf('id="decision"')));
-    assert.match(decision, /Which runner\?/);
-    assert.doesNotMatch(decision, /should not show for an investigation/);
+    const probePage = pageOf("probe");
+    const featPage = pageOf("feat");
+    const gateText = (view: ReturnType<typeof pageOf>) => `${view.decision?.html ?? ""} ${(view.decision?.verdicts ?? []).map((item) => item.verdict).join(" ")}`;
+    assert.match(gateText(probePage), /Which runner\?/);
+    assert.match(gateText(featPage), /src\/summary\.ts/);
+    assert.match(gateText(featPage), /No must-fix findings/);
+    assert.doesNotMatch(gateText(probePage), /should not show for an investigation/);
     assert.equal(cardsOf(jobs).find((card) => card.jobId === "probe")?.needsYou?.action.href, "/jobs/probe");
   });
 

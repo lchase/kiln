@@ -4,14 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import type { ActivityFeed } from "../src/activity.js";
-import { buildAttention } from "../src/attention.js";
-import { buildBoard, jobDetail } from "../src/board-view.js";
+import { jobDetail } from "../src/board-view.js";
+import { buildJobPageView } from "../src/job-page-view.js";
 import type { KilnEvent } from "../src/events.js";
 import { formatStepUsage, projectJob } from "../src/job-view.js";
 import { packageRoot } from "../src/paths.js";
 import type { Observation, ObservedJob } from "../src/reconcile.js";
 import { renderStatus, statusView, type StatusJobView } from "../src/report.js";
-import { renderApp, type StepPage } from "../src/serve-page.js";
+import { buildStepPageView } from "../src/step-page-view.js";
 import { readStepUsage, stepUsageReads, type StepPlanEntry, type StepUsage } from "../src/step-usage.js";
 
 const FIXTURES = join(packageRoot(), "test", "fixtures", "usage");
@@ -313,64 +313,52 @@ describe("formatStepUsage", () => {
 });
 
 const FEED: ActivityFeed = { running: false, cursor: "", raw: "", events: [] };
-const page = { csrf: "token", repos: [{ name: "web", path: "/repos/web" }], workflows: ["feature"], now: Date.parse("2026-11-09T05:10:00.000Z") };
+const page = { now: Date.parse("2026-11-09T05:10:00.000Z") };
 const PHASE_EVENTS: KilnEvent[] = PLAN.slice(0, 8).flatMap((id, index) => [
   { id: `${id}-s`, ts: `2026-11-09T04:0${index}:00.000Z`, job_id: "SAMPLE-1", run_id: "run-1", step: id, event: "phase.started", properties: {} },
   { id: `${id}-f`, ts: `2026-11-09T04:0${index}:30.000Z`, job_id: "SAMPLE-1", run_id: "run-1", step: id, event: "phase.finished", properties: { outcome: "completed" } },
 ] as KilnEvent[]);
 
-function render(status: StatusJobView, events: KilnEvent[], step?: StepPage): string {
-  const detail = jobDetail({ job: status, events, maxFixRounds: 2, diffFiles: [] });
-  const html = renderApp({
-    css: "",
-    section: "job",
-    board: buildBoard([status], events),
-    attention: buildAttention([status]),
-    page,
-    detail,
-    activity: FEED,
-    ...(step ? { step } : {}),
-  });
-  return html.slice(html.indexOf('<main class="main detail">'), html.indexOf("</main>"));
+const clock = { stallTimeoutMs: 15 * 60 * 1000, now: page.now };
+
+function render(status: StatusJobView, events: KilnEvent[]) {
+  return buildJobPageView(jobDetail({ job: status, events, maxFixRounds: 2, diffFiles: [] }), FEED, undefined, clock);
 }
 
-function section(html: string, id: string): string {
-  const at = html.indexOf(`data-phase="${id}"`);
-  assert.ok(at >= 0, `missing ${id}`);
-  return html.slice(at, html.indexOf("</tr>", at));
+function stepView(status: StatusJobView, events: KilnEvent[], id: string, model: string) {
+  return buildStepPageView(jobDetail({ job: status, events, maxFixRounds: 2, diffFiles: [] }), FEED, id, { result: { kind: "none" }, model, stepKind: "agent" }, clock);
 }
 
 describe("job page step usage", () => {
   const usage = readStepUsage(runDir(ALL), finishedPlan());
 
   it("shows each run step's model and cost, rounds, and partial beside the unchanged total", () => {
-    const main = render(finishedJob(usage), [...PHASE_EVENTS, finished(2)]);
-    assert.match(section(main, "spec"), /\$0\.42<\/td><td class="mono model">claude-opus-5-5<\/td>/);
-    assert.match(section(main, "ux"), /\$0\.08<\/td><td class="mono model">claude-sonnet-4-6<\/td>/);
-    assert.match(section(main, "security"), /\$0\.10<\/td><td class="mono model">opus \(configured\)<\/td>/);
-    assert.match(section(main, "build"), /\$0\.65<span class="meta">round 1 \$0\.40, round 2 \$0\.25<\/span><\/td><td class="mono model">claude-opus-5-5<\/td>/);
-    assert.match(section(main, "code"), /cost unknown<\/td><td class="mono model">claude-sonnet-4-6<\/td>/);
-    assert.doesNotMatch(section(main, "verify"), /cost|configured/);
-    assert.doesNotMatch(main, /\$0\.00/);
-    assert.doesNotMatch(main, /ghp_/);
-    const meta = main.slice(main.indexOf('<div class="job-meta">'), main.indexOf("</div>", main.indexOf('<div class="job-meta">')));
-    assert.match(meta, /<span>\$2\.00<\/span><span class="meta" title="[^"]*">partial<\/span>/);
-    assert.equal(meta.match(/\$\d/g)?.length, 1, "no other dollar figure is invented");
+    const view = render(finishedJob(usage), [...PHASE_EVENTS, finished(2)]);
+    const row = (id: string) => view.body.steps.find((item) => item.id === id);
+    assert.deepEqual([row("spec")?.cost, row("spec")?.model], ["$0.42", "claude-opus-5-5"]);
+    assert.deepEqual([row("ux")?.cost, row("ux")?.model], ["$0.08", "claude-sonnet-4-6"]);
+    assert.deepEqual([row("security")?.cost, row("security")?.model], ["$0.10", "opus (configured)"]);
+    assert.deepEqual([row("build")?.cost, row("build")?.rounds, row("build")?.model], ["$0.65", "round 1 $0.40, round 2 $0.25", "claude-opus-5-5"]);
+    assert.deepEqual([row("code")?.cost, row("code")?.model], ["cost unknown", "claude-sonnet-4-6"]);
+    // A step with no usage entry (a command) has no cost or model.
+    assert.deepEqual([row("verify")?.cost ?? "", row("verify")?.model ?? ""], ["", ""]);
+    const text = JSON.stringify(view);
+    assert.doesNotMatch(text, /\$0\.00/);
+    assert.doesNotMatch(text, /ghp_/);
+    assert.deepEqual([view.facts.cost, view.facts.costPartial], ["$2.00", true]);
   });
 
   it("shows no partial when the step costs add up to the total", () => {
     const priced = usage.filter((step) => step.usd !== undefined);
     const sum = priced.reduce((total, step) => total + (step.usd ?? 0), 0);
-    const main = render(finishedJob(priced), [...PHASE_EVENTS, finished(sum)]);
-    const meta = main.slice(main.indexOf('<div class="job-meta">'), main.indexOf("</div>", main.indexOf('<div class="job-meta">')));
-    assert.doesNotMatch(meta, /partial/);
+    assert.equal(render(finishedJob(priced), [...PHASE_EVENTS, finished(sum)]).facts.costPartial, false);
   });
 
   it("puts the observed model and the rounds in the step view header", () => {
-    const main = render(finishedJob(usage), [...PHASE_EVENTS, finished(2)], { id: "build", view: "activity", result: { result: { kind: "none" }, model: "opus", stepKind: "agent" } });
-    assert.match(main, /<span class="step-agent">builder, claude-opus-5-5, round 1 \$0\.40, round 2 \$0\.25, total \$0\.65, 1600 tokens<\/span>/);
-    const security = render(finishedJob(usage), [...PHASE_EVENTS, finished(2)], { id: "security", view: "activity", result: { result: { kind: "none" }, model: "opus", stepKind: "agent" } });
-    assert.match(security, /<span class="step-agent">review-security, opus \(configured\), \$0\.10, 450 tokens<\/span>/);
+    const status = finishedJob(usage);
+    const events = [...PHASE_EVENTS, finished(2)];
+    assert.equal(stepView(status, events, "build", "opus").step.who, "builder, claude-opus-5-5, round 1 $0.40, round 2 $0.25, total $0.65, 1600 tokens");
+    assert.equal(stepView(status, events, "security", "opus").step.who, "review-security, opus (configured), $0.10, 450 tokens");
   });
 });
 
