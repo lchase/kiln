@@ -7,6 +7,8 @@ export interface BoardPayload {
   paused: boolean;
   spend: { usd: number; cap: number | null; blocked: boolean; day: string };
   spendText: string;
+  sandbox: string;
+  tickSeconds: number | null;
   version: string;
   configError: string | null;
 }
