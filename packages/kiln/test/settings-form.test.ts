@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { readSettings, saveSettings } from "../src/settings.js";
-import { changesOf, draftOf, formBody, minutesText, stallPayload, summary, themeBody, type SettingsDoc } from "../ui/lib/settings.js";
+import { blankRepo, blankRoute, blankTrigger, changesOf, commitRow, draftOf, flushEditor, formBody, minutesText, stallPayload, summary, themeBody, withEditors, type SettingsDoc } from "../ui/lib/settings.js";
 
 const keep: string[] = [];
 after(() => {
@@ -109,5 +109,78 @@ describe("settings form (new page)", () => {
     function load(): SettingsDoc {
       return config({}).load();
     }
+  });
+});
+
+describe("settings form: repos, triggers, routes, Jira, overlay", () => {
+  it("adds, edits and removes a repo and writes it", () => {
+    const { path, load } = config({});
+    const doc = load();
+    const checkout = (doc.repos.web as { path: string }).path;
+    let draft = draftOf(doc);
+    // Add: an editor holds the row until Done, and is left out of the bar while it has no name.
+    let editors = { repo: { index: null as number | null, row: { ...blankRepo(), path: checkout } } };
+    assert.deepEqual(changesOf(draftOf(doc), withEditors(draft, editors)), []);
+    editors = { repo: { index: null, row: { ...blankRepo(), name: "api", path: checkout, test: "make test", deliver: "pr" as never, base: "dev" } } };
+    assert.deepEqual(changesOf(draftOf(doc), withEditors(draft, editors)).map((c) => c.field), ["api added"]);
+    const flushed = flushEditor(draft, editors, "repo");
+    assert.equal(flushed.error, undefined);
+    draft = flushed.draft;
+    const saved = saveSettings(path, formBody(doc, draft), undefined, {});
+    assert.ok(saved.ok, JSON.stringify(saved));
+    const file = JSON.parse(readFileSync(path, "utf8")) as { repos: Record<string, Record<string, unknown>> };
+    assert.deepEqual(Object.keys(file.repos).sort(), ["api", "web"]);
+    assert.equal(file.repos.api?.deliver, "pr");
+    assert.equal(file.repos.api?.base, "dev");
+    // Edit then remove.
+    const next = load();
+    const edited = draftOf(next);
+    edited.repos = edited.repos.filter((repo) => repo.name !== "api").map((repo) => ({ ...repo, test: "npm run check" }));
+    assert.deepEqual(changesOf(draftOf(next), edited).map((c) => c.field), ["api removed", "web test command"]);
+    const again = saveSettings(path, formBody(next, edited), undefined, {});
+    assert.ok(again.ok, JSON.stringify(again));
+    const after = JSON.parse(readFileSync(path, "utf8")) as { repos: Record<string, { test: string }> };
+    assert.deepEqual(Object.keys(after.repos), ["web"]);
+    assert.equal(after.repos.web?.test, "npm run check");
+  });
+
+  it("refuses a repo with no name or a duplicate name, and a route with no trigger", () => {
+    const { load } = config({});
+    const draft = draftOf(load());
+    const noName = flushEditor(draft, { repo: { index: null, row: blankRepo() } }, "repo");
+    assert.equal(noName.error, "Name is required.");
+    const dup = flushEditor(draft, { repo: { index: null, row: { ...blankRepo(), name: "web" } } }, "repo");
+    assert.equal(dup.error, "A repo named web is already in the list.");
+    assert.equal(commitRow(draft.routes, { index: null, row: { ...blankRoute(), id: "r" } }, (row) => row.id, "route", (row) => (row.trigger ? undefined : "Trigger is required.")).ok, false);
+    const renamed = flushEditor(draft, { repo: { index: 0, row: { ...(draft.repos[0] as typeof draft.repos[number]), name: "renamed" } } }, "repo");
+    assert.deepEqual(renamed.draft.repos.map((repo) => repo.name), ["renamed"]);
+  });
+
+  it("writes a trigger and a route, keeping only the fields of the trigger's kind", () => {
+    const { path, load } = config({});
+    const doc = load();
+    const draft = draftOf(doc);
+    draft.triggers.push({ ...blankTrigger(), id: "nightly", kind: "schedule", cron: "0 3 * * *", label: "kiln", maxNew: "2", jql: "stale" });
+    draft.routes.push({ ...blankRoute(), id: "nightly-create", trigger: "nightly", workflow: "feature", repo: "web" });
+    assert.deepEqual(changesOf(draftOf(doc), draft).map((c) => c.field), ["trigger nightly added", "route nightly-create added"]);
+    const saved = saveSettings(path, formBody(doc, draft), undefined, {});
+    assert.ok(saved.ok, JSON.stringify(saved));
+    const file = JSON.parse(readFileSync(path, "utf8")) as { triggers: Record<string, unknown>[]; routes: Record<string, unknown>[] };
+    const nightly = file.triggers.find((trigger) => trigger.id === "nightly");
+    assert.deepEqual(nightly, { id: "nightly", kind: "schedule", cron: "0 3 * * *", label: "kiln", maxNew: 2 });
+    assert.ok(file.triggers.some((trigger) => trigger.id === "sample"));
+    assert.deepEqual(file.routes, [{ id: "nightly-create", trigger: "nightly", action: "create", workflow: "feature", repo: "web" }]);
+  });
+
+  it("writes Jira and overlay fields, and reports the section for each", () => {
+    const { path, load } = config({});
+    const doc = load();
+    const draft = { ...draftOf(doc), jiraAcceptance: "customfield_1", overlayPrompts: "prompts", overlayPaths: "~/a\n\n ~/b " };
+    assert.equal(summary(changesOf(draftOf(doc), draft)), "in Jira: Acceptance field; in Local workflows and skills: Prompt overrides, More skill folders");
+    const saved = saveSettings(path, formBody(doc, draft), undefined, {});
+    assert.ok(saved.ok, JSON.stringify(saved));
+    const file = JSON.parse(readFileSync(path, "utf8")) as { jira: Record<string, string>; overlay: Record<string, unknown> };
+    assert.equal(file.jira.acceptanceField, "customfield_1");
+    assert.deepEqual(file.overlay, { workflows: "wf", prompts: "prompts", skillPaths: ["~/a", "~/b"] });
   });
 });
