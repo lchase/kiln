@@ -19,6 +19,7 @@ import {
   draftOf,
   flushEditor,
   formBody,
+  jiraConnected,
   minutesText,
   summary,
   themeBody,
@@ -130,6 +131,16 @@ export function SettingsPage() {
   const saveBase = useMemo(() => (doc ? draftOf(doc) : undefined), [doc]);
   const effective = useMemo(() => (draft ? withEditors(draft, editors) : undefined), [draft, editors]);
   const changes = useMemo(() => (saveBase && effective ? changesOf(saveBase, effective) : []), [saveBase, effective]);
+  // Leaving with unsaved changes asks first, as the classic page did.
+  useEffect(() => {
+    if (changes.length === 0) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    addEventListener("beforeunload", warn);
+    return () => removeEventListener("beforeunload", warn);
+  }, [changes.length]);
 
   const edit = (patch: Partial<Draft>) => {
     setSaved(false);
@@ -304,6 +315,17 @@ export function SettingsPage() {
     setRowError(undefined);
   };
 
+  // The tab icon is the badge in the theme's accent, so it follows the theme.
+  const paintIcon = async (id: string) => {
+    try {
+      const res = await fetch(`/api/favicon?theme=${encodeURIComponent(id)}`, { headers: { Accept: "application/json" } });
+      const link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+      if (res.ok && link) link.href = ((await res.json()) as { href: string }).href;
+    } catch {
+      // The icon is cosmetic.
+    }
+  };
+
   // The theme applies at once and saves on its own, last click wins.
   const queued = useRef<string | undefined>(undefined);
   const busy = useRef(false);
@@ -319,7 +341,10 @@ export function SettingsPage() {
         if (!latest.ok) throw new Error(String(latest.data.error ?? "Could not load settings."));
         const reply = await call("PUT", themeBody(latest.data as unknown as SettingsDoc, id));
         if (!reply.ok) {
-          if (!queued.current) document.documentElement.dataset.theme = shown.current;
+          if (!queued.current) {
+            document.documentElement.dataset.theme = shown.current;
+            void paintIcon(shown.current);
+          }
           setError(String(reply.data.error ?? "Could not save the theme."));
           setFields((reply.data.fields as Fields | undefined) ?? {});
           continue;
@@ -329,13 +354,17 @@ export function SettingsPage() {
         revision.current = next.revision;
         setDoc((was) => (was ? { ...was, revision: next.revision, board: next.board } : was));
       } catch (err) {
-        if (!queued.current) document.documentElement.dataset.theme = shown.current;
+        if (!queued.current) {
+            document.documentElement.dataset.theme = shown.current;
+            void paintIcon(shown.current);
+          }
         setError(err instanceof Error ? err.message : "Could not save the theme.");
       }
     }
     busy.current = false;
   }, [doc]);
   const pickTheme = (id: string) => {
+    void paintIcon(id);
     setError("");
     setFields({});
     document.documentElement.dataset.theme = id;
@@ -347,7 +376,7 @@ export function SettingsPage() {
     ? {
         repos: String(Object.keys(doc.repos).length),
         triggers: String(doc.triggers.length),
-        jira: doc.jira.baseUrl && doc.jira.email && doc.jira.token !== "not set" ? "connected" : "not set up",
+        jira: jiraConnected(doc.jira) ? "connected" : "not set up",
       }
     : {};
 

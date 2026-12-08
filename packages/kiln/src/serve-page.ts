@@ -37,14 +37,12 @@ import type { ActivityEvent } from "./activity.js";
 import type { ArtifactEntry } from "./artifacts.js";
 import type { PhaseNode } from "./phase-groups.js";
 import { icon, type IconName } from "./icons.js";
-import { DEFAULT_SANDBOX_DOMAINS } from "./sandbox.js";
 import { renderMarkdown } from "./markdown.js";
 import { kilnVersion } from "./project.js";
 import type { StatusJobView } from "./report.js";
 import { formatSpend, type SpendSnapshot } from "./rails.js";
 import { DEFAULT_STALL_TIMEOUT_MS } from "./schemas.js";
-import { SECRET_PLACEHOLDER } from "./schemas.js";
-import { BOARD_THEME_CHOICES, DEFAULT_BOARD_THEME, type BoardThemeId } from "./theme.js";
+import { DEFAULT_BOARD_THEME, type BoardThemeId } from "./theme.js";
 import type { TriggerRow } from "./triggers.js";
 import { listWorkflowNames } from "./workflow.js";
 
@@ -55,7 +53,7 @@ export interface ServeRepoOption {
   hasTest?: boolean;
 }
 
-export type AppSection = "pipeline" | "inbox" | "repos" | "history" | "stats" | "report" | "settings" | "job" | "triggers";
+export type AppSection = "pipeline" | "inbox" | "repos" | "history" | "stats" | "report" | "job" | "triggers";
 
 export interface ServePageOptions {
   csrf: string;
@@ -67,7 +65,7 @@ export interface ServePageOptions {
   paused?: boolean;
   spend?: SpendSnapshot;
   /** Which list `renderConsole` draws. The serve shell passes this through `renderApp`. */
-  section?: "pipeline" | "repos" | "history" | "settings";
+  section?: "pipeline" | "repos" | "history";
   repo?: string;
   /** Board palette. Missing uses Kiln. */
   theme?: BoardThemeId;
@@ -82,7 +80,7 @@ export interface BoardClock {
 }
 
 /** The step page: one step of a job, `/jobs/<id>/steps/<step>`. */
-/** Settings sections, in nav order. `/settings/<id>` opens one. Server and script share this list. */
+/** Settings sections. `/settings/<id>` opens one in the React page, which keeps its own copy of this list. */
 export const SETTINGS_SECTIONS = [
   { id: "repos", title: "Repos" },
   { id: "limits", title: "Limits and retries" },
@@ -100,19 +98,6 @@ export function isSettingsSection(value: string): value is SettingsSectionId {
   return SETTINGS_SECTIONS.some((section) => section.id === value);
 }
 
-/** Short facts beside the nav links. Only counts and a word, never a secret. */
-export interface SettingsFacts {
-  repos?: number;
-  triggers?: number;
-  jira?: "connected" | "not set up";
-}
-
-/** Jira is connected when a base URL, an email, and a token (file or env) are all present. */
-export function jiraFact(jira: { baseUrl?: string; email?: string; apiToken?: string } | undefined, envToken?: string): "connected" | "not set up" {
-  const present = (value: string | undefined) => Boolean(value && value.trim());
-  return present(jira?.baseUrl) && present(jira?.email) && (present(jira?.apiToken) || present(envToken)) ? "connected" : "not set up";
-}
-
 export interface AppModel {
   css: string;
   section: AppSection;
@@ -123,9 +108,6 @@ export interface AppModel {
   stats?: StatsDocument;
   report?: DayReport;
   triggers?: TriggerRow[];
-  /** Open Settings section. Missing is `repos`. */
-  settingsSection?: SettingsSectionId;
-  settingsFacts?: SettingsFacts;
 }
 
 const LIVE_SCRIPT = readFileSync(join(packageRoot(), "assets", "serve.js"), "utf8");
@@ -183,6 +165,12 @@ function faviconLink(css: string, theme: BoardThemeId): string {
 /** The tab icon for the React shell: the same badge the old pages draw, in the theme's accent. */
 export function shellFaviconLink(theme: BoardThemeId): string {
   return faviconLink(boardStylesheet(), theme);
+}
+
+/** The tab icon href for a theme, for the React Settings page to swap in when the theme changes. */
+export function shellFaviconHref(theme: BoardThemeId): string {
+  const accent = themeAccent(boardStylesheet(), theme);
+  return `data:image/svg+xml,${encodeURIComponent(faviconSvg(accent.fill, accent.stroke))}`;
 }
 
 export function renderConsole(css: string, attention: AttentionView, page?: ServePageOptions): string {
@@ -284,7 +272,7 @@ export function renderMessagePage(
 
 function navHtml(model: AppModel): string {
   const board = model.board;
-  const item = (href: string, id: string, label: string, section: AppSection, glyph: IconName, badge?: number) => {
+  const item = (href: string, id: string, label: string, section: AppSection | "settings", glyph: IconName, badge?: number) => {
     const current = model.section === section ? ` aria-current="page"` : "";
     const count = badge !== undefined && badge > 0 ? `<span class="badge">${badge}</span>` : "";
     const extra = id === "open-settings" ? ` id="open-settings"` : "";
@@ -311,10 +299,6 @@ ${item("/settings", "open-settings", "Settings", "settings", "settings")}
 
 function mainHtml(model: AppModel, page: ServePageOptions): string {
   const error = `<p class="meta config-error" id="config-error" role="status"${page.configError ? "" : " hidden"}>${escapeHtml(page.configError ?? "")}</p>`;
-  if (model.section === "settings") {
-    const facts = model.settingsFacts ?? { repos: page.repos.length };
-    return `${error}<main class="main"><section id="settings" aria-label="Settings"><header class="settings-header"><h2>Settings</h2><p class="meta settings-path" id="settings-path"></p></header>${settingsForm(page.theme ?? DEFAULT_BOARD_THEME, model.settingsSection ?? "repos", facts)}</section></main>`;
-  }
   if (model.section === "stats" && model.stats) {
     return `${error}<main class="main">${statsHtml(model.stats)}</main>`;
   }
@@ -1053,391 +1037,6 @@ function intakeSheet(intake: ServePageOptions, attention: AttentionView): string
 </div>
 </form>
 </section>`;
-}
-
-function themePicker(selected: BoardThemeId): string {
-  const buttons = BOARD_THEME_CHOICES.map((theme) => {
-    const on = theme.id === selected;
-    return `<button type="button" class="theme" data-theme-choice="${theme.id}" aria-pressed="${on ? "true" : "false"}"><span class="theme-swatch" data-theme="${theme.id}" aria-hidden="true"><span class="swatch bg"></span><span class="swatch panel"></span><span class="swatch card"></span><span class="swatch accent"></span></span><span class="theme-label">${escapeHtml(theme.label)}</span></button>`;
-  }).join("");
-  return `<div class="themes" id="theme-pick" role="group" aria-label="Theme">${buttons}</div>`;
-}
-
-function settingsNav(active: SettingsSectionId, facts: SettingsFacts): string {
-  const links = SETTINGS_SECTIONS.map(({ id, title }) => {
-    const current = id === active ? ` aria-current="page"` : "";
-    return `<a href="/settings/${id}"${current}><span>${escapeHtml(title)}</span>${settingsFact(id, facts)}</a>`;
-  }).join("");
-  return `<nav class="settings-nav" id="settings-nav" aria-label="Settings sections">${links}</nav>`;
-}
-
-function settingsFact(id: SettingsSectionId, facts: SettingsFacts): string {
-  if (id === "repos" || id === "triggers") {
-    const value = facts[id];
-    return `<span class="settings-fact" data-settings-fact="${id}">${value === undefined ? "" : String(value)}</span>`;
-  }
-  if (id === "jira") {
-    const state = facts.jira === "connected" ? ` data-state="connected"` : "";
-    return `<span class="settings-fact" data-settings-fact="jira"${state}>${facts.jira ?? ""}</span>`;
-  }
-  return "";
-}
-
-interface SettingRow {
-  /** The control's id. The explanation, error, and warning ids derive from it. */
-  id: string;
-  label: string;
-  /** One line on what the setting does and what blank means. Trusted markup. */
-  explain: string;
-  /** `data-error` key for server validation errors. */
-  error: string;
-  /** Add a warning slot the script fills when the saved value is a problem. */
-  warn?: boolean;
-  /** A second muted line, such as how to fill the control. */
-  hint?: string;
-  /**
-   * The control is a group (a `.seg`), which a `<label for>` cannot name. The
-   * label is then a `<p id="<id>-label">` the group names with `aria-labelledby`.
-   */
-  group?: boolean;
-  /** Control markup, given the `aria-describedby` value to put on it. */
-  control: (describedBy: string) => string;
-}
-
-/** A setting row: label, one line of explanation, warning and error slots, then the control. */
-function settingRow(row: SettingRow): string {
-  const ids = [`${row.id}-explain`, ...(row.hint ? [`${row.id}-hint`] : []), ...(row.warn ? [`${row.id}-warn`] : []), `${row.id}-error`];
-  return `<div class="setting-row">
-<div class="setting-text">${row.group ? `<p class="setting-label" id="${row.id}-label">${escapeHtml(row.label)}</p>` : `<label class="setting-label" for="${row.id}">${escapeHtml(row.label)}</label>`}
-<p class="setting-explain" id="${row.id}-explain">${row.explain}</p>${row.hint ? `
-<p class="setting-explain" id="${row.id}-hint">${escapeHtml(row.hint)}</p>` : ""}${row.warn ? `
-<div class="setting-warn" id="${row.id}-warn" hidden></div>` : ""}
-<p class="field-error" id="${row.id}-error" data-error="${row.error}" hidden></p></div>
-<div class="setting-control">${row.control(ids.join(" "))}</div>
-</div>`;
-}
-
-/** Section heading and one line on what it holds. */
-function settingsPane(id: SettingsSectionId, active: SettingsSectionId, description: string, body: string, extraClass = "", action = ""): string {
-  const title = SETTINGS_SECTIONS.find((section) => section.id === id)?.title ?? id;
-  const hidden = id === active ? "" : " hidden";
-  const cls = extraClass ? `settings-pane ${extraClass}` : "settings-pane";
-  const head = `<header class="settings-pane-head"><h2 id="settings-${id}-title">${escapeHtml(title)}</h2><p class="meta">${escapeHtml(description)}</p></header>`;
-  const top = action ? `<div class="settings-pane-top">${head}${action}</div>` : head;
-  return `<section class="${cls}" id="settings-${id}" aria-labelledby="settings-${id}-title"${hidden}>
-${top}
-${body}</section>`;
-}
-
-function settingsForm(theme: BoardThemeId, active: SettingsSectionId, facts: SettingsFacts): string {
-  const panes = [
-    settingsPane(
-      "repos",
-      active,
-      "Checkouts Kiln may run jobs in. A job works in its own worktree and leaves your files alone.",
-      `<div class="repo-table-wrap">
-<table class="repo-table">
-<thead><tr><th scope="col">Name</th><th scope="col">Delivers as</th><th scope="col">Test command</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
-<tbody id="repo-list"></tbody>
-</table>
-</div>
-<div id="repo-editor" class="repo-editor" hidden>
-<div class="repo-editor-head" id="repo-editor-head"><h3 id="repo-editor-title"></h3><span class="repo-editor-path" id="repo-editor-path"></span></div>
-<div class="repo-ident" data-repo-ident="name"><label class="field"><span class="k">Name</span><input id="repo-name" type="text" autocomplete="off" spellcheck="false"></label>
-<p class="field-error" data-error="name" hidden></p></div>
-<div class="repo-ident" data-repo-ident="path"><div class="field"><span class="k">Path</span><div class="path-row"><input id="repo-path" type="text" autocomplete="off" spellcheck="false" placeholder="~/code/web" aria-label="Path"><button type="button" class="pick" id="repo-browse">Browse</button></div></div>
-<div class="fs" id="repo-browser" hidden></div>
-<p class="field-error" data-error="path" hidden></p></div>
-<div class="repo-grid">
-<div class="field"><label class="k" for="repo-test">Test command</label><input id="repo-test" type="text" autocomplete="off" spellcheck="false" placeholder="npm test" aria-describedby="hint-repo-test">
-<p class="hint" id="hint-repo-test">Runs in the job's worktree after each build.</p>
-<p class="field-error" data-error="test" hidden></p></div>
-<div class="field" id="repo-base-field"><label class="k" for="repo-base">Base branch</label><input id="repo-base" type="text" autocomplete="off" spellcheck="false" placeholder="main" aria-describedby="hint-repo-base">
-<p class="hint" id="hint-repo-base">Pull requests target this branch.</p>
-<p class="field-error" data-error="base" hidden></p></div>
-</div>
-<fieldset id="repo-deliver" class="field repo-deliver"><legend class="k">When a job is approved</legend>
-<div class="repo-choices">
-<label class="repo-choice"><input type="radio" name="repo-deliver" value="pr"><span><span class="repo-choice-title">Open a draft pull request</span><span class="repo-choice-note">Kiln pushes the branch. You merge.</span></span></label>
-<label class="repo-choice"><input type="radio" name="repo-deliver" value="local" checked><span><span class="repo-choice-title">Keep a local branch</span><span class="repo-choice-note">Nothing is pushed.</span></span></label>
-</div>
-<p class="field-error" data-error="deliver" hidden></p>
-</fieldset>
-<details class="repo-more" id="repo-more">
-<summary>Naming and limits for this repo</summary>
-<p class="hint">Pull request title, branch name, attempts, and fix rounds. Each falls back to the global setting.</p>
-<div class="repo-grid">
-<div class="field"><label class="k" for="repo-pr-title">Pull request title template</label><input id="repo-pr-title" type="text" autocomplete="off" spellcheck="false" aria-describedby="hint-pr-title">
-<p class="hint" id="hint-pr-title">Empty uses the default, [{issue}] {title}, which renders as [ABC-123] Title. {type} fills in feat, fix, and so on from the approver, for example {type}: {title}.</p>
-<p class="field-error" data-error="prTitle" hidden></p></div>
-<div class="field"><label class="k" for="repo-branch">Branch name template</label><input id="repo-branch" type="text" autocomplete="off" spellcheck="false" aria-describedby="hint-branch">
-<p class="hint" id="hint-branch">Empty uses the default, {issue}-{slug}, which renders as ABC-123-slug.</p>
-<p class="field-error" data-error="branch" hidden></p></div>
-<div class="field"><label class="k" for="repo-max-attempts">Max attempts</label><input id="repo-max-attempts" type="number" min="1" step="1" aria-describedby="hint-repo-attempts">
-<p class="hint" id="hint-repo-attempts">Empty uses the global setting.</p>
-<p class="field-error" data-error="repoAttempts" hidden></p></div>
-<div class="field"><label class="k" for="repo-max-fix-rounds">Max fix rounds</label><input id="repo-max-fix-rounds" type="number" min="1" step="1" aria-describedby="hint-repo-rounds">
-<p class="hint" id="hint-repo-rounds">Empty uses the global setting.</p>
-<p class="field-error" data-error="repoRounds" hidden></p></div>
-</div>
-</details>
-<div class="repo-editor-foot">
-<button type="button" class="repo-remove" id="repo-remove">Remove repo</button>
-<div class="repo-remove-confirm" id="repo-remove-confirm" role="group" aria-labelledby="repo-remove-text" hidden><span id="repo-remove-text"></span><button type="button" class="repo-remove" id="repo-remove-yes">Remove</button><button type="button" id="repo-remove-keep">Keep</button></div>
-<button type="button" id="repo-done">Done</button>
-</div>
-</div>`,
-      "",
-      `<button type="button" class="btn" id="repo-add">Add repo</button>`,
-    ),
-    settingsPane(
-      "limits",
-      active,
-      "How many jobs run, how much they may spend, and when Kiln stops retrying.",
-      `<div class="setting-rows">
-${settingRow({
-  id: "max-concurrent",
-  label: "Jobs at once",
-  explain: "How many jobs may run at the same time.",
-  error: "maxConcurrent",
-  control: (describedBy) => `<input id="max-concurrent" type="number" min="1" step="1" aria-describedby="${describedBy}">`,
-})}
-${settingRow({
-  id: "daily-dollar-cap",
-  label: "Daily spending cap",
-  explain: `No new job starts once today's cost reaches this. Blank means no cap. <span id="daily-dollar-cap-spent"></span>`,
-  error: "dailyDollarCap",
-  control: (describedBy) =>
-    `<div class="setting-unit"><span class="setting-affix">$</span><input id="daily-dollar-cap" type="number" min="0" step="0.01" placeholder="no cap" aria-describedby="${describedBy}"></div>`,
-})}
-${settingRow({
-  id: "stall-timeout",
-  label: "Stop a silent run after",
-  explain: "A run that prints nothing for this long is stopped and retried. 0 turns this off.",
-  error: "stallTimeoutMs",
-  warn: true,
-  control: (describedBy) =>
-    `<div class="setting-unit"><input id="stall-timeout" type="number" min="0" step="any" aria-describedby="${describedBy} stall-timeout-unit"><span class="setting-affix" id="stall-timeout-unit">minutes</span></div>`,
-})}
-${settingRow({
-  id: "max-attempts",
-  label: "Attempts per job",
-  explain: "A crashed or stalled run is retried up to this many times, then waits for you.",
-  error: "maxAttempts",
-  control: (describedBy) => `<input id="max-attempts" type="number" min="1" step="1" aria-describedby="${describedBy}">`,
-})}
-${settingRow({
-  id: "max-same-fingerprint",
-  label: "Stop after the same failure",
-  explain: "A job waits for you after this many times in a row with an identical error.",
-  error: "maxSameFingerprint",
-  control: (describedBy) =>
-    `<div class="setting-unit"><input id="max-same-fingerprint" type="number" min="1" step="1" aria-describedby="${describedBy} max-same-fingerprint-unit"><span class="setting-affix" id="max-same-fingerprint-unit">times</span></div>`,
-})}
-${settingRow({
-  id: "max-fix-rounds",
-  label: "Fix rounds on a pull request",
-  explain: "How many times Kiln answers failed checks or review comments before it stops.",
-  error: "maxFixRounds",
-  control: (describedBy) => `<input id="max-fix-rounds" type="number" min="1" step="1" aria-describedby="${describedBy}">`,
-})}
-${settingRow({
-  id: "adapter-mode",
-  label: "Agent",
-  explain: "What runs each agent step. Mock makes no model calls and is for testing Kiln.",
-  error: "adapter",
-  group: true,
-  control: (describedBy) => `<div class="seg" id="adapter-mode" role="group" aria-labelledby="adapter-mode-label" aria-describedby="${describedBy}">
-<button type="button" data-adapter="claude-code" aria-pressed="true">Claude Code</button>
-<button type="button" data-adapter="mock" aria-pressed="false">Mock (no model calls, for testing)</button>
-</div>`,
-})}
-${settingRow({
-  id: "keep-worktrees",
-  label: "Keep finished worktrees",
-  explain: "Off: Kiln removes a finished run's worktree. On: only <code>kiln clean --apply</code> removes them.",
-  error: "keepWorktrees",
-  control: (describedBy) => `<input id="keep-worktrees" type="checkbox" aria-describedby="${describedBy}">`,
-})}
-</div>`,
-    ),
-    settingsPane(
-      "sandbox",
-      active,
-      "Whether agent steps run in a container, and which sites they may reach.",
-      `<div class="setting-rows">
-${settingRow({
-  id: "sandbox-mode",
-  label: "Run agents in Docker",
-  explain: "Each agent step runs in a container that can reach only the sites below.",
-  error: "sandbox.mode",
-  warn: true,
-  control: (describedBy) =>
-    `<button type="button" class="switch" id="sandbox-mode" role="switch" aria-checked="false" aria-describedby="${describedBy} sandbox-check"><span class="switch-knob" aria-hidden="true"></span></button>`,
-})}
-${settingRow({
-  id: "sandbox-domains",
-  label: "Sites agents may reach",
-  explain: "Used only when the sandbox is on. Blank uses the default list: the Anthropic API, npm, and GitHub.",
-  error: "sandbox.allowDomains",
-  hint: "One host per line.",
-  control: (describedBy) =>
-    `<textarea id="sandbox-domains" rows="4" spellcheck="false" placeholder="${DEFAULT_SANDBOX_DOMAINS.map(escapeHtml).join("&#10;")}" aria-describedby="${describedBy}"></textarea>
-<button type="button" class="btn setting-reset" id="sandbox-domains-reset" data-default-domains="${escapeHtml(DEFAULT_SANDBOX_DOMAINS.join(" "))}">Reset to default list</button>`,
-})}
-</div>
-<div class="setting-warn setting-check" id="sandbox-check" role="status" hidden></div>`,
-    ),
-    settingsPane(
-      "triggers",
-      active,
-      "What starts work on its own, and where that work goes.",
-      `<div id="trigger-editor" hidden>
-<label class="field"><span class="k">Id</span><input id="trigger-id" type="text" autocomplete="off" spellcheck="false"></label>
-<p class="field-error" data-error="trigger.id" hidden></p>
-<div class="field"><span class="k">Enabled</span><div class="seg" id="trigger-enabled" role="group" aria-label="Enabled">
-<button type="button" data-enabled="true" aria-pressed="true">On</button>
-<button type="button" data-enabled="false" aria-pressed="false">Off</button>
-</div></div>
-<div class="field"><span class="k">Kind</span><div class="seg" id="trigger-kind" role="group" aria-label="Trigger kind">
-<button type="button" data-kind="schedule" aria-pressed="true">schedule</button>
-<button type="button" data-kind="jira" aria-pressed="false">jira</button>
-<button type="button" data-kind="pr" aria-pressed="false">pr</button>
-</div></div>
-<div data-for-kind="schedule">
-<label class="field"><span class="k">Cron</span><input id="trigger-cron" type="text" autocomplete="off" spellcheck="false" placeholder="0 * * * *"></label>
-<p class="hint">Five fields, local time. review-requests defaults to 0 * * * *.</p>
-<label class="field"><span class="k">Label</span><input id="trigger-label" type="text" autocomplete="off" spellcheck="false" placeholder="kiln-review"></label>
-<label class="field"><span class="k">Max new</span><input id="trigger-max-new" type="number" min="1" step="1" placeholder="3"></label>
-<p class="hint">New review jobs one fire may create.</p>
-<label class="field"><span class="k">Max queued</span><input id="trigger-max-queued" type="number" min="1" step="1" placeholder="5"></label>
-<p class="hint">Queued or running review jobs at once.</p>
-</div>
-<div data-for-kind="jira" hidden>
-<label class="field"><span class="k">Every</span><input id="trigger-every" type="text" autocomplete="off" spellcheck="false" placeholder="5m"></label>
-<p class="hint">30s, 5m, or 1h. Default 5m.</p>
-<label class="field"><span class="k">JQL</span><input id="trigger-jql" type="text" autocomplete="off" spellcheck="false"></label>
-<p class="hint">When set, this replaces label and status.</p>
-<label class="field"><span class="k">Label</span><input id="trigger-jira-label" type="text" autocomplete="off" spellcheck="false"></label>
-<label class="field"><span class="k">Status</span><input id="trigger-status" type="text" autocomplete="off" spellcheck="false"></label>
-<div class="field"><span class="k">Repo</span><div id="trigger-repo"></div></div>
-</div>
-<div data-for-kind="pr" hidden>
-<p class="hint">Pull request activity on Kiln-owned pull requests. No extra fields.</p>
-</div>
-<p class="field-error" data-error="trigger.form" hidden></p>
-<div class="d-actions"><button type="button" data-row-done="triggers">Done</button></div>
-</div>
-<div id="trigger-list"></div>
-<div class="d-actions"><button type="button" data-row-add="triggers">Add trigger</button></div>
-<h3>Routes</h3>
-<div id="route-editor" hidden>
-<label class="field"><span class="k">Id</span><input id="route-id" type="text" autocomplete="off" spellcheck="false"></label>
-<p class="field-error" data-error="route.id" hidden></p>
-<div class="field"><span class="k">Trigger</span><div id="route-trigger"></div></div>
-<div class="field"><span class="k">Action</span><div class="seg" id="route-action" role="group" aria-label="Route action">
-<button type="button" data-action="create" aria-pressed="true">create</button>
-<button type="button" data-action="attach" aria-pressed="false">attach</button>
-</div></div>
-<div class="field"><span class="k">Workflow</span><div id="route-workflow"></div></div>
-<p class="hint">Used when the action is create.</p>
-<div class="field"><span class="k">Repo</span><div id="route-repo"></div></div>
-<p class="field-error" data-error="route.form" hidden></p>
-<div class="d-actions"><button type="button" data-row-done="routes">Done</button></div>
-</div>
-<div id="route-list"></div>
-<div class="d-actions"><button type="button" data-row-add="routes">Add route</button></div>`,
-    ),
-    settingsPane(
-      "jira",
-      active,
-      "The Jira site Kiln reads issues from.",
-      `<div class="field"><label class="k" for="jira-base">Base URL</label><input id="jira-base" type="text" autocomplete="off" spellcheck="false" placeholder="https://example.atlassian.net">
-<p class="field-error" data-error="jira.baseUrl" hidden></p></div>
-<div class="field"><label class="k" for="jira-email">Email</label><input id="jira-email" type="text" autocomplete="off" spellcheck="false" placeholder="dev@example.com">
-<p class="field-error" data-error="jira.email" hidden></p></div>
-<div class="field"><label class="k" for="jira-acceptance">Acceptance field</label><input id="jira-acceptance" type="text" autocomplete="off" spellcheck="false" placeholder="customfield_10001">
-<p class="hint">Optional. When set, Kiln reads acceptance criteria from this field. Empty uses the Jira field named Acceptance criteria.</p>
-<p class="field-error" data-error="jira.acceptanceField" hidden></p></div>
-<div class="field"><span class="k">API token</span><p class="meta" id="jira-token">not set</p>
-<p class="hint">Set JIRA_API_TOKEN in the environment. This page does not store a token.</p>
-<p class="field-error" data-error="jira.apiToken" hidden></p></div>`,
-      "stack",
-    ),
-    settingsPane(
-      "workflows",
-      active,
-      "Your own workflows, prompts, and skills. Agents get skills only from here.",
-      `<div class="setting-rows">
-${settingRow({
-  id: "overlay-workflows",
-  label: "Local workflows",
-  explain: "A folder of your own workflow files. Blank uses the Kiln home <code>workflows</code> folder.",
-  error: "overlay.workflows",
-  control: (describedBy) =>
-    `<input id="overlay-workflows" type="text" autocomplete="off" spellcheck="false" placeholder="workflows" aria-describedby="${describedBy}">`,
-})}
-${settingRow({
-  id: "overlay-prompts",
-  label: "Prompt overrides",
-  explain: "A folder of prompt files that replace the shipped ones. Blank uses the Kiln home <code>prompts</code> folder.",
-  error: "overlay.prompts",
-  control: (describedBy) =>
-    `<input id="overlay-prompts" type="text" autocomplete="off" spellcheck="false" placeholder="prompts" aria-describedby="${describedBy}">`,
-})}
-${settingRow({
-  id: "overlay-skills",
-  label: "Skills folder",
-  explain: "A folder holding one folder per skill, each with a <code>SKILL.md</code>. Blank uses the Kiln home <code>skills</code> folder.",
-  error: "overlay.skills",
-  warn: true,
-  control: (describedBy) =>
-    `<input id="overlay-skills" type="text" autocomplete="off" spellcheck="false" placeholder="skills" aria-describedby="${describedBy}">`,
-})}
-${settingRow({
-  id: "overlay-skill-paths",
-  label: "More skill folders",
-  explain: "Agents do not see your Claude Code plugins or skills. List a plugin's <code>skills</code> folder here to give agents that skill.",
-  error: "overlay.skillPaths",
-  warn: true,
-  control: (describedBy) =>
-    `<textarea id="overlay-skill-paths" rows="3" spellcheck="false" placeholder="~/skills" aria-describedby="${describedBy}"></textarea>`,
-  hint: "One folder per line.",
-})}
-<div class="setting-row">
-<div class="setting-text"><p class="setting-label" id="overlay-skill-names-label">Skills agents will see</p>
-<p class="setting-explain">From the saved folders, then the ones built into Kiln. Save to check new ones.</p></div>
-<div class="setting-control" id="overlay-skill-names" role="region" aria-labelledby="overlay-skill-names-label" aria-live="polite"></div>
-</div>
-</div>`,
-    ),
-    settingsPane("appearance", active, "How this board looks.", `<p class="hint">Color palette for this board. The choice applies immediately and is saved here.</p>
-${themePicker(theme)}
-<p class="field-error" data-error="board.theme" hidden></p>`),
-    settingsPane(
-      "file",
-      active,
-      "The whole config file as JSON.",
-      `<label class="field"><span class="k">kiln.config.json</span><textarea id="settings-json" rows="18" spellcheck="false" aria-describedby="advanced-hint advanced-errors"></textarea></label>
-<p class="hint" id="advanced-hint">Saving this section writes the JSON below. A secret is shown as ${escapeHtml(SECRET_PLACEHOLDER)}. Saving that placeholder keeps the current value. Set JIRA_API_TOKEN in the environment. Invalid JSON is not written.</p>
-<p class="field-error" id="advanced-errors" data-error="file" hidden></p>`,
-    ),
-  ];
-  return `<form id="settings-form" class="intake-form settings-form">
-<div class="settings-layout">
-${settingsNav(active, facts)}
-${panes.join("\n")}
-</div>
-<div class="settings-foot">
-<p class="form-error" id="settings-error" role="alert" hidden></p>
-<p class="saved" id="settings-saved" role="status" hidden>Saved</p>
-<div class="settings-unsaved" id="settings-unsaved" role="status" hidden>
-<p class="settings-unsaved-text"><span class="settings-unsaved-count" id="settings-unsaved-count"></span><span class="settings-unsaved-list" id="settings-unsaved-list"></span></p>
-<button type="button" class="btn" id="settings-discard">Discard</button>
-<button type="submit" class="btn primary" id="settings-save">Save changes</button>
-</div>
-</div>
-</form>`;
 }
 
 function repoListKey(repos: readonly ServeRepoOption[]): string {

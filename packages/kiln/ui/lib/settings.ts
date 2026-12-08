@@ -502,3 +502,8 @@ export function flushEditor(draft: Draft, editors: Editors, kind: RowKind): { dr
   const e = editors.route as Editing<RouteRow>;
   return done(commitRow(draft.routes, e, KEY_OF.route, "route", routeProblem), (routes) => ({ ...draft, routes }), (index) => ({ ...editors, route: { index, row: e.row } }));
 }
+
+/** Jira is connected when a base URL, an email, and a token (file or env) are all present. The token value is never sent. */
+export function jiraConnected(jira: SettingsDoc["jira"]): boolean {
+  return Boolean(jira.baseUrl?.trim() && jira.email?.trim() && jira.token !== "not set");
+}
