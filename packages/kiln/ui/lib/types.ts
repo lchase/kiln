@@ -239,3 +239,35 @@ export interface StepPageView {
   events: LiveEvent[];
   result: StepResultView;
 }
+
+/** GET /api/stats, /api/report, /api/triggers. Mirror src/board-view.ts and src/triggers.ts. */
+export interface Spend { day: string; usd: number; cap: number | null; blocked: boolean }
+export interface LedgerRow { repo: string; jobId: string; reasons: { reason: string; count: number }[]; total: number }
+export interface StatsDoc {
+  window: "today" | "7d" | "30d";
+  since: string;
+  spend: Spend;
+  windowUsd: number;
+  costByRepo: { repo: string; usd: number }[];
+  costByWorkflow: { workflow: string; usd: number }[];
+  runs: { started: number; finished: number; failed: number };
+  failuresByClass: { class: string; count: number }[];
+  interventions: { total: number; rows: LedgerRow[] };
+}
+export interface DayRun { jobId: string; repo: string; title: string; outcome: "running" | "ok" | "failed"; failureClass?: string; usd: number | null; at: string }
+export interface DayReportDoc { day: string; spend: Spend; runs: DayRun[]; interventions: { total: number; rows: LedgerRow[] } }
+export interface TriggerRowDoc {
+  id: string;
+  kind: string;
+  enabled: boolean;
+  schedule: string;
+  label?: string;
+  maxNew?: number;
+  maxQueued?: number;
+  repoLabels?: { repo: string; label: string }[];
+  nextFire?: string;
+  lastFire?: string;
+  lastError?: string;
+  lastErrorAt?: string;
+  recent: { ts: string; event: string; summary: string }[];
+}

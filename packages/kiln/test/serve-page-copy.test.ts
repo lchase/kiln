@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { cronPhrase, tabTitle } from "../src/serve-page.js";
+import { tabTitle } from "../src/serve-page.js";
+import { cronPhrase } from "../ui/lib/time.js";
 
 describe("plain copy on the serve pages", () => {
   it("shows the needs-you count in the tab title only when it is above zero", () => {
