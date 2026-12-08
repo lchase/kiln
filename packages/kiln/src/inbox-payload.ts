@@ -1,5 +1,4 @@
 import { buildInbox, inboxCounts, type InboxExtras, type InboxItem, type InboxKind, type Recommendation } from "./inbox-view.js";
-import { previewOf } from "./artifacts.js";
 import { formatCost, formatDuration, type JobView } from "./job-view.js";
 import { VERDICT_STEPS, decisionBody, phaseDetailHtml, safeUrl } from "./view-helpers.js";
 
@@ -73,7 +72,7 @@ function factsOf(item: InboxItem, waitingOn: { title: string }[]): { label: stri
   if (kind === "decide") {
     const reviews = decisionOf(job).verdicts.filter((v) => v.label !== "Approver" && v.label !== "Merged review");
     facts.push(
-      ["Approver", extras.approver ? `${extras.approver.decision} \u00b7 ${previewOf(extras.approver.reason)}` : undefined],
+      ["Approver", extras.approver?.decision],
       ["Reviews", reviews.length ? reviews.map((v) => `${v.label} ${v.verdict}`).join(" \u00b7 ") : undefined],
       ["Evidence", evidence],
       ["Waiting on this", waiting],

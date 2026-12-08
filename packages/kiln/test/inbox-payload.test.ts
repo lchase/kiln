@@ -83,7 +83,7 @@ describe("the Inbox payload", () => {
     })).items.find((item) => item.jobId === "gate");
     assert.equal(row?.meta, "web \u00b7 feature \u00b7 14m run \u00b7 $1.84 \u00b7 +184 \u221222 in 7 files");
     assert.deepEqual(row?.facts, [
-      { label: "Approver", value: "APPROVE \u00b7 Matches the spec." },
+      { label: "Approver", value: "APPROVE" },
       { label: "Reviews", value: "Security PASS \u00b7 UX 1 note" },
       { label: "Evidence", value: "4 of 4 claims proven" },
       { label: "Waiting on this", value: "\u201cScheduled report emails\u201d, \u201cgone\u201d" },
