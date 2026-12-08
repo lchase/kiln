@@ -14,6 +14,16 @@ export interface BoardPayload {
 /** GET /api/pipeline. Mirrors src/pipeline-view.ts: keep the two in step. */
 export type Column = "queued" | "running" | "needs-you" | "needs-hand" | "done";
 
+export interface ChainPill {
+  label: string;
+  state: "done" | "failed" | "current" | "human" | "upcoming";
+  title: string;
+}
+export type ChainGroup =
+  | { kind: "pill"; pill: ChainPill }
+  | { kind: "quiet"; name: string; count: number; title: string }
+  | { kind: "parallel"; pills: ChainPill[] };
+
 export interface CardView {
   jobId: string;
   title: string;
@@ -25,6 +35,7 @@ export interface CardView {
   column: Column;
   latestEventAt?: string;
   cost?: string;
+  chain?: ChainGroup[];
   track?: { segs: { cls: "done" | "failed" | "current" | "upcoming"; label: string }[]; label: string };
   launchFix?: { repo: string; field: string };
   queued?: {

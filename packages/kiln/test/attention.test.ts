@@ -14,6 +14,7 @@ import {
 } from "../src/report.js";
 import { buildBoard, jobDetail } from "../src/board-view.js";
 import { renderApp, renderConsole } from "../src/serve-page.js";
+import { cardsOf, columnIds } from "./pipeline-cards.js";
 import type { Observation, ObservedJob } from "../src/reconcile.js";
 import { leafStepIds, workflowLeafSteps, workflowStepPlan } from "../src/workflow.js";
 
@@ -205,29 +206,21 @@ describe("attention view", () => {
     const changed = jobs.map((item) => (item.jobId === "queued" ? { ...item, state: "running" as const } : item));
     assert.notEqual(buildAttention(changed).revision, attention.revision);
 
-    const page = (section: "pipeline" | "repos" | "history") =>
+    const page = (section: "repos" | "history") =>
       renderConsole("/* kiln-serve */", attention, { csrf: "", repos: [], workflows: [], section });
-    // The List view: every row of one column (a needs-you band is a section, the rest are articles).
-    const column = (html: string, name: string) => {
-      const rows = html.match(new RegExp(`<(article|section) class="pl-row[^"]*"[^>]*data-column="${name}"[^]*?</\\1>`, "g")) ?? [];
-      assert.ok(rows.length > 0, name);
-      return rows.join("\n");
-    };
-    const html = page("pipeline");
+    const html = page("repos");
     assert.match(html, /\(1\) Kiln/);
     assert.doesNotMatch(html, /id="graph-panel"/);
-    const needsYou = column(html, "needs-you");
-    assert.match(needsYou, /id="job-human"/);
-    assert.match(needsYou, /<a class="btn primary" href="\/jobs\/human">Review<\/a>/);
-    assert.doesNotMatch(needsYou, /id="job-dead"/);
-    const hand = column(html, "needs-hand");
-    assert.match(hand, /action="\/api\/jobs\/failed\/retry"/);
-    assert.match(hand, /id="job-dead"/);
-    assert.match(hand, /id="job-failed"/);
-    assert.match(hand, /id="job-invalid"/);
-    assert.doesNotMatch(hand, /id="job-human"/);
-    assert.doesNotMatch(hand, /id="job-review"/);
-    assert.doesNotMatch(hand, /id="job-rejected"/);
+    // The Pipeline's columns, as the React page gets them from /api/pipeline.
+    const cards = cardsOf(jobs);
+    const needsYou = columnIds(jobs, "needs-you");
+    assert.ok(needsYou.includes("human"), "needs-you");
+    assert.equal(cards.find((card) => card.jobId === "human")?.needsYou?.action.href, "/jobs/human");
+    assert.ok(!needsYou.includes("dead"));
+    const hand = columnIds(jobs, "needs-hand");
+    assert.equal(cards.find((card) => card.jobId === "failed")?.hand?.retry, true);
+    for (const id of ["dead", "failed", "invalid"]) assert.ok(hand.includes(id), id);
+    for (const id of ["human", "review", "rejected"]) assert.ok(!hand.includes(id), id);
     const repos = page("repos");
     assert.match(repos, /id="job-running"/);
     assert.match(repos, /id="job-queued"/);
@@ -247,7 +240,6 @@ describe("attention view", () => {
     assert.match(history, /id="job-done-old"/);
     assert.match(history, /landed locally/);
     assert.match(history, /id="job-rejected"/);
-    assert.doesNotMatch(html, /Show more/);
   });
 
   it("derives a stacked wait and a step strip from the same status view the CLI prints", () => {
@@ -383,7 +375,7 @@ describe("attention view", () => {
     const decision = probePage.slice(probePage.indexOf('id="decision"'), probePage.indexOf("\n</section>", probePage.indexOf('id="decision"')));
     assert.match(decision, /Which runner\?/);
     assert.doesNotMatch(decision, /should not show for an investigation/);
-    assert.match(renderConsole("", attention), /<a class="btn primary" href="\/jobs\/probe">Review<\/a>/);
+    assert.equal(cardsOf(jobs).find((card) => card.jobId === "probe")?.needsYou?.action.href, "/jobs/probe");
   });
 
   it("leaves a scheduled retry out of attention and keeps a dead job in it", () => {
@@ -454,11 +446,9 @@ describe("attention view", () => {
     assert.match(repos, /attempt 1\/3 · stalled/);
     const row = repos.slice(repos.indexOf('id="job-again"'), repos.indexOf("</article>", repos.indexOf('id="job-again"')));
     assert.doesNotMatch(row, /Needs a decision/);
-    const pipeline = renderConsole("", attention, { ...options, section: "pipeline" });
-    const handStart = pipeline.indexOf('data-lane="needs-hand"');
-    const hand = pipeline.slice(handStart, pipeline.indexOf("</section>", handStart));
-    assert.match(hand, /id="job-spent"/);
-    assert.doesNotMatch(hand, /id="job-again"/);
+    const hand = columnIds(attention.needsYou.concat(attention.inFlight).map((item) => item.job), "needs-hand");
+    assert.ok(hand.includes("spent"));
+    assert.ok(!hand.includes("again"));
 
     const resumed = statusView(
       observation([

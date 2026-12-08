@@ -46,10 +46,15 @@ function event(jobId: string, name: string, ts: string, properties: Record<strin
   return { id: `e${seq}`, ts, run_id: "run-1", step, event: name, job_id: jobId, properties } as unknown as KilnEvent;
 }
 
-function view(jobs: StatusJobView[], events: KilnEvent[] = [], diff?: (job: StatusJobView) => { path: string; added: number; removed: number }[] | undefined) {
+function view(
+  jobs: StatusJobView[],
+  events: KilnEvent[] = [],
+  diff?: (job: StatusJobView) => { path: string; added: number; removed: number }[] | undefined,
+  plans: Record<string, string[][]> = {},
+) {
   const board = buildBoard(jobs, events, diff);
   const stats = statsFor(events, { window: "today" });
-  return buildPipelineView(allJobs(board), { stallTimeoutMs: stall, now }, stats);
+  return buildPipelineView(allJobs(board), { stallTimeoutMs: stall, now }, stats, plans);
 }
 
 function find(cards: CardView[], id: string): CardView {
@@ -232,5 +237,46 @@ describe("pipeline view", () => {
     assert.equal(v.stats.cap, 5);
     assert.equal(v.stats.runsStarted, 1);
     assert.equal(v.stats.runsFailed, 1);
+  });
+});
+
+describe("the phase chain", () => {
+  const running = () => job("run-1", "running", { steps: steps(3), stallActivityAt: new Date(now - 10_000).toISOString() });
+
+  it("rides on running, needs-you and stuck cards, and on no other", () => {
+    const cards = view([
+      running(),
+      job("gate-1", "needs-human", { canApprove: true, steps: steps(7) }),
+      job("dead-1", "dead", { steps: steps(1, "failed") }),
+      job("q-1", "queued", { queuePosition: 1, queueReason: "ready" }),
+      job("done-1", "done", { prNumber: 3 }),
+    ]).cards;
+    assert.ok(find(cards, "run-1").chain);
+    assert.ok(find(cards, "gate-1").chain);
+    assert.ok(find(cards, "dead-1").chain);
+    assert.equal(find(cards, "q-1").chain, undefined);
+    assert.equal(find(cards, "done-1").chain, undefined);
+  });
+
+  it("groups the reviews that run together, and draws a group not yet started as one quiet pill", () => {
+    const chain = find(view([running()]).cards, "run-1").chain ?? [];
+    const kinds = chain.map((group) => group.kind);
+    assert.ok(kinds.includes("quiet") || kinds.includes("parallel"), JSON.stringify(kinds));
+    const states = chain.flatMap((group) => (group.kind === "pill" ? [group.pill.state] : []));
+    assert.equal(states[0], "done");
+    assert.ok(states.includes("upcoming"));
+  });
+
+  it("follows the run's own plan: with no reviewer in it, nothing is grouped", () => {
+    const flat = find(view([running()], [], undefined, { "run-1": NINE.map((id) => [id]) }).cards, "run-1").chain ?? [];
+    assert.equal(flat.length, NINE.length);
+    assert.ok(flat.every((group) => group.kind === "pill"));
+  });
+
+  it("marks the failed step, and the step waiting on you", () => {
+    const failed = find(view([job("dead-1", "dead", { steps: steps(1, "failed") })]).cards, "dead-1").chain ?? [];
+    assert.ok(failed.some((group) => group.kind === "pill" && group.pill.state === "failed"));
+    const waiting = find(view([job("gate-1", "needs-human", { canApprove: true, steps: steps(7) })]).cards, "gate-1").chain ?? [];
+    assert.ok(waiting.some((group) => group.kind === "pill" && group.pill.state === "human"));
   });
 });

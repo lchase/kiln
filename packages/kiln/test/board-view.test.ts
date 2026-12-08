@@ -611,11 +611,14 @@ describe("board HTTP", () => {
       const missing = await json(`${server.url}/api/jobs/missing-job/detail`);
       assert.equal(missing.status, 404);
 
-      const page = await text(`${server.url}/?view=list`);
-      assert.equal(page.status, 200);
-      assert.match(page.body, /Show the weekly summary/);
-      assert.match(page.body, new RegExp(`<a class="btn primary" href="/jobs/${gateId}">Review</a>`));
-      assert.match(page.body, /Needs a hand/);
+      const pipeline = await json(`${server.url}/api/pipeline`);
+      assert.equal(pipeline.status, 200);
+      const cards = (pipeline.body as { cards: { jobId: string; title: string; column: string; needsYou?: { action: { href: string } } }[] }).cards;
+      const gateCard = cards.find((card) => card.jobId === gateId);
+      assert.equal(gateCard?.column, "needs-you");
+      assert.equal(gateCard?.title, "Show the weekly summary");
+      assert.equal(gateCard?.needsYou?.action.href, `/jobs/${gateId}`);
+      assert.equal(cards.find((card) => card.jobId === handId)?.column, "needs-hand");
       const gatePage = await text(`${server.url}/jobs/${gateId}`);
       assert.match(gatePage.body, /action="\/api\/jobs\/[^"]+\/approve"/);
     } finally {

@@ -20,6 +20,7 @@ import {
 import { realGitRemote, type GitHubHost, type KilnHost, type PullRequestState } from "../src/host.js";
 import { writeJob } from "../src/jobs.js";
 import { renderConsole } from "../src/serve-page.js";
+import { cardsOf } from "./pipeline-cards.js";
 
 /**
  * Synthetic checkout and pull request only. No company repo, login, or token.
@@ -1025,11 +1026,11 @@ describe("pull request feedback", { concurrency: 1 }, () => {
     assert.ok(ledger && ledger !== "corrupt");
     writeFeedbackLedger(box.config.kilnDir, { ...ledger, exhausted: true });
     const closed = readStatus(box.config, box.jobId, box.host);
-    const closedHtml = renderConsole("", buildAttention(closed.jobs), { csrf: "", repos: [], workflows: [], section: "pipeline" });
     assert.equal(closed.jobs[0]?.state, "needs-human");
-    assert.match(closedHtml, /class="pl-row needs-hand"/);
-    assert.match(closedHtml, /data-state="needs-human"/);
-    assert.match(closedHtml, /Fix round cap/);
+    const closedCard = cardsOf(closed.jobs)[0];
+    assert.equal(closedCard?.column, "needs-hand");
+    assert.equal(closedCard?.state, "needs-human");
+    assert.match(closedCard?.hand?.reason ?? "", /Fix round cap/);
   });
 });
 
