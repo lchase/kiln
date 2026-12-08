@@ -43,6 +43,12 @@
   --color-pass: var(--pass);
   --color-changes: var(--changes);
   --color-human: var(--human);
+  --color-repo-1: var(--repo-1);
+  --color-repo-2: var(--repo-2);
+  --color-repo-3: var(--repo-3);
+  --color-repo-4: var(--repo-4);
+  --color-repo-5: var(--repo-5);
+  --color-repo-6: var(--repo-6);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -77,6 +83,12 @@
   --pass: #8dcea8;
   --changes: #e6c36a;
   --human: #ff7a45;
+  --repo-1: #60a5fa;
+  --repo-2: #f472b6;
+  --repo-3: #a3e635;
+  --repo-4: #fbbf24;
+  --repo-5: #c084fc;
+  --repo-6: #2dd4bf;
 }
 
 [data-theme="light"] {
@@ -103,6 +115,12 @@
   --pass: #007b49;
   --changes: #a65921;
   --human: #d07826;
+  --repo-1: #264dcb;
+  --repo-2: #6f4cde;
+  --repo-3: #007b49;
+  --repo-4: #a65921;
+  --repo-5: #c43058;
+  --repo-6: #0075a2;
 }
 
 [data-theme="gruvbox"] {
@@ -129,6 +147,12 @@
   --pass: #b8bb26;
   --changes: #fabd2f;
   --human: #fe8019;
+  --repo-1: #83a598;
+  --repo-2: #d3869b;
+  --repo-3: #b8bb26;
+  --repo-4: #fabd2f;
+  --repo-5: #fe8019;
+  --repo-6: #8ec07c;
 }
 
 @layer base {

@@ -63,6 +63,7 @@ import {
   type SettingsFacts,
   type SettingsSectionId,
   type StepPage,
+  allJobs,
   renderMessagePage,
   renderTextPage,
 } from "./serve-page.js";
@@ -75,6 +76,7 @@ import type { TickReply, TickRequest } from "./tick-worker.js";
 import { effectiveTriggers, triggerRows } from "./triggers.js";
 import { formatServeStartup } from "./version.js";
 import { UI_ROUTES, readUiAsset, renderUiShell } from "./ui-shell.js";
+import { buildPipelineView, type PipelineView } from "./pipeline-view.js";
 import {
   WORKFLOW_NAME,
   listWorkflowNames,
@@ -327,7 +329,8 @@ async function handle(
     return;
   }
 
-  if (method === "GET" && UI_ROUTES.has(path)) {
+  // The React Pipeline serves the Columns view. The List view stays on the old page until it is ported.
+  if (method === "GET" && UI_ROUTES.has(path) && boardViewOf(req, url) === "columns") {
     sendUiShell(res, renderUiShell(config.boardTheme, csrf), secrets);
     return;
   }
@@ -482,6 +485,10 @@ async function handle(
 
   if (path === "/api/jobs" || path === "/api/status") {
     sendJson(res, 200, statusDocument(state), secrets);
+    return;
+  }
+  if (path === "/api/pipeline") {
+    sendJson(res, 200, pipelinePayload(state), secrets);
     return;
   }
   if (path === "/api/board") {
@@ -1346,6 +1353,13 @@ function settingsFacts(config: LoadedKilnConfig): SettingsFacts {
     triggers: effectiveTriggers(config.triggers).length,
     jira: jiraFact(config.jira, process.env.JIRA_API_TOKEN),
   };
+}
+
+function pipelinePayload(state: LiveConfig): PipelineView {
+  const status = readStatus(state.config, undefined, pageHost());
+  const events = readEvents(state.config.kilnDir, { warn: () => {} });
+  const board = buildBoard(status.jobs, events, (job) => doneDiffFiles(state, job, events));
+  return buildPipelineView(allJobs(board), { stallTimeoutMs: state.config.stallTimeoutMs }, statsDocument(state, "today"));
 }
 
 function boardPayload(state: LiveConfig): unknown {

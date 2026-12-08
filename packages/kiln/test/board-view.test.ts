@@ -611,10 +611,10 @@ describe("board HTTP", () => {
       const missing = await json(`${server.url}/api/jobs/missing-job/detail`);
       assert.equal(missing.status, 404);
 
-      const page = await text(`${server.url}/`);
+      const page = await text(`${server.url}/?view=list`);
       assert.equal(page.status, 200);
       assert.match(page.body, /Show the weekly summary/);
-      assert.match(page.body, new RegExp(`<a class="card-btn" href="/jobs/${gateId}">Review</a>`));
+      assert.match(page.body, new RegExp(`<a class="btn primary" href="/jobs/${gateId}">Review</a>`));
       assert.match(page.body, /Needs a hand/);
       const gatePage = await text(`${server.url}/jobs/${gateId}`);
       assert.match(gatePage.body, /action="\/api\/jobs\/[^"]+\/approve"/);
