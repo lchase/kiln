@@ -8,8 +8,21 @@ interface Listing {
   entries: { kind: "dir" | "file"; name: string; path: string }[];
 }
 
-/** Lists folders under the home directory (GET /api/fs). "Use this folder" hands the path back. */
-export function FolderBrowser({ start, onUse }: { start: string; onUse: (path: string) => void }) {
+/**
+ * Lists folders under the home directory (GET /api/fs). With `onUse`, "Use this folder" hands the path back. With
+ * `onFile`, markdown files are listed too and picking one hands back its path and a preview.
+ */
+export function FolderBrowser({
+  start,
+  onUse,
+  onFile,
+  picked,
+}: {
+  start: string;
+  onUse?: (path: string) => void;
+  onFile?: (path: string, preview: string) => void;
+  picked?: string;
+}) {
   const [at, setAt] = useState(start);
   const [listing, setListing] = useState<Listing>();
   const [error, setError] = useState("");
@@ -33,7 +46,16 @@ export function FolderBrowser({ start, onUse }: { start: string; onUse: (path: s
       live = false;
     };
   }, [at]);
-  const dirs = listing?.entries.filter((entry) => entry.kind === "dir") ?? [];
+  const pickFile = async (path: string) => {
+    const res = await fetch(`/api/fs?path=${encodeURIComponent(path)}`, { cache: "no-store", headers: { Accept: "application/json" } });
+    const data = (await res.json().catch(() => ({}))) as { path?: string; preview?: string; error?: string };
+    if (!res.ok) setError(data.error ?? "Could not read that file.");
+    else {
+      setError("");
+      onFile?.(data.path ?? path, data.preview ?? "");
+    }
+  };
+  const shown = listing?.entries.filter((entry) => entry.kind === "dir" || onFile) ?? [];
   return (
     <div className="flex flex-col gap-2 rounded-md border p-3">
       {error && (
@@ -50,16 +72,25 @@ export function FolderBrowser({ start, onUse }: { start: string; onUse: (path: s
                 Up
               </button>
             )}
-            {dirs.map((entry) => (
-              <button key={entry.path} type="button" className="rounded px-2 py-1 text-left text-sm hover:bg-accent" onClick={() => setAt(entry.path)}>
+            {shown.map((entry) => (
+              <button
+                key={entry.path}
+                type="button"
+                aria-pressed={entry.kind === "file" ? entry.path === picked : undefined}
+                className={`rounded px-2 py-1 text-left text-sm hover:bg-accent ${entry.path === picked ? "bg-accent font-medium" : ""}`}
+                onClick={() => (entry.kind === "dir" ? setAt(entry.path) : void pickFile(entry.path))}
+              >
                 {entry.name}
+                {entry.kind === "dir" ? "/" : ""}
               </button>
             ))}
-            {dirs.length === 0 && <p className="px-2 py-1 text-sm text-muted-foreground">No folders here.</p>}
+            {shown.length === 0 && <p className="px-2 py-1 text-sm text-muted-foreground">{onFile ? "Nothing here." : "No folders here."}</p>}
           </div>
-          <Button type="button" size="sm" className="self-start" onClick={() => onUse(listing.path)}>
-            Use this folder
-          </Button>
+          {onUse && (
+            <Button type="button" size="sm" className="self-start" onClick={() => onUse(listing.path)}>
+              Use this folder
+            </Button>
+          )}
         </>
       )}
     </div>
