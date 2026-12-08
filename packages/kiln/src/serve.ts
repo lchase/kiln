@@ -68,7 +68,8 @@ import {
 } from "./serve-page.js";
 import { startedPhaseIds } from "./job-view.js";
 import { STEP_NAME, planOf, readStepResult } from "./step-result.js";
-import { isPaused, pauseFactory, resumeFactory, spendFor } from "./rails.js";
+import { formatSpend, isPaused, pauseFactory, resumeFactory, spendFor } from "./rails.js";
+import { kilnVersion } from "./project.js";
 import { readSettings, saveSettings, settingsStatus } from "./settings.js";
 import type { TickReply, TickRequest } from "./tick-worker.js";
 import { effectiveTriggers, triggerRows } from "./triggers.js";
@@ -1355,6 +1356,8 @@ function boardPayload(state: LiveConfig): unknown {
     ...buildBoard(status.jobs, events),
     paused: isPaused(state.config.kilnDir),
     spend,
+    spendText: formatSpend(spend),
+    version: kilnVersion(),
     configError: state.configError ?? null,
   };
 }
