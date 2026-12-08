@@ -185,6 +185,7 @@ interface SettingsDoc {
     stallTimeoutMs: number;
     maxFixRounds: number;
     sandboxMode: string;
+    sandboxDomains: string[];
   };
 }
 
@@ -249,6 +250,14 @@ describe("serve settings", () => {
       assert.equal(before.defaults.stallTimeoutMs, 15 * 60 * 1000);
       assert.equal(before.defaults.maxFixRounds, 4);
       assert.equal(before.defaults.sandboxMode, "off");
+      assert.ok(before.defaults.sandboxDomains.includes("api.anthropic.com"));
+      // The new React Settings is opt-in: the shell for a known section, the classic page otherwise.
+      const optIn = await text(`${server.url}/settings/limits?ui=next`);
+      assert.equal(optIn.status, 200);
+      assert.match(optIn.body, /<div id="root">/);
+      assert.match((await text(`${server.url}/settings?ui=next`)).body, /<div id="root">/);
+      assert.doesNotMatch((await text(`${server.url}/settings/limits`)).body, /<div id="root">/);
+      assert.doesNotMatch((await text(`${server.url}/settings/nope?ui=next`)).body, /<div id="root">/);
       const loadedDoc = JSON.parse(loaded.body) as SettingsDoc & {
         jira: { token: string };
         file: {
