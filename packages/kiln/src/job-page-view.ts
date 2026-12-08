@@ -3,7 +3,7 @@ import { EMPTY_ARTIFACTS, type ArtifactSet } from "./artifacts.js";
 import type { JobDetail } from "./board-view.js";
 import { buildJobBodyView, type JobBodyView } from "./job-body-view.js";
 import { decisionOf, failureOf, type InboxRowView } from "./inbox-payload.js";
-import { activityLiveness, formatCost, startedPhaseIds, stateTone, stepFocus } from "./job-view.js";
+import { activityLiveness, formatCost, startedPhaseIds, stateTone, stepFocus, type JobView } from "./job-view.js";
 import { chain, type ChainGroup } from "./pipeline-view.js";
 import { commandText, currentStepLabel, safeUrl, showReason, stateWord, type BoardClock } from "./serve-page.js";
 import { renderMarkdown } from "./markdown.js";
@@ -33,6 +33,33 @@ export interface NowView {
   command?: string;
 }
 
+/** The details card: where the job runs, how the run is going, and the ids worth copying. */
+export interface JobFacts {
+  repo: string;
+  workflow: string;
+  since?: string;
+  attempt?: { n: number; max: number };
+  cost?: string;
+  costPartial: boolean;
+  pr?: { href: string; number?: number };
+  branch?: string;
+}
+
+export function buildJobFacts(job: JobView): JobFacts {
+  const cost = formatCost(job.costUsd);
+  const prHref = job.prUrl ? safeUrl(job.prUrl) : undefined;
+  return {
+    repo: job.repo,
+    workflow: job.workflow,
+    ...(job.since ? { since: job.since } : {}),
+    ...(job.attemptCount > 0 ? { attempt: { n: job.attemptCount, max: job.maxAttempts } } : {}),
+    ...(cost ? { cost } : {}),
+    costPartial: Boolean(cost && job.costPartial),
+    ...(prHref ? { pr: { href: prHref, ...(job.prNumber ? { number: job.prNumber } : {}) } } : {}),
+    ...(job.branch ? { branch: job.branch } : {}),
+  };
+}
+
 /**
  * The top half of the job page, as JSON: header, details card, actions, progress, and the one middle card (a decision,
  * what went wrong, or what is happening now). The ask and the card bodies are markdown the server renders and escapes.
@@ -44,16 +71,9 @@ export interface JobPageView {
   stateWord: string;
   tone: string;
   held: boolean;
-  facts: {
-    repo: string;
-    workflow: string;
-    since?: string;
-    attempt?: { n: number; max: number };
-    cost?: string;
-    costPartial: boolean;
-    pr?: { href: string; number?: number };
-    branch?: string;
-  };
+  facts: JobFacts;
+  /** The job's latest event time. The page stores it as "seen" so the next visit can count what changed. */
+  latest?: string;
   askHtml?: string;
   reason?: string;
   launchFix?: { repo: string; field: string };
@@ -78,8 +98,6 @@ export function buildJobPageView(
   const failing = !deciding && (job.column === "needs-hand" || job.retry);
   const nowing = !deciding && !failing && job.column === "running";
   const focus = stepFocus(job);
-  const cost = formatCost(job.costUsd);
-  const prHref = job.prUrl ? safeUrl(job.prUrl) : undefined;
   const queueable = job.queuePosition !== undefined;
   const groups = chain(job, plan, startedPhaseIds(job, feed));
   // The Now card names the running step, and the failure card carries the reason.
@@ -109,16 +127,8 @@ export function buildJobPageView(
     stateWord: stateWord(job.state),
     tone: stateTone(job.state),
     held: job.held,
-    facts: {
-      repo: job.repo,
-      workflow: job.workflow,
-      ...(job.since ? { since: job.since } : {}),
-      ...(job.attemptCount > 0 ? { attempt: { n: job.attemptCount, max: job.maxAttempts } } : {}),
-      ...(cost ? { cost } : {}),
-      costPartial: Boolean(cost && job.costPartial),
-      ...(prHref ? { pr: { href: prHref, ...(job.prNumber ? { number: job.prNumber } : {}) } } : {}),
-      ...(job.branch ? { branch: job.branch } : {}),
-    },
+    facts: buildJobFacts(job),
+    ...(job.latestEventAt ? { latest: job.latestEventAt } : {}),
     ...(!deciding && job.ask ? { askHtml: renderMarkdown(job.ask) } : {}),
     ...(reason ? { reason } : {}),
     ...(fix ? { launchFix: { repo: fix.repo, field: fix.field } } : {}),

@@ -726,6 +726,15 @@ describe("kiln serve", () => {
       // The shell carries the tab icon the old pages had.
       assert.match(optIn.body, /<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml,/);
       assert.equal((await text(`${server.url}/jobs/no-such-job?ui=next`)).status, 404);
+      // The step and text pages: the shell for ?ui=next, JSON from the API, and the same refusals as the old pages.
+      assert.match((await text(`${server.url}/jobs/${upstream}/steps/spec?ui=next`)).body, /<div id="root">/);
+      assert.equal((await text(`${server.url}/jobs/${upstream}/steps/nope`)).status, 404);
+      assert.equal((await text(`${server.url}/api/jobs/${upstream}/steps/nope`)).status, 404);
+      assert.equal((await text(`${server.url}/api/jobs/${upstream}/text/findings`)).status, 404);
+      const specText = JSON.parse((await text(`${server.url}/api/jobs/${upstream}/text/spec`)).body) as { title: string; text: string };
+      assert.match(specText.title, / spec$/);
+      assert.ok(specText.text.length > 0);
+      assert.equal((await text(`${server.url}/api/jobs/no-such-job/text/log`)).status, 404);
       const pageDoc = await text(`${server.url}/api/jobs/${upstream}/page`);
       assert.equal(pageDoc.status, 200);
       const jobPage = JSON.parse(pageDoc.body) as { jobId: string; decision?: { approve: boolean }; actions: { approve: boolean } };

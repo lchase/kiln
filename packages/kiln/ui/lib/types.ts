@@ -90,6 +90,17 @@ export interface InboxPayload {
   counts: Record<InboxKind | "all", number>;
 }
 
+export interface JobFacts {
+  repo: string;
+  workflow: string;
+  since?: string;
+  attempt?: { n: number; max: number };
+  cost?: string;
+  costPartial: boolean;
+  pr?: { href: string; number?: number };
+  branch?: string;
+}
+
 /** GET /api/jobs/:id/page. Mirrors src/job-page-view.ts: keep the two in step. */
 export interface JobPageView {
   jobId: string;
@@ -98,16 +109,9 @@ export interface JobPageView {
   stateWord: string;
   tone: string;
   held: boolean;
-  facts: {
-    repo: string;
-    workflow: string;
-    since?: string;
-    attempt?: { n: number; max: number };
-    cost?: string;
-    costPartial: boolean;
-    pr?: { href: string; number?: number };
-    branch?: string;
-  };
+  facts: JobFacts;
+  /** The job's latest event time, stored as "seen" so the next visit can count what changed. */
+  latest?: string;
   askHtml?: string;
   reason?: string;
   launchFix?: { repo: string; field: string };
@@ -150,7 +154,7 @@ export interface ArtifactRow {
 }
 
 export interface JobBody {
-  open?: { id: string; label: string; href?: string; bits: string[]; events: { at: string; kind: string; summary: string; detail?: string }[] };
+  open?: { id: string; label: string; href?: string; bits: string[]; events: LiveEvent[]; running: boolean };
   steps: StepRow[];
   result?: {
     pr?: { label: string; href?: string; sha?: string };
@@ -188,4 +192,50 @@ export interface JobBody {
     links: { label: string; href: string }[];
     facts: { label: string; value: string }[];
   };
+}
+
+export interface LiveEvent {
+  at: string;
+  kind: string;
+  summary: string;
+  detail?: string;
+}
+
+/** GET /api/jobs/:id/steps/:step. Mirrors src/step-page-view.ts: keep the two in step. */
+export interface StepNavRow {
+  id: string;
+  label: string;
+  state: "done" | "running" | "failed" | "skipped" | "pending";
+  note: string;
+  href?: string;
+  current: boolean;
+}
+
+export type StepNavItem = ({ kind: "step" } & StepNavRow) | { kind: "group"; label: string; rows: StepNavRow[] };
+
+type Sections = { heading: string; html: string }[];
+
+export type StepResultView =
+  | { kind: "none" }
+  | { kind: "spec"; sections: Sections }
+  | { kind: "build"; status: string; sections: Sections }
+  | { kind: "verify"; outcome: string; tail: string }
+  | { kind: "review"; verdict: string; sections: Sections }
+  | { kind: "evidence"; sections: Sections }
+  | { kind: "approver"; decision: string; sections: Sections };
+
+export interface StepPageView {
+  jobId: string;
+  title: string;
+  state: string;
+  stateWord: string;
+  tone: string;
+  held: boolean;
+  facts: JobFacts;
+  step: { id: string; label: string; bits: string[]; who: string; commands: number; files: number; running: boolean };
+  nav: StepNavItem[];
+  changesCount: number;
+  hasLog: boolean;
+  events: LiveEvent[];
+  result: StepResultView;
 }
