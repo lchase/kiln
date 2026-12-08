@@ -15,28 +15,39 @@ export interface ActionFlags {
   remove?: boolean;
 }
 
+/** Posts one action for a job (`approve`, `revise`, ...) with the CSRF header, tracking busy and the server's refusal. */
+export function useJobAction(jobId: string, done: (removed: boolean) => void) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const run = async (action: string, body?: unknown): Promise<boolean> => {
+    setBusy(true);
+    setError("");
+    try {
+      await post(`/api/jobs/${encodeURIComponent(jobId)}/${action}`, body);
+      done(action === "remove");
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, error, run };
+}
+
 /**
  * The buttons that act on one job: Approve, Reject, Revise (with a required note), Retry, queue controls, and Stop and
  * Remove, which ask for a second click. Each is a JSON POST with the CSRF header; the server's refusal shows inline.
  */
 export function GateActions({ jobId, flags, done }: { jobId: string; flags: ActionFlags; done: (removed: boolean) => void }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [armed, setArmed] = useState<"stop" | "remove" | "">("");
-  const base = `/api/jobs/${encodeURIComponent(jobId)}`;
+  const { busy, error, run: send } = useJobAction(jobId, done);
   const run = async (action: string, body?: unknown) => {
-    setBusy(true);
-    setError("");
-    try {
-      await post(`${base}/${action}`, body);
+    if (await send(action, body)) {
       setNote("");
       setArmed("");
-      done(action === "remove");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
     }
   };
   const revise = (event: FormEvent) => {

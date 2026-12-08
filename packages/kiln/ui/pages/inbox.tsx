@@ -1,77 +1,96 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Badge } from "@/components/ui/badge";
+import { Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import { Rendered } from "@/components/rendered";
-import { GateActions } from "@/components/gate-actions";
+import { useJobAction } from "@/components/gate-actions";
+import { KINDS, KindChip, unblocksText } from "@/components/kind-chip";
 import { usePoll } from "@/hooks/use-poll";
 import type { InboxKind, InboxPayload, InboxRow } from "@/lib/types";
 import { ago } from "@/lib/time";
 import { cn } from "@/lib/utils";
 
-const KINDS: { id: InboxKind; label: string; tone: string }[] = [
-  { id: "decide", label: "Decide", tone: "text-human" },
-  { id: "merge", label: "Merge", tone: "text-live" },
-  { id: "answer", label: "Answer", tone: "text-human" },
-  { id: "stuck", label: "Stuck", tone: "text-changes" },
-];
-const toneOf = (kind: InboxKind) => KINDS.find((k) => k.id === kind)?.tone ?? "";
-const labelOf = (kind: InboxKind) => KINDS.find((k) => k.id === kind)?.label ?? kind;
-
 const params = () => new URLSearchParams(location.search);
 
+/** The open item: what to do and why, what to check, then the buttons. The ask and failure detail sit folded below. */
 function Detail({ row, done }: { row: InboxRow; done: () => void }) {
+  const [note, setNote] = useState("");
+  const { busy, error, run } = useJobAction(row.jobId, () => {
+    setNote("");
+    done();
+  });
+  const { decision, failure, pr } = row;
+  const folded = decision?.html ? { title: "The ask and the deliverable", html: decision.html } : failure ? { title: "What went wrong", html: failure.detailHtml } : undefined;
   return (
-    <article aria-label={row.title} className="flex min-w-0 flex-col gap-4">
-      <header>
-        <h2 className="break-words text-lg font-semibold">{row.title}</h2>
-        <p className="text-sm text-muted-foreground">
-          {row.repo} · {row.workflow} · <a className="underline" href={`/jobs/${encodeURIComponent(row.jobId)}`}>Open the job</a>
-        </p>
+    <article aria-label={row.title} className="flex min-w-0 flex-col gap-5 rounded-lg border bg-card p-6 text-card-foreground">
+      <header className="flex flex-col gap-1.5">
+        <KindChip kind={row.kind} className="self-start" />
+        <h2 className="break-words text-[22px] font-medium leading-7 tracking-tight">{row.title}</h2>
+        <p className="break-words text-sm text-muted-foreground">{row.meta}</p>
       </header>
-      {row.recommendation && row.kind !== "decide" && (
-        <p className="text-sm break-words"><strong>Suggested:</strong> {row.recommendation.verdict}. {row.recommendation.why}</p>
+
+      {row.recommendation && (
+        <div className="flex items-start gap-3 rounded-md bg-muted px-4 py-3.5">
+          <Sparkles className="mt-0.5 size-[18px] shrink-0 text-live" aria-hidden />
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <strong className="text-sm font-medium">Recommended: {row.recommendation.verdict}</strong>
+            <span className="break-words text-sm text-muted-foreground">{row.recommendation.why}</span>
+          </div>
+        </div>
       )}
-      {row.decision ? (
-        <section aria-label="Your decision" className="flex flex-col gap-3">
-          <h3 className="text-sm font-semibold">Your decision</h3>
-          {row.decision.verdicts.length > 0 && (
-            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-              {row.decision.verdicts.map((v) => (
-                <div key={v.label} className="contents">
-                  <dt className="text-muted-foreground">{v.label}</dt>
-                  <dd className="break-words">{v.verdict}</dd>
-                </div>
-              ))}
-            </dl>
-          )}
-          <Rendered html={row.decision.html} />
-        </section>
-      ) : row.failure ? (
-        <section aria-label="What went wrong" className="flex flex-col gap-2">
-          <h3 className="text-sm font-semibold">What went wrong</h3>
-          <p className="break-words text-sm">{row.reason}</p>
-          {row.failure.tag && <p className="font-mono text-xs text-muted-foreground">{row.failure.tag}</p>}
-          {row.failure.step && <p className="text-xs text-muted-foreground">In the {row.failure.step} step</p>}
-          <Rendered html={row.failure.detailHtml} />
-        </section>
-      ) : (
-        <section aria-label="Waiting on you" className="flex flex-col gap-2">
-          <h3 className="text-sm font-semibold">Waiting on you</h3>
-          <p className="break-words text-sm">{row.reason}</p>
-          {row.pr && (
-            <p className="text-sm">
-              <a className="underline" href={row.pr.href} target="_blank" rel="noopener">
-                Open the pull request{row.pr.number !== undefined ? ` #${row.pr.number}` : ""}
-              </a>
-            </p>
-          )}
-        </section>
+
+      {row.facts.length > 0 && (
+        <dl className="grid gap-3 sm:grid-cols-2">
+          {row.facts.map((fact) => (
+            <div key={fact.label} className="flex min-w-0 flex-col gap-1 rounded-md border px-3.5 py-3">
+              <dt className="text-xs text-muted-foreground">{fact.label}</dt>
+              <dd className="break-words text-sm">{fact.value}</dd>
+            </div>
+          ))}
+        </dl>
       )}
-      <GateActions
-        jobId={row.jobId}
-        flags={{ approve: row.decision?.approve, reject: row.decision?.reject, revise: row.decision?.revise, retry: row.failure?.retry }}
-        done={() => done()}
-      />
+
+      {folded && (
+        <details className="rounded-md border">
+          <summary className="cursor-pointer px-4 py-2.5 text-sm font-medium">{folded.title}</summary>
+          <div className="flex flex-col gap-2 border-t p-4">
+            {failure && <p className="break-words text-sm">{row.reason}</p>}
+            <Rendered html={folded.html} />
+          </div>
+        </details>
+      )}
+
+      {decision?.revise && (
+        <label className="flex flex-col gap-1.5 text-sm text-muted-foreground">
+          Note for a revise (required to revise)
+          <Textarea
+            rows={2}
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            maxLength={8000}
+            placeholder="e.g. keep the old export endpoint until clients move"
+            className="bg-background text-foreground"
+          />
+        </label>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2.5">
+        {decision?.approve && <Button disabled={busy} onClick={() => void run("approve")}>Approve</Button>}
+        {failure?.retry && <Button disabled={busy} onClick={() => void run("retry")}>Retry</Button>}
+        {!decision && !failure && pr && (
+          <Button asChild>
+            <a href={pr.href} target="_blank" rel="noopener">Open the pull request{pr.number !== undefined ? ` #${pr.number}` : ""}</a>
+          </Button>
+        )}
+        {decision?.revise && (
+          <Button variant="outline" disabled={busy || !note.trim()} onClick={() => void run("revise", { note: note.trim() })}>Revise</Button>
+        )}
+        {decision?.reject && <Button variant="outline" disabled={busy} onClick={() => void run("reject")}>Reject</Button>}
+        <Button asChild variant="outline" className="ml-auto">
+          <a href={`/jobs/${encodeURIComponent(row.jobId)}`}>Open job</a>
+        </Button>
+      </div>
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     </article>
   );
 }
@@ -107,32 +126,39 @@ export function InboxPage() {
     return () => document.removeEventListener("keydown", onKey);
   }, [shown, open, kind, go]);
 
+  const total = data?.counts.all;
   return (
-    <div className="flex flex-col gap-4 p-6">
+    <div className="flex flex-col gap-5 p-6 lg:px-8 lg:py-7">
       <header>
-        <h1 className="text-xl font-semibold">Inbox</h1>
-        <p className="text-sm text-muted-foreground">What is waiting on you, with the jobs it holds up first.</p>
+        <h1 className="text-[28px] font-medium leading-9 tracking-tight">Inbox</h1>
+        <p className="mt-1 text-sm text-muted-foreground">
+          {total === undefined
+            ? "What is waiting on you."
+            : total === 0
+              ? "Nothing is waiting on you."
+              : `${total} ${total === 1 ? "thing waits" : "things wait"} on you. Sorted by how much work each one unblocks.`}
+        </p>
       </header>
       {failed && !data && <p role="alert" className="text-sm text-destructive">Could not load the Inbox.</p>}
-      <nav aria-label="Filter by kind" className="flex flex-wrap gap-1">
+      <nav aria-label="Filter by kind" className="flex flex-wrap gap-2">
         {[{ id: "" as const, label: "All" }, ...KINDS].map((k) => (
           <Button
             key={k.id || "all"}
-            size="sm"
-            variant={kind === k.id ? "secondary" : "ghost"}
+            variant="outline"
             aria-current={kind === k.id ? "page" : undefined}
             onClick={() => go(k.id, "")}
+            className={cn("h-9 rounded-full px-3.5", kind === k.id && "border-foreground bg-foreground text-background hover:bg-foreground/90 hover:text-background dark:bg-foreground dark:hover:bg-foreground/90")}
           >
             {k.label}
-            <Badge variant="outline">{data?.counts[k.id || "all"] ?? 0}</Badge>
+            <span className="font-bold tabular-nums">{data?.counts[k.id || "all"] ?? 0}</span>
           </Button>
         ))}
       </nav>
       {data && shown.length === 0 ? (
         <p className="text-sm text-muted-foreground">{kind ? "Nothing of this kind is waiting on you." : "Nothing is waiting on you."}</p>
       ) : (
-        <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(18rem,26rem)_1fr]">
-          <ol aria-label="Waiting on you" className="flex min-w-0 flex-col divide-y rounded-lg border">
+        <div className="grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(20rem,28rem)_minmax(0,1fr)]">
+          <ol aria-label="Waiting on you" className="flex min-w-0 flex-col gap-2">
             {shown.map((item) => (
               <li key={item.jobId}>
                 <a
@@ -142,24 +168,26 @@ export function InboxPage() {
                     event.preventDefault();
                     go(kind, item.jobId);
                   }}
-                  className={cn("flex min-w-0 flex-col gap-1 px-4 py-3 no-underline hover:bg-accent", item === open && "bg-accent")}
+                  className={cn(
+                    "flex min-w-0 flex-col gap-1.5 rounded-lg border bg-card px-4 py-3.5 no-underline transition-colors hover:bg-accent",
+                    item === open && "border-human bg-accent",
+                  )}
                 >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <Badge variant="outline" className={cn("shrink-0", toneOf(item.kind))}>{labelOf(item.kind)}</Badge>
-                    <span className="min-w-0 break-words font-medium">{item.title}</span>
+                  <span className="flex items-center justify-between gap-2">
+                    <KindChip kind={item.kind} />
+                    <span className="text-xs text-muted-foreground">{ago(item.since)}</span>
                   </span>
-                  <span className="break-words text-sm text-muted-foreground">{item.reason}</span>
-                  {item.recommendation && <span className="break-words text-sm">{item.recommendation.why}</span>}
+                  <span className="min-w-0 break-words text-[15px] font-medium leading-5">{item.title}</span>
+                  <span className="break-words text-[13px] leading-[18px] text-muted-foreground">{item.recommendation?.why ?? item.reason}</span>
                   <span className="flex flex-wrap gap-3 text-xs text-muted-foreground">
-                    <span>{item.repo}</span>
-                    {item.unblocks > 0 && <span>holds up {item.unblocks} {item.unblocks === 1 ? "job" : "jobs"}</span>}
-                    <span>{ago(item.since)}</span>
+                    <span className="text-foreground">{item.repo}</span>
+                    {item.unblocks > 0 && <span>{unblocksText(item.unblocks)}</span>}
                   </span>
                 </a>
               </li>
             ))}
           </ol>
-          <section aria-label="Detail" className="min-w-0">{open && <Detail row={open} done={refresh} />}</section>
+          <section aria-label="Detail" className="min-w-0">{open && <Detail key={open.jobId} row={open} done={refresh} />}</section>
         </div>
       )}
     </div>

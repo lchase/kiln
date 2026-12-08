@@ -57,7 +57,7 @@ export function stuckRecommendation(job: JobView): Recommendation | undefined {
   if (job.failureClass === "transient") return { verdict: "Retry", why: "The failure looks transient." };
   if (job.failureClass === "budget") return { verdict: "Raise the cap or wait", why: "Retry once the daily limit resets." };
   if (job.failureClass === "deterministic") {
-    return { verdict: "Revise with a note", why: "Retrying the same run will fail the same way. Read the failure first." };
+    return { verdict: "Read the failure first", why: "Retrying the same run will fail the same way." };
   }
   return undefined;
 }
