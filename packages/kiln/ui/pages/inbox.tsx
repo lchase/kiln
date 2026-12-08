@@ -1,16 +1,24 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Rendered } from "@/components/rendered";
 import { useJobAction } from "@/components/gate-actions";
 import { KINDS, KindChip, unblocksText } from "@/components/kind-chip";
+import { KeyHint } from "@/components/key-hint";
+import { inboxKey, type Armed } from "@/lib/inbox-keys";
 import { usePoll } from "@/hooks/use-poll";
 import type { InboxKind, InboxPayload, InboxRow } from "@/lib/types";
 import { ago } from "@/lib/time";
 import { cn } from "@/lib/utils";
 
 const params = () => new URLSearchParams(location.search);
+
+/** True when a key press belongs to a field or a modified shortcut, so the page keys stay out of its way. */
+const typing = (event: KeyboardEvent) => {
+  const target = event.target as HTMLElement | null;
+  return event.metaKey || event.ctrlKey || event.altKey || !!target?.matches("input, textarea, select") || !!target?.isContentEditable;
+};
 
 /** The open item: what to do and why, what to check, then the buttons. The ask and failure detail sit folded below. */
 function Detail({ row, done }: { row: InboxRow; done: () => void }) {
@@ -20,6 +28,28 @@ function Detail({ row, done }: { row: InboxRow; done: () => void }) {
     done();
   });
   const { decision, failure, pr } = row;
+  const [armed, setArmed] = useState<Armed>();
+  const noteBox = useRef<HTMLTextAreaElement>(null);
+  const offers = { primary: decision?.approve ? ("approve" as const) : failure?.retry ? ("retry" as const) : undefined, revise: !!decision?.revise, reject: !!decision?.reject };
+  const offersRef = useRef({ offers, armed, busy, run });
+  offersRef.current = { offers, armed, busy, run };
+  // a, r, v, o and Enter/Esc act on the open item. The ref keeps one listener while the item changes.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (typing(event) || (event.key === "Enter" && target?.matches("button, a"))) return;
+      const now = offersRef.current;
+      const result = inboxKey(event.key, now.offers, now.armed);
+      if (!result || now.busy) return;
+      event.preventDefault();
+      setArmed(result.armed);
+      if (result.run) void now.run(result.run);
+      if (result.focusNote) noteBox.current?.focus();
+      if (result.open) location.assign(`/jobs/${encodeURIComponent(row.jobId)}`);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [row.jobId]);
   const folded = decision?.html ? { title: "The ask and the deliverable", html: decision.html } : failure ? { title: "What went wrong", html: failure.detailHtml } : undefined;
   return (
     <article aria-label={row.title} className="flex min-w-0 flex-col gap-5 rounded-lg border bg-card p-6 text-card-foreground">
@@ -62,11 +92,19 @@ function Detail({ row, done }: { row: InboxRow; done: () => void }) {
 
       {decision?.revise && (
         <label className="flex flex-col gap-1.5 text-sm text-muted-foreground">
-          Note for a revise (required to revise)
+          Note for a revise (required to revise). Enter sends it, Shift+Enter adds a line.
           <Textarea
             rows={2}
+            ref={noteBox}
             value={note}
             onChange={(event) => setNote(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") event.currentTarget.blur();
+              if (event.key === "Enter" && !event.shiftKey && note.trim() && !busy) {
+                event.preventDefault();
+                void run("revise", { note: note.trim() });
+              }
+            }}
             maxLength={8000}
             placeholder="e.g. keep the old export endpoint until clients move"
             className="bg-background text-foreground"
@@ -75,19 +113,33 @@ function Detail({ row, done }: { row: InboxRow; done: () => void }) {
       )}
 
       <div className="flex flex-wrap items-center gap-2.5">
-        {decision?.approve && <Button disabled={busy} onClick={() => void run("approve")}>Approve</Button>}
-        {failure?.retry && <Button disabled={busy} onClick={() => void run("retry")}>Retry</Button>}
+        {decision?.approve && (
+          <Button disabled={busy} onClick={() => void run("approve")}>
+            {armed === "approve" ? "Confirm approve" : "Approve"} <KeyHint>A</KeyHint>
+          </Button>
+        )}
+        {failure?.retry && (
+          <Button disabled={busy} onClick={() => void run("retry")}>
+            {armed === "retry" ? "Confirm retry" : "Retry"} <KeyHint>A</KeyHint>
+          </Button>
+        )}
         {!decision && !failure && pr && (
           <Button asChild>
             <a href={pr.href} target="_blank" rel="noopener">Open the pull request{pr.number !== undefined ? ` #${pr.number}` : ""}</a>
           </Button>
         )}
         {decision?.revise && (
-          <Button variant="outline" disabled={busy || !note.trim()} onClick={() => void run("revise", { note: note.trim() })}>Revise</Button>
+          <Button variant="outline" disabled={busy || !note.trim()} onClick={() => void run("revise", { note: note.trim() })}>
+            Revise <KeyHint>V</KeyHint>
+          </Button>
         )}
-        {decision?.reject && <Button variant="outline" disabled={busy} onClick={() => void run("reject")}>Reject</Button>}
+        {decision?.reject && (
+          <Button variant="outline" disabled={busy} onClick={() => void run("reject")}>
+            {armed === "reject" ? "Confirm reject" : "Reject"} <KeyHint>R</KeyHint>
+          </Button>
+        )}
         <Button asChild variant="outline" className="ml-auto">
-          <a href={`/jobs/${encodeURIComponent(row.jobId)}`}>Open job</a>
+          <a href={`/jobs/${encodeURIComponent(row.jobId)}`}>Open job <KeyHint>O</KeyHint></a>
         </Button>
       </div>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
@@ -115,8 +167,7 @@ export function InboxPage() {
   // j and k step through the list, like on the old page.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (event.metaKey || event.ctrlKey || event.altKey || target?.matches("input, textarea, select") || target?.isContentEditable) return;
+      if (typing(event)) return;
       if (event.key !== "j" && event.key !== "k") return;
       const at = open ? shown.indexOf(open) : -1;
       const next = shown[Math.min(shown.length - 1, Math.max(0, at + (event.key === "j" ? 1 : -1)))];
@@ -129,7 +180,8 @@ export function InboxPage() {
   const total = data?.counts.all;
   return (
     <div className="flex flex-col gap-5 p-6 lg:px-8 lg:py-7">
-      <header>
+      <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
+        <div>
         <h1 className="text-[28px] font-medium leading-9 tracking-tight">Inbox</h1>
         <p className="mt-1 text-sm text-muted-foreground">
           {total === undefined
@@ -137,6 +189,10 @@ export function InboxPage() {
             : total === 0
               ? "Nothing is waiting on you."
               : `${total} ${total === 1 ? "thing waits" : "things wait"} on you. Sorted by how much work each one unblocks.`}
+        </p>
+        </div>
+        <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+          <KeyHint>J</KeyHint><KeyHint>K</KeyHint> move <KeyHint>A</KeyHint> approve <KeyHint>V</KeyHint> revise <KeyHint>R</KeyHint> reject <KeyHint>O</KeyHint> open
         </p>
       </header>
       {failed && !data && <p role="alert" className="text-sm text-destructive">Could not load the Inbox.</p>}

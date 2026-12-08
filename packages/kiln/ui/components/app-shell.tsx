@@ -37,6 +37,9 @@ const SHORTCUTS: [string, string][] = [
   ["g h", "Go to History"],
   ["g t", "Go to Triggers"],
   ["g s", "Go to Settings"],
+  ["j / k", "Inbox: next or previous item"],
+  ["a / r", "Inbox: approve or reject, press again to confirm"],
+  ["v / o", "Inbox: write a revise note, open the job"],
   ["[", "Collapse or expand the sidebar"],
   ["?", "Show or hide this list"],
 ];
