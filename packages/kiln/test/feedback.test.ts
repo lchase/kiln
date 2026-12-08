@@ -1027,7 +1027,7 @@ describe("pull request feedback", { concurrency: 1 }, () => {
     const closed = readStatus(box.config, box.jobId, box.host);
     const closedHtml = renderConsole("", buildAttention(closed.jobs), { csrf: "", repos: [], workflows: [], section: "pipeline" });
     assert.equal(closed.jobs[0]?.state, "needs-human");
-    assert.match(closedHtml, /class="card needs-hand"/);
+    assert.match(closedHtml, /class="pl-row needs-hand"/);
     assert.match(closedHtml, /data-state="needs-human"/);
     assert.match(closedHtml, /Fix round cap/);
   });

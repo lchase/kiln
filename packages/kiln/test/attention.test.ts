@@ -207,17 +207,18 @@ describe("attention view", () => {
 
     const page = (section: "pipeline" | "repos" | "history") =>
       renderConsole("/* kiln-serve */", attention, { csrf: "", repos: [], workflows: [], section });
+    // The List view: every row of one column (a needs-you band is a section, the rest are articles).
     const column = (html: string, name: string) => {
-      const start = html.indexOf(`<section class="col" data-column="${name}"`);
-      assert.ok(start >= 0, name);
-      return html.slice(start, html.indexOf("</section>", start));
+      const rows = html.match(new RegExp(`<(article|section) class="pl-row[^"]*"[^>]*data-column="${name}"[^]*?</\\1>`, "g")) ?? [];
+      assert.ok(rows.length > 0, name);
+      return rows.join("\n");
     };
     const html = page("pipeline");
     assert.match(html, /\(1\) Kiln/);
     assert.doesNotMatch(html, /id="graph-panel"/);
     const needsYou = column(html, "needs-you");
     assert.match(needsYou, /id="job-human"/);
-    assert.match(needsYou, /<a class="card-btn" href="\/jobs\/human">Review<\/a>/);
+    assert.match(needsYou, /<a class="btn primary" href="\/jobs\/human">Review<\/a>/);
     assert.doesNotMatch(needsYou, /id="job-dead"/);
     const hand = column(html, "needs-hand");
     assert.match(hand, /action="\/api\/jobs\/failed\/retry"/);
@@ -382,7 +383,7 @@ describe("attention view", () => {
     const decision = probePage.slice(probePage.indexOf('id="decision"'), probePage.indexOf("\n</section>", probePage.indexOf('id="decision"')));
     assert.match(decision, /Which runner\?/);
     assert.doesNotMatch(decision, /should not show for an investigation/);
-    assert.match(renderConsole("", attention), /<a class="card-btn" href="\/jobs\/probe">Review<\/a>/);
+    assert.match(renderConsole("", attention), /<a class="btn primary" href="\/jobs\/probe">Review<\/a>/);
   });
 
   it("leaves a scheduled retry out of attention and keeps a dead job in it", () => {
@@ -454,7 +455,7 @@ describe("attention view", () => {
     const row = repos.slice(repos.indexOf('id="job-again"'), repos.indexOf("</article>", repos.indexOf('id="job-again"')));
     assert.doesNotMatch(row, /Needs a decision/);
     const pipeline = renderConsole("", attention, { ...options, section: "pipeline" });
-    const handStart = pipeline.indexOf('data-column="needs-hand"');
+    const handStart = pipeline.indexOf('data-lane="needs-hand"');
     const hand = pipeline.slice(handStart, pipeline.indexOf("</section>", handStart));
     assert.match(hand, /id="job-spent"/);
     assert.doesNotMatch(hand, /id="job-again"/);

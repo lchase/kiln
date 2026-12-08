@@ -409,9 +409,6 @@ describe("activity liveness", () => {
     const html = renderApp({ css: "", section: "pipeline", board, attention, page });
     const slice = (id: string) => html.slice(html.indexOf(`id="job-${id}"`), html.indexOf("</article>", html.indexOf(`id="job-${id}"`)));
     const workingCard = slice("WEB-118");
-    assert.match(workingCard, /<div class="track" role="img" aria-label="Step 2 of 4: Build">/);
-    assert.match(workingCard, /<span class="seg current sweep" title="Build">/);
-    assert.match(workingCard, /<span class="run-step">Build<\/span>/);
     assert.match(workingCard, /step 2 of 4/);
     assert.match(workingCard, /class="liveness working"/);
     assert.match(workingCard, /data-activity="2026-11-15T17:59:15.000Z"/);
@@ -422,7 +419,6 @@ describe("activity liveness", () => {
     assert.doesNotMatch(stalledCard, /live-dot/);
     assert.doesNotMatch(slice("WEB-104"), /liveness/);
     assert.match(html, /class="repo-f"/);
-    assert.match(html, /<span class="card-flow">Feature<\/span>/);
 
     const detail = jobDetail({ job: working, events: [], maxFixRounds: 2 });
     const jobHtml = renderApp({ css: "", section: "job", board, attention, page, detail });
@@ -559,16 +555,8 @@ describe("step list", () => {
       return html.slice(from, html.indexOf("</ol>", from));
     };
 
-    const pipeline = renderApp({ css: "", section: "pipeline", board, attention, page });
-    const card = pipeline.slice(pipeline.indexOf('id="job-SAMPLE-1"'), pipeline.indexOf("</article>", pipeline.indexOf('id="job-SAMPLE-1"')));
     const detail = jobDetail({ job: featured, events, maxFixRounds: 2 });
     const jobHtml = renderApp({ css: "", section: "job", board, attention, page, detail });
-    // The card's track names each step once, in segment titles.
-    const track = card.slice(card.indexOf('class="track"'), card.indexOf("</div>", card.indexOf('class="track"')));
-    assert.equal(track.split('title="Approver"').length - 1, 1);
-    assert.equal(track.split('title="Your decision"').length - 1, 1);
-    assert.equal(track.split('title="Approve"').length - 1, 0);
-    assert.doesNotMatch(track, /Revise/);
     const lists = { page: between(jobHtml, 'class="ph-flow"') };
     for (const [name, html] of Object.entries(lists)) {
       assert.equal(count(html, "Approver"), 1, `${name} Approver`);
@@ -870,10 +858,10 @@ describe("cleanup buttons", () => {
     }
   });
 
-  it("puts Retry all only in the Needs a hand column on the board", () => {
+  it("puts Retry all only in the Needs a hand lane of the list", () => {
     const html = render("pipeline", [job({ jobId: "DEAD-1", state: "failed" })]);
     assert.equal(html.split('id="retry-all"').length - 1, 1);
-    const hand = html.slice(html.indexOf('data-column="needs-hand"'), html.indexOf("</section>", html.indexOf('data-column="needs-hand"')));
+    const hand = html.slice(html.indexOf('data-lane="needs-hand"'), html.indexOf("</section>", html.indexOf('data-lane="needs-hand"')));
     assert.match(hand, /id="retry-all"/);
     assert.match(html, /id="bulk-status"/);
     assert.doesNotMatch(html, /id="remove-finished"/);
