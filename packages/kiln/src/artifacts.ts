@@ -28,6 +28,8 @@ export interface ArtifactEntry {
   /** `markdown` is rendered by the page, `text` is shown as-is in a block. */
   format: "markdown" | "text";
   body: string;
+  /** Evidence only: claims proven and claims made. */
+  claims?: { proven: number; total: number };
 }
 
 export interface ArtifactRound {
@@ -251,6 +253,7 @@ function describe(name: string, stepId: string, record: Record<string, unknown>)
       chip: failed ? "FAILED" : all ? "PROVEN" : "Partial",
       tone: failed ? "bad" : all ? "pass" : "warn",
       detail: `${proven} of ${statuses.length} proven`,
+      claims: { proven, total: statuses.length },
       preview: previewOf(table),
       format: "markdown",
       body: clip(table),

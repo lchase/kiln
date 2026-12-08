@@ -1,3 +1,4 @@
+import { previewOf } from "./artifacts.js";
 import type { JobView } from "./job-view.js";
 
 /**
@@ -8,13 +9,31 @@ import type { JobView } from "./job-view.js";
 export const INBOX_KINDS = ["decide", "merge", "answer", "stuck"] as const;
 export type InboxKind = (typeof INBOX_KINDS)[number];
 
+/** What Kiln recommends doing: a short verdict and the reason for it. */
+export interface Recommendation {
+  verdict: string;
+  why: string;
+}
+
+/**
+ * What a row shows that the board does not carry: read from the job's run folder and branch by the caller.
+ * Every part is set only when it could be read, so a missing source leaves a fact out instead of a zero.
+ */
+export interface InboxExtras {
+  approver?: { decision: string; reason: string };
+  evidence?: { proven: number; total: number };
+  diff?: { added: number; removed: number; files: number };
+  runMs?: number;
+}
+
 export interface InboxItem {
   job: JobView;
   kind: InboxKind;
   /** Jobs that wait on this one. */
   unblocks: number;
-  /** One line on what to do. Absent when Kiln has nothing useful to add. */
-  recommendation?: string;
+  /** What to do. Absent when Kiln has nothing useful to add. */
+  recommendation?: Recommendation;
+  extras: InboxExtras;
 }
 
 export function inboxKindOf(job: JobView): InboxKind | undefined {
@@ -28,32 +47,51 @@ export function inboxKindOf(job: JobView): InboxKind | undefined {
  * A rule for what to do with a stuck job, since nothing else produces one. It reads only what the board already
  * knows, and says nothing rather than guess.
  */
-export function stuckRecommendation(job: JobView): string | undefined {
-  if (job.launchBlock) return "Fix the repo setting named above. The job launches on the next tick.";
-  if (job.feedbackReason === "pr-conflict") return "Retry: Kiln merges the base into the branch and runs the tests.";
-  if (job.feedbackReason === "feedback-exhausted") return "Read the last round, then retry for more rounds or take the pull request by hand.";
+export function stuckRecommendation(job: JobView): Recommendation | undefined {
+  if (job.launchBlock) return { verdict: "Fix the repo setting", why: "Named above. The job launches on the next tick." };
+  if (job.feedbackReason === "pr-conflict") return { verdict: "Retry", why: "Kiln merges the base into the branch and runs the tests." };
+  if (job.feedbackReason === "feedback-exhausted") {
+    return { verdict: "Read the last round", why: "Then retry for more rounds or take the pull request by hand." };
+  }
   if (!job.retry) return undefined;
-  if (job.failureClass === "transient") return "Retry. The failure looks transient.";
-  if (job.failureClass === "budget") return "Raise the cap or wait for the daily limit to reset, then retry.";
-  if (job.failureClass === "deterministic") return "Read the failure first. Retrying the same run will fail the same way.";
+  if (job.failureClass === "transient") return { verdict: "Retry", why: "The failure looks transient." };
+  if (job.failureClass === "budget") return { verdict: "Raise the cap or wait", why: "Retry once the daily limit resets." };
+  if (job.failureClass === "deterministic") {
+    return { verdict: "Revise with a note", why: "Retrying the same run will fail the same way. Read the failure first." };
+  }
   return undefined;
 }
 
-function recommendationOf(job: JobView, kind: InboxKind): string | undefined {
-  if (kind === "decide") return job.ask?.split("\n")[0]?.trim() || undefined;
-  if (kind === "merge") return job.prUrl ? "Review the pull request and merge it, or leave a comment for a fix round." : undefined;
-  if (kind === "answer") return "Answer the thread on the pull request. Kiln carries on once it is resolved.";
+function decideRecommendation(job: JobView, extras: InboxExtras): Recommendation | undefined {
+  const approver = extras.approver;
+  if (approver) {
+    const approve = /APPROVE/i.test(approver.decision);
+    return { verdict: approve ? "Approve" : "Read it before you decide", why: previewOf(approver.reason) };
+  }
+  const first = job.ask?.split("\n")[0]?.trim();
+  return first ? { verdict: "Decide", why: first } : undefined;
+}
+
+function recommendationOf(job: JobView, kind: InboxKind, extras: InboxExtras): Recommendation | undefined {
+  if (kind === "decide") return decideRecommendation(job, extras);
+  if (kind === "merge") {
+    return job.prUrl
+      ? { verdict: "Merge on GitHub", why: "Kiln does not merge. Review the pull request, or leave a comment for a fix round." }
+      : undefined;
+  }
+  if (kind === "answer") return { verdict: "Answer the thread", why: "Kiln carries on once it is resolved." };
   return stuckRecommendation(job);
 }
 
 /** Ranked: most jobs unblocked first, then the longest wait, then the title. */
-export function buildInbox(jobs: readonly JobView[]): InboxItem[] {
+export function buildInbox(jobs: readonly JobView[], extrasOf: (job: JobView) => InboxExtras = () => ({})): InboxItem[] {
   const items: InboxItem[] = [];
   for (const job of jobs) {
     const kind = inboxKindOf(job);
     if (!kind) continue;
-    const recommendation = recommendationOf(job, kind);
-    items.push({ job, kind, unblocks: job.unblocks ?? 0, ...(recommendation ? { recommendation } : {}) });
+    const extras = extrasOf(job);
+    const recommendation = recommendationOf(job, kind, extras);
+    items.push({ job, kind, unblocks: job.unblocks ?? 0, extras, ...(recommendation ? { recommendation } : {}) });
   }
   const waited = (item: InboxItem): number => {
     const at = Date.parse(item.job.since ?? "");

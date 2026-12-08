@@ -78,7 +78,10 @@ export interface InboxRow {
   workflow: string;
   kind: InboxKind;
   reason: string;
-  recommendation?: string;
+  recommendation?: { verdict: string; why: string };
+  meta: string;
+  facts: { label: string; value: string }[];
+  waitingOn: { jobId: string; title: string }[];
   unblocks: number;
   since?: string;
   pr?: { href: string; number?: number };
