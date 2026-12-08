@@ -42,6 +42,8 @@ export interface OpenStepView {
   href?: string;
   bits: string[];
   events: { at: string; kind: string; summary: string; detail?: string }[];
+  /** A session is writing to it now, so the feed follows the latest line. */
+  running: boolean;
 }
 
 export interface ResultView {
@@ -266,6 +268,7 @@ export function buildJobBodyView(detail: JobDetail, feed: ActivityFeed, artifact
             label: openPhase.label,
             ...(hasStepPage(job, openPhase) ? { href: stepHref(job, openPhase.id) } : {}),
             bits,
+            running: feed.running,
             events: events.map((event) => ({ at: event.at, kind: event.kind, summary: event.summary, ...(event.detail ? { detail: event.detail } : {}) })),
           },
         }

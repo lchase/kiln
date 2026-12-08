@@ -1,10 +1,10 @@
 import { useState } from "react";
+import { LiveFeed } from "@/components/live-feed";
 import { Rendered } from "@/components/rendered";
 import { Badge } from "@/components/ui/badge";
 import type { DiffFileRow, JobBody } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
 export function Section({ id, title, open, children }: { id: string; title: string; open?: boolean; children: React.ReactNode }) {
   return (
@@ -39,22 +39,7 @@ export function Steps({ body }: { body: JobBody }) {
             </h2>
             <span className="text-xs text-muted-foreground">{open.bits.join(", ")}</span>
           </header>
-          <ol aria-label={`${open.label} activity`} className="flex max-h-72 flex-col gap-0.5 overflow-y-auto font-mono text-xs">
-            {open.events.length === 0 && <li className="text-muted-foreground">No session output yet.</li>}
-            {open.events.map((event, index) => (
-              <li key={`${event.at}-${index}`} className={cn("flex gap-2", event.kind === "command" && "text-foreground", event.kind !== "command" && "text-muted-foreground")}>
-                <time className="shrink-0 text-muted-foreground" dateTime={event.at}>{clock(event.at)}</time>
-                {event.detail ? (
-                  <details className="min-w-0">
-                    <summary className="cursor-pointer break-words">{event.summary}</summary>
-                    <pre className="mt-1 whitespace-pre-wrap break-words rounded bg-muted p-2">{event.detail}</pre>
-                  </details>
-                ) : (
-                  <span className="min-w-0 break-words">{event.summary}</span>
-                )}
-              </li>
-            ))}
-          </ol>
+          <LiveFeed label={open.label} events={open.events} />
         </section>
       )}
       {steps.length > 0 && (

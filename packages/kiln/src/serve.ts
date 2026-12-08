@@ -1,6 +1,7 @@
 import { parseActivityCursor, readRunActivity, type ActivityFeed } from "./activity.js";
 import { buildInboxView, type InboxView } from "./inbox-payload.js";
 import { buildJobPageView } from "./job-page-view.js";
+import { buildStepPageView } from "./step-page-view.js";
 import { readRunArtifacts, type ArtifactSet } from "./artifacts.js";
 import { groupsFromPlan } from "./phase-groups.js";
 import { fork } from "node:child_process";
@@ -44,6 +45,7 @@ import {
   unseenChanges,
   type BoardDocument,
   type DiffFile,
+  type JobDetail,
   type StatWindow,
 } from "./board-view.js";
 import { appendEvent, eventsForJob, readEvents } from "./events.js";
@@ -594,6 +596,31 @@ async function handle(
     return;
   }
 
+  const apiStep = /^\/api\/jobs\/([^/]+)\/steps\/([^/]+)$/.exec(path);
+  if (apiStep?.[1] && apiStep[2]) {
+    const found = resolveStep(state, apiStep[1], apiStep[2], null);
+    if (found.error) {
+      sendJson(res, found.error.status, { error: found.error.message }, secrets);
+      return;
+    }
+    const { detail, activity, runDir, stepId } = found;
+    sendJson(res, 200, buildStepPageView(detail, activity, stepId, readStepResult(runDir, stepId), { stallTimeoutMs: config.stallTimeoutMs }), secrets);
+    return;
+  }
+
+  const apiText = /^\/api\/jobs\/([^/]+)\/text\/(spec|log|findings)$/.exec(path);
+  if (apiText?.[1] && (apiText[2] === "spec" || apiText[2] === "log" || apiText[2] === "findings")) {
+    const jobId = parseJobId(apiText[1]);
+    const job = jobId ? findJob(config, jobId) : undefined;
+    const text: ReturnType<typeof textOf> = job ? textOf(config, job, apiText[2]) : { error: jobId ? `No job ${jobId}.` : "Not found." };
+    if (text.error !== undefined) {
+      sendJson(res, 404, { error: text.error }, secrets);
+      return;
+    }
+    sendJson(res, 200, { jobId: job?.jobId, title: text.title, text: text.text }, secrets);
+    return;
+  }
+
   const apiPage = /^\/api\/jobs\/([^/]+)\/page$/.exec(path);
   if (apiPage?.[1]) {
     const jobId = parseJobId(apiPage[1]);
@@ -703,41 +730,18 @@ async function handle(
 
   const stepPage = /^\/jobs\/([^/]+)\/steps\/([^/]+)$/.exec(path);
   if (stepPage?.[1] && stepPage[2]) {
-    const jobId = parseJobId(stepPage[1]);
-    const job = jobId ? findJob(config, jobId) : undefined;
-    if (!job) {
-      sendHtml(res, 404, renderMessagePage(css, "Not found", jobId ? `No job ${jobId}.` : "Not found.", config.boardTheme), secrets);
+    const found = resolveStep(state, stepPage[1], stepPage[2], url.searchParams.get("view"));
+    if (found.error) {
+      sendHtml(res, found.error.status, renderMessagePage(css, found.error.status === 400 ? "Step" : "Not found", found.error.message, config.boardTheme), secrets);
       return;
     }
-    // The step id reaches a file path (the run's artifacts), so check it before anything else uses it.
-    let stepId: string;
-    try {
-      stepId = decodeURIComponent(stepPage[2]);
-    } catch {
-      sendHtml(res, 404, renderMessagePage(css, "Not found", "Not found.", config.boardTheme), secrets);
+    // The React step page, opt-in until ticket 04c flips the job pages.
+    if (url.searchParams.get("ui") === "next") {
+      sendUiShell(res, renderUiShell(config.boardTheme, csrf), secrets);
       return;
     }
-    const noStep = () => sendHtml(res, 404, renderMessagePage(css, "Not found", `No step ${stepId}.`, config.boardTheme), secrets);
-    if (!STEP_NAME.test(stepId) || !job.steps.some((step) => step.id === stepId)) {
-      noStep();
-      return;
-    }
-    const viewRaw = url.searchParams.get("view");
-    if (viewRaw !== null && viewRaw !== "activity" && viewRaw !== "result") {
-      sendHtml(res, 400, renderMessagePage(css, "Step", "view must be activity or result.", config.boardTheme), secrets);
-      return;
-    }
-    const detail = detailDocument(state, job);
-    const runDir = runDirOf(config, job);
-    const activity = readRunActivity(runDir, {
-      running: detail.job.state === "running" || detail.job.state === "approved",
-      ...(job.logTail ? { logText: job.logTail } : {}),
-    });
-    if (!startedPhaseIds(detail.job, activity).has(stepId)) {
-      noStep();
-      return;
-    }
-    const step = { id: stepId, view: viewRaw === "result" ? ("result" as const) : ("activity" as const), result: readStepResult(runDir, stepId) };
+    const { detail, activity, runDir, stepId } = found;
+    const step = { id: stepId, view: url.searchParams.get("view") === "result" ? ("result" as const) : ("activity" as const), result: readStepResult(runDir, stepId) };
     sendHtml(res, 200, renderShell(state, css, csrf, "job", { detail, activity, step }), secrets);
     return;
   }
@@ -750,22 +754,16 @@ async function handle(
       sendHtml(res, 404, renderMessagePage(css, "Not found", jobId ? `No job ${jobId}.` : "Not found.", config.boardTheme), secrets);
       return;
     }
-    if (page[2] === "findings") {
-      sendFindings(res, config, css, secrets, job);
+    const text = textOf(config, job, page[2]);
+    if (text.error !== undefined) {
+      sendHtml(res, 404, renderMessagePage(css, "Not found", text.error, config.boardTheme), secrets);
       return;
     }
-    const target = page[2] === "spec" ? job.specPath : job.logPath;
-    if (!target) {
-      sendHtml(res, 404, renderMessagePage(css, "Not found", page[2] === "log" ? "No log yet." : "No spec.", config.boardTheme), secrets);
+    if (url.searchParams.get("ui") === "next") {
+      sendUiShell(res, renderUiShell(config.boardTheme, csrf), secrets);
       return;
     }
-    const text = readInside(config.kilnDir, target);
-    if (text === undefined) {
-      sendHtml(res, 404, renderMessagePage(css, "Not found", "That file is not in the kiln directory.", config.boardTheme), secrets);
-      return;
-    }
-    const title = page[2] === "spec" ? `${job.title} spec` : `${job.title} log`;
-    sendHtml(res, 200, renderTextPage(css, title, text, config.boardTheme), secrets);
+    sendHtml(res, 200, renderTextPage(css, text.title, text.text, config.boardTheme), secrets);
     return;
   }
 
@@ -974,27 +972,49 @@ function queueAction(
   redirect(res, redirectTarget(req));
 }
 
-function sendFindings(
-  res: ServerResponse,
-  config: LoadedKilnConfig,
-  css: string,
-  secrets: string[],
-  job: StatusJobView,
-): void {
-  if (job.workflow !== INVESTIGATION_WORKFLOW) {
-    sendHtml(res, 404, renderMessagePage(css, "Not found", "Not found.", config.boardTheme), secrets);
-    return;
+/** The spec, log or findings text of a job, or why there is none. The path is read only inside the kiln directory. */
+function textOf(config: LoadedKilnConfig, job: StatusJobView, kind: "spec" | "log" | "findings"): { error: string; title?: undefined; text?: undefined } | { error?: undefined; title: string; text: string } {
+  if (kind === "findings") {
+    if (job.workflow !== INVESTIGATION_WORKFLOW) return { error: "Not found." };
+    if (!job.findingsPath) return { error: "No findings yet." };
   }
-  if (!job.findingsPath) {
-    sendHtml(res, 404, renderMessagePage(css, "Not found", "No findings yet.", config.boardTheme), secrets);
-    return;
+  const target = kind === "spec" ? job.specPath : kind === "log" ? job.logPath : job.findingsPath;
+  if (!target) return { error: kind === "log" ? "No log yet." : "No spec." };
+  const text = readInside(config.kilnDir, target);
+  if (text === undefined) return { error: "That file is not in the kiln directory." };
+  return { title: `${job.title} ${kind}`, text };
+}
+
+/** Why a step page cannot be shown, or what it needs. The step id reaches a file path, so it is checked first. */
+function resolveStep(
+  state: LiveConfig,
+  jobRaw: string,
+  stepRaw: string,
+  view: string | null,
+):
+  | { error: { status: 400 | 404; message: string } }
+  | { error?: undefined; detail: JobDetail; activity: ActivityFeed; runDir: string | undefined; stepId: string } {
+  const config = state.config;
+  const jobId = parseJobId(jobRaw);
+  const job = jobId ? findJob(config, jobId) : undefined;
+  if (!job) return { error: { status: 404, message: jobId ? `No job ${jobId}.` : "Not found." } };
+  let stepId: string;
+  try {
+    stepId = decodeURIComponent(stepRaw);
+  } catch {
+    return { error: { status: 404, message: "Not found." } };
   }
-  const text = readInside(config.kilnDir, job.findingsPath);
-  if (text === undefined) {
-    sendHtml(res, 404, renderMessagePage(css, "Not found", "That file is not in the kiln directory.", config.boardTheme), secrets);
-    return;
-  }
-  sendHtml(res, 200, renderTextPage(css, `${job.title} findings`, text, config.boardTheme), secrets);
+  const noStep = { error: { status: 404 as const, message: `No step ${stepId}.` } };
+  if (!STEP_NAME.test(stepId) || !job.steps.some((step) => step.id === stepId)) return noStep;
+  if (view !== null && view !== "activity" && view !== "result") return { error: { status: 400, message: "view must be activity or result." } };
+  const detail = detailDocument(state, job);
+  const runDir = runDirOf(config, job);
+  const activity = readRunActivity(runDir, {
+    running: detail.job.state === "running" || detail.job.state === "approved",
+    ...(job.logTail ? { logText: job.logTail } : {}),
+  });
+  if (!startedPhaseIds(detail.job, activity).has(stepId)) return noStep;
+  return { detail, activity, runDir, stepId };
 }
 
 function findJob(config: LoadedKilnConfig, jobId: string): StatusJobView | undefined {
