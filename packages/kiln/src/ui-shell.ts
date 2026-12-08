@@ -1,12 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { packageRoot } from "./paths.js";
-import { shellFaviconLink } from "./serve-page.js";
+import { shellFaviconLink } from "./favicon.js";
 import type { BoardThemeId } from "./theme.js";
 
 /**
- * Routes the React UI (`ui/`, built by Vite into `assets/app/`) serves. Every other route still renders the old
- * pages in `serve-page.ts`. Each migration ticket adds its routes here and deletes the old page.
+ * Routes the React UI (`ui/`, built by Vite into `assets/app/`) serves. Job, step and settings routes are
+ * matched in `serve.ts` and serve this same shell.
  */
 export const UI_ROUTES: ReadonlySet<string> = new Set(["/", "/board", "/pipeline", "/inbox", "/stats", "/report", "/triggers", "/history", "/repos"]);
 

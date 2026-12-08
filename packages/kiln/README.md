@@ -33,6 +33,12 @@ kiln repo list
 
 `npm link` puts this checkout's `kiln` on your PATH. The bin is `dist/cli.js`, so build before linking, and rebuild after source changes. `npm run kiln --` builds and runs without a global link.
 
+The web UI is a React app in `ui/` (React 19, Tailwind, shadcn components). `npm run build` also runs `npm run build:ui`
+(Vite), which writes `assets/app/app.js` and `app.css`. That folder is gitignored, and `kiln serve` shows a "bundle is
+missing" page until it exists. After you pull changes under `ui/`, run `npm run build:ui` again, or the pages show the
+old bundle. While you edit the UI, run `npm run dev:ui` in a second terminal: it rebuilds the bundle on each save, and a
+browser refresh picks it up. See [CONTRIBUTING.md](CONTRIBUTING.md#working-on-the-web-ui).
+
 Workflows (`workflows/*.yaml`) and prompts (`prompts/`) are read from the package that contains the running file, next to its `package.json`. A global install and `npm link` both resolve them from that package, not from the directory you ran `kiln` in. Local workflows, prompt overrides, and skills live in the kiln home. See [Local overlay](#local-overlay).
 
 ## Local overlay
@@ -330,8 +336,8 @@ UTC. Add job sits in the sidebar and opens a drawer, not a second page: repo chi
 the kiln home `workflows/*.yaml`, then Prompt, Spec file, Tickets folder, or Jira. An optional issue id (`ABC-123`) is
 the same field as `kiln add --issue` for a prompt or a spec. Jira asks for a key or a browse URL and does not show Issue
 or Title. Preview fetches the issue and shows the summary as the title. The title starts as the spec's first heading or
-the prompt's first line, and stays editable. After lists jobs that are not done. Submit closes the drawer and highlights
-the new card in Queued. A tickets folder can be previewed first; the drawer shows the jobs and the dependency graph and
+the prompt's first line, and stays editable. After lists jobs that are not done. Submit closes the drawer and the new job
+shows in Queued on the next poll. A tickets folder can be previewed first; the drawer shows the jobs and the dependency graph and
 writes nothing until Add. The file list starts at the selected repo when that path is under the home directory, and
 remembers the last directory in `localStorage`. `/board` is the same page. The document title is `(N) Kiln`, where N is
 the needs-you count

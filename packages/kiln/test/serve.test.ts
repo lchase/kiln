@@ -5,13 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import vm from "node:vm";
-import { buildAttention } from "../src/attention.js";
 import { packageRoot } from "../src/paths.js";
 import type { StatusJobView } from "../src/report.js";
-import { renderConsole, renderMessagePage } from "../src/serve-page.js";
+import { renderMessagePage } from "../src/message-page.js";
+import { safeUrl } from "../src/view-helpers.js";
 import type { CardView } from "../src/pipeline-view.js";
 import type { StepPageView } from "../src/step-page-view.js";
-import { cardsOf } from "./pipeline-cards.js";
+import { boardText, cardsOf } from "./pipeline-cards.js";
 import { reapLaunches } from "./reap.js";
 
 const root = packageRoot();
@@ -222,10 +222,6 @@ function viewJob(overrides: Partial<StatusJobView> & Pick<StatusJobView, "jobId"
   };
 }
 
-function page(jobs: StatusJobView[], section: "repos" | "history" = "repos"): string {
-  return renderConsole("/* kiln-serve */", buildAttention(jobs), { csrf: "", repos: [], workflows: [], section });
-}
-
 function exited(child: ChildProcess): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
   return new Promise((resolve) => {
@@ -247,108 +243,12 @@ after(async () => {
 });
 
 describe("serve pages", () => {
-  it("uses the sidebar kiln badge as the tab icon", () => {
-    const html = page([]);
-    const link = html.match(/<link rel="icon" type="image\/svg\+xml" href="(data:image\/svg\+xml,[^"]+)">/);
-    assert.ok(link?.[1]);
-    const svg = decodeURIComponent(link[1].slice("data:image/svg+xml,".length));
-    const brandStart = html.indexOf('<span class="logo"');
-    const brand = html.slice(brandStart, html.indexOf("</span>", brandStart));
-    const paths = (source: string) => [...source.matchAll(/<path d="([^"]+)"/g)].map((match) => match[1]);
-    assert.deepEqual(paths(svg), paths(brand));
-    assert.deepEqual(paths(svg), ["M3 12V6l5-3 5 3v6l-5 3-5-3z", "M3 6l5 3 5-3M8 9v6"]);
-    assert.match(brand, /stroke="currentColor"/);
-    assert.doesNotMatch(brand, /<rect /);
-    assert.doesNotMatch(svg, /currentColor|var\(--/);
-
-    const css = readFileSync(join(packageRoot(), "assets", "serve.css"), "utf8");
-    const tokens = css.slice(css.indexOf("/* tokens:start */"), css.indexOf("/* tokens:end */"));
-    const themeBlock = (id: string) => {
-      const start = css.indexOf(`/* theme:${id} */`);
-      assert.ok(start !== -1, id);
-      const end = css.indexOf("/* theme:end */", start);
-      return css.slice(start, end);
-    };
-    const decl = (block: string, name: string) => {
-      const found = block.match(new RegExp(`${name}:\\s*([^;]+);`));
-      assert.ok(found?.[1], name);
-      return found[1].trim();
-    };
-    const badge = Number.parseInt(decl(tokens, "--logo"), 10);
-    const radius = Number.parseInt(decl(tokens, "--radius-md"), 10);
-    const glyph = Number.parseInt(decl(tokens, "--icon"), 10);
-    const kiln = themeBlock("dark");
-    const gruvbox = themeBlock("gruvbox");
-    const fill = decl(kiln, "--primary");
-    const stroke = decl(kiln, "--on-primary");
-    const logo = css.match(/\.logo\s*\{[^}]+\}/)?.[0] ?? "";
-    assert.match(logo, /width:\s*var\(--logo\)/);
-    assert.match(logo, /height:\s*var\(--logo\)/);
-    assert.match(logo, /border-radius:\s*var\(--radius-md\)/);
-    assert.match(logo, /background:\s*var\(--primary\)/);
-    assert.match(logo, /color:\s*var\(--on-primary\)/);
-    const offset = (badge - glyph) / 2;
-    assert.match(svg, new RegExp(`viewBox="0 0 ${badge} ${badge}"`));
-    assert.match(svg, new RegExp(`<rect width="${badge}" height="${badge}" rx="${radius}" fill="${fill}"/>`));
-    assert.match(svg, new RegExp(`x="${offset}" y="${offset}" width="${glyph}" height="${glyph}"`));
-    assert.match(svg, new RegExp(`stroke="${stroke}"`));
-    assert.ok(svg.indexOf("<rect ") < svg.indexOf("<path "));
-    assert.equal(radius / badge, 4 / 28);
-
-    const paint = (theme: "dark" | "gruvbox") =>
-      renderConsole(css, buildAttention([]), { csrf: "", repos: [], workflows: [], section: "pipeline", theme });
-    const iconFill = (html: string) => {
-      const icon = html.match(/<link rel="icon" type="image\/svg\+xml" href="(data:image\/svg\+xml,[^"]+)">/);
-      assert.ok(icon?.[1]);
-      const decoded = decodeURIComponent(icon[1].slice("data:image/svg+xml,".length));
-      const rect = decoded.match(/<rect[^>]*fill="([^"]+)"/);
-      assert.ok(rect?.[1]);
-      return rect[1];
-    };
-    const kilnFill = iconFill(paint("dark"));
-    const gruvboxFill = iconFill(paint("gruvbox"));
-    assert.equal(kilnFill, decl(kiln, "--primary"));
-    assert.equal(gruvboxFill, decl(gruvbox, "--primary"));
-    assert.notEqual(kilnFill, gruvboxFill);
-
-    for (const other of [renderMessagePage("", "Not found", "Not found.")]) {
-      assert.match(other, /<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml,/);
-    }
-  });
-
-  it("escapes job text and does not link a javascript pull request url", () => {
-    const html = page([
-      viewJob({
-        jobId: "job-1",
-        state: "needs-human",
-        title: "<script>alert(1)</script>",
-        canApprove: true,
-        canRevise: true,
-        canReject: true,
-        gates: [
-          {
-            stepId: "approve",
-            prompt: "<b>Approve?</b>",
-            choices: ["approve", "reject"],
-            artifacts: [{ name: "decision", summary: "APPROVE — ok" }],
-            reviews: [],
-          },
-        ],
-      }),
-    ]);
-    assert.match(html, /\/\* kiln-serve \*\//);
-    assert.match(html, /\(1\) Kiln/);
-    assert.match(html, /Needs a hand/);
-    assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
-    assert.doesNotMatch(html, /<b>Approve/);
-    assert.doesNotMatch(html, /<script>alert/);
-    assert.equal(cardsOf([viewJob({ jobId: "job-1", state: "needs-human", canApprove: true })])[0]?.needsYou?.action.href, "/jobs/job-1");
-
-    const settled = page([viewJob({ jobId: "job-1", state: "done", title: "Done", prUrl: "javascript:alert(1)" })], "history");
-    assert.match(settled, /javascript:alert\(1\)/);
-    assert.doesNotMatch(settled, /href="javascript:/);
+  it("does not link a javascript pull request url", () => {
+    assert.equal(safeUrl("javascript:alert(1)"), undefined);
+    assert.equal(safeUrl("https://example.com/pull/1"), "https://example.com/pull/1");
+    const settled = boardText([viewJob({ jobId: "job-1", state: "done", title: "Done", prUrl: "javascript:alert(1)" })]);
     assert.match(settled, /landed locally/);
-    assert.doesNotMatch(settled, /Show more/);
+    assert.equal(cardsOf([viewJob({ jobId: "job-1", state: "needs-human", canApprove: true })])[0]?.needsYou?.action.href, "/jobs/job-1");
   });
 
   it("shows attempt, reason, and next retry on a Needs a hand row for a dead job", () => {
@@ -384,88 +284,30 @@ describe("serve pages", () => {
     ];
     const cards = cardsOf(jobs);
     const card = (id: string) => cards.find((item) => item.jobId === id);
-    const repos = page(jobs, "repos");
-    assert.match(repos, /\(1\) Kiln/);
     assert.equal(card("dead-1")?.column, "needs-hand");
     assert.equal(card("dead-1")?.hand?.retry, true);
     assert.notEqual(card("fail-1")?.column, "needs-hand");
     assert.equal(card("gate-1")?.column, "needs-you");
     assert.match(card("gate-1")?.needsYou?.sentence ?? "", /Waiting for your decision/);
-    assert.match(repos, /id="job-fail-1"/);
-    assert.match(repos, /class="job retrying"/);
-    assert.match(repos, /retrying <time datetime="2026-10-26T03:00:00.000Z" data-time="clock">/);
-    assert.match(repos, /attempt 1\/3 · orphaned/);
-    const failStart = repos.indexOf('id="job-fail-1"');
-    const failEnd = repos.indexOf('id="job-', failStart + 1);
-    const fail = repos.slice(failStart, failEnd === -1 ? undefined : failEnd);
-    assert.doesNotMatch(fail, /next retry /);
+    assert.match(boardText(jobs), /attempt 1\/3 · orphaned/);
   });
 
-  it("puts queued and blocked jobs in Queued, and does not format the clock as UTC", () => {
-    const html = page(
-      [
-        viewJob({ jobId: "q", state: "queued", title: "Wait", logTail: "started 2026-10-26T05:01:22.000Z" }),
-        viewJob({
-          jobId: "b",
-          state: "blocked",
-          title: "Hold",
-          dependsOn: [{ jobId: "q", state: "queued" }],
-        }),
-        viewJob({
-          jobId: "spec-run",
-          state: "running",
-          title: "Writing the spec",
-          steps: [{ id: "spec", phase: "current" }],
-        }),
-      ],
-      "repos",
-    );
-    assert.match(html, /id="job-q"/);
-    assert.match(html, /id="job-b"/);
-    assert.match(html, /depends on/);
-    assert.match(html, /href="\/jobs\/q"/);
-    assert.match(html, /id="job-spec-run"/);
-    assert.match(html, /2026-10-26T05:01:22\.000Z/);
-    assert.match(html, /toLocaleTimeString\(\)/);
-    assert.match(html, /toLocaleString\(/);
-    assert.doesNotMatch(html, /timeZone/);
-    assert.doesNotMatch(html, /toUTCString/);
-    assert.doesNotMatch(html, /toISOString\(/);
-  });
+  it("keeps queued, blocked, running and settled jobs on the lists", () => {
+    const active = boardText([
+      viewJob({ jobId: "q", state: "queued", title: "Wait" }),
+      viewJob({ jobId: "b", state: "blocked", title: "Hold", dependsOn: [{ jobId: "q", state: "queued" }] }),
+      viewJob({ jobId: "spec-run", state: "running", title: "Writing the spec", steps: [{ id: "spec", phase: "current" }] }),
+    ]);
+    for (const id of ["q", "b", "spec-run"]) assert.match(active, new RegExp(`"jobId":"${id}"`), id);
 
-  it("keeps every settled job on the board and does not render a graph", () => {
     const jobs = Array.from({ length: 5 }, (_, index) =>
-      viewJob({
-        jobId: `done-${index}`,
-        state: "done",
-        title: `Settled ${index}`,
-        finishedAt: `2026-10-2${index}T00:00:00.000Z`,
-      }),
+      viewJob({ jobId: `done-${index}`, state: "done", title: `Settled ${index}`, finishedAt: `2026-10-2${index}T00:00:00.000Z` }),
     );
-    const html = page(jobs, "history");
-    assert.doesNotMatch(html, /id="graph-panel"/);
-    assert.doesNotMatch(html, /Show more/);
-    for (const index of jobs.keys()) assert.match(html, new RegExp(`id="job-done-${index}"`));
+    const settled = boardText(jobs);
+    for (const index of jobs.keys()) assert.match(settled, new RegExp(`"jobId":"done-${index}"`));
   });
 
-  it("links findings for an investigation and keeps a failed job's retry", () => {
-    const probe = viewJob({
-      jobId: "probe-1",
-      workflow: "investigation",
-      state: "needs-human",
-      title: "Probe the unconfirmed platform facts",
-      findingsPath: "/tmp/kiln/findings/probe-1.md",
-      gates: [
-        {
-          stepId: "approve",
-          prompt: 'Approve findings for "Probe"?',
-          rendered: 'Approve findings for "Probe"?\n\n## Questions\n\nWhich runner?',
-          choices: ["approve", "reject"],
-          artifacts: [],
-          reviews: [],
-        },
-      ],
-    });
+  it("keeps a failed job's retry and its reason", () => {
     const feature = viewJob({
       jobId: "feat-1",
       state: "failed",
@@ -473,15 +315,16 @@ describe("serve pages", () => {
       launchError: "builder exploded",
       logTail: "verify: expected 1 received 0",
     });
-    const inbox = page([probe, feature], "repos");
-    const hand = page([probe, feature]);
-    assert.match(inbox, /href="\/jobs\/probe-1\/findings"/);
-    assert.match(inbox, />Findings</);
-    assert.doesNotMatch(inbox, /href="\/jobs\/feat-1\/findings"/);
-    assert.match(hand, /action="\/api\/jobs\/feat-1\/retry"/);
-    assert.match(hand, /builder exploded/);
-    assert.match(hand, /Failed: builder exploded/);
-    assert.match(hand, /\(1\) Kiln/);
+    const card = cardsOf([feature]).find((item) => item.jobId === "feat-1");
+    assert.equal(card?.hand?.retry, true);
+    assert.match(JSON.stringify(card), /Failed: builder exploded/);
+  });
+
+  it("serves error pages with no script", () => {
+    const html = renderMessagePage("Not found", "No job <b>x</b>.");
+    assert.doesNotMatch(html, /<script/);
+    assert.match(html, /No job &lt;b&gt;x&lt;\/b&gt;\./);
+    assert.match(html, /<title>Not found - Kiln<\/title>/);
   });
 });
 

@@ -17,7 +17,7 @@ import {
   stepStateBits,
   stepTimeText,
   type BoardClock,
-} from "./serve-page.js";
+} from "./view-helpers.js";
 
 /** One step that is not running: a row of the steps table. */
 export interface StepRowView {

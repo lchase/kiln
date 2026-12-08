@@ -22,6 +22,27 @@ excluded from the changelog and doesn't trigger a release.
 - `feat!:` or a `BREAKING CHANGE:` footer → major bump
 - `chore:`, `docs:`, `refactor:`, `test:` → no release, but still shown in the changelog under their own heading
 
+## Working on the web UI
+
+The UI is a React 19 single-page app in `packages/kiln/ui/`, styled with Tailwind and shadcn components. The server
+(`src/serve.ts`) sends the same HTML shell (`src/ui-shell.ts`) for every page route, plus JSON from `/api/...`. The
+shell loads the bundle that Vite writes to `packages/kiln/assets/app/` (gitignored).
+
+- `npm run build:ui` builds the bundle once. `npm run build` runs it before `tsc`.
+- `npm run dev:ui` rebuilds on every save. Run it next to `kiln serve` (or `npm run dev` from the repo root) and refresh
+  the browser.
+- `npm run typecheck` checks `src/`, `test/` and `ui/` (`tsconfig.ui.json`).
+- A page that shows Pipeline for every URL means `assets/app/` is stale. Run `npm run build:ui` after pulling changes
+  under `ui/`.
+- Server tests must not need the bundle, because CI does not build it. To test the way CI does, delete `assets/app/`
+  and run `npm test`. A test that needs a stylesheet or token reads `ui/styles.css`, not the built file.
+- Logic a node test has to reach (formatting, form validation) lives in `ui/lib/*.ts` with no React or `@/` imports, so
+  the tests import it as `../ui/lib/<name>.js`.
+- `components.json` points the shadcn CLI at `ui/`. It reads aliases from `tsconfig.json`, not `tsconfig.ui.json`, so
+  check the imports and folder of anything `npx shadcn add` writes.
+- The three themes (`dark`, `light`, `gruvbox`) are `[data-theme]` blocks in `ui/styles.css`. A new theme needs a block
+  there, an id in `src/theme.ts`, and an accent in `src/favicon.ts` (a test keeps that one in step).
+
 ## Releasing
 
 Repo-root `.release-please-manifest.json` is the last released version of

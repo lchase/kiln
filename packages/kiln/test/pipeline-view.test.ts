@@ -5,7 +5,7 @@ import type { KilnEvent } from "../src/events.js";
 import { QUIET_AFTER_MS } from "../src/job-view.js";
 import { buildPipelineView, type CardView } from "../src/pipeline-view.js";
 import type { StatusJobView, StatusState } from "../src/report.js";
-import { allJobs } from "../src/serve-page.js";
+import { allJobs } from "../src/view-helpers.js";
 import { workflowStepPlan } from "../src/workflow.js";
 
 const now = Date.parse("2026-11-20T12:00:00.000Z");

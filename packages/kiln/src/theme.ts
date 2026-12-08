@@ -1,6 +1,6 @@
 /**
- * Board color themes. Each id matches a `theme:<id>` block in `assets/serve.css`
- * and a `[data-theme]` block in the React UI stylesheet (`ui/styles.css`).
+ * Board color themes. Each id matches a `[data-theme]` block in the React UI stylesheet
+ * (`ui/styles.css`) and an entry in `THEME_ACCENTS` (`favicon.ts`).
  * Missing or unknown values resolve to `dark`.
  */
 export const BOARD_THEME_IDS = ["dark", "light", "gruvbox"] as const;

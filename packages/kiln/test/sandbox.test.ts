@@ -5,7 +5,6 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
-import { buildAttention } from "../src/attention.js";
 import { loadKilnConfig } from "../src/config.js";
 import { runTick } from "../src/driver.js";
 import { KilnConfigError } from "../src/errors.js";
@@ -13,7 +12,6 @@ import { writeJob } from "../src/jobs.js";
 import { defaultHost } from "../src/host.js";
 import { packageRoot } from "../src/paths.js";
 import { readStatus } from "../src/driver.js";
-import { renderConsole } from "../src/serve-page.js";
 import {
   AGENT_SANDBOX_IMAGE,
   agentSandboxDockerArgs,
@@ -34,6 +32,7 @@ import {
 } from "../src/sandbox.js";
 import type { LoadedKilnConfig } from "../src/config.js";
 import type { StatusJobView } from "../src/report.js";
+import { boardText } from "./pipeline-cards.js";
 
 const keep: string[] = [];
 
@@ -336,9 +335,7 @@ describe("sandbox launch and board", () => {
     assert.match(rendered, /sandbox: docker/);
     assert.doesNotMatch(rendered.slice(rendered.indexOf("- id: land")), /sandbox:/);
     const view = job as StatusJobView;
-    const html = renderConsole("", buildAttention([view]), { csrf: "", repos: [], workflows: [], section: "repos" });
-    assert.match(html, /<span class="meta">sandbox<\/span>/);
-    assert.match(html, /id="job-/);
+    assert.match(boardText([view]), /"sandboxed":true/);
     const reason = status.attention.needsYou.find((item) => item.job.jobId === written.job.id)?.reason ?? "";
     assert.match(reason, /docker binary is not on PATH/);
   });

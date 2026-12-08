@@ -5,13 +5,11 @@ import type { ActivityFeed } from "../src/activity.js";
 import type { ArtifactEntry, ArtifactSet } from "../src/artifacts.js";
 import { buildAttention } from "../src/attention.js";
 import { buildBoard, jobDetail } from "../src/board-view.js";
-import { renderApp } from "../src/serve-page.js";
 import { buildJobPageView, type JobPageView } from "../src/job-page-view.js";
 import { renderMarkdown } from "../src/markdown.js";
 import { kilnVersion } from "../src/project.js";
 import type { StatusJobView } from "../src/report.js";
-import { renderConsole } from "../src/serve-page.js";
-import { cardsOf, columnIds } from "./pipeline-cards.js";
+import { boardText, cardsOf, columnIds } from "./pipeline-cards.js";
 import type { KilnEvent } from "../src/events.js";
 import { workflowStepPlan } from "../src/workflow.js";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -276,22 +274,7 @@ describe("job view", () => {
     assert.equal(view.retry, false);
     assert.equal(view.reason, "Blocked: web has no test command");
     assert.equal(view.timeline[0]?.entries[0]?.summary, "Blocked · web has no test command");
-    const html = renderConsole("", buildAttention([blocked]), {
-      csrf: "token",
-      repos: [{ name: "web", path: "/tmp/web", hasTest: false }],
-      workflows: ["feature", "investigation"],
-      workflowsNeedingTest: ["feature"],
-      section: "repos",
-    });
-    assert.match(html, /Blocked: web has no test command/);
-    assert.match(html, /href="\/settings\/repos\?repo=web&amp;field=test"/);
-    assert.match(html, /Edit web in Settings/);
     assert.deepEqual(cardsOf([blocked])[0]?.launchFix, { repo: "web", field: "test" });
-    assert.match(html, /id="intake-warn"/);
-    assert.match(html, /data-workflow="feature"[^>]*data-needs-test="true"/);
-    assert.match(html, /data-workflow="investigation"[^>]*data-needs-test="false"/);
-    assert.match(html, /data-repo="web"[^>]*data-has-test="false"/);
-    assert.doesNotMatch(html, /action="\/api\/jobs\/SAMPLE-4\/retry"/);
   });
 });
 
@@ -442,10 +425,8 @@ describe("markdown", () => {
 
 describe("version badge", () => {
   it("reads the running package version", () => {
-    const html = renderConsole("", buildAttention([]), { csrf: "", repos: [], workflows: [] });
     const version = kilnVersion();
     assert.match(version, /^\d+\.\d+\.\d+/);
-    assert.match(html, new RegExp(`class="ver">v${version}</span>`));
   });
 });
 
@@ -667,77 +648,8 @@ describe("pipeline board done column", () => {
 });
 
 describe("finished rows on the job lists", () => {
-  const plan = workflowStepPlan("feature");
-  const render = (jobs: StatusJobView[]) =>
-    renderApp({
-      css: "",
-      section: "history",
-      board: buildBoard(jobs, []),
-      attention: buildAttention(jobs),
-      page: { csrf: "token", repos: [{ name: "web", path: "/repos/web" }], workflows: ["feature"] },
-    });
-
-  it("say the outcome once, in the step list, not again as a reason and a history line", () => {
-    const html = render([job({ jobId: "WEB-1", state: "done", prNumber: 7, steps: plan.map((id) => ({ id, phase: "done" as const })) })]);
-    const row = html.slice(html.indexOf('id="job-WEB-1"'), html.indexOf("</article>", html.indexOf('id="job-WEB-1"')));
-    assert.match(row, /Merged #7/);
-    assert.doesNotMatch(row, /<p class="reason">/);
-    assert.doesNotMatch(row, /merged · PR #7/);
-  });
-
   it("keep the history line when no step list is drawn to carry the outcome", () => {
-    const html = render([job({ jobId: "WEB-2", state: "done", prNumber: 7 })]);
-    assert.match(html, /merged · PR #7/);
-  });
-});
-
-describe("keyboard shortcuts panel", () => {
-  it("is on every page, hidden, listing the keys serve.js handles, with a sidebar button to open it", () => {
-    const jobs = [job({ jobId: "WEB-1", state: "done", steps: workflowStepPlan("feature").map((id) => ({ id, phase: "done" as const })) })];
-    const page = { csrf: "token", repos: [{ name: "web", path: "/repos/web" }], workflows: ["feature"] };
-    for (const section of ["pipeline", "history", "repos"] as const) {
-      const html = renderApp({ css: "", section, board: buildBoard(jobs, []), attention: buildAttention(jobs), page });
-      assert.match(html, /<aside class="shortcuts" id="shortcuts" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" hidden>/, section);
-      assert.match(html, /<button class="tool-link" type="button" id="show-shortcuts">/, section);
-      for (const key of ["j", "k", "Enter", "/", "g", "p", "r", "h", "t", "s", "?", "Esc"]) assert.ok(html.includes(`<kbd>${key}</kbd>`), `${section} ${key}`);
-    }
-  });
-});
-
-describe("cleanup buttons", () => {
-  const plan = workflowStepPlan("feature");
-  const done = (jobId: string, extra: Partial<StatusJobView> = {}) =>
-    job({ jobId, state: "done", steps: plan.map((id) => ({ id, phase: "done" as const })), ...extra });
-  const render = (section: "history" | "repos", jobs: StatusJobView[]) =>
-    renderApp({
-      css: "",
-      section,
-      board: buildBoard(jobs, []),
-      attention: buildAttention(jobs),
-      page: { csrf: "token", repos: [{ name: "web", path: "/repos/web" }], workflows: ["feature"] },
-    });
-
-  it("puts Remove finished on the job lists and marks only removable rows", () => {
-    const jobs = [done("OK-1"), done("HELD-1", { dependents: ["OK-1"] })];
-    for (const section of ["history", "repos"] as const) {
-      const html = render(section, jobs);
-      assert.match(html, /<button type="button" class="btn" id="remove-finished" hidden><\/button>/, section);
-      assert.match(html, /<p class="meta bulk-status" id="bulk-status" role="status"><\/p>/, section);
-      assert.match(html, /id="job-OK-1"[^>]*data-removable="true"/, section);
-      assert.doesNotMatch(html, /id="job-HELD-1"[^>]*data-removable/, section);
-    }
-  });
-});
-
-describe("job list filter box", () => {
-  it("is on History and the per-repo lists", () => {
-    const plan = workflowStepPlan("feature");
-    const jobs = [job({ jobId: "WEB-1", state: "done", steps: plan.map((id) => ({ id, phase: "done" as const })) })];
-    const page = { csrf: "token", repos: [{ name: "web", path: "/repos/web" }], workflows: ["feature"] };
-    const render = (section: "history" | "repos") =>
-      renderApp({ css: "", section, board: buildBoard(jobs, []), attention: buildAttention(jobs), page });
-    assert.match(render("history"), /<input type="search" id="job-filter"/);
-    assert.match(render("repos"), /<input type="search" id="job-filter"/);
+    assert.match(boardText([job({ jobId: "WEB-2", state: "done", prNumber: 7 })]), /merged · PR #7/);
   });
 });
 

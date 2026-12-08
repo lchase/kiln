@@ -3,7 +3,7 @@ import type { JobDetail } from "./board-view.js";
 import { buildJobFacts, type JobFacts } from "./job-page-view.js";
 import { formatDuration, formatStepUsage, isReviewStep, runningPhaseId, stateTone, startedPhaseIds, stepAgent, type StepMark } from "./job-view.js";
 import { renderMarkdown } from "./markdown.js";
-import { elapsed, hasUsage, stateWord, stepHref, stepStateBits, type BoardClock } from "./serve-page.js";
+import { elapsed, hasUsage, stateWord, stepHref, stepStateBits, type BoardClock } from "./view-helpers.js";
 import type { StepRead } from "./step-result.js";
 
 /** One step in the step page's left list. Only a step that has started links. */

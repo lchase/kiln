@@ -66,14 +66,6 @@ const VERDICT_LINE = /^(?:\*\*)?Verdict:(?:\*\*)?\s*(.+)$/i;
 export const PIPELINE_COLUMNS = ["queued", "running", "needs-you", "needs-hand", "done"] as const;
 export type PipelineColumn = (typeof PIPELINE_COLUMNS)[number];
 
-export const COLUMN_LABEL: Record<PipelineColumn, string> = {
-  queued: "Queued",
-  running: "Running",
-  "needs-you": "Needs you",
-  "needs-hand": "Needs a hand",
-  done: "Done",
-};
-
 export type PhaseStatus = "pending" | "running" | "done" | "failed" | "skipped";
 
 /** No agent output for this long, and the job is still inside the stall timeout, is quiet. */
@@ -548,47 +540,6 @@ export function formatStepUsage(step: Pick<PhaseView, "model" | "modelSource" | 
   }
   if (step.tokens !== undefined) parts.push(`${step.tokens} tokens`);
   return parts.join(", ");
-}
-
-/** Relative label from `now`. The page script replaces it with the viewer's clock. */
-export function formatRelative(iso: string, now = Date.now()): string {
-  const ts = Date.parse(iso);
-  if (!Number.isFinite(ts)) return iso;
-  const delta = now - ts;
-  const future = delta < 0;
-  const abs = Math.abs(delta);
-  const sec = Math.round(abs / 1000);
-  if (sec < 45) return future ? "in a moment" : "just now";
-  const min = Math.round(sec / 60);
-  const suffix = future ? "" : " ago";
-  const prefix = future ? "in " : "";
-  if (min < 60) return `${prefix}${min}m${suffix}`;
-  const hr = Math.round(min / 60);
-  if (hr < 36) return `${prefix}${hr}h${suffix}`;
-  const day = Math.round(hr / 24);
-  if (day < 14) return `${prefix}${day}d${suffix}`;
-  return formatLocal(iso);
-}
-
-/** Readable clock time in the server's zone. The browser rewrites it locally. */
-export function formatLocal(iso: string): string {
-  const date = new Date(iso);
-  if (!Number.isFinite(date.getTime())) return iso;
-  return date.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-}
-
-/** Time of day only, with seconds. The browser rewrites it locally. */
-export function formatClock(iso: string): string {
-  const date = new Date(iso);
-  if (!Number.isFinite(date.getTime())) return iso;
-  return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" });
-}
-
-/** Calendar day only. The browser rewrites it locally. */
-export function formatDay(iso: string): string {
-  const date = new Date(iso);
-  if (!Number.isFinite(date.getTime())) return iso;
-  return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
 export function shortSha(sha: string): string {

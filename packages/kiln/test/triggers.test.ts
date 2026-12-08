@@ -15,7 +15,6 @@ import { writeJob } from "../src/jobs.js";
 import { packageRoot } from "../src/paths.js";
 import { pauseFactory } from "../src/rails.js";
 import { readSettings, saveSettings } from "../src/settings.js";
-import { renderApp } from "../src/serve-page.js";
 import {
   compileJql,
   evaluateTriggers,
