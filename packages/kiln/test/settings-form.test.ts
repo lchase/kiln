@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { readSettings, saveSettings } from "../src/settings.js";
-import { blankRepo, blankRoute, blankTrigger, changesOf, commitRow, draftOf, flushEditor, formBody, minutesText, stallPayload, summary, themeBody, withEditors, type SettingsDoc } from "../ui/lib/settings.js";
+import { blankRepo, blankRoute, blankTrigger, changesOf, commitRow, draftOf, flushEditor, formBody, jiraConnected, minutesText, stallPayload, summary, themeBody, withEditors, type SettingsDoc } from "../ui/lib/settings.js";
 
 const keep: string[] = [];
 after(() => {
@@ -182,5 +182,25 @@ describe("settings form: repos, triggers, routes, Jira, overlay", () => {
     const file = JSON.parse(readFileSync(path, "utf8")) as { jira: Record<string, string>; overlay: Record<string, unknown> };
     assert.equal(file.jira.acceptanceField, "customfield_1");
     assert.deepEqual(file.overlay, { workflows: "wf", prompts: "prompts", skillPaths: ["~/a", "~/b"] });
+  });
+});
+
+describe("settings form: Jira state and blank limits", () => {
+  it("calls Jira connected only with a base URL, an email, and a token", () => {
+    const all = { baseUrl: "https://example.atlassian.net", email: "dev@example.com", token: "set in file" };
+    assert.equal(jiraConnected(all), true);
+    assert.equal(jiraConnected({ ...all, token: "set in env" }), true);
+    assert.equal(jiraConnected({ ...all, baseUrl: "" }), false);
+    assert.equal(jiraConnected({ ...all, email: "  " }), false);
+    assert.equal(jiraConnected({ ...all, token: "not set" }), false);
+  });
+
+  it("removes a blank spending cap from the file rather than saving 0", () => {
+    const { path, load } = config({ dailyDollarCap: 5 });
+    const doc = load();
+    assert.equal(draftOf(doc).dailyDollarCap, "5");
+    const saved = saveSettings(path, formBody(doc, { ...draftOf(doc), dailyDollarCap: "" }), undefined, {});
+    assert.ok(saved.ok, JSON.stringify(saved));
+    assert.equal("dailyDollarCap" in (JSON.parse(readFileSync(path, "utf8")) as object), false);
   });
 });

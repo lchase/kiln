@@ -58,12 +58,10 @@ import { SANDBOX_PREFLIGHT_PREFIX, sandboxTargets } from "./sandbox.js";
 import type { StatusJobView } from "./report.js";
 import {
   isSettingsSection,
-  jiraFact,
   renderApp,
   type AppSection,
   type ServePageOptions,
-  type SettingsFacts,
-  type SettingsSectionId,
+  shellFaviconHref,
   allJobs,
   renderMessagePage,
 } from "./serve-page.js";
@@ -73,7 +71,8 @@ import { formatSpend, isPaused, pauseFactory, resumeFactory, spendFor } from "./
 import { kilnVersion } from "./project.js";
 import { readSettings, saveSettings, settingsStatus } from "./settings.js";
 import type { TickReply, TickRequest } from "./tick-worker.js";
-import { effectiveTriggers, triggerRows } from "./triggers.js";
+import { resolveBoardTheme } from "./theme.js";
+import { triggerRows } from "./triggers.js";
 import { formatServeStartup } from "./version.js";
 import { UI_ROUTES, readUiAsset, renderUiShell } from "./ui-shell.js";
 import { buildPipelineView, type PipelineView } from "./pipeline-view.js";
@@ -335,13 +334,16 @@ async function handle(
     return;
   }
 
-  // The React Settings is opt-in (?ui=next) until it has every section.
-  if (method === "GET" && url.searchParams.get("ui") === "next") {
-    const section = /^\/settings(?:\/([^/]+))?$/.exec(path)?.[1];
-    if (path === "/settings" || (section !== undefined && isSettingsSection(section))) {
-      sendUiShell(res, renderUiShell(config.boardTheme, csrf), secrets);
-      return;
-    }
+  // The React Settings page: /settings and one path per section.
+  if (method === "GET" && (path === "/settings" || isSettingsSection(/^\/settings\/([^/]+)$/.exec(path)?.[1] ?? ""))) {
+    sendUiShell(res, renderUiShell(config.boardTheme, csrf), secrets);
+    return;
+  }
+
+  // The tab icon in a theme's accent, for a page that changes theme without a reload.
+  if (method === "GET" && path === "/api/favicon") {
+    sendJson(res, 200, { href: shellFaviconHref(resolveBoardTheme(url.searchParams.get("theme"))) }, secrets);
+    return;
   }
 
   if (method === "GET" && path === "/favicon.ico") {
@@ -677,12 +679,6 @@ async function handle(
       return;
     }
     sendHtml(res, 200, renderShell(state, css, csrf, listed), secrets);
-    return;
-  }
-
-  const settingsPage = /^\/settings\/([^/]+)$/.exec(path);
-  if (settingsPage?.[1] && isSettingsSection(settingsPage[1])) {
-    sendHtml(res, 200, renderShell(state, css, csrf, "settings", { settingsSection: settingsPage[1] }), secrets);
     return;
   }
 
@@ -1287,7 +1283,6 @@ function listSection(path: string): AppSection | undefined {
   if (path === "/history") return "history";
   if (path === "/stats") return "stats";
   if (path === "/report") return "report";
-  if (path === "/settings") return "settings";
   if (path === "/triggers") return "triggers";
   return undefined;
 }
@@ -1319,7 +1314,6 @@ function renderShell(
   extra: {
     window?: StatWindow;
     repo?: string;
-    settingsSection?: SettingsSectionId;
   } = {},
 ): string {
   const status = readStatus(state.config, undefined, pageHost());
@@ -1335,22 +1329,10 @@ function renderShell(
     ...(extra.repo ? { repo: extra.repo } : {}),
     ...(section === "stats" && extra.window ? { stats: statsDocument(state, extra.window) } : {}),
     ...(section === "report" ? { report: reportDocument(state) } : {}),
-    ...(section === "settings"
-      ? { settingsSection: extra.settingsSection ?? "repos", settingsFacts: settingsFacts(state.config) }
-      : {}),
     ...(section === "triggers"
       ? { triggers: triggerRows(state.config, readEvents(state.config.kilnDir, { warn: () => {} })) }
       : {}),
   });
-}
-
-/** Nav facts for Settings: counts and a word. The Jira token is only checked for presence. */
-function settingsFacts(config: LoadedKilnConfig): SettingsFacts {
-  return {
-    repos: Object.keys(config.repos).length,
-    triggers: effectiveTriggers(config.triggers).length,
-    jira: jiraFact(config.jira, process.env.JIRA_API_TOKEN),
-  };
 }
 
 function pipelinePayload(state: LiveConfig): PipelineView {
