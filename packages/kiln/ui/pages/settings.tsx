@@ -1,4 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Jira, Workflows } from "@/components/settings-misc";
+import { Row, type Fields } from "@/components/settings-parts";
+import { Repos, type RowCtl } from "@/components/settings-repos";
+import { Triggers } from "@/components/settings-triggers";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -6,22 +10,30 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { csrfToken } from "@/lib/api";
 import {
-  PORTED,
   SECTIONS,
   THEMES,
   changesOf,
+  blankRepo,
+  blankRoute,
+  blankTrigger,
   draftOf,
+  flushEditor,
   formBody,
   minutesText,
   summary,
   themeBody,
+  withEditors,
   type Draft,
+  type Editors,
+  type RepoRow,
+  type RouteRow,
+  type RowKind,
+  type TriggerRow,
   type SectionId,
   type SettingsDoc,
 } from "@/lib/settings";
 import { cn } from "@/lib/utils";
 
-type Fields = Record<string, string>;
 type Reply = { ok: boolean; status: number; data: Record<string, unknown> };
 
 async function call(method: "GET" | "PUT", body?: unknown): Promise<Reply> {
@@ -39,8 +51,23 @@ async function call(method: "GET" | "PUT", body?: unknown): Promise<Reply> {
 
 const sectionOf = (path: string): SectionId => {
   const id = /^\/settings\/([^/]+)$/.exec(path)?.[1];
-  return SECTIONS.find((section) => section.id === id)?.id ?? "limits"; // ponytail: Repos becomes the default when it is ported
+  return SECTIONS.find((section) => section.id === id)?.id ?? "repos";
 };
+
+const SECTION_OF: Record<RowKind, SectionId> = { repo: "repos", trigger: "triggers", route: "triggers" };
+const BLANK = { repo: blankRepo, trigger: blankTrigger, route: blankRoute };
+
+function sectionForField(key: string): SectionId | undefined {
+  if (/^repos\.|^name$|^path$/.test(key)) return "repos";
+  if (/^(maxConcurrent|adapter|maxAttempts|stallTimeoutMs|maxFixRounds|maxSameFingerprint|dailyDollarCap|keepWorktrees)$/.test(key)) return "limits";
+  if (key.startsWith("sandbox.")) return "sandbox";
+  if (key === "board.theme") return "appearance";
+  if (/^(triggers|routes)\./.test(key)) return "triggers";
+  if (key.startsWith("jira.")) return "jira";
+  if (key.startsWith("overlay.")) return "workflows";
+  if (key === "file" || key.startsWith("file.")) return "file";
+  return undefined;
+}
 
 const href = (id: SectionId) => `/settings/${id}?ui=next`;
 
@@ -54,17 +81,35 @@ export function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [section, setSection] = useState<SectionId>(() => sectionOf(location.pathname));
+  const [editors, setEditors] = useState<Editors>({});
+  const [rowError, setRowError] = useState<{ kind: RowKind; message: string }>();
   const revision = useRef("");
+  const openRowRef = useRef<((kind: RowKind, index: number | null, base?: Draft) => void) | undefined>(undefined);
 
   const apply = useCallback((next: SettingsDoc) => {
     revision.current = next.revision;
     setDoc(next);
     setDraft(draftOf(next));
+    setEditors({});
+    setRowError(undefined);
   }, []);
 
   useEffect(() => {
     void call("GET")
-      .then((reply) => (reply.ok ? apply(reply.data as unknown as SettingsDoc) : setLoadError(String(reply.data.error ?? "Could not load settings."))))
+      .then((reply) => {
+        if (!reply.ok) return setLoadError(String(reply.data.error ?? "Could not load settings."));
+        const loaded = reply.data as unknown as SettingsDoc;
+        apply(loaded);
+        // A link such as /settings/repos?repo=web&field=test opens that repo's form.
+        const params = new URLSearchParams(location.search);
+        const name = params.get("repo");
+        const base = draftOf(loaded);
+        const index = name ? base.repos.findIndex((repo) => repo.name === name) : -1;
+        if (index >= 0 && sectionOf(location.pathname) === "repos") {
+          openRowRef.current?.("repo", index, base);
+          if (params.get("field") === "test") setTimeout(() => document.getElementById("repo-test")?.focus(), 50);
+        }
+      })
       .catch(() => setLoadError("Could not load settings."));
   }, [apply]);
 
@@ -83,7 +128,8 @@ export function SettingsPage() {
   }, []);
 
   const saveBase = useMemo(() => (doc ? draftOf(doc) : undefined), [doc]);
-  const changes = useMemo(() => (saveBase && draft ? changesOf(saveBase, draft) : []), [saveBase, draft]);
+  const effective = useMemo(() => (draft ? withEditors(draft, editors) : undefined), [draft, editors]);
+  const changes = useMemo(() => (saveBase && effective ? changesOf(saveBase, effective) : []), [saveBase, effective]);
 
   const edit = (patch: Partial<Draft>) => {
     setSaved(false);
@@ -95,10 +141,100 @@ export function SettingsPage() {
     setSection(id);
   };
 
-  const fail = (reply: Reply, fallback: string) => {
+  const rowsOf = (d: Draft, kind: RowKind) => (kind === "repo" ? d.repos : kind === "trigger" ? d.triggers : d.routes);
+
+  const openRow = (kind: RowKind, index: number | null, base?: Draft) => {
+    const from = base ?? draft;
+    if (!from) return;
+    setRowError(undefined);
+    let work = from;
+    let open = editors;
+    // With a base draft, its rows are already committed and `editors` may be a render behind: just point the editor at the row.
+    const current = base ? undefined : open[kind];
+    if (current && current.index === index) return;
+    if (current) {
+      const flushed = flushEditor(work, open, kind);
+      if (flushed.error) {
+        setRowError({ kind, message: flushed.error });
+        return;
+      }
+      work = flushed.draft;
+      open = flushed.editors;
+    }
+    const row = index === null ? BLANK[kind]() : { ...rowsOf(work, kind)[index] };
+    if (!row) return;
+    setDraft(work);
+    if (base) setEditors((was) => ({ ...was, [kind]: { index, row } }));
+    else setEditors({ ...open, [kind]: { index, row } });
+  };
+
+  openRowRef.current = openRow;
+
+  const doneRow = (kind: RowKind) => {
+    if (!draft) return;
+    const flushed = flushEditor(draft, editors, kind);
+    if (flushed.error) {
+      setRowError({ kind, message: flushed.error });
+      return;
+    }
+    setRowError(undefined);
+    setDraft(flushed.draft);
+    const { [kind]: _closed, ...rest } = flushed.editors;
+    setEditors(rest);
+  };
+
+  const removeRow = (kind: RowKind, index: number) => {
+    if (!draft) return;
+    let work = draft;
+    let open = editors;
+    const current = open[kind];
+    if (current && current.index !== index) {
+      const flushed = flushEditor(work, open, kind);
+      if (flushed.error) {
+        setRowError({ kind, message: flushed.error });
+        return;
+      }
+      work = flushed.draft;
+      open = flushed.editors;
+    }
+    const rows = rowsOf(work, kind).filter((_, at) => at !== index);
+    const next = { ...work, [kind === "repo" ? "repos" : kind === "trigger" ? "triggers" : "routes"]: rows } as Draft;
+    const editing = open[kind];
+    const { [kind]: _closed, ...rest } = open;
+    setRowError(undefined);
+    setSaved(false);
+    setDraft(next);
+    setEditors(!editing || editing.index === index ? rest : { ...open, [kind]: { ...editing, index: (editing.index as number) > index ? (editing.index as number) - 1 : editing.index } });
+  };
+
+  const ctl = <T,>(kind: RowKind): RowCtl<T> => ({
+    editing: editors[kind] as RowCtl<T>["editing"],
+    set: (row) => setEditors((was) => ({ ...was, [kind]: { index: was[kind]?.index ?? null, row } })),
+    open: (index) => openRow(kind, index),
+    done: () => doneRow(kind),
+    remove: (index) => removeRow(kind, index),
+    error: rowError?.kind === kind ? rowError.message : undefined,
+  });
+
+  const fail = (reply: Reply, fallback: string, work: Draft) => {
     const next = (reply.data.fields as Fields | undefined) ?? {};
     setFields(next);
-    setError(String(reply.data.error ?? fallback));
+    const keys = Object.keys(next);
+    const messages = Object.values(next).join("\n");
+    setError(messages || String(reply.data.error ?? fallback));
+    const first = keys.map(sectionForField).find(Boolean);
+    if (first) setSection(first);
+    // Open the rejected row so its message has a field beside it.
+    for (const key of keys) {
+      const repo = /^repos\.([^.]+)\./.exec(key)?.[1];
+      const row = /^(triggers|routes)\.(\d+)\./.exec(key);
+      const kind: RowKind | undefined = repo ? "repo" : row?.[1] === "triggers" ? "trigger" : row ? "route" : undefined;
+      const index = repo ? work.repos.findIndex((item) => item.name === repo) : Number(row?.[2]);
+      if (kind && index >= 0) {
+        openRow(kind, index, work);
+        break;
+      }
+    }
   };
 
   const save = async () => {
@@ -111,6 +247,7 @@ export function SettingsPage() {
       return;
     }
     let body: Record<string, unknown>;
+    let workDraft = draft;
     if (fileChanged) {
       let parsed: unknown;
       try {
@@ -127,7 +264,22 @@ export function SettingsPage() {
       }
       body = { revision: revision.current, file: parsed };
     } else {
-      body = { ...formBody(doc, draft), revision: revision.current };
+      let work = draft;
+      let open = editors;
+      for (const kind of ["repo", "trigger", "route"] as const) {
+        const flushed = flushEditor(work, open, kind);
+        if (flushed.error) {
+          setRowError({ kind, message: flushed.error });
+          setSection(SECTION_OF[kind]);
+          return;
+        }
+        work = flushed.draft;
+        open = flushed.editors;
+      }
+      setDraft(work);
+      setEditors(open);
+      body = { ...formBody(doc, work), revision: revision.current };
+      workDraft = work;
     }
     setSaving(true);
     try {
@@ -135,7 +287,7 @@ export function SettingsPage() {
       if (reply.ok) {
         apply(reply.data as unknown as SettingsDoc);
         setSaved(true);
-      } else fail(reply, reply.status === 400 ? "Settings are invalid." : "Could not save settings.");
+      } else fail(reply, reply.status === 400 ? "Settings are invalid." : "Could not save settings.", workDraft);
     } catch {
       setError("Could not save settings.");
     }
@@ -148,6 +300,8 @@ export function SettingsPage() {
     setFields({});
     setSaved(false);
     setDraft(draftOf(doc));
+    setEditors({});
+    setRowError(undefined);
   };
 
   // The theme applies at once and saves on its own, last click wins.
@@ -240,22 +394,21 @@ export function SettingsPage() {
           </nav>
           <section aria-labelledby="settings-title" className="flex min-w-0 flex-col gap-5">
             <Pane id={section} />
+            {section === "repos" && <Repos doc={doc} draft={draft} fields={fields} ctl={ctl<RepoRow>("repo")} />}
+            {section === "triggers" && <Triggers draft={draft} fields={fields} triggers={ctl<TriggerRow>("trigger")} routes={ctl<RouteRow>("route")} />}
+            {section === "jira" && <Jira doc={doc} draft={draft} fields={fields} edit={edit} />}
+            {section === "workflows" && <Workflows doc={doc} draft={draft} fields={fields} edit={edit} />}
             {section === "limits" && <Limits doc={doc} draft={draft} fields={fields} edit={edit} />}
             {section === "sandbox" && <Sandbox doc={doc} draft={draft} fields={fields} edit={edit} />}
             {section === "appearance" && <Appearance doc={doc} fields={fields} pick={pickTheme} />}
             {section === "file" && <FileEditor draft={draft} fields={fields} edit={edit} />}
-            {!PORTED.includes(section) && (
-              <p className="text-sm text-muted-foreground">
-                This section is not in the new Settings yet. <a className="underline" href={`/settings/${section}`}>Open it in the classic page.</a>
-              </p>
-            )}
           </section>
         </div>
       )}
       {(changes.length > 0 || error || saved) && (
         <div className="sticky bottom-4 z-10">
           <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-card p-3 shadow-lg">
-            <p role={error ? "alert" : "status"} className={cn("min-w-0 flex-1 text-sm", error && "text-destructive")}>
+            <p role={error ? "alert" : "status"} className={cn("min-w-0 flex-1 whitespace-pre-line text-sm", error && "text-destructive")}>
               {error
                 ? error
                 : changes.length
@@ -283,9 +436,9 @@ const BLURB: Record<SectionId, string> = {
   repos: "Checkouts Kiln may run jobs in. A job works in its own worktree and leaves your files alone.",
   limits: "How many jobs run, how much they may spend, and when Kiln stops retrying.",
   sandbox: "Whether agent steps run in a container, and which sites they may reach.",
-  triggers: "What starts a job without you adding it.",
-  jira: "Where Kiln reads issues from.",
-  workflows: "Folders of your own workflows, prompts and skills.",
+  triggers: "What starts work on its own, and where that work goes.",
+  jira: "The Jira site Kiln reads issues from.",
+  workflows: "Your own workflows, prompts, and skills. Agents get skills only from here.",
   appearance: "How this board looks.",
   file: "The whole config file as JSON.",
 };
@@ -306,28 +459,6 @@ interface PaneProps {
   draft: Draft;
   fields: Fields;
   edit: (patch: Partial<Draft>) => void;
-}
-
-function Row({ id, label, explain, error, warn, children }: { id: string; label: string; explain: ReactNode; error?: string; warn?: string; children: ReactNode }) {
-  return (
-    <div className="grid gap-2 border-b py-4 last:border-b-0 xl:grid-cols-[minmax(0,1fr)_16rem] xl:gap-6">
-      <div className="flex flex-col gap-1">
-        <Label htmlFor={id}>{label}</Label>
-        <p id={`${id}-explain`} className="text-sm text-muted-foreground">
-          {explain}
-        </p>
-      </div>
-      <div className="flex min-w-0 flex-col gap-1.5">
-        {children}
-        {warn && <p className="text-sm text-amber-500">{warn}</p>}
-        {error && (
-          <p id={`${id}-error`} role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
-      </div>
-    </div>
-  );
 }
 
 function NumberRow(props: { id: string; label: string; explain: ReactNode; field: string; value: string; placeholder: string; unit?: string; min: number; step?: string; fields: Fields; warn?: string; onChange: (value: string) => void }) {
