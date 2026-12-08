@@ -3293,6 +3293,11 @@
     var open = localStorage.getItem("kiln-drawer");
     if (open) openJob(open);
   } catch (err) { /* private mode */ }
+  // The React shell's Add job button lands here: open the intake drawer, then drop the flag so a reload does not reopen it.
+  if (typeof location !== "undefined" && /[?&]add=1(&|$)/.test(location.search) && document.getElementById("intake")) {
+    openIntake();
+    try { history.replaceState(null, "", location.pathname + location.hash); } catch (err) { /* old browser */ }
+  }
   // Approve, reject, revise, and retry are plain form posts, and the server
   // takes a moment to answer. Mark the clicked button busy and lock the rest
   // of its row, so the click is seen and a second one cannot post twice.

@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import "./styles.css";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { AppShell } from "@/components/app-shell";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
 const THEMES = [
@@ -19,7 +20,7 @@ function Preview() {
     setTheme(id);
   };
   return (
-    <main className="mx-auto max-w-xl p-8">
+    <div className="mx-auto max-w-xl">
       <Card>
         <CardHeader>
           <CardTitle>Kiln UI preview</CardTitle>
@@ -34,12 +35,14 @@ function Preview() {
           <Badge variant="secondary">needs you</Badge>
         </CardContent>
       </Card>
-    </main>
+    </div>
   );
 }
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <Preview />
+    <AppShell section="pipeline">
+      <Preview />
+    </AppShell>
   </StrictMode>,
 );
