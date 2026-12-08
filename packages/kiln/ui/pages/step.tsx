@@ -124,7 +124,6 @@ export function StepPage({ jobId, stepId }: { jobId: string; stepId: string }) {
     return <p role="status" className="p-6 text-sm text-muted-foreground">{failed ? "Could not load this step." : "Loading…"}</p>;
   }
   const here = `/jobs/${encodeURIComponent(jobId)}/steps/${encodeURIComponent(stepId)}`;
-  const base = location.search.includes("ui=next") ? "?ui=next" : "";
   const link = (href: string, text: string, current: boolean) => (
     <a className={cn("rounded px-2 py-1 text-sm hover:bg-accent", current && "bg-accent font-medium")} href={href} aria-current={current ? "page" : undefined}>{text}</a>
   );
@@ -135,7 +134,7 @@ export function StepPage({ jobId, stepId }: { jobId: string; stepId: string }) {
         <BackToPipeline />
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="min-w-0 break-words text-xl font-semibold">
-            <a className="hover:underline" href={`/jobs/${encodeURIComponent(jobId)}${base}`}>{data.title}</a>
+            <a className="hover:underline" href={`/jobs/${encodeURIComponent(jobId)}`}>{data.title}</a>
           </h1>
           <StateBadges tone={data.tone} stateWord={data.stateWord} held={data.held} />
         </div>
@@ -154,9 +153,9 @@ export function StepPage({ jobId, stepId }: { jobId: string; stepId: string }) {
             <div><dt className="text-xs text-muted-foreground">Files edited</dt><dd>{step.files}</dd></div>
           </dl>
           <nav aria-label={`${step.label} views`} className="flex flex-wrap gap-1">
-            {link(`${here}${base}`, "Activity", view === "activity")}
-            {link(`${here}?view=result${base ? "&ui=next" : ""}`, "Result", view === "result")}
-            {data.hasLog && <a className="rounded px-2 py-1 text-sm hover:bg-accent" href={`/jobs/${encodeURIComponent(jobId)}/log${base}`}>Raw log</a>}
+            {link(here, "Activity", view === "activity")}
+            {link(`${here}?view=result`, "Result", view === "result")}
+            {data.hasLog && <a className="rounded px-2 py-1 text-sm hover:bg-accent" href={`/jobs/${encodeURIComponent(jobId)}/log`}>Raw log</a>}
           </nav>
           {view === "result" ? (
             <div className="flex flex-col gap-2"><StepResult result={data.result} /></div>

@@ -648,10 +648,8 @@ describe("job id validation and board routes", () => {
       assert.equal(page.status, 200);
       const csrf = page.body.match(/data-csrf="([a-f0-9]+)"/)?.[1];
       assert.ok(csrf);
-      assert.match(page.body, /<details class="act confirm stop"><summary>Stop job<\/summary><form method="post" action="\/api\/jobs\/[^"]+\/cancel"/);
-      assert.match(page.body, /<button type="submit">Confirm stop<\/button>/);
-      assert.match(page.body, /<details class="act confirm remove"><summary>Remove job<\/summary>/);
-      assert.match(page.body, /<button type="submit">Confirm remove<\/button>/);
+      const actionsOf = async (id: string) => (JSON.parse((await text(`${server.url}/api/jobs/${id}/page`)).body) as { actions: { stop: boolean; remove: boolean } }).actions;
+      assert.deepEqual(await actionsOf(stoppable), { ...(await actionsOf(stoppable)), stop: true, remove: true });
       const headers = { Origin: server.url, Accept: "application/json", "Content-Type": "application/json", "X-Kiln-CSRF": csrf };
 
       for (const bad of ["a%2Fb", "..", "a..b", "%2e%2e"]) {
@@ -677,9 +675,8 @@ describe("job id validation and board routes", () => {
       assert.equal(stopped.status, 200, stopped.body);
       assert.equal((JSON.parse(stopped.body) as { was?: string }).was, "queued");
       assert.equal(readStatus(box.config, stoppable).jobs[0]?.state, "cancelled");
-      const after = await text(`${server.url}/jobs/${stoppable}`);
-      assert.doesNotMatch(after.body, /Stop job/);
-      assert.match(after.body, /Remove job/);
+      const after = await actionsOf(stoppable);
+      assert.deepEqual([after.stop, after.remove], [false, true]);
 
       const gone = await text(`${server.url}/api/jobs/${removable}/remove`, { method: "POST", headers, body: "{}" });
       assert.equal(gone.status, 200, gone.body);

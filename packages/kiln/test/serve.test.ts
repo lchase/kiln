@@ -8,8 +8,9 @@ import vm from "node:vm";
 import { buildAttention } from "../src/attention.js";
 import { packageRoot } from "../src/paths.js";
 import type { StatusJobView } from "../src/report.js";
-import { renderConsole, renderMessagePage, renderTextPage } from "../src/serve-page.js";
+import { renderConsole, renderMessagePage } from "../src/serve-page.js";
 import type { CardView } from "../src/pipeline-view.js";
+import type { StepPageView } from "../src/step-page-view.js";
 import { cardsOf } from "./pipeline-cards.js";
 import { reapLaunches } from "./reap.js";
 
@@ -310,7 +311,7 @@ describe("serve pages", () => {
     assert.equal(gruvboxFill, decl(gruvbox, "--primary"));
     assert.notEqual(kilnFill, gruvboxFill);
 
-    for (const other of [renderMessagePage("", "Not found", "Not found."), renderTextPage("", "Spec", "body")]) {
+    for (const other of [renderMessagePage("", "Not found", "Not found.")]) {
       assert.match(other, /<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml,/);
     }
   });
@@ -719,48 +720,35 @@ describe("kiln serve", () => {
       assert.equal(view.counts.merge, 0);
       assert.doesNotMatch(inboxDoc.body, new RegExp(TOKEN));
       assert.equal(waitingCard?.needsYou?.action.href, `/jobs/${upstream}`);
-      // The React job page is opt-in (?ui=next) and reads /api/jobs/:id/page.
-      const optIn = await text(`${server.url}/jobs/${upstream}?ui=next`);
-      assert.equal(optIn.status, 200);
-      assert.match(optIn.body, /<div id="root">/);
-      // The shell carries the tab icon the old pages had.
-      assert.match(optIn.body, /<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml,/);
-      assert.equal((await text(`${server.url}/jobs/no-such-job?ui=next`)).status, 404);
-      // The step and text pages: the shell for ?ui=next, JSON from the API, and the same refusals as the old pages.
-      assert.match((await text(`${server.url}/jobs/${upstream}/steps/spec?ui=next`)).body, /<div id="root">/);
+      // The job page is the React shell; /api/jobs/:id/page carries the content.
+      const inbox = await text(`${server.url}/jobs/${upstream}`);
+      assert.equal(inbox.status, 200);
+      assert.match(inbox.body, /<div id="root">/);
+      assert.match(inbox.body, /<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml,/);
+      assert.equal((await text(`${server.url}/jobs/no-such-job`)).status, 404);
+      assert.match((await text(`${server.url}/jobs/${upstream}/steps/spec`)).body, /<div id="root">/);
       assert.equal((await text(`${server.url}/jobs/${upstream}/steps/nope`)).status, 404);
       assert.equal((await text(`${server.url}/api/jobs/${upstream}/steps/nope`)).status, 404);
       assert.equal((await text(`${server.url}/api/jobs/${upstream}/text/findings`)).status, 404);
       const specText = JSON.parse((await text(`${server.url}/api/jobs/${upstream}/text/spec`)).body) as { title: string; text: string };
       assert.match(specText.title, / spec$/);
-      assert.ok(specText.text.length > 0);
+      assert.match(specText.text, /Show the weekly summary/);
+      const logDoc = await text(`${server.url}/api/jobs/${upstream}/text/log`);
+      assert.equal(logDoc.status, 200);
+      assert.doesNotMatch(logDoc.body, new RegExp(TOKEN));
       assert.equal((await text(`${server.url}/api/jobs/no-such-job/text/log`)).status, 404);
       const pageDoc = await text(`${server.url}/api/jobs/${upstream}/page`);
       assert.equal(pageDoc.status, 200);
-      const jobPage = JSON.parse(pageDoc.body) as { jobId: string; decision?: { approve: boolean }; actions: { approve: boolean } };
+      const jobPage = JSON.parse(pageDoc.body) as { jobId: string; decision?: { approve: boolean; reject: boolean }; actions: { approve: boolean } };
       assert.equal(jobPage.jobId, upstream);
       assert.equal(jobPage.decision?.approve, true);
+      assert.equal(jobPage.decision?.reject, true);
+      assert.match(pageDoc.body, /Show the weekly summary/);
+      assert.match(pageDoc.body, /Agent decision: APPROVE/);
+      assert.match(pageDoc.body, new RegExp(`/jobs/${upstream}/spec`));
+      assert.match(pageDoc.body, new RegExp(`/jobs/${upstream}/log`));
       assert.doesNotMatch(pageDoc.body, new RegExp(TOKEN));
       assert.equal((await text(`${server.url}/api/jobs/no-such-job/page`)).status, 404);
-      const inbox = await text(`${server.url}/jobs/${upstream}`);
-      assert.equal(inbox.status, 200);
-      assert.match(inbox.body, /Show the weekly summary/);
-      assert.match(inbox.body, /web/);
-      assert.match(inbox.body, /feature/);
-      assert.match(inbox.body, /Agent decision: APPROVE/);
-      assert.match(inbox.body, /No must-fix findings/);
-      assert.match(inbox.body, /Reviews passed/);
-      assert.match(inbox.body, new RegExp(`action="/api/jobs/${upstream}/approve"`));
-      assert.match(inbox.body, new RegExp(`action="/api/jobs/${upstream}/reject"`));
-      assert.match(inbox.body, new RegExp(`href="/jobs/${upstream}/spec"`));
-      assert.match(inbox.body, new RegExp(`href="/jobs/${upstream}/log"`));
-      assert.doesNotMatch(inbox.body, new RegExp(TOKEN));
-
-      const spec = await text(`${server.url}/jobs/${upstream}/spec`);
-      assert.equal(spec.status, 200);
-      assert.match(spec.body, /Show the weekly summary/);
-      const log = await text(`${server.url}/jobs/${upstream}/log`);
-      assert.equal(log.status, 200);
 
       const board = await text(`${server.url}/board`);
       assert.equal(board.status, 200);
@@ -775,18 +763,8 @@ describe("kiln serve", () => {
       assert.match(repos.body, /List the weekly summary/);
       assert.match(repos.body, /depends on/);
       assert.match(repos.body, new RegExp(`Waiting on ${upstream} \\(needs-human\\)`));
-      const detail = await text(`${server.url}/jobs/${upstream}`);
-      assert.equal(detail.status, 200);
-      assert.doesNotMatch(detail.body, /class="tabs"/);
-      assert.match(detail.body, /aria-label="Progress"/);
-      assert.match(detail.body, /aria-label="Job facts"/);
-      assert.match(detail.body, /Show the weekly summary/);
       for (const tab of ["live", "changes", "timeline"]) {
-        const linked = await text(`${server.url}/jobs/${upstream}?tab=${tab}`);
-        assert.equal(linked.status, 200, tab);
-        assert.match(linked.body, new RegExp(`data-target="${tab}"`));
-        assert.match(linked.body, new RegExp(`id="${tab}"`));
-        if (tab !== "live") assert.match(linked.body, new RegExp(`<details class="job-more" id="${tab}" open>`));
+        assert.equal((await text(`${server.url}/jobs/${upstream}?tab=${tab}`)).status, 200, tab);
       }
       assert.equal((await text(`${server.url}/jobs/${upstream}?tab=bogus`)).status, 400);
 
@@ -864,37 +842,38 @@ describe("kiln serve", () => {
 
     const server = await startServe(["--port", "0", "--no-tick"], { cwd, home });
     try {
-      const detail = await text(`${server.url}/jobs/${upstream}`);
-      assert.equal(detail.status, 200);
-      assert.match(detail.body, new RegExp(`href="/jobs/${upstream}/steps/spec"`));
-      assert.doesNotMatch(detail.body, new RegExp(`href="/jobs/${upstream}/steps/land"`));
-      const stepPage = await text(`${server.url}/jobs/${upstream}/steps/build`);
-      assert.equal(stepPage.status, 200);
-      assert.match(stepPage.body, /<nav class="step-nav" aria-label="Steps">/);
-      assert.match(stepPage.body, new RegExp(`<a class="title-link" href="/jobs/${upstream}">`));
-      assert.match(stepPage.body, /data-pin="true"/);
+      const api = async (path: string) => text(`${server.url}/api/jobs/${upstream}${path}`);
+      const page = await api("/page");
+      assert.equal(page.status, 200);
+      assert.match(page.body, new RegExp(`/jobs/${upstream}/steps/spec`));
+      assert.doesNotMatch(page.body, new RegExp(`/jobs/${upstream}/steps/land`));
+      const stepDoc = await api("/steps/build");
+      assert.equal(stepDoc.status, 200);
+      const stepPage = JSON.parse(stepDoc.body) as StepPageView;
+      assert.equal(stepPage.jobId, upstream);
+      assert.equal(stepPage.step.id, "build");
+      assert.ok(stepPage.nav.length > 0);
       // The mock adapter writes no session: the workflow family, marked configured, and no invented cost.
-      assert.match(stepPage.body, /<span class="step-agent">builder, opus \(configured\), cost unknown<\/span>/);
+      assert.equal(stepPage.step.who, "builder, opus (configured), cost unknown");
       const results: [string, RegExp[]][] = [
         ["spec", [/Show the weekly summary\./, /Touch the named module\./]],
-        ["build", [/<dd>READY<\/dd>/, /Mock build\./]],
-        ["verify", [/<dd>passed, exit 0<\/dd>/]],
-        ["security", [/<dd>PASS<\/dd>/, /No must-fix findings\./]],
-        ["approver", [/<dd>APPROVE<\/dd>/, /Reviews passed\./]],
+        ["build", [/"status": "READY"/, /Mock build\./]],
+        ["verify", [/passed, exit 0/]],
+        ["security", [/"verdict": "PASS"/, /No must-fix findings\./]],
+        ["approver", [/"decision": "APPROVE"/, /Reviews passed\./]],
       ];
       for (const [step, patterns] of results) {
-        const shown = await text(`${server.url}/jobs/${upstream}/steps/${step}?view=result`);
+        const shown = await api(`/steps/${step}`);
         assert.equal(shown.status, 200, step);
         for (const pattern of patterns) assert.match(shown.body, pattern, step);
       }
-      assert.equal((await text(`${server.url}/jobs/${upstream}/steps/spec?view=activity`)).status, 200);
-      assert.equal((await text(`${server.url}/jobs/${upstream}/steps/spec?view=prompt`)).status, 400);
       for (const missing of ["land", "revise", "nope", "..%2F..%2Fjournal", "build%2F..%2F..", "%2E%2E", "%E0%A4%A"]) {
-        const gone = await text(`${server.url}/jobs/${upstream}/steps/${missing}`);
+        const gone = await api(`/steps/${missing}`);
         assert.equal(gone.status, 404, missing);
         assert.doesNotMatch(gone.body, /<script>/, missing);
+        assert.equal((await text(`${server.url}/jobs/${upstream}/steps/${missing}`)).status, 404, missing);
       }
-      assert.match((await text(`${server.url}/jobs/${upstream}/steps/nope`)).body, /No step nope\./);
+      assert.match((await api("/steps/nope")).body, /No step nope\./);
       assert.equal((await text(`${server.url}/jobs/nope-0000/steps/spec`)).status, 404);
     } finally {
       await stop(server.child);
@@ -935,20 +914,19 @@ describe("kiln serve", () => {
 
     const server = await startServe(["--port", "0", "--no-tick"], { cwd, home });
     try {
-      const board = await text(`${server.url}/repos`);
+      const board = await text(`${server.url}/api/jobs/${id}/page`);
       assert.equal(board.status, 200);
-      assert.match(board.body, new RegExp(`href="/jobs/${id}/findings"`));
-      assert.doesNotMatch(board.body, new RegExp(`href="/jobs/${featureId}/findings"`));
+      assert.match(board.body, new RegExp(`/jobs/${id}/findings`));
+      assert.doesNotMatch((await text(`${server.url}/api/jobs/${featureId}/page`)).body, new RegExp(`/jobs/${featureId}/findings`));
       assert.doesNotMatch(board.body, new RegExp(TOKEN));
 
-      const page = await text(`${server.url}/jobs/${id}/findings`);
+      const page = await text(`${server.url}/api/jobs/${id}/text/findings`);
       assert.equal(page.status, 200);
-      assert.match(page.body, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
-      assert.doesNotMatch(page.body, /<script>alert/);
-      assert.match(page.body, /\[redacted\]/);
+      const findings = JSON.parse(page.body) as { text: string };
+      assert.match(findings.text, /\[redacted\]/);
       assert.doesNotMatch(page.body, new RegExp(TOKEN));
 
-      const missing = await text(`${server.url}/jobs/${featureId}/findings`);
+      const missing = await text(`${server.url}/api/jobs/${featureId}/text/findings`);
       assert.equal(missing.status, 404);
       assert.doesNotMatch(missing.body, new RegExp(TOKEN));
     } finally {

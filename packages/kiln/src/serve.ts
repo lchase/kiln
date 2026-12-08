@@ -2,7 +2,7 @@ import { parseActivityCursor, readRunActivity, type ActivityFeed } from "./activ
 import { buildInboxView, type InboxView } from "./inbox-payload.js";
 import { buildJobPageView } from "./job-page-view.js";
 import { buildStepPageView } from "./step-page-view.js";
-import { readRunArtifacts, type ArtifactSet } from "./artifacts.js";
+import { readRunArtifacts } from "./artifacts.js";
 import { groupsFromPlan } from "./phase-groups.js";
 import { fork } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -64,10 +64,8 @@ import {
   type ServePageOptions,
   type SettingsFacts,
   type SettingsSectionId,
-  type StepPage,
   allJobs,
   renderMessagePage,
-  renderTextPage,
 } from "./serve-page.js";
 import { startedPhaseIds } from "./job-view.js";
 import { STEP_NAME, planOf, readStepResult } from "./step-result.js";
@@ -704,27 +702,12 @@ async function handle(
       sendHtml(res, 404, renderMessagePage(css, "Not found", jobId ? `No job ${jobId}.` : "Not found.", config.boardTheme), secrets);
       return;
     }
-    // The React job page, opt-in until the rest of the job pages are ported (ticket 04c flips it).
-    if (url.searchParams.get("ui") === "next") {
-      sendUiShell(res, renderUiShell(config.boardTheme, csrf), secrets);
-      return;
-    }
-    const detail = detailDocument(state, job);
     const tabRaw = url.searchParams.get("tab");
     if (tabRaw && tabRaw !== "overview" && tabRaw !== "live" && tabRaw !== "changes" && tabRaw !== "timeline") {
       sendHtml(res, 400, renderMessagePage(css, "Job", "tab must be overview, live, changes, or timeline.", config.boardTheme), secrets);
       return;
     }
-    const running = detail.job.state === "running" || detail.job.state === "approved";
-    const tab = tabRaw === "overview" || tabRaw === "live" || tabRaw === "changes" || tabRaw === "timeline" ? tabRaw : undefined;
-    const activity = readRunActivity(runDirOf(config, job), {
-      running,
-      ...(job.logTail ? { logText: job.logTail } : {}),
-    });
-    const runDir = runDirOf(config, job);
-    const artifacts = readRunArtifacts(runDir);
-    const phasePlan = runDir ? groupsFromPlan(planOf(runDir)) : [];
-    sendHtml(res, 200, renderShell(state, css, csrf, "job", { detail, ...(tab ? { tab } : {}), activity, artifacts, phasePlan }), secrets);
+    sendUiShell(res, renderUiShell(config.boardTheme, csrf), secrets);
     return;
   }
 
@@ -735,14 +718,7 @@ async function handle(
       sendHtml(res, found.error.status, renderMessagePage(css, found.error.status === 400 ? "Step" : "Not found", found.error.message, config.boardTheme), secrets);
       return;
     }
-    // The React step page, opt-in until ticket 04c flips the job pages.
-    if (url.searchParams.get("ui") === "next") {
-      sendUiShell(res, renderUiShell(config.boardTheme, csrf), secrets);
-      return;
-    }
-    const { detail, activity, runDir, stepId } = found;
-    const step = { id: stepId, view: url.searchParams.get("view") === "result" ? ("result" as const) : ("activity" as const), result: readStepResult(runDir, stepId) };
-    sendHtml(res, 200, renderShell(state, css, csrf, "job", { detail, activity, step }), secrets);
+    sendUiShell(res, renderUiShell(config.boardTheme, csrf), secrets);
     return;
   }
 
@@ -759,11 +735,7 @@ async function handle(
       sendHtml(res, 404, renderMessagePage(css, "Not found", text.error, config.boardTheme), secrets);
       return;
     }
-    if (url.searchParams.get("ui") === "next") {
-      sendUiShell(res, renderUiShell(config.boardTheme, csrf), secrets);
-      return;
-    }
-    sendHtml(res, 200, renderTextPage(css, text.title, text.text, config.boardTheme), secrets);
+    sendUiShell(res, renderUiShell(config.boardTheme, csrf), secrets);
     return;
   }
 
@@ -1338,12 +1310,6 @@ function renderShell(
   extra: {
     window?: StatWindow;
     repo?: string;
-    detail?: ReturnType<typeof detailDocument>;
-    tab?: "overview" | "live" | "changes" | "timeline";
-    activity?: ActivityFeed;
-    artifacts?: ArtifactSet;
-    phasePlan?: string[][];
-    step?: StepPage;
     settingsSection?: SettingsSectionId;
   } = {},
 ): string {
@@ -1360,7 +1326,6 @@ function renderShell(
     ...(extra.repo ? { repo: extra.repo } : {}),
     ...(section === "stats" && extra.window ? { stats: statsDocument(state, extra.window) } : {}),
     ...(section === "report" ? { report: reportDocument(state) } : {}),
-    ...(extra.detail ? { detail: extra.detail, ...(extra.tab ? { tab: extra.tab } : {}), ...(extra.activity ? { activity: extra.activity } : {}), ...(extra.artifacts ? { artifacts: extra.artifacts } : {}), ...(extra.phasePlan ? { phasePlan: extra.phasePlan } : {}), ...(extra.step ? { step: extra.step } : {}) } : {}),
     ...(section === "settings"
       ? { settingsSection: extra.settingsSection ?? "repos", settingsFacts: settingsFacts(state.config) }
       : {}),

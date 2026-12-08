@@ -619,8 +619,9 @@ describe("board HTTP", () => {
       assert.equal(gateCard?.title, "Show the weekly summary");
       assert.equal(gateCard?.needsYou?.action.href, `/jobs/${gateId}`);
       assert.equal(cards.find((card) => card.jobId === handId)?.column, "needs-hand");
-      const gatePage = await text(`${server.url}/jobs/${gateId}`);
-      assert.match(gatePage.body, /action="\/api\/jobs\/[^"]+\/approve"/);
+      const gatePage = JSON.parse((await text(`${server.url}/api/jobs/${gateId}/page`)).body) as { decision?: { approve: boolean }; actions: { approve: boolean } };
+      assert.equal(gatePage.actions.approve, true);
+      assert.ok(gatePage.decision, "the gate shows its decision card");
     } finally {
       if (server.child.exitCode === null) server.child.kill("SIGTERM");
     }
@@ -681,11 +682,11 @@ describe("job diff at the approve gate", () => {
     );
     const server = await startServe(cwd, home);
     try {
-      const page = await text(`${server.url}/jobs/${gateId}`);
+      const page = await text(`${server.url}/api/jobs/${gateId}/page`);
       assert.equal(page.status, 200);
-      assert.match(page.body, /id="changes" open/);
-      assert.match(page.body, /class="diff-file" data-path="readme\.md"/);
-      assert.doesNotMatch(page.body, /untouched\.md/);
+      const view = JSON.parse(page.body) as { decision?: unknown; body: { changes: { files: { path: string }[] } } };
+      assert.ok(view.decision, "a gate opens with its Diff section expanded by the page");
+      assert.deepEqual(view.body.changes.files.map((file) => file.path), ["readme.md"]);
 
       const patch = await json(`${server.url}/api/jobs/${gateId}/diff?path=readme.md`);
       assert.equal(patch.status, 200);

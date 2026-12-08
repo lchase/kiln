@@ -375,31 +375,14 @@ describe("pipeline board style", () => {
     const animated = cssRules(rest)
       .filter((rule) => /(?:^|[\s;])animation:(?!\s*none\b)/.test(rule.body))
       .flatMap((rule) => rule.selectors);
-    for (const name of [".track .seg.sweep", ".step-pulse", ".board-pulse"]) assert.ok(animated.includes(name), name);
     const missing = animated.filter((selector) => !still.has(selector));
     assert.deepEqual(missing, []);
-    for (const name of ["track-sweep", "step-pulse", "board-pulse"]) assert.match(css, new RegExp(`@keyframes ${name} \\{`));
   });
 
-  it("stacks the board into one column at the narrow breakpoint with no sideways scroll", () => {
-    const narrow = mediaBlocks(css, /max-width:\s*960px/).join("\n");
-    const board = cssRules(narrow).filter((rule) => rule.selectors.includes(".board"));
-    assert.ok(board.length > 0);
-    for (const rule of board) assert.doesNotMatch(rule.body, /min-width/);
-    assert.ok(board.some((rule) => /grid-template-columns:\s*minmax\(0, 1fr\);/.test(rule.body)));
-    assert.ok(cssRules(narrow).some((rule) => rule.selectors.includes(".board-scroll") && /overflow-x:\s*visible/.test(rule.body)));
-    // The wide minimum only applies above the breakpoint.
-    let wide = css;
-    for (const block of mediaBlocks(css, /./)) wide = wide.replace(block, "");
-    for (const rule of cssRules(wide).filter((item) => item.selectors.includes(".board"))) assert.doesNotMatch(rule.body, /min-width/);
-    assert.match(mediaBlocks(css, /min-width:\s*961px/).join("\n"), /\.board \{ min-width: var\(--board-min\); \}/);
-  });
-
-  it("gives every theme six repo colors and paints the repo icon with them", () => {
+  it("gives every theme six repo colors", () => {
     for (const [id, block] of themeBlocks(css)) {
       for (let tone = 1; tone <= 6; tone += 1) assert.match(block, new RegExp(`--repo-${tone}:`), `${id} --repo-${tone}`);
     }
-    for (let tone = 1; tone <= 6; tone += 1) assert.match(css, new RegExp(`\\.repo-${tone} \\.icon \\{ color: var\\(--repo-${tone}\\); \\}`));
   });
 
   it("swaps the board in place on poll and keeps the title and notification", () => {
@@ -451,24 +434,6 @@ describe("job page style", () => {
     return found.join("\n");
   }
 
-  it("scrolls the current step's activity inside its own box", () => {
-    const box = rules(".step-section.open .activity");
-    assert.match(box, /overflow-y:\s*auto/);
-    assert.match(box, /max-height:\s*var\(--log-max-height\)/);
-    assert.match(css.slice(css.indexOf("/* tokens:start */"), css.indexOf("/* tokens:end */")), /--log-max-height:/);
-    assert.match(rules(".step-section.open .activity.expanded"), /max-height:\s*none/);
-  });
-
-  it("puts the side column below the main column at narrow width", () => {
-    assert.match(rules(".job-body"), /grid-template-columns:\s*minmax\(0, 1fr\) var\(--rail\)/);
-    const narrow = css.slice(css.indexOf("@media (max-width: 960px)"));
-    const block = narrow.slice(0, narrow.indexOf("\n}\n"));
-    assert.match(block, /\.job-body \{ grid-template-columns: 1fr; \}/);
-    assert.match(rules(".job-main, .job-side"), /min-width:\s*0/);
-    assert.match(rules(".now-command, .file-path"), /overflow-wrap:\s*anywhere/);
-    assert.doesNotMatch(css, /\.tabs\b/);
-  });
-
   it("stacks the settings sections above the open section at narrow width", () => {
     const layout = rules(".settings-layout");
     assert.match(layout, /display:\s*flex/);
@@ -491,39 +456,5 @@ describe("job page style", () => {
     assert.doesNotMatch(settingsRules, /overflow-x/);
     assert.doesNotMatch(settingsRules, /(?:^|[\s;])(?:min-|max-)?width:\s*[1-9]/m);
     assert.doesNotMatch(settingsRules, /\d+px/);
-  });
-
-  it("puts the step list above the step at narrow width and scrolls the step's log in its own box", () => {
-    assert.match(rules(".step-page"), /grid-template-columns:\s*var\(--step-nav\) minmax\(0, 1fr\)/);
-    assert.match(css.slice(css.indexOf("/* tokens:start */"), css.indexOf("/* tokens:end */")), /--step-nav:/);
-    const narrow = css.slice(css.indexOf("@media (max-width: 960px)"));
-    const block = narrow.slice(0, narrow.indexOf("\n}\n"));
-    assert.match(block, /\.step-page \{ grid-template-columns: 1fr; \}/);
-    // Single column keeps DOM order, and the nav comes first in the markup (see step-page.test.ts). Nothing reorders it.
-    assert.doesNotMatch(css, /\.step-(?:nav|view|page)[^{]*\{[^}]*(?:^|[\s;])order\s*:/m);
-    const box = rules(".step-live .activity");
-    assert.match(box, /overflow-y:\s*auto/);
-    assert.match(box, /max-height:\s*var\(--log-max-height\)/);
-    assert.match(rules(".step-live .activity.expanded"), /max-height:\s*none/);
-    assert.match(rules(".step-row"), /overflow-wrap:\s*anywhere/);
-  });
-
-  it("follows new activity in the feed and never scrolls the page", () => {
-    const start = script.indexOf("function startLive()");
-    assert.ok(start >= 0);
-    const live = script.slice(start);
-    assert.doesNotMatch(live, /scrollingElement/);
-    assert.doesNotMatch(live, /documentElement\.scrollTop/);
-    assert.doesNotMatch(live, /window\.addEventListener\("scroll"/);
-    assert.match(live, /feed\.scrollTop = feed\.scrollHeight/);
-    assert.match(live, /feed\.addEventListener\("scroll"/);
-    assert.match(live, /stick = false;/);
-    assert.equal(live.split("stick = true").length - 1, 1, "only Jump to latest turns following back on");
-    assert.match(live, /jump\.addEventListener\("click", function \(\) \{\s*stick = true;/);
-    assert.match(live, /Following the latest line/);
-    assert.match(live, /Paused\. Jump to latest to follow\./);
-    assert.match(live, /classList\.toggle\("expanded"/);
-    assert.match(live, /location\.replace\("#" \+ target\)/);
-    assert.doesNotMatch(live, /behavior:\s*"smooth"/);
   });
 });

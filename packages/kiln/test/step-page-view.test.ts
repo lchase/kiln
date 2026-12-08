@@ -111,4 +111,21 @@ describe("the step page payload", () => {
     assert.equal(view("build").hasLog, true);
     assert.equal(view("build", undefined, { ...featureJob("ux"), logPath: undefined }).hasLog, false);
   });
+
+  it("gives each result kind, with prose escaped and the facts as plain text", () => {
+    const result = (read: StepRead["result"], id = "build") => view(id, { result: read }).result;
+    const build = result({ kind: "build", status: "READY", summary: "Changed <b>two</b> files." });
+    assert.equal(build.kind === "build" && build.status, "READY");
+    assert.match(build.kind === "build" ? (build.sections[0]?.html ?? "") : "", /Changed &lt;b&gt;two&lt;\/b&gt; files\./);
+    const killed = result({ kind: "verify", exitCode: null, tail: "" }, "verify");
+    assert.deepEqual(killed, { kind: "verify", outcome: "killed, no exit code", tail: "" });
+    assert.equal((result({ kind: "verify", exitCode: 0, tail: "ok" }, "verify") as { outcome: string }).outcome, "passed, exit 0");
+    const review = result({ kind: "review", verdict: "CHANGES", findings: "- **blocking** `src/a.ts:3` fix <this>\n- nit: rename" }, "security");
+    assert.equal(review.kind === "review" && review.verdict, "CHANGES");
+    assert.match(review.kind === "review" ? (review.sections[0]?.html ?? "") : "", /fix &lt;this&gt;[\s\S]*nit: rename/);
+    const decision = result({ kind: "approver", decision: "ESCALATE", reason: "Needs a person <now>." }, "approver");
+    assert.equal(decision.kind === "approver" && decision.decision, "ESCALATE");
+    assert.match(decision.kind === "approver" ? (decision.sections[0]?.html ?? "") : "", /Needs a person &lt;now&gt;\./);
+    assert.deepEqual(result({ kind: "none" }, "land"), { kind: "none" });
+  });
 });

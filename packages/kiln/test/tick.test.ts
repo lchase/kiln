@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { buildBoard, jobDetail } from "../src/board-view.js";
+import { buildJobPageView } from "../src/job-page-view.js";
 import { loadKilnConfig } from "../src/config.js";
 import { readStatus } from "../src/driver.js";
 import { activeLaunchBlock, readEvents } from "../src/events.js";
@@ -506,10 +507,9 @@ describe("kiln tick", { concurrency: 1 }, () => {
       workflowsNeedingTest: ["feature"],
     };
     const board = buildBoard(status.jobs, events);
-    const jobHtml = renderApp({ css: "", section: "job", board, attention: status.attention, detail, page });
-    assert.match(jobHtml, /Blocked: web has no test command/);
-    assert.match(jobHtml, /href="\/settings\/repos\?repo=web&amp;field=test"/);
-    assert.match(jobHtml, /Edit web in Settings/);
+    const jobPage = buildJobPageView(detail, { running: false, cursor: "", events: [], raw: "" }, undefined, { stallTimeoutMs: 15 * 60 * 1000 });
+    assert.match(jobPage.failure?.reason ?? jobPage.reason ?? "", /Blocked: web has no test command/);
+    assert.deepEqual(jobPage.launchFix, { repo: "web", field: "test" });
     const pipeline = renderApp({ css: "", section: "repos", board, attention: status.attention, page });
     const blockedJob = board.hand.find((item) => item.jobId === blockedId);
     assert.equal(blockedJob?.reason, "Blocked: web has no test command");

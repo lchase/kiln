@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { buildAttention } from "../src/attention.js";
 import { buildBoard, jobDetail } from "../src/board-view.js";
+import { buildJobPageView } from "../src/job-page-view.js";
 import type { KilnEvent } from "../src/events.js";
 import { ICON_LUCIDE, ICONS } from "../src/icons.js";
 import { QUIET_AFTER_MS, doneMetrics } from "../src/job-view.js";
@@ -80,20 +81,11 @@ describe("pipeline board", () => {
       gates: [{ stepId: "approve", prompt: "Approve?", choices: ["approve", "reject"], artifacts: [], reviews: [] }],
     });
     const events = [event("gate-1", "run.failed", "2026-11-20T10:00:00.000Z", { usd: 15.64 })];
-    const page = renderApp({
-      css: "",
-      section: "job",
-      board: buildBoard([gate], events),
-      attention: buildAttention([gate]),
-      detail: jobDetail({ job: gate, events, maxFixRounds: 2 }),
-      page: { csrf: "tok", repos: [], workflows: [] },
-    });
-    for (const action of ["approve", "reject", "revise"]) {
-      assert.match(page, new RegExp(`<form method="post" action="/api/jobs/gate-1/${action}" class="act ${action}"><input type="hidden" name="csrf" value="tok">`));
-    }
+    const view = buildJobPageView(jobDetail({ job: gate, events, maxFixRounds: 2 }), { running: false, cursor: "", events: [], raw: "" }, undefined, { stallTimeoutMs: 15 * 60 * 1000 });
+    assert.deepEqual([view.actions.approve, view.actions.reject, view.actions.revise], [true, true, true]);
+    assert.ok(view.decision, "the gate has a decision card for them to sit in");
     // The state chip reads "needs you", not the internal state name.
-    assert.match(page, /<span class="chip [^"]*">needs you<\/span>/);
-    assert.doesNotMatch(page, /<span class="chip [^"]*">needs-human<\/span>/);
+    assert.equal(view.stateWord, "needs you");
   });
 
   it("words the needs-you reason for a pull request", () => {
