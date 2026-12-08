@@ -16,6 +16,7 @@ export type Column = "queued" | "running" | "needs-you" | "needs-hand" | "done";
 
 export interface ChainPill {
   label: string;
+  href?: string;
   state: "done" | "failed" | "current" | "human" | "upcoming";
   title: string;
 }
@@ -87,4 +88,32 @@ export interface InboxRow {
 export interface InboxPayload {
   items: InboxRow[];
   counts: Record<InboxKind | "all", number>;
+}
+
+/** GET /api/jobs/:id/page. Mirrors src/job-page-view.ts: keep the two in step. */
+export interface JobPageView {
+  jobId: string;
+  title: string;
+  state: string;
+  stateWord: string;
+  tone: string;
+  held: boolean;
+  facts: {
+    repo: string;
+    workflow: string;
+    since?: string;
+    attempt?: { n: number; max: number };
+    cost?: string;
+    costPartial: boolean;
+    pr?: { href: string; number?: number };
+    branch?: string;
+  };
+  askHtml?: string;
+  reason?: string;
+  launchFix?: { repo: string; field: string };
+  actions: Record<"approve" | "reject" | "revise" | "retry" | "release" | "next" | "hold" | "stop" | "remove", boolean>;
+  progress?: { groups: ChainGroup[]; outcome?: string };
+  decision?: NonNullable<InboxRow["decision"]>;
+  failure?: NonNullable<InboxRow["failure"]> & { reason: string };
+  now?: { step?: string; liveness: { kind: string; label?: string }; lastActivityAt?: string; note?: string; command?: string };
 }

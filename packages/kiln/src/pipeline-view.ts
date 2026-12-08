@@ -36,6 +36,8 @@ export interface TrackView {
 /** One step in a phase chain: done, failed, current (running), human (waiting on you), or upcoming. */
 export interface ChainPill {
   label: string;
+  /** The step's page, once the step has started. */
+  href?: string;
   state: "done" | "failed" | "current" | "human" | "upcoming";
   title: string;
 }
@@ -104,9 +106,10 @@ function track(job: JobView, mode: "running" | "needs-you" | "needs-hand"): Trac
   return { segs, label: trackLabel(job.steps, mode, marked, focus) };
 }
 
-function chain(job: JobView, plan: readonly (readonly string[])[] | undefined): ChainGroup[] | undefined {
+export function chain(job: JobView, plan: readonly (readonly string[])[] | undefined, started?: ReadonlySet<string>): ChainGroup[] | undefined {
   const pill = (node: ReturnType<typeof phaseGroups>[number][number]): ChainPill => ({
     label: node.label,
+    ...(started?.has(node.id) ? { href: `/jobs/${encodeURIComponent(job.jobId)}/steps/${encodeURIComponent(node.id)}` } : {}),
     state: pillState(job, node),
     title: node.durationMs !== undefined ? `${node.label}, ${formatDuration(node.durationMs)}` : node.label,
   });

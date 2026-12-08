@@ -25,7 +25,13 @@ function Pill({ pill }: { pill: ChainPill }) {
     >
       <Mark state={pill.state} />
       <span>
-        {pill.label}
+        {pill.href ? (
+          <a className="hover:underline" href={pill.href}>
+            {pill.label}
+          </a>
+        ) : (
+          pill.label
+        )}
         <span className="sr-only"> ({WORD[pill.state]})</span>
       </span>
     </li>

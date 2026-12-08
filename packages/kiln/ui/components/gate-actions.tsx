@@ -1,0 +1,90 @@
+import { useState, type FormEvent } from "react";
+import { Button } from "@/components/ui/button";
+import { post } from "@/lib/api";
+
+/** Which actions the server says apply to a job. Absent means not offered. */
+export interface ActionFlags {
+  approve?: boolean;
+  reject?: boolean;
+  revise?: boolean;
+  retry?: boolean;
+  release?: boolean;
+  next?: boolean;
+  hold?: boolean;
+  stop?: boolean;
+  remove?: boolean;
+}
+
+/**
+ * The buttons that act on one job: Approve, Reject, Revise (with a required note), Retry, queue controls, and Stop and
+ * Remove, which ask for a second click. Each is a JSON POST with the CSRF header; the server's refusal shows inline.
+ */
+export function GateActions({ jobId, flags, done }: { jobId: string; flags: ActionFlags; done: (removed: boolean) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [note, setNote] = useState("");
+  const [armed, setArmed] = useState<"stop" | "remove" | "">("");
+  const base = `/api/jobs/${encodeURIComponent(jobId)}`;
+  const run = async (action: string, body?: unknown) => {
+    setBusy(true);
+    setError("");
+    try {
+      await post(`${base}/${action}`, body);
+      setNote("");
+      setArmed("");
+      done(action === "remove");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const revise = (event: FormEvent) => {
+    event.preventDefault();
+    if (note.trim()) void run("revise", { note: note.trim() });
+  };
+  const confirm = (kind: "stop" | "remove", label: string, sure: string, action: string) => (
+    <Button
+      variant={armed === kind ? "destructive" : "outline"}
+      disabled={busy}
+      aria-pressed={armed === kind}
+      onClick={() => (armed === kind ? void run(action) : setArmed(kind))}
+    >
+      {armed === kind ? sure : label}
+    </Button>
+  );
+  const buttons =
+    flags.approve || flags.reject || flags.retry || flags.release || flags.next || flags.hold || flags.stop || flags.remove;
+  if (!buttons && !flags.revise) return null;
+  return (
+    <div className="flex flex-col gap-2" data-testid="job-actions">
+      {buttons && (
+        <div className="flex flex-wrap items-center gap-2">
+          {flags.approve && <Button disabled={busy} onClick={() => void run("approve")}>Approve</Button>}
+          {flags.reject && <Button variant="outline" disabled={busy} onClick={() => void run("reject")}>Reject</Button>}
+          {flags.retry && <Button disabled={busy} onClick={() => void run("retry")}>Retry</Button>}
+          {flags.next && <Button variant="outline" disabled={busy} onClick={() => void run("next")}>Run next</Button>}
+          {flags.hold && <Button variant="outline" disabled={busy} onClick={() => void run("hold")}>Hold</Button>}
+          {flags.release && <Button variant="outline" disabled={busy} onClick={() => void run("release")}>Release</Button>}
+          {flags.stop && confirm("stop", "Stop job", "Confirm stop", "cancel")}
+          {flags.remove && confirm("remove", "Remove job", "Confirm remove", "remove")}
+        </div>
+      )}
+      {flags.revise && (
+        <form onSubmit={revise} className="flex gap-2">
+          <input
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            maxLength={8000}
+            required
+            aria-label="Note for the next round"
+            placeholder="Note for the next round"
+            className="h-9 min-w-0 flex-1 rounded-md border border-input bg-transparent px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          />
+          <Button type="submit" variant="outline" disabled={busy}>Revise</Button>
+        </form>
+      )}
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+    </div>
+  );
+}

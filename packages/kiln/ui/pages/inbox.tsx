@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Rendered } from "@/components/rendered";
+import { GateActions } from "@/components/gate-actions";
 import { usePoll } from "@/hooks/use-poll";
-import { post } from "@/lib/api";
 import type { InboxKind, InboxPayload, InboxRow } from "@/lib/types";
+import { ago } from "@/lib/time";
 import { cn } from "@/lib/utils";
 
 const KINDS: { id: InboxKind; label: string; tone: string }[] = [
@@ -15,74 +17,7 @@ const KINDS: { id: InboxKind; label: string; tone: string }[] = [
 const toneOf = (kind: InboxKind) => KINDS.find((k) => k.id === kind)?.tone ?? "";
 const labelOf = (kind: InboxKind) => KINDS.find((k) => k.id === kind)?.label ?? kind;
 
-function ago(iso: string | undefined): string {
-  const at = Date.parse(iso ?? "");
-  if (!Number.isFinite(at)) return "";
-  const mins = Math.max(0, Math.round((Date.now() - at) / 60000));
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.round(mins / 60);
-  return hours < 48 ? `${hours}h ago` : `${Math.round(hours / 24)}d ago`;
-}
-
 const params = () => new URLSearchParams(location.search);
-
-/** Server-rendered markdown (escaped by src/serve-page.ts) for the ask, deliverable and failure detail. */
-function Prose({ html }: { html: string }) {
-  if (!html) return null;
-  return <div className="rendered break-words text-sm" dangerouslySetInnerHTML={{ __html: html }} />;
-}
-
-function Actions({ row, done }: { row: InboxRow; done: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [note, setNote] = useState("");
-  const base = `/api/jobs/${encodeURIComponent(row.jobId)}`;
-  const run = async (action: string, body?: unknown) => {
-    setBusy(true);
-    setError("");
-    try {
-      await post(`${base}/${action}`, body);
-      setNote("");
-      done();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const revise = (event: FormEvent) => {
-    event.preventDefault();
-    if (note.trim()) void run("revise", { note: note.trim() });
-  };
-  const d = row.decision;
-  const retry = row.failure?.retry;
-  if (!d?.approve && !d?.reject && !d?.revise && !retry) return null;
-  return (
-    <div className="flex flex-col gap-2" data-testid="inbox-actions">
-      <div className="flex flex-wrap items-center gap-2">
-        {d?.approve && <Button disabled={busy} onClick={() => void run("approve")}>Approve</Button>}
-        {d?.reject && <Button variant="outline" disabled={busy} onClick={() => void run("reject")}>Reject</Button>}
-        {retry && <Button disabled={busy} onClick={() => void run("retry")}>Retry</Button>}
-      </div>
-      {d?.revise && (
-        <form onSubmit={revise} className="flex gap-2">
-          <input
-            value={note}
-            onChange={(event) => setNote(event.target.value)}
-            maxLength={8000}
-            required
-            aria-label="Note for the revision"
-            placeholder="Note for the revision"
-            className="h-9 min-w-0 flex-1 rounded-md border border-input bg-transparent px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          />
-          <Button type="submit" variant="outline" disabled={busy}>Revise</Button>
-        </form>
-      )}
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-    </div>
-  );
-}
 
 function Detail({ row, done }: { row: InboxRow; done: () => void }) {
   return (
@@ -109,7 +44,7 @@ function Detail({ row, done }: { row: InboxRow; done: () => void }) {
               ))}
             </dl>
           )}
-          <Prose html={row.decision.html} />
+          <Rendered html={row.decision.html} />
         </section>
       ) : row.failure ? (
         <section aria-label="What went wrong" className="flex flex-col gap-2">
@@ -117,7 +52,7 @@ function Detail({ row, done }: { row: InboxRow; done: () => void }) {
           <p className="break-words text-sm">{row.reason}</p>
           {row.failure.tag && <p className="font-mono text-xs text-muted-foreground">{row.failure.tag}</p>}
           {row.failure.step && <p className="text-xs text-muted-foreground">In the {row.failure.step} step</p>}
-          <Prose html={row.failure.detailHtml} />
+          <Rendered html={row.failure.detailHtml} />
         </section>
       ) : (
         <section aria-label="Waiting on you" className="flex flex-col gap-2">
@@ -132,7 +67,11 @@ function Detail({ row, done }: { row: InboxRow; done: () => void }) {
           )}
         </section>
       )}
-      <Actions row={row} done={done} />
+      <GateActions
+        jobId={row.jobId}
+        flags={{ approve: row.decision?.approve, reject: row.decision?.reject, revise: row.decision?.revise, retry: row.failure?.retry }}
+        done={() => done()}
+      />
     </article>
   );
 }
