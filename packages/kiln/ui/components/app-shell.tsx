@@ -27,6 +27,7 @@ import { useShortcuts } from "@/hooks/use-shortcuts";
 import { AddJob } from "@/components/add-job";
 import { post } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { sandboxLine } from "@/lib/sandbox-line";
 
 export type NavSection = "pipeline" | "inbox" | "repos" | "history" | "stats" | "report" | "triggers" | "settings";
 
@@ -170,6 +171,7 @@ export function AppShell({ section, children }: { section: NavSection; children:
             <p className="px-1 text-xs text-muted-foreground">
               {board.spendText}
               {board.spend.blocked ? <span className="ml-2 text-human">cap hit</span> : null}
+              {sandboxLine(board) && <span className="block">{sandboxLine(board)}</span>}
             </p>
           )}
           <Button

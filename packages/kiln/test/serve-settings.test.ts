@@ -601,10 +601,12 @@ describe("serve settings", () => {
       assert.deepEqual(inbox.items, []);
       assert.deepEqual(inbox.counts, { all: 0, decide: 0, merge: 0, answer: 0, stuck: 0 });
 
-      const payload = (await (await fetch(`${server.url}/api/board`)).json()) as { spendText?: string; version?: string; paused?: boolean };
+      const payload = (await (await fetch(`${server.url}/api/board`)).json()) as { spendText?: string; version?: string; paused?: boolean; sandbox?: string; tickSeconds?: number | null };
       assert.match(payload.spendText ?? "", /^today \d{4}-\d{2}-\d{2} {2}\$0\.00 \/ /);
       assert.equal(typeof payload.version, "string");
       assert.equal(payload.paused, false);
+      assert.equal(payload.sandbox, "off");
+      assert.ok(payload.tickSeconds === null || typeof payload.tickSeconds === "number");
       assert.equal((await fetch(`${server.url}/assets/app/nope.js`)).status, 404);
       assert.equal((await fetch(`${server.url}/assets/app/..%2F..%2Fpackage.json`)).status, 404);
     } finally {

@@ -94,6 +94,8 @@ const TEXT_LIMIT = 100_000;
 interface LiveConfig {
   config: LoadedKilnConfig;
   secrets: string[];
+  /** Seconds between ticks while serving, undefined when ticks are off. The shell footer shows it. */
+  tickSeconds?: number;
   /** Set while the file on disk fails to load. The last good config stays in `config`. */
   configError?: string;
   mtimeMs: number;
@@ -116,6 +118,7 @@ export function startServe(options: ServeOptions): Promise<void> {
   if (options.tickSeconds === undefined) startupRecovery(options.config);
   const csrf = randomBytes(32).toString("hex");
   const state = openLiveConfig(options.config);
+  if (options.tickSeconds !== undefined) state.tickSeconds = options.tickSeconds;
   let port = options.port;
 
   return new Promise((resolvePromise, reject) => {
@@ -1309,6 +1312,8 @@ function boardPayload(state: LiveConfig): unknown {
     paused: isPaused(state.config.kilnDir),
     spend,
     spendText: formatSpend(spend),
+    sandbox: sandboxTargets(state.config)[0]?.mode ?? "off",
+    tickSeconds: state.tickSeconds ?? null,
     version: kilnVersion(),
     configError: state.configError ?? null,
   };
