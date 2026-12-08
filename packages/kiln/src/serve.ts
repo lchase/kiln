@@ -335,6 +335,15 @@ async function handle(
     return;
   }
 
+  // The React Settings is opt-in (?ui=next) until it has every section.
+  if (method === "GET" && url.searchParams.get("ui") === "next") {
+    const section = /^\/settings(?:\/([^/]+))?$/.exec(path)?.[1];
+    if (path === "/settings" || (section !== undefined && isSettingsSection(section))) {
+      sendUiShell(res, renderUiShell(config.boardTheme, csrf), secrets);
+      return;
+    }
+  }
+
   if (method === "GET" && path === "/favicon.ico") {
     res.writeHead(204, { Connection: "close", "Cache-Control": "no-store" });
     res.end();

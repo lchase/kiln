@@ -20,7 +20,7 @@ import {
   type TriggerConfig,
 } from "./schemas.js";
 import { spendFor } from "./rails.js";
-import { sandboxIsEnabled, sandboxPreflightMessage, type SandboxFacts } from "./sandbox.js";
+import { DEFAULT_SANDBOX_DOMAINS, sandboxIsEnabled, sandboxPreflightMessage, type SandboxFacts } from "./sandbox.js";
 import { resolveBoardTheme, type BoardThemeId } from "./theme.js";
 import { effectiveRoutes, effectiveTriggers } from "./triggers.js";
 import type { ZodError } from "zod";
@@ -92,6 +92,8 @@ export interface SettingsDocument {
     /** Null means new runs are not blocked by spend. */
     dailyDollarCap: null;
     sandboxMode: "off";
+    /** The sites agents may reach when `sandbox.allowDomains` is blank. */
+    sandboxDomains: string[];
     maxConcurrent: number;
     adapter: "claude-code";
   };
@@ -172,6 +174,7 @@ const DEFAULTS: SettingsDocument["defaults"] = {
   maxSameFingerprint: DEFAULT_MAX_SAME_FINGERPRINT,
   dailyDollarCap: null,
   sandboxMode: "off",
+  sandboxDomains: [...DEFAULT_SANDBOX_DOMAINS],
   maxConcurrent: 2,
   adapter: "claude-code",
 };

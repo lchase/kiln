@@ -5,6 +5,7 @@ import { AppShell } from "@/components/app-shell";
 import { InboxPage } from "@/pages/inbox";
 import { JobPage } from "@/pages/job";
 import { PipelinePage } from "@/pages/pipeline";
+import { SettingsPage } from "@/pages/settings";
 import { StepPage } from "@/pages/step";
 import { TextPage } from "@/pages/text";
 
@@ -13,7 +14,10 @@ const path = location.pathname;
 const jobId = /^\/jobs\/([^/]+)$/.exec(path)?.[1];
 const step = /^\/jobs\/([^/]+)\/steps\/([^/]+)$/.exec(path);
 const text = /^\/jobs\/([^/]+)\/(spec|log|findings)$/.exec(path);
-const page = jobId ? (
+const settings = path === "/settings" || path.startsWith("/settings/");
+const page = settings ? (
+  <SettingsPage />
+) : jobId ? (
   <JobPage jobId={decodeURIComponent(jobId)} />
 ) : step?.[1] && step[2] ? (
   <StepPage jobId={decodeURIComponent(step[1])} stepId={decodeURIComponent(step[2])} />
@@ -27,7 +31,7 @@ const page = jobId ? (
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <AppShell section={inbox ? "inbox" : "pipeline"}>
+    <AppShell section={settings ? "settings" : inbox ? "inbox" : "pipeline"}>
       {page}
     </AppShell>
   </StrictMode>,
