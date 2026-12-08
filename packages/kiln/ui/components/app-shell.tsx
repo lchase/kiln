@@ -24,6 +24,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { useBoard } from "@/hooks/use-board";
 import { useNotify } from "@/hooks/use-notify";
 import { useShortcuts } from "@/hooks/use-shortcuts";
+import { AddJob } from "@/components/add-job";
 import { post } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -48,6 +49,8 @@ export function AppShell({ section, children }: { section: NavSection; children:
   const notify = useNotify(board?.inboxCount);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(NAV_KEY) === "collapsed");
   const [help, setHelp] = useState(false);
+  // `/?add=1` (an old link) opens the drawer too.
+  const [adding, setAdding] = useState(() => /[?&]add=1(&|$)/.test(location.search));
   const toggleNav = useCallback(
     () =>
       setCollapsed((was) => {
@@ -135,11 +138,9 @@ export function AppShell({ section, children }: { section: NavSection; children:
             {link("/triggers", "triggers", "Triggers", Zap)}
             {link("/settings", "settings", "Settings", Settings)}
           </nav>
-          <Button asChild variant="outline" className="mt-3 w-full" title="Add job">
-            <a href="/?add=1">
-              <Plus aria-hidden="true" />
-              {!collapsed && "Add job"}
-            </a>
+          <Button variant="outline" className="mt-3 w-full" title="Add job" onClick={() => setAdding(true)}>
+            <Plus aria-hidden="true" />
+            {!collapsed && "Add job"}
           </Button>
         </ScrollArea>
         <footer className="flex flex-col gap-1 border-t p-2 text-sm">
@@ -219,6 +220,14 @@ export function AppShell({ section, children }: { section: NavSection; children:
           </dl>
         </DialogContent>
       </Dialog>
+      <AddJob
+        open={adding}
+        onClose={() => {
+          setAdding(false);
+          // Drop the old link's flag so a reload does not reopen the drawer.
+          if (/[?&]add=1(&|$)/.test(location.search)) history.replaceState(null, "", location.pathname);
+        }}
+      />
     </div>
   );
 }

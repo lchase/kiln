@@ -817,6 +817,17 @@ describe("serve config reload", () => {
       register(cwd, home, "api", api);
       const added = JSON.parse((await text(`${server.url}/api/status`)).body) as { repos: { name: string }[] };
       assert.deepEqual(added.repos.map((repo) => repo.name).sort(), ["api", "web"]);
+      // The Add job drawer reads /api/intake: the new repo shows without a restart, with its test flag, and the open job is offered.
+      const offered = JSON.parse((await text(`${server.url}/api/intake`)).body) as {
+        repos: { name: string; path: string; hasTest: boolean }[];
+        workflows: { name: string; needsTest: boolean }[];
+        open: { jobId: string; title: string }[];
+      };
+      assert.deepEqual(offered.repos.map((repo) => repo.name), ["api", "web"]);
+      assert.equal(typeof offered.repos[0]?.hasTest, "boolean");
+      assert.ok(offered.workflows.some((workflow) => workflow.name === "feature"));
+      assert.ok(offered.workflows.every((workflow) => typeof workflow.needsTest === "boolean"));
+      assert.ok(offered.open.some((job) => job.jobId === id));
 
       const raw = JSON.parse(readFileSync(configPath, "utf8")) as { maxAttempts?: number };
       raw.maxAttempts = 9;

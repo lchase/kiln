@@ -75,6 +75,8 @@ import { UI_ROUTES, readUiAsset, renderUiShell } from "./ui-shell.js";
 import { buildPipelineView, type PipelineView } from "./pipeline-view.js";
 import {
   WORKFLOW_NAME,
+  listWorkflowNames,
+  workflowNamesNeedingTest,
   overlayLoadCounts,
   workflowEntries,
 } from "./workflow.js";
@@ -516,6 +518,10 @@ async function handle(
   }
   if (path === "/api/report") {
     sendJson(res, 200, reportDocument(state), secrets);
+    return;
+  }
+  if (path === "/api/intake") {
+    sendJson(res, 200, intakeDocument(state), secrets);
     return;
   }
   if (path === "/api/triggers") {
@@ -1233,6 +1239,17 @@ function repoList(config: LoadedKilnConfig): ServeRepo[] {
   return Object.entries(config.repos)
     .map(([name, repo]) => ({ name, path: repo.path, hasTest: Boolean(repo.test?.trim()) }))
     .sort((left, right) => left.name.localeCompare(right.name));
+}
+
+/** What the Add job drawer offers: the repos, the workflows (and which need a test command), and the open jobs to run after. */
+function intakeDocument(state: LiveConfig) {
+  const status = readStatus(state.config, undefined, pageHost());
+  const needTest = new Set(workflowNamesNeedingTest(state.config.overlay.workflowsDir));
+  return {
+    repos: repoList(state.config),
+    workflows: listWorkflowNames(state.config.overlay.workflowsDir).map((name) => ({ name, needsTest: needTest.has(name) })),
+    open: status.jobs.filter((job) => job.state !== "done").map((job) => ({ jobId: job.jobId, title: job.title })),
+  };
 }
 
 function statusDocument(state: LiveConfig): unknown {
