@@ -212,7 +212,7 @@ describe("serve settings", () => {
     try {
       const homePage = await text(`${server.url}/history`);
       assert.equal(homePage.status, 200);
-      assert.match(homePage.body, /id="open-settings"/);
+      assert.match(homePage.body, /<div id="root">/);
       // /settings is the React shell: the page itself is built in the browser from /api/settings.
       const page = await text(`${server.url}/settings`);
       assert.equal(page.status, 200);
@@ -528,7 +528,7 @@ describe("serve settings", () => {
     }
   });
 
-  it("serves the React Pipeline whatever the view cookie says, since the view is chosen in the page, and leaves other pages alone", async () => {
+  it("serves the React Pipeline whatever the view cookie says, since the view is chosen in the page, and serves every list page the same way", async () => {
     const { cwd, home } = workDir("kiln-view-");
     const server = await startServe({ cwd, home });
     try {
@@ -541,7 +541,7 @@ describe("serve settings", () => {
       }
       assert.equal(await page("/?view=list"), "react");
       assert.equal(await page("/pipeline", "kiln-board=list"), "react");
-      assert.equal(await page("/history", "kiln-board=list"), "old");
+      assert.equal(await page("/history", "kiln-board=list"), "react");
     } finally {
       await stop(server.child);
     }
@@ -552,7 +552,7 @@ describe("serve settings", () => {
     const server = await startServe({ cwd, home });
     try {
       const page = await fetch(`${server.url}/history`);
-      const html = await page.text();
+      const html = await (await fetch(`${server.url}/assets/app/app.css`)).text();
       assert.match(html, /@font-face/);
       assert.doesNotMatch(html, /fonts\.googleapis\.com|fonts\.gstatic\.com/);
       assert.match(page.headers.get("content-security-policy") ?? "", /font-src 'self'/);
@@ -584,9 +584,11 @@ describe("serve settings", () => {
         assert.match(html, /<div id="root">/);
         assert.match(shell.headers.get("content-security-policy") ?? "", /script-src 'self'/);
       }
-      const old = await fetch(`${server.url}/history`);
-      assert.doesNotMatch(await old.text(), /<div id="root">/);
-      assert.doesNotMatch(old.headers.get("content-security-policy") ?? "", /script-src 'self'/);
+      for (const path of ["/history", "/repos"]) {
+        const list = await fetch(`${server.url}${path}`);
+        assert.match(await list.text(), /<div id="root">/, path);
+        assert.match(list.headers.get("content-security-policy") ?? "", /script-src 'self'/);
+      }
       assert.match(await (await fetch(`${server.url}/settings`)).text(), /<html lang="en" data-theme="dark">/);
 
       const view = (await (await fetch(`${server.url}/api/pipeline`)).json()) as { cards: unknown[]; counts: unknown; stats: { cap: unknown } };

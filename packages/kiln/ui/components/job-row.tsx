@@ -36,11 +36,37 @@ function Row({ card, icon, children, action }: { card: CardView; icon: React.Rea
 }
 
 /** One row of the List view. The lane (column) decides what the row says and which action it offers. */
-export function JobRow({ card, onRetry, retrying }: { card: CardView; onRetry: (id: string) => void; retrying: boolean }) {
+export function JobRow({
+  card,
+  onRetry,
+  retrying,
+  onQueue,
+}: {
+  card: CardView;
+  onRetry: (id: string) => void;
+  retrying: boolean;
+  /** Run next, Hold and Release on a queued row. Without it the row has no queue buttons. */
+  onQueue?: (id: string, action: "next" | "hold" | "release") => void;
+}) {
   switch (card.column) {
     case "queued":
       return card.queued ? (
-        <Row card={card} icon={<Hourglass className="size-4 text-muted-foreground" aria-hidden="true" />}>
+        <Row
+          card={card}
+          icon={<Hourglass className="size-4 text-muted-foreground" aria-hidden="true" />}
+          action={
+            onQueue && card.queued.position !== undefined ? (
+              card.queued.held ? (
+                <Button size="sm" variant="outline" onClick={() => onQueue(card.jobId, "release")}>Release</Button>
+              ) : (
+                <>
+                  <Button size="sm" variant="outline" onClick={() => onQueue(card.jobId, "next")}>Run next</Button>
+                  <Button size="sm" variant="outline" onClick={() => onQueue(card.jobId, "hold")}>Hold</Button>
+                </>
+              )
+            ) : undefined
+          }
+        >
           <QueuedWhy q={card.queued} />
           {card.queued.blocked && <p className="text-xs text-human">{card.queued.blocked}</p>}
           <Fix card={card} />

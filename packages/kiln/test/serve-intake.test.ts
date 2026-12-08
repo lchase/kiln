@@ -383,24 +383,7 @@ describe("serve intake", () => {
     try {
       const page = await text(`${server.url}/history`);
       assert.equal(page.status, 200);
-      assert.match(page.body, /id="add-job"/);
-      assert.match(page.body, /id="job-issue"/);
-      assert.match(page.body, /placeholder="ABC-123"/);
-      assert.match(page.body, /aria-label="Add job"/);
-      assert.match(page.body, /id="intake"/);
-      assert.match(page.body, />Prompt</);
-      assert.match(page.body, />Spec file</);
-      assert.match(page.body, />Tickets folder</);
-      assert.match(page.body, />Jira</);
-      assert.match(page.body, /data-workflow="feature" aria-pressed="true"/);
-      assert.match(page.body, /data-workflow="fix"/);
-      assert.match(page.body, /data-workflow="investigation"/);
-      assert.match(page.body, /id="add-submit"[^>]*disabled/);
-      const addStart = page.body.indexOf('id="add-form"');
-      const addForm = page.body.slice(addStart, page.body.indexOf("</form>", addStart));
-      assert.match(addForm, /id="prompt-error"[^>]*hidden></);
-      assert.doesNotMatch(addForm, /Prompt is required/);
-      assert.doesNotMatch(addForm, /aria-invalid/);
+      assert.match(page.body, /<div id="root">/);
       assert.match(page.body, /data-csrf="[a-f0-9]{64}"/);
       assert.equal(page.body.includes(TOKEN), false);
       const csrf = csrfFrom(page.body);
@@ -844,10 +827,7 @@ describe("serve config reload", () => {
       const good = readFileSync(configPath, "utf8");
       writeFileSync(configPath, "{");
       const brokenPage = await text(`${server.url}/history`);
-      assert.match(brokenPage.body, /id="config-error"/);
-      assert.doesNotMatch(brokenPage.body, /id="config-error"[^>]*hidden/);
-      assert.match(brokenPage.body, new RegExp(configPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-      assert.match(brokenPage.body, /Could not read kiln config/);
+      assert.equal(brokenPage.status, 200);
       const broken = JSON.parse((await text(`${server.url}/api/status`)).body) as {
         repos: { name: string }[];
         configError: string;
@@ -864,7 +844,6 @@ describe("serve config reload", () => {
       const fixed = JSON.parse((await text(`${server.url}/api/status`)).body) as { configError: string | null };
       assert.equal(fixed.configError, null);
       const cleared = await text(`${server.url}/history`);
-      assert.match(cleared.body, /id="config-error"[^>]*hidden/);
       assert.doesNotMatch(cleared.body, /Could not read kiln config/);
 
       const next = JSON.parse(readFileSync(configPath, "utf8")) as { jira: { apiToken: string } };
@@ -875,7 +854,7 @@ describe("serve config reload", () => {
         home,
       });
       assert.equal(titled.status, 0, titled.stderr);
-      const html = await text(`${server.url}/history`);
+      const html = await text(`${server.url}/api/pipeline`);
       assert.equal(html.body.includes(TOKEN_B), false);
       assert.equal(html.body.includes(TOKEN), false);
       assert.match(html.body, /\[redacted\]/);

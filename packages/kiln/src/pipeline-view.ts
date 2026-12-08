@@ -59,6 +59,8 @@ export interface CardView {
   column: PipelineColumn;
   latestEventAt?: string;
   cost?: string;
+  /** A finished job Kiln can delete (its folder and branch). */
+  canRemove?: boolean;
   track?: TrackView;
   /** The phase chain the List view draws for a job in flight. Absent when the run has no steps yet. */
   chain?: ChainGroup[];
@@ -190,6 +192,7 @@ function card(job: JobView, clock: BoardClock, titles: ReadonlyMap<string, strin
     column: job.column,
     ...(job.latestEventAt ? { latestEventAt: job.latestEventAt } : {}),
     ...(cost ? { cost } : {}),
+    ...(job.canRemove ? { canRemove: true } : {}),
     ...(job.launchBlock?.fix ? { launchFix: { repo: job.launchBlock.fix.repo, field: job.launchBlock.fix.field } } : {}),
   };
   const withChain = (view: CardView): CardView => {
