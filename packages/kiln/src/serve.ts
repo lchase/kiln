@@ -73,6 +73,7 @@ import { readSettings, saveSettings, settingsStatus } from "./settings.js";
 import type { TickReply, TickRequest } from "./tick-worker.js";
 import { effectiveTriggers, triggerRows } from "./triggers.js";
 import { formatServeStartup } from "./version.js";
+import { UI_ROUTES, readUiAsset, renderUiShell } from "./ui-shell.js";
 import {
   WORKFLOW_NAME,
   listWorkflowNames,
@@ -309,6 +310,24 @@ async function handle(
       "X-Content-Type-Options": "nosniff",
     });
     res.end(readFileSync(file));
+    return;
+  }
+
+  const uiAsset = method === "GET" ? /^\/assets\/app\/([a-z.]+)$/.exec(path)?.[1] : undefined;
+  if (uiAsset) {
+    const asset = readUiAsset(uiAsset);
+    if (!asset) {
+      res.writeHead(404, { Connection: "close" });
+      res.end();
+      return;
+    }
+    res.writeHead(200, { "Content-Type": asset.type, Connection: "close", "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff" });
+    res.end(asset.body);
+    return;
+  }
+
+  if (method === "GET" && UI_ROUTES.has(path)) {
+    sendUiShell(res, renderUiShell(config.boardTheme, csrf), secrets);
     return;
   }
 
@@ -1471,6 +1490,20 @@ function sendHtml(res: ServerResponse, status: number, html: string, secrets: st
     "Referrer-Policy": "same-origin",
   });
   res.end(body);
+}
+
+/** The React shell loads its bundle from /assets/app, so scripts and styles may come from this origin. */
+function sendUiShell(res: ServerResponse, html: string, secrets: string[]): void {
+  res.writeHead(200, {
+    "Content-Type": "text/html; charset=utf-8",
+    Connection: "close",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy":
+      "default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+    "Referrer-Policy": "same-origin",
+  });
+  res.end(redact(html, secrets));
 }
 
 function sendJson(res: ServerResponse, status: number, value: unknown, secrets: string[]): void {

@@ -274,8 +274,8 @@ describe("serve pages", () => {
     const badge = Number.parseInt(decl(tokens, "--logo"), 10);
     const radius = Number.parseInt(decl(tokens, "--radius-md"), 10);
     const glyph = Number.parseInt(decl(tokens, "--icon"), 10);
-    const kiln = themeBlock("kiln");
-    const gruvbox = themeBlock("gruvbox-dark");
+    const kiln = themeBlock("dark");
+    const gruvbox = themeBlock("gruvbox");
     const fill = decl(kiln, "--primary");
     const stroke = decl(kiln, "--on-primary");
     const logo = css.match(/\.logo\s*\{[^}]+\}/)?.[0] ?? "";
@@ -292,7 +292,7 @@ describe("serve pages", () => {
     assert.ok(svg.indexOf("<rect ") < svg.indexOf("<path "));
     assert.equal(radius / badge, 4 / 28);
 
-    const paint = (theme: "kiln" | "gruvbox-dark") =>
+    const paint = (theme: "dark" | "gruvbox") =>
       renderConsole(css, buildAttention([]), { csrf: "", repos: [], workflows: [], section: "pipeline", theme });
     const iconFill = (html: string) => {
       const icon = html.match(/<link rel="icon" type="image\/svg\+xml" href="(data:image\/svg\+xml,[^"]+)">/);
@@ -302,8 +302,8 @@ describe("serve pages", () => {
       assert.ok(rect?.[1]);
       return rect[1];
     };
-    const kilnFill = iconFill(paint("kiln"));
-    const gruvboxFill = iconFill(paint("gruvbox-dark"));
+    const kilnFill = iconFill(paint("dark"));
+    const gruvboxFill = iconFill(paint("gruvbox"));
     assert.equal(kilnFill, decl(kiln, "--primary"));
     assert.equal(gruvboxFill, decl(gruvbox, "--primary"));
     assert.notEqual(kilnFill, gruvboxFill);
@@ -325,7 +325,7 @@ describe("serve pages", () => {
       assert.ok(found?.[1], `${id} ${name}`);
       return found[1];
     };
-    const html = renderConsole(css, buildAttention([]), { csrf: "", repos: [], workflows: [], section: "settings", theme: "kiln" });
+    const html = renderConsole(css, buildAttention([]), { csrf: "", repos: [], workflows: [], section: "settings", theme: "dark" });
     const initial = html.match(/href="(data:image\/svg\+xml,[^"]+)"/)?.[1];
     assert.ok(initial);
     const attrs: Record<string, string> = { rel: "icon", href: initial };
@@ -337,7 +337,7 @@ describe("serve pages", () => {
       },
     };
     const documentElement = {
-      attrs: { "data-theme": "kiln" } as Record<string, string>,
+      attrs: { "data-theme": "dark" } as Record<string, string>,
       getAttribute(key: string) {
         return this.attrs[key] ?? null;
       },
@@ -346,7 +346,7 @@ describe("serve pages", () => {
       },
     };
     const themeButton = {
-      getAttribute: (key: string) => (key === "data-theme-choice" ? "gruvbox-dark" : null),
+      getAttribute: (key: string) => (key === "data-theme-choice" ? "gruvbox" : null),
       closest: (sel: string) => (sel === "#theme-pick [data-theme-choice]" ? themeButton : null),
     };
     const listeners: Record<string, (event: { target: typeof themeButton }) => void> = {};
@@ -368,7 +368,7 @@ describe("serve pages", () => {
       fetch: () => new Promise(() => {}),
       getComputedStyle: () => ({
         getPropertyValue: (name: string) => {
-          const id = documentElement.getAttribute("data-theme") ?? "kiln";
+          const id = documentElement.getAttribute("data-theme") ?? "dark";
           if (name === "--primary") return color(id, "--primary");
           if (name === "--on-primary") return color(id, "--on-primary");
           return "";
@@ -405,10 +405,10 @@ describe("serve pages", () => {
     assert.ok(click);
     click({ target: themeButton });
     const next = decodeURIComponent(link.getAttribute("href")?.slice("data:image/svg+xml,".length) ?? "");
-    assert.match(next, new RegExp(`fill="${color("gruvbox-dark", "--primary")}"`));
-    assert.match(next, new RegExp(`stroke="${color("gruvbox-dark", "--on-primary")}"`));
-    assert.doesNotMatch(next, new RegExp(`fill="${color("kiln", "--primary")}"`));
-    assert.equal(documentElement.getAttribute("data-theme"), "gruvbox-dark");
+    assert.match(next, new RegExp(`fill="${color("gruvbox", "--primary")}"`));
+    assert.match(next, new RegExp(`stroke="${color("gruvbox", "--on-primary")}"`));
+    assert.doesNotMatch(next, new RegExp(`fill="${color("dark", "--primary")}"`));
+    assert.equal(documentElement.getAttribute("data-theme"), "gruvbox");
   });
 
   it("escapes job text and does not link a javascript pull request url", () => {

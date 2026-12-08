@@ -1,0 +1,141 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "Source Sans 3";
+  font-style: normal;
+  font-weight: 200 900;
+  font-display: swap;
+  src: url("/assets/fonts/source-sans-3-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url("/assets/fonts/jetbrains-mono-latin.woff2") format("woff2");
+}
+
+/* Kiln has three themes, set as data-theme on <html> (see src/theme.ts). Dark and gruvbox are dark schemes. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *, [data-theme="gruvbox"], [data-theme="gruvbox"] *));
+
+@theme inline {
+  --font-sans: "Source Sans 3", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-live: var(--live);
+  --color-pass: var(--pass);
+  --color-changes: var(--changes);
+  --color-human: var(--human);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+:root {
+  --radius: 0.5rem;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --background: #0c0a09;
+  --foreground: #e7e5e4;
+  --card: #1c1917;
+  --card-foreground: #e7e5e4;
+  --popover: #292524;
+  --popover-foreground: #e7e5e4;
+  --primary: #6d4aff;
+  --primary-foreground: #ffffff;
+  --secondary: #292524;
+  --secondary-foreground: #e7e5e4;
+  --muted: #292524;
+  --muted-foreground: #a8a29e;
+  --accent: #292524;
+  --accent-foreground: #e7e5e4;
+  --destructive: #f07178;
+  --border: #44403c;
+  --input: #57534e;
+  --ring: #d6d3d1;
+  --live: #3dd6c6;
+  --pass: #8dcea8;
+  --changes: #e6c36a;
+  --human: #ff7a45;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --background: #ffffff;
+  --foreground: #1f2939;
+  --card: #f4f7fd;
+  --card-foreground: #1f2939;
+  --popover: #fafbfe;
+  --popover-foreground: #1f2939;
+  --primary: #6f4cde;
+  --primary-foreground: #ffffff;
+  --secondary: #fafbfe;
+  --secondary-foreground: #1f2939;
+  --muted: #fafbfe;
+  --muted-foreground: #5d6a7d;
+  --accent: #fafbfe;
+  --accent-foreground: #1f2939;
+  --destructive: #c43058;
+  --border: #d9dfe7;
+  --input: #bfc7d2;
+  --ring: #1f2939;
+  --live: #0075a2;
+  --pass: #007b49;
+  --changes: #a65921;
+  --human: #d07826;
+}
+
+[data-theme="gruvbox"] {
+  color-scheme: dark;
+  --background: #1d2021;
+  --foreground: #ebdbb2;
+  --card: #282828;
+  --card-foreground: #ebdbb2;
+  --popover: #3c3836;
+  --popover-foreground: #ebdbb2;
+  --primary: #fe8019;
+  --primary-foreground: #1d2021;
+  --secondary: #3c3836;
+  --secondary-foreground: #ebdbb2;
+  --muted: #3c3836;
+  --muted-foreground: #bdae93;
+  --accent: #3c3836;
+  --accent-foreground: #ebdbb2;
+  --destructive: #fb4934;
+  --border: #504945;
+  --input: #665c54;
+  --ring: #ebdbb2;
+  --live: #8ec07c;
+  --pass: #b8bb26;
+  --changes: #fabd2f;
+  --human: #fe8019;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+  }
+}

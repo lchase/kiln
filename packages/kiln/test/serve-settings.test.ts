@@ -578,6 +578,29 @@ describe("serve settings", () => {
     }
   });
 
+  it("serves the React UI shell on a ported route, themed, and leaves the other routes on the old pages", async () => {
+    const { cwd, home, configPath } = workDir("kiln-ui-shell-");
+    const config = JSON.parse(readFileSync(configPath, "utf8")) as Record<string, unknown>;
+    config.board = { theme: "nord" }; // an old id: resolves to dark
+    writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
+    const server = await startServe({ cwd, home });
+    try {
+      const shell = await fetch(`${server.url}/ui-preview`);
+      const html = await shell.text();
+      assert.equal(shell.status, 200);
+      assert.match(html, /<html lang="en" data-theme="dark">/);
+      assert.match(html, /<div id="root">/);
+      assert.match(shell.headers.get("content-security-policy") ?? "", /script-src 'self'/);
+      const old = await fetch(`${server.url}/settings`);
+      assert.match(await old.text(), /<html lang="en" data-theme="dark">/);
+      assert.doesNotMatch(old.headers.get("content-security-policy") ?? "", /script-src 'self'/);
+      assert.equal((await fetch(`${server.url}/assets/app/nope.js`)).status, 404);
+      assert.equal((await fetch(`${server.url}/assets/app/..%2F..%2Fpackage.json`)).status, 404);
+    } finally {
+      await stop(server.child);
+    }
+  });
+
   it("edits triggers, routes, jira, and the raw file without leaking the token", async () => {
     const { cwd, home, configPath } = workDir("kiln-settings-file-");
     const server = await startServe({ cwd, home });
