@@ -11,6 +11,7 @@ import { renderMarkdown } from "../src/markdown.js";
 import { kilnVersion } from "../src/project.js";
 import type { StatusJobView } from "../src/report.js";
 import { renderConsole } from "../src/serve-page.js";
+import { cardsOf, columnIds } from "./pipeline-cards.js";
 import type { KilnEvent } from "../src/events.js";
 import { workflowStepPlan } from "../src/workflow.js";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -297,11 +298,12 @@ describe("job view", () => {
       repos: [{ name: "web", path: "/tmp/web", hasTest: false }],
       workflows: ["feature", "investigation"],
       workflowsNeedingTest: ["feature"],
-      section: "pipeline",
+      section: "repos",
     });
     assert.match(html, /Blocked: web has no test command/);
     assert.match(html, /href="\/settings\/repos\?repo=web&amp;field=test"/);
     assert.match(html, /Edit web in Settings/);
+    assert.deepEqual(cardsOf([blocked])[0]?.launchFix, { repo: "web", field: "test" });
     assert.match(html, /id="intake-warn"/);
     assert.match(html, /data-workflow="feature"[^>]*data-needs-test="true"/);
     assert.match(html, /data-workflow="investigation"[^>]*data-needs-test="false"/);
@@ -406,19 +408,16 @@ describe("activity liveness", () => {
       stallTimeoutMs: stall,
       now,
     };
-    const html = renderApp({ css: "", section: "pipeline", board, attention, page });
-    const slice = (id: string) => html.slice(html.indexOf(`id="job-${id}"`), html.indexOf("</article>", html.indexOf(`id="job-${id}"`)));
-    const workingCard = slice("WEB-118");
-    assert.match(workingCard, /step 2 of 4/);
-    assert.match(workingCard, /class="liveness working"/);
-    assert.match(workingCard, /data-activity="2026-11-15T17:59:15.000Z"/);
-    assert.match(slice("API-22"), /class="liveness quiet"[\s\S]*quiet for 4m/);
-    const stalledCard = slice("API-23");
-    assert.match(stalledCard, /class="liveness stalled"/);
-    assert.match(stalledCard, />stalled</);
-    assert.doesNotMatch(stalledCard, /live-dot/);
-    assert.doesNotMatch(slice("WEB-104"), /liveness/);
-    assert.match(html, /class="repo-f"/);
+    const cards = cardsOf(jobs, [], now);
+    const running = (id: string) => cards.find((card) => card.jobId === id)?.running;
+    assert.match(running("WEB-118")?.step?.meta ?? "", /^step 2 of 4/);
+    assert.equal(running("WEB-118")?.liveness.kind, "working");
+    assert.equal(cards.find((card) => card.jobId === "WEB-118")?.track?.segs.length, 4);
+    assert.equal(running("API-22")?.liveness.kind, "quiet");
+    assert.match(running("API-22")?.liveness.label ?? "", /quiet for 4m/);
+    assert.equal(running("API-23")?.liveness.kind, "stalled");
+    assert.equal(running("API-23")?.liveness.label, "stalled");
+    assert.equal(running("WEB-104"), undefined);
 
     const detail = jobDetail({ job: working, events: [], maxFixRounds: 2 });
     const jobHtml = renderApp({ css: "", section: "job", board, attention, page, detail });
@@ -693,21 +692,13 @@ describe("progress segments", () => {
 });
 
 describe("pipeline board done column", () => {
-  it("lists finished jobs newest first and carries the show-more control", () => {
+  it("lists finished jobs newest first", () => {
     const plan = workflowStepPlan("feature");
     const done = (jobId: string, startedAt: string) =>
       job({ jobId, state: "done", startedAt, steps: plan.map((id) => ({ id, phase: "done" as const })) });
     const jobs = [done("OLD-1", "2026-11-01T10:00:00.000Z"), done("NEW-1", "2026-11-09T10:00:00.000Z"), done("MID-1", "2026-11-05T10:00:00.000Z")];
-    const html = renderApp({
-      css: "",
-      section: "pipeline",
-      board: buildBoard(jobs, []),
-      attention: buildAttention(jobs),
-      page: { csrf: "token", repos: [{ name: "web", path: "/repos/web" }], workflows: ["feature"] },
-    });
-    const at = (id: string) => html.indexOf(`id="job-${id}"`);
-    assert.ok(at("NEW-1") > 0 && at("NEW-1") < at("MID-1") && at("MID-1") < at("OLD-1"));
-    assert.match(html, /<button type="button" class="btn done-more" id="done-more" hidden>/);
+    const order = columnIds(jobs, "done");
+    assert.ok(order.indexOf("NEW-1") >= 0 && order.indexOf("NEW-1") < order.indexOf("MID-1") && order.indexOf("MID-1") < order.indexOf("OLD-1"), order.join());
   });
 });
 
@@ -838,7 +829,7 @@ describe("cleanup buttons", () => {
   const plan = workflowStepPlan("feature");
   const done = (jobId: string, extra: Partial<StatusJobView> = {}) =>
     job({ jobId, state: "done", steps: plan.map((id) => ({ id, phase: "done" as const })), ...extra });
-  const render = (section: "history" | "repos" | "pipeline", jobs: StatusJobView[]) =>
+  const render = (section: "history" | "repos", jobs: StatusJobView[]) =>
     renderApp({
       css: "",
       section,
@@ -857,27 +848,17 @@ describe("cleanup buttons", () => {
       assert.doesNotMatch(html, /id="job-HELD-1"[^>]*data-removable/, section);
     }
   });
-
-  it("puts Retry all only in the Needs a hand lane of the list", () => {
-    const html = render("pipeline", [job({ jobId: "DEAD-1", state: "failed" })]);
-    assert.equal(html.split('id="retry-all"').length - 1, 1);
-    const hand = html.slice(html.indexOf('data-lane="needs-hand"'), html.indexOf("</section>", html.indexOf('data-lane="needs-hand"')));
-    assert.match(hand, /id="retry-all"/);
-    assert.match(html, /id="bulk-status"/);
-    assert.doesNotMatch(html, /id="remove-finished"/);
-  });
 });
 
 describe("job list filter box", () => {
-  it("is on History and the per-repo lists, not on the board", () => {
+  it("is on History and the per-repo lists", () => {
     const plan = workflowStepPlan("feature");
     const jobs = [job({ jobId: "WEB-1", state: "done", steps: plan.map((id) => ({ id, phase: "done" as const })) })];
     const page = { csrf: "token", repos: [{ name: "web", path: "/repos/web" }], workflows: ["feature"] };
-    const render = (section: "history" | "repos" | "pipeline") =>
+    const render = (section: "history" | "repos") =>
       renderApp({ css: "", section, board: buildBoard(jobs, []), attention: buildAttention(jobs), page });
     assert.match(render("history"), /<input type="search" id="job-filter"/);
     assert.match(render("repos"), /<input type="search" id="job-filter"/);
-    assert.doesNotMatch(render("pipeline"), /id="job-filter"/);
   });
 });
 

@@ -510,14 +510,11 @@ describe("kiln tick", { concurrency: 1 }, () => {
     assert.match(jobHtml, /Blocked: web has no test command/);
     assert.match(jobHtml, /href="\/settings\/repos\?repo=web&amp;field=test"/);
     assert.match(jobHtml, /Edit web in Settings/);
-    const pipeline = renderApp({ css: "", section: "pipeline", board, attention: status.attention, page });
-    const handStart = pipeline.indexOf('data-lane="needs-hand"');
-    const handColumn = pipeline.slice(handStart, pipeline.indexOf("</section>", handStart));
-    assert.match(handColumn, new RegExp(`id="job-${blockedId}"`));
-    assert.match(handColumn, /Blocked: web has no test command/);
-    assert.match(handColumn, /Edit web in Settings/);
+    const pipeline = renderApp({ css: "", section: "repos", board, attention: status.attention, page });
+    const blockedJob = board.hand.find((item) => item.jobId === blockedId);
+    assert.equal(blockedJob?.reason, "Blocked: web has no test command");
+    assert.deepEqual(blockedJob?.launchBlock?.fix, { kind: "repo-setting", repo: "web", field: "test" });
     const hand = pipeline;
-    assert.match(hand, /Needs a hand/);
     assert.match(hand, /Blocked: web has no test command/);
     assert.match(hand, /id="intake-warn"/);
     assert.match(hand, /data-workflow="feature"[^>]*data-needs-test="true"/);

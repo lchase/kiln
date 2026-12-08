@@ -160,7 +160,7 @@ describe("board style", () => {
   it("pads the drawer, pins the footer, and switches the repo picker past five", () => {
     const attention = buildAttention([job("SAMPLE-1", "needs-human", "web"), job("SAMPLE-2", "queued", "api")]);
     const few = repos(["web", "api", "docs"]);
-    const pipeline = renderConsole(css, attention, { csrf: "abc", repos: few, workflows, section: "pipeline" });
+    const pipeline = renderConsole(css, attention, { csrf: "abc", repos: few, workflows, section: "repos" });
     const form = addForm(pipeline);
     assert.match(pipeline, /data-pick-limit="5"/);
     assert.match(form, /id="repo-pick"[^>]*data-mode="chips"/);
@@ -171,7 +171,6 @@ describe("board style", () => {
       form,
       /data-close>Cancel<\/button>\s*<button type="submit" class="btn primary" id="add-submit" disabled>Add<\/button>/,
     );
-    assert.match(pipeline, /id="board"/);
     assert.match(pipeline, /SAMPLE-1/);
     const bodyRule = css.match(/\.intake-body\s*\{[^}]+\}/);
     assert.ok(bodyRule);

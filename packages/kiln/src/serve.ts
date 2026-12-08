@@ -58,7 +58,6 @@ import {
   jiraFact,
   renderApp,
   type AppSection,
-  type BoardView,
   type ServePageOptions,
   type SettingsFacts,
   type SettingsSectionId,
@@ -330,7 +329,7 @@ async function handle(
   }
 
   // The React Pipeline serves the Columns view. The List view stays on the old page until it is ported.
-  if (method === "GET" && UI_ROUTES.has(path) && (path === "/inbox" || boardViewOf(req, url) === "columns")) {
+  if (method === "GET" && UI_ROUTES.has(path)) {
     sendUiShell(res, renderUiShell(config.boardTheme, csrf), secrets);
     return;
   }
@@ -623,7 +622,7 @@ async function handle(
       sendHtml(res, 200, renderShell(state, css, csrf, "stats", { window }), secrets);
       return;
     }
-    sendHtml(res, 200, renderShell(state, css, csrf, listed, listed === "pipeline" ? { boardView: boardViewOf(req, url) } : {}), secrets);
+    sendHtml(res, 200, renderShell(state, css, csrf, listed), secrets);
     return;
   }
 
@@ -1267,17 +1266,7 @@ function listSection(path: string): AppSection | undefined {
   return undefined;
 }
 
-/**
- * The Pipeline page's view: `?view=` when it is list or columns (the live refresh asks for its own view), else the
- * `kiln-board` cookie the page's switch sets. Columns are the default.
- */
-function boardViewOf(req: IncomingMessage, url: URL): BoardView {
-  const asked = url.searchParams.get("view");
-  if (asked === "list" || asked === "columns") return asked;
-  return /(?:^|;\s*)kiln-board=list(?:;|$)/.test(req.headers.cookie ?? "") ? "list" : "columns";
-}
-
-/** Grouped step ids for each job in flight, from its run folder, for the list view's phase chains. */
+/** Grouped step ids for each job in flight, from its run folder, for the Pipeline list rows' phase chains. */
 function activePhasePlans(config: LoadedKilnConfig, jobs: readonly StatusJobView[], board: BoardDocument): Record<string, string[][]> {
   const active = new Set(board.repos.flatMap((group) => group.jobs).filter((job) => job.column === "running" || job.column === "needs-you" || job.column === "needs-hand").map((job) => job.jobId));
   const plans: Record<string, string[][]> = {};
@@ -1309,27 +1298,22 @@ function renderShell(
     activity?: ActivityFeed;
     artifacts?: ArtifactSet;
     phasePlan?: string[][];
-    boardView?: BoardView;
     step?: StepPage;
     settingsSection?: SettingsSectionId;
   } = {},
 ): string {
   const status = readStatus(state.config, undefined, pageHost());
   const events = readEvents(state.config.kilnDir, { warn: () => {} });
-  const board = buildBoard(status.jobs, events, section === "pipeline" ? (job) => doneDiffFiles(state, job, events) : undefined);
+  const board = buildBoard(status.jobs, events);
   const page = pageOptions(state, csrf);
-  const boardView = section === "pipeline" ? (extra.boardView ?? "columns") : undefined;
   return renderApp({
     css,
     section,
     board,
-    ...(boardView ? { boardView } : {}),
-    ...(boardView === "list" ? { phasePlans: activePhasePlans(state.config, status.jobs, board) } : {}),
     attention: status.attention,
     page: extra.repo ? { ...page, repo: extra.repo } : page,
     ...(extra.repo ? { repo: extra.repo } : {}),
     ...(section === "stats" && extra.window ? { stats: statsDocument(state, extra.window) } : {}),
-    ...(section === "pipeline" ? { stats: statsDocument(state, "today") } : {}),
     ...(section === "report" ? { report: reportDocument(state) } : {}),
     ...(extra.detail ? { detail: extra.detail, ...(extra.tab ? { tab: extra.tab } : {}), ...(extra.activity ? { activity: extra.activity } : {}), ...(extra.artifacts ? { artifacts: extra.artifacts } : {}), ...(extra.phasePlan ? { phasePlan: extra.phasePlan } : {}), ...(extra.step ? { step: extra.step } : {}) } : {}),
     ...(section === "settings"
@@ -1354,7 +1338,7 @@ function pipelinePayload(state: LiveConfig): PipelineView {
   const status = readStatus(state.config, undefined, pageHost());
   const events = readEvents(state.config.kilnDir, { warn: () => {} });
   const board = buildBoard(status.jobs, events, (job) => doneDiffFiles(state, job, events));
-  return buildPipelineView(allJobs(board), { stallTimeoutMs: state.config.stallTimeoutMs }, statsDocument(state, "today"));
+  return buildPipelineView(allJobs(board), { stallTimeoutMs: state.config.stallTimeoutMs }, statsDocument(state, "today"), activePhasePlans(state.config, status.jobs, board));
 }
 
 function inboxPayload(state: LiveConfig): InboxView {

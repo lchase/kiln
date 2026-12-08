@@ -212,7 +212,7 @@ describe("serve settings", () => {
     const { cwd, home, configPath } = workDir("kiln-settings-ok-");
     const server = await startServe({ cwd, home });
     try {
-      const homePage = await text(`${server.url}/?view=list`);
+      const homePage = await text(`${server.url}/history`);
       assert.equal(homePage.status, 200);
       assert.match(homePage.body, /id="open-settings"/);
       const page = await text(`${server.url}/settings`);
@@ -403,7 +403,7 @@ describe("serve settings", () => {
     const { cwd, home, configPath } = workDir("kiln-settings-bad-");
     const server = await startServe({ cwd, home });
     try {
-      const csrf = csrfFrom((await text(`${server.url}/?view=list`)).body);
+      const csrf = csrfFrom((await text(`${server.url}/history`)).body);
       const before = JSON.parse((await text(`${server.url}/api/settings`)).body) as SettingsDoc;
       const original = readFileSync(configPath, "utf8");
 
@@ -454,7 +454,7 @@ describe("serve settings", () => {
     const { cwd, home, configPath } = workDir("kiln-settings-csrf-");
     const server = await startServe({ cwd, home });
     try {
-      const csrf = csrfFrom((await text(`${server.url}/?view=list`)).body);
+      const csrf = csrfFrom((await text(`${server.url}/history`)).body);
       const before = JSON.parse((await text(`${server.url}/api/settings`)).body) as SettingsDoc;
       const original = readFileSync(configPath, "utf8");
       const body = JSON.stringify({
@@ -503,7 +503,7 @@ describe("serve settings", () => {
     const { cwd, home, configPath } = workDir("kiln-settings-stale-");
     const server = await startServe({ cwd, home });
     try {
-      const csrf = csrfFrom((await text(`${server.url}/?view=list`)).body);
+      const csrf = csrfFrom((await text(`${server.url}/history`)).body);
       const before = JSON.parse((await text(`${server.url}/api/settings`)).body) as SettingsDoc;
       const disk = JSON.parse(readFileSync(configPath, "utf8")) as { note: string; repos: { web: { test?: string } } };
       disk.note = "edited on disk";
@@ -533,24 +533,20 @@ describe("serve settings", () => {
     }
   });
 
-  it("chooses the Pipeline view from the cookie or ?view, defaults to columns, and leaves other pages alone", async () => {
+  it("serves the React Pipeline whatever the view cookie says, since the view is chosen in the page, and leaves other pages alone", async () => {
     const { cwd, home } = workDir("kiln-view-");
     const server = await startServe({ cwd, home });
     try {
-      const view = async (path: string, cookie?: string) => {
+      const page = async (path: string, cookie?: string) => {
         const html = await (await fetch(`${server.url}${path}`, cookie ? { headers: { Cookie: cookie } } : {})).text();
-        return html.includes('class="pipeline-list" id="board"') ? "list" : html.includes('<div id="root">') ? "columns" : "none";
+        return html.includes('<div id="root">') ? "react" : "old";
       };
-      assert.equal(await view("/"), "columns");
-      assert.equal(await view("/", "kiln-board=list"), "list");
-      assert.equal(await view("/", "other=1; kiln-board=list; more=2"), "list");
-      assert.equal(await view("/", "kiln-board=columns"), "columns");
-      assert.equal(await view("/", "kiln-board=bogus"), "columns");
-      assert.equal(await view("/?view=list"), "list");
-      assert.equal(await view("/?view=columns", "kiln-board=list"), "columns");
-      assert.equal(await view("/?view=%3Cb%3E"), "columns");
-      assert.equal(await view("/pipeline", "kiln-board=list"), "list");
-      assert.equal(await view("/history", "kiln-board=list"), "none");
+      for (const cookie of [undefined, "kiln-board=list", "kiln-board=columns", "kiln-board=bogus"]) {
+        assert.equal(await page("/", cookie), "react", String(cookie));
+      }
+      assert.equal(await page("/?view=list"), "react");
+      assert.equal(await page("/pipeline", "kiln-board=list"), "react");
+      assert.equal(await page("/history", "kiln-board=list"), "old");
     } finally {
       await stop(server.child);
     }
@@ -560,7 +556,7 @@ describe("serve settings", () => {
     const { cwd, home } = workDir("kiln-fonts-");
     const server = await startServe({ cwd, home });
     try {
-      const page = await fetch(`${server.url}/?view=list`);
+      const page = await fetch(`${server.url}/history`);
       const html = await page.text();
       assert.match(html, /@font-face/);
       assert.doesNotMatch(html, /fonts\.googleapis\.com|fonts\.gstatic\.com/);
@@ -578,7 +574,7 @@ describe("serve settings", () => {
     }
   });
 
-  it("serves the React Pipeline on the Columns view, the old page for the List view, and the view JSON", async () => {
+  it("serves the React shell for the Pipeline and Inbox, and their JSON", async () => {
     const { cwd, home, configPath } = workDir("kiln-ui-shell-");
     const config = JSON.parse(readFileSync(configPath, "utf8")) as Record<string, unknown>;
     config.board = { theme: "nord" }; // an old id: resolves to dark
@@ -593,11 +589,9 @@ describe("serve settings", () => {
         assert.match(html, /<div id="root">/);
         assert.match(shell.headers.get("content-security-policy") ?? "", /script-src 'self'/);
       }
-      const list = await fetch(`${server.url}/`, { headers: { Cookie: "kiln-board=list" } });
-      const listHtml = await list.text();
-      assert.match(listHtml, /pipeline-list/);
-      assert.doesNotMatch(listHtml, /<div id="root">/);
-      assert.doesNotMatch(list.headers.get("content-security-policy") ?? "", /script-src 'self'/);
+      const old = await fetch(`${server.url}/history`);
+      assert.doesNotMatch(await old.text(), /<div id="root">/);
+      assert.doesNotMatch(old.headers.get("content-security-policy") ?? "", /script-src 'self'/);
       assert.match(await (await fetch(`${server.url}/settings`)).text(), /<html lang="en" data-theme="dark">/);
 
       const view = (await (await fetch(`${server.url}/api/pipeline`)).json()) as { cards: unknown[]; counts: unknown; stats: { cap: unknown } };

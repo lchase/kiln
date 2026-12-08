@@ -21,12 +21,12 @@ import type { CardView } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 // Spelled out so Tailwind sees every class.
-const REPO_TEXT = ["", "text-repo-1", "text-repo-2", "text-repo-3", "text-repo-4", "text-repo-5", "text-repo-6"];
+export const REPO_TEXT = ["", "text-repo-1", "text-repo-2", "text-repo-3", "text-repo-4", "text-repo-5", "text-repo-6"];
 const SEG = { done: "bg-pass", failed: "bg-destructive", current: "bg-live animate-pulse", upcoming: "bg-border" } as const;
-const OUTCOME_ICON = { "circle-x": CircleX, ban: Ban, "git-merge": GitMerge, "circle-check": CircleCheck } as const;
+export const OUTCOME_ICON = { "circle-x": CircleX, ban: Ban, "git-merge": GitMerge, "circle-check": CircleCheck } as const;
 const TIME = { hour: "numeric", minute: "2-digit" } as const;
 
-const clock = (iso: string) => new Date(iso).toLocaleTimeString([], TIME);
+export const clock = (iso: string) => new Date(iso).toLocaleTimeString([], TIME);
 
 function Track({ card }: { card: CardView }) {
   if (!card.track) return null;
@@ -36,6 +36,53 @@ function Track({ card }: { card: CardView }) {
         <span key={index} title={seg.label} className={cn("h-1 flex-1 rounded-full", SEG[seg.cls])} />
       ))}
     </div>
+  );
+}
+
+/** Queue position, what the job waits for, and Held. Shared by the card and the List row. */
+export function QueuedWhy({ q }: { q: NonNullable<CardView["queued"]> }) {
+  return (
+    <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+      {q.position !== undefined && (
+        <span className="rounded bg-muted px-1.5 font-mono">
+          <span className="sr-only">Position </span>
+          {q.position}
+        </span>
+      )}
+      {q.why.kind === "waits" && (
+        <span className="flex items-center gap-1">
+          <Lock className="size-3" aria-hidden="true" />
+          Waits for {q.why.text}
+        </span>
+      )}
+      {q.why.kind === "retry" && q.why.at && <span>Retries {clock(q.why.at)}</span>}
+      {q.why.kind === "plain" && <span>{q.why.text}</span>}
+      {q.held && <span className="rounded border px-1.5">Held</span>}
+    </p>
+  );
+}
+
+/** The live step, how long it has run, and the liveness words. Shared by the card and the List row. */
+export function RunningLine({ r }: { r: NonNullable<CardView["running"]> }) {
+  return (
+    <p className="flex flex-wrap items-center gap-x-2 text-xs">
+      {r.step ? (
+        <>
+          <span className="size-2 animate-pulse rounded-full bg-live" aria-hidden="true" />
+          <span className="font-medium">{r.step.label}</span>
+          <span className="text-muted-foreground">{r.step.meta}</span>
+        </>
+      ) : (
+        <span className="text-muted-foreground">
+          {r.fallback?.retryAt ? `Retrying ${clock(r.fallback.retryAt)}` : r.fallback?.text}
+        </span>
+      )}
+      {r.liveness.label && (
+        <span className={cn(r.liveness.kind === "stalled" ? "text-destructive" : "text-muted-foreground")}>
+          {r.liveness.label}
+        </span>
+      )}
+    </p>
   );
 }
 
@@ -77,7 +124,7 @@ function Cost({ card }: { card: CardView }) {
   ) : null;
 }
 
-function Fix({ card }: { card: CardView }) {
+export function Fix({ card }: { card: CardView }) {
   if (!card.launchFix) return null;
   const href = `/settings/repos?${new URLSearchParams({ repo: card.launchFix.repo, field: card.launchFix.field })}`;
   return (
@@ -94,23 +141,7 @@ export function JobCard({ card, onRetry, retrying }: { card: CardView; onRetry: 
       if (!q) return null;
       return (
         <Shell card={card}>
-          <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            {q.position !== undefined && (
-              <span className="rounded bg-muted px-1.5 font-mono">
-                <span className="sr-only">Position </span>
-                {q.position}
-              </span>
-            )}
-            {q.why.kind === "waits" && (
-              <span className="flex items-center gap-1">
-                <Lock className="size-3" aria-hidden="true" />
-                Waits for {q.why.text}
-              </span>
-            )}
-            {q.why.kind === "retry" && q.why.at && <span>Retries {clock(q.why.at)}</span>}
-            {q.why.kind === "plain" && <span>{q.why.text}</span>}
-            {q.held && <span className="rounded border px-1.5">Held</span>}
-          </p>
+          <QueuedWhy q={q} />
           {q.blocked && <p className="text-xs text-human">{q.blocked}</p>}
           <Fix card={card} />
         </Shell>
@@ -122,24 +153,7 @@ export function JobCard({ card, onRetry, retrying }: { card: CardView; onRetry: 
       return (
         <Shell card={card}>
           <Track card={card} />
-          <p className="flex flex-wrap items-center gap-x-2 text-xs">
-            {r.step ? (
-              <>
-                <span className="size-2 animate-pulse rounded-full bg-live" aria-hidden="true" />
-                <span className="font-medium">{r.step.label}</span>
-                <span className="text-muted-foreground">{r.step.meta}</span>
-              </>
-            ) : (
-              <span className="text-muted-foreground">
-                {r.fallback?.retryAt ? `Retrying ${clock(r.fallback.retryAt)}` : r.fallback?.text}
-              </span>
-            )}
-            {r.liveness.label && (
-              <span className={cn(r.liveness.kind === "stalled" ? "text-destructive" : "text-muted-foreground")}>
-                {r.liveness.label}
-              </span>
-            )}
-          </p>
+          <RunningLine r={r} />
           {r.note && <p className="line-clamp-2 text-xs text-muted-foreground">{r.note}</p>}
         </Shell>
       );

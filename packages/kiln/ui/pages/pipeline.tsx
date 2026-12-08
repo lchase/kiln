@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CircleCheck, Eye, Hand, Hourglass, Play, ChevronsLeftRightEllipsis, ChevronsRightLeft } from "lucide-react";
 import { JobCard } from "@/components/job-card";
+import { AskBand, JobRow } from "@/components/job-row";
 import { Button } from "@/components/ui/button";
 import { usePoll } from "@/hooks/use-poll";
 import { post } from "@/lib/api";
@@ -53,9 +54,92 @@ function Filter({ label, options, value, onPick }: { label: string; options: str
   );
 }
 
-/** The Pipeline in Columns view. The List view is still the old page: the switch sets the cookie the server reads. */
+type View = "columns" | "list";
+const VIEW_COOKIE = /(?:^|;\s*)kiln-board=(list|columns)(?:;|$)/;
+/** `?view=` wins, then the `kiln-board` cookie the switch sets, then Columns. */
+function initialView(): View {
+  const asked = new URLSearchParams(location.search).get("view");
+  if (asked === "list" || asked === "columns") return asked;
+  return VIEW_COOKIE.exec(document.cookie)?.[1] === "list" ? "list" : "columns";
+}
+
+const LANES: { id: Column; label: string; Icon: typeof Play }[] = [
+  { id: "needs-hand", label: "Needs a hand", Icon: Hand },
+  { id: "running", label: "Running", Icon: Play },
+  { id: "queued", label: "Queued", Icon: Hourglass },
+  { id: "done", label: "Finished", Icon: CircleCheck },
+];
+
+/** The Pipeline in order of what needs you: a band per decision, then what is stuck, running, queued and finished. */
+function ListView({
+  cards,
+  olderCount,
+  doneAll,
+  toggleDone,
+  retryable,
+  armed,
+  retryAll,
+  onRetry,
+  retrying,
+}: {
+  cards: CardView[];
+  olderCount: number;
+  doneAll: boolean;
+  toggleDone: () => void;
+  retryable: number;
+  armed: boolean;
+  retryAll: () => void;
+  onRetry: (id: string) => void;
+  retrying: ReadonlySet<string>;
+}) {
+  const waiting = cards.filter((c) => c.column === "needs-you");
+  if (cards.length === 0) return <p className="text-sm text-muted-foreground">No jobs.</p>;
+  return (
+    <div className="flex flex-col gap-4">
+      {waiting.length > 0 ? (
+        waiting.map((card) => <AskBand key={card.jobId} card={card} />)
+      ) : (
+        <p className="flex items-center gap-2 text-sm text-muted-foreground">
+          <CircleCheck className="size-4 text-pass" aria-hidden="true" />
+          Nothing needs you right now.
+        </p>
+      )}
+      {LANES.map((lane) => {
+        const rows = cards.filter((c) => c.column === lane.id);
+        if (rows.length === 0) return null;
+        return (
+          <section key={lane.id} aria-label={lane.label} data-lane={lane.id} className="flex flex-col rounded-lg border">
+            <header className="flex items-center gap-2 border-b px-3 py-2 text-sm font-medium">
+              <lane.Icon className="size-4 text-muted-foreground" aria-hidden="true" />
+              <h3>{lane.label}</h3>
+              <span className="text-xs text-muted-foreground">{rows.length}</span>
+              {lane.id === "needs-hand" && retryable > 0 && (
+                <Button size="sm" variant="outline" className="ml-auto" aria-pressed={armed} onClick={retryAll}>
+                  {armed ? `Retry ${retryable} ${retryable === 1 ? "job" : "jobs"}? Click again` : `Retry all (${retryable})`}
+                </Button>
+              )}
+            </header>
+            <div className="divide-y">
+              {rows.map((card) => (
+                <JobRow key={card.jobId} card={card} onRetry={onRetry} retrying={retrying.has(card.jobId)} />
+              ))}
+            </div>
+          </section>
+        );
+      })}
+      {(olderCount > 0 || doneAll) && (
+        <Button size="sm" variant="ghost" className="self-start" aria-pressed={doneAll} onClick={toggleDone}>
+          {doneAll ? "Show this week only" : `Show ${olderCount} older`}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** The Pipeline, in the Columns or the List view. Both share the header, stats, filters and finished cap. */
 export function PipelinePage() {
   const { data, failed, refresh } = usePoll<PipelineView>("/api/pipeline");
+  const [view, setView] = useState<View>(initialView);
   const [compact, setCompact] = useState(() => store.get("kiln-compact") !== "off");
   const [repo, setRepo] = useState(() => store.get("kiln-repo"));
   const [workflow, setWorkflow] = useState(() => store.get("kiln-workflow"));
@@ -126,9 +210,13 @@ export function PipelinePage() {
     refresh();
   };
 
-  const switchToList = () => {
-    document.cookie = "kiln-board=list; path=/; max-age=31536000; SameSite=Lax";
-    location.reload();
+  const chooseView = (next: View) => {
+    document.cookie = `kiln-board=${next}; path=/; max-age=31536000; SameSite=Lax`;
+    setView(next);
+  };
+  const toggleDone = () => {
+    store.set("kiln-done-all", doneAll ? "off" : "on");
+    setDoneAll(!doneAll);
   };
 
   if (!data) {
@@ -152,14 +240,14 @@ export function PipelinePage() {
         </p>
         <span className="ml-auto flex items-center gap-2">
           <span role="group" aria-label="Board view" className="flex gap-1">
-            <Button size="sm" variant="ghost" aria-pressed={false} onClick={switchToList}>
+            <Button size="sm" variant={view === "list" ? "secondary" : "ghost"} aria-pressed={view === "list"} onClick={() => chooseView("list")}>
               List
             </Button>
-            <Button size="sm" variant="secondary" aria-pressed>
+            <Button size="sm" variant={view === "columns" ? "secondary" : "ghost"} aria-pressed={view === "columns"} onClick={() => chooseView("columns")}>
               Columns
             </Button>
           </span>
-          <Button
+          {view === "columns" && <Button
             size="icon"
             variant="ghost"
             aria-pressed={compact}
@@ -171,7 +259,7 @@ export function PipelinePage() {
             }}
           >
             {compact ? <ChevronsLeftRightEllipsis /> : <ChevronsRightLeft />}
-          </Button>
+          </Button>}
         </span>
       </header>
 
@@ -193,6 +281,19 @@ export function PipelinePage() {
       </div>
       <p role="status" className="min-h-4 text-xs text-muted-foreground">{note}</p>
 
+      {view === "list" ? (
+        <ListView
+          cards={shown.cards}
+          olderCount={shown.olderCount}
+          doneAll={doneAll}
+          toggleDone={toggleDone}
+          retryable={retryable.length}
+          armed={armed}
+          retryAll={() => void retryAll()}
+          onRetry={(id) => void retryOne(id)}
+          retrying={retrying}
+        />
+      ) : (
       <div className="min-h-0 flex-1 overflow-auto">
         <div
           className="grid min-h-full gap-3"
@@ -241,6 +342,7 @@ export function PipelinePage() {
           ))}
         </div>
       </div>
+      )}
     </div>
   );
 }

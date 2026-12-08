@@ -381,7 +381,7 @@ describe("serve intake", () => {
       env: { JIRA_BASE_URL: stub.url, JIRA_EMAIL: EMAIL, JIRA_API_TOKEN: TOKEN },
     });
     try {
-      const page = await text(`${server.url}/?view=list`);
+      const page = await text(`${server.url}/history`);
       assert.equal(page.status, 200);
       assert.match(page.body, /id="add-job"/);
       assert.match(page.body, /id="job-issue"/);
@@ -473,7 +473,7 @@ describe("serve intake", () => {
         env: { JIRA_BASE_URL: stub.url, JIRA_EMAIL: EMAIL, JIRA_API_TOKEN: TOKEN },
       });
       try {
-        const otherPage = await text(`${otherServer.url}/?view=list`);
+        const otherPage = await text(`${otherServer.url}/history`);
         const apiJira = await postJob(otherServer.url, csrfFrom(otherPage.body), {
           repo: "web",
           workflow: "feature",
@@ -506,7 +506,7 @@ describe("serve intake", () => {
     writeTickets(dir);
     const server = await startServe(["--port", "0", "--no-tick"], { cwd, home });
     try {
-      const csrf = csrfFrom((await text(`${server.url}/?view=list`)).body);
+      const csrf = csrfFrom((await text(`${server.url}/history`)).body);
       const dryCli = runCli(["import", dir, "--repo", "web", "--workflow", "feature", "--dry-run"], { cwd, home });
       assert.equal(dryCli.status, 0, dryCli.stderr);
       const dry = await postJob(server.url, csrf, {
@@ -570,7 +570,7 @@ describe("serve intake", () => {
     writeFileSync(outside, "# Outside\n\nno\n");
     const server = await startServe(["--port", "0", "--no-tick"], { cwd, home });
     try {
-      const page = await text(`${server.url}/?view=list`);
+      const page = await text(`${server.url}/history`);
       const csrf = csrfFrom(page.body);
       const before = readJobs(home).length;
 
@@ -721,7 +721,7 @@ describe("serve intake", () => {
     symlinkSync(outside, join(home, "link.md"));
     const server = await startServe(["--port", "0", "--no-tick"], { cwd, home });
     try {
-      const csrf = csrfFrom((await text(`${server.url}/?view=list`)).body);
+      const csrf = csrfFrom((await text(`${server.url}/history`)).body);
       const listing = await text(`${server.url}/api/fs?path=${encodeURIComponent(home)}`);
       assert.equal(listing.status, 200, listing.body);
       const listed = JSON.parse(listing.body) as { entries: { name: string; kind: string }[]; parent: string | null };
@@ -786,7 +786,7 @@ describe("serve issue field", () => {
     register(cwd, home, "web", web);
     const server = await startServe(["--port", "0", "--no-tick"], { cwd, home });
     try {
-      const csrf = csrfFrom((await text(`${server.url}/?view=list`)).body);
+      const csrf = csrfFrom((await text(`${server.url}/history`)).body);
       const created = await postJob(server.url, csrf, {
         repo: "web",
         workflow: "feature",
@@ -843,7 +843,7 @@ describe("serve config reload", () => {
 
       const good = readFileSync(configPath, "utf8");
       writeFileSync(configPath, "{");
-      const brokenPage = await text(`${server.url}/?view=list`);
+      const brokenPage = await text(`${server.url}/history`);
       assert.match(brokenPage.body, /id="config-error"/);
       assert.doesNotMatch(brokenPage.body, /id="config-error"[^>]*hidden/);
       assert.match(brokenPage.body, new RegExp(configPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
@@ -863,7 +863,7 @@ describe("serve config reload", () => {
       writeFileSync(configPath, good);
       const fixed = JSON.parse((await text(`${server.url}/api/status`)).body) as { configError: string | null };
       assert.equal(fixed.configError, null);
-      const cleared = await text(`${server.url}/?view=list`);
+      const cleared = await text(`${server.url}/history`);
       assert.match(cleared.body, /id="config-error"[^>]*hidden/);
       assert.doesNotMatch(cleared.body, /Could not read kiln config/);
 
@@ -875,7 +875,7 @@ describe("serve config reload", () => {
         home,
       });
       assert.equal(titled.status, 0, titled.stderr);
-      const html = await text(`${server.url}/?view=list`);
+      const html = await text(`${server.url}/history`);
       assert.equal(html.body.includes(TOKEN_B), false);
       assert.equal(html.body.includes(TOKEN), false);
       assert.match(html.body, /\[redacted\]/);
@@ -899,7 +899,7 @@ describe("serve config reload", () => {
       env: { JIRA_BASE_URL: stub.url, JIRA_EMAIL: EMAIL, JIRA_API_TOKEN: TOKEN },
     });
     try {
-      const csrf = csrfFrom((await text(`${server.url}/?view=list`)).body);
+      const csrf = csrfFrom((await text(`${server.url}/history`)).body);
       const browse = `${stub.url}/browse/proj-1/extra?focusedCommentId=9`;
       const wrong = await postJob(server.url, csrf, {
         repo: "web",

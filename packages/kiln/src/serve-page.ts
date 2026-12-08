@@ -144,20 +144,13 @@ export interface AppModel {
   artifacts?: ArtifactSet;
   /** The run's step ids grouped by what runs at the same time, for the phase chain. Missing means the old grouping. */
   phasePlan?: string[][];
-  /** The Pipeline page's view: columns (the default) or the attention-first list. */
-  boardView?: BoardView;
-  /** For the list view: each active job's grouped step ids, by job id. A job with none uses the old grouping. */
-  phasePlans?: Record<string, string[][]>;
   /** Set on the step page. `section` is still "job". */
   step?: StepPage;
   triggers?: TriggerRow[];
-  /** The Inbox's kind filter, and the row open in its detail pane. */
   /** Open Settings section. Missing is `repos`. */
   settingsSection?: SettingsSectionId;
   settingsFacts?: SettingsFacts;
 }
-
-export type BoardView = "list" | "columns";
 
 const LIVE_SCRIPT = readFileSync(join(packageRoot(), "assets", "serve.js"), "utf8");
 
@@ -373,9 +366,6 @@ function mainHtml(model: AppModel, page: ServePageOptions): string {
   if (model.section === "triggers") {
     return `${error}<main class="main">${triggersHtml(model.triggers ?? [])}</main>`;
   }
-  if (model.section === "pipeline") {
-    return `${error}<main class="main">${pipelineHtml(allJobs(model.board), clockOf(page), page.csrf, model.boardView ?? "columns", model.phasePlans ?? {}, model.stats)}</main>`;
-  }
   return `${error}<main class="main">${listHtml(model, page.csrf, clockOf(page))}</main>`;
 }
 
@@ -493,52 +483,11 @@ function heldChip(job: JobView): string {
   return job.held ? `<span class="chip">Held</span>` : "";
 }
 
-const COLUMN_ICON: Record<PipelineColumn, IconName> = {
-  queued: "hourglass",
-  running: "play",
-  "needs-you": "eye",
-  "needs-hand": "hand",
-  done: "circle-check",
-};
 
-/** The List and Columns switch. The choice is a cookie the server reads, so it is saved and shown with no flash. */
-function boardViewSwitch(view: BoardView): string {
-  const button = (value: BoardView, label: string) => `<button type="button" data-view="${value}" aria-pressed="${view === value ? "true" : "false"}">${label}</button>`;
-  return `<div class="seg board-view" id="board-view" role="group" aria-label="Board view">${button("list", "List")}${button("columns", "Columns")}</div>`;
-}
 
-function pipelineHtml(jobs: readonly JobView[], clock: BoardClock, csrf: string, _view: BoardView = "list", plans: Record<string, string[][]> = {}, stats?: StatsDocument): string {
-  // The Columns view is the React Pipeline (ui/pages/pipeline.tsx); only the List view is still drawn here.
-  return pipelineListHtml(jobs, clock, csrf, plans, stats);
-}
 
-/** Today at a glance above the Pipeline: spend against the cap, runs, failures, and interventions. Empty when no stats were read. */
-export function statsStripHtml(stats?: StatsDocument): string {
-  if (!stats) return "";
-  const cap = stats.spend.cap === null ? "no cap" : `of ${formatDollars(stats.spend.cap)}`;
-  const over = stats.spend.cap !== null && stats.spend.usd >= stats.spend.cap ? " over" : "";
-  const cell = (label: string, value: string, note: string, cls = "") =>
-    `<div class="stat-cell${cls}"><dt>${escapeHtml(label)}</dt><dd class="stat-num">${escapeHtml(value)}</dd><dd class="meta">${escapeHtml(note)}</dd></div>`;
-  return `<dl class="stats-strip" id="stats-strip" aria-label="Today">${[
-    cell("Spend today", formatDollars(stats.spend.usd), cap, over),
-    cell("Runs today", String(stats.runs.finished), `${stats.runs.started} started`),
-    cell("Failed today", String(stats.runs.failed), stats.runs.failed === 0 ? "none" : "see Stats", stats.runs.failed > 0 ? " bad" : ""),
-    cell("Interventions", String(stats.interventions.total), "done by hand"),
-  ].join("")}</dl>`;
-}
 
-/** `2 running, 2 need you, 1 needs a hand`. The dot pulses only while something runs. */
-export function boardStatusHtml(running: number, needsYou: number, hand: number): string {
-  const dot = running > 0 ? `<span class="board-pulse" aria-hidden="true"></span>` : "";
-  const text = `${running} running, ${needsYou} ${needsYou === 1 ? "needs" : "need"} you, ${hand} ${hand === 1 ? "needs" : "need"} a hand`;
-  return `<p class="board-status" id="board-status" role="status">${dot}<span>${text}</span></p>`;
-}
 
-/** One list row: a status icon, the title and state line (with the phase chain for a job in flight), the cost, and the action. */
-function plRowHtml(job: JobView, parts: { cls: string; glyph: IconName; state: string; chain?: string; cost?: string; action?: string }): string {
-  const cost = parts.cost ? `<span class="pl-cost"><span class="sr-only">Cost </span>${escapeHtml(parts.cost)}</span>` : `<span class="pl-cost"></span>`;
-  return `<article class="pl-row ${parts.cls}" ${jobAttrs(job)}>${icon(parts.glyph, `icon pl-icon ${parts.cls}`)}<div class="pl-main"><a class="pl-title" href="/jobs/${encodeURIComponent(job.jobId)}">${escapeHtml(job.title)}</a><span class="pl-state">${parts.state}</span>${parts.chain ?? ""}</div>${cost}<span class="pl-act">${parts.action ?? ""}</span></article>`;
-}
 
 /**
  * The needs-you action. A pull request waiting to merge has nothing to review in Kiln, so it opens the PR;
@@ -550,101 +499,15 @@ export function needsYouAction(job: Pick<JobView, "state" | "prUrl" | "prNumber"
   return `<a class="${cls}" href="/jobs/${encodeURIComponent(job.jobId)}">Review</a>`;
 }
 
-/** A job waiting on you: a highlighted band with the reason, the phase chain, and a big Review button. */
-function askBandHtml(job: JobView, plan: readonly (readonly string[])[] | undefined): string {
-  const cost = formatCost(job.costUsd);
-  const line = `${escapeHtml(needsYouSentence(job))}${cost ? `. ${escapeHtml(cost)} so far` : ""}.`;
-  return `<section class="pl-row pl-ask needs-you" ${jobAttrs(job)} aria-label="Needs you: ${escapeHtml(job.title)}"><div class="pl-ask-body"><p class="pl-ask-kind">${icon("eye")}Needs you</p><h3><a class="pl-title" href="/jobs/${encodeURIComponent(job.jobId)}">${escapeHtml(job.title)}</a></h3><p class="pl-ask-line">${line}</p>${phaseChainHtml(job, new Set(), plan)}</div>${needsYouAction(job, "btn primary")}</section>`;
-}
 
-function runningRowHtml(job: JobView, clock: BoardClock, plan: readonly (readonly string[])[] | undefined): string {
-  const { step, liveness, fallback } = runningParts(job, clock);
-  const live = liveness ? ` ${liveness}` : "";
-  const state = step ? `<b>${escapeHtml(step.label)}</b> ${escapeHtml(step.meta)}${live}` : `${fallback}${live}`;
-  const note = job.latestNote ? `<span class="pl-note">${escapeHtml(job.latestNote)}</span>` : "";
-  const cost = formatCost(job.costUsd);
-  return plRowHtml(job, { cls: "running", glyph: "play", state: `${state}${note}`, chain: phaseChainHtml(job, new Set(), plan), ...(cost ? { cost } : {}) });
-}
 
-function handRowHtml(job: JobView, csrf: string, plan: readonly (readonly string[])[] | undefined): string {
-  const id = encodeURIComponent(job.jobId);
-  const forms: string[] = [];
-  if (job.retry) forms.push(postForm(`/api/jobs/${id}/retry`, "retry", "Retry", csrf));
-  if (job.reviewPostError) forms.push(`<a class="card-btn" href="/jobs/${id}">Review</a>`);
-  const cost = formatCost(job.costUsd);
-  return plRowHtml(job, {
-    cls: "needs-hand",
-    glyph: "triangle-alert",
-    state: `<span class="pl-bad">${escapeHtml(job.reason)}</span>${launchFixHtml(job)}`,
-    chain: phaseChainHtml(job, new Set(), plan),
-    ...(cost ? { cost } : {}),
-    ...(forms.length ? { action: `<div class="d-actions">${forms.join("")}</div>` } : {}),
-  });
-}
 
-function queuedRowHtml(job: JobView, titles: ReadonlyMap<string, string>): string {
-  const position = job.queuePosition !== undefined ? `<span class="queue-pos"><span class="sr-only">Position </span>${job.queuePosition}</span> ` : "";
-  const blocked = job.launchBlock ? `<span class="pl-bad">${escapeHtml(job.reason)}</span>${launchFixHtml(job)}` : "";
-  return plRowHtml(job, { cls: "queued", glyph: "hourglass", state: `${position}${queueWhyHtml(job, titles)}${heldChip(job)}${blocked}` });
-}
 
-function doneRowHtml(job: JobView): string {
-  const outcome = doneOutcome(job);
-  const run = job.doneMetrics?.runMs !== undefined ? `, ${escapeHtml(formatDuration(job.doneMetrics.runMs))}` : "";
-  const cost = formatCost(job.doneMetrics?.costUsd ?? job.costUsd);
-  return plRowHtml(job, { cls: job.state === "done" ? "done" : `done ${job.state}`, glyph: outcome.glyph, state: `<span class="outcome-word ${escapeHtml(job.state)}">${escapeHtml(outcome.label)}</span>${run}`, ...(cost ? { cost } : {}) });
-}
 
-const LANE_TITLE: Record<PipelineColumn, string> = { queued: "Queued", running: "Running", "needs-you": "Needs you", "needs-hand": "Needs a hand", done: "Finished" };
 
-function laneHtml(column: PipelineColumn, rows: string[], extra = ""): string {
-  if (rows.length === 0) return "";
-  return `<section class="pl-lane ${column}" data-lane="${column}" aria-label="${escapeHtml(LANE_TITLE[column])}"><h3>${icon(COLUMN_ICON[column])}<span>${escapeHtml(LANE_TITLE[column])}</span><span class="pl-count" data-pl-count>${rows.length}</span>${extra}</h3>${rows.join("")}</section>`;
-}
 
-/**
- * The Pipeline as one list in order of what needs you: a band for each job waiting on a decision (or one calm line),
- * then what is stuck, running, queued, and recently finished. Every job in flight carries its phase chain. A cap on
- * Finished and the filters are applied by `serve.js`, the same as for the columns.
- */
-function pipelineListHtml(jobs: readonly JobView[], clock: BoardClock, csrf: string, plans: Record<string, string[][]>, stats?: StatsDocument): string {
-  const titles = new Map(jobs.map((job) => [job.jobId, job.title]));
-  const rows = (column: PipelineColumn) => inColumn(jobs, column);
-  const waiting = rows("needs-you");
-  const stuck = rows("needs-hand");
-  const running = rows("running");
-  const status = boardStatusHtml(running.length, waiting.length, stuck.length);
-  const band =
-    waiting.length > 0
-      ? waiting.map((job) => askBandHtml(job, plans[job.jobId])).join("")
-      : `<p class="pl-calm">${icon("circle-check")}<span>Nothing needs you right now.</span></p>`;
-  const lanes = [
-    laneHtml("needs-hand", stuck.map((job) => handRowHtml(job, csrf, plans[job.jobId])), `<span class="pl-lane-act"><button type="button" class="btn" id="retry-all" hidden></button></span>`),
-    laneHtml("running", running.map((job) => runningRowHtml(job, clock, plans[job.jobId]))),
-    laneHtml("queued", rows("queued").map((job) => queuedRowHtml(job, titles))),
-    laneHtml("done", rows("done").map((job) => doneRowHtml(job)), ""),
-  ].join("");
-  const doneMore = rows("done").length > 0 ? `<button type="button" class="btn done-more" id="done-more" hidden></button>` : "";
-  const body = jobs.length === 0 ? `<p class="empty">No jobs.</p>` : `${band}${lanes}${doneMore}`;
-  return `<header class="list-head"><div class="head-row"><h2>Pipeline</h2>${status}<span class="head-tools">${boardViewSwitch("list")}</span></div></header>${statsStripHtml(stats)}${filtersHtml(jobs)}${BULK_STATUS}<div class="pipeline-list" id="board">${body}</div>`;
-}
 
-function filtersHtml(jobs: readonly JobView[]): string {
-  const repos = [...new Set(jobs.map((job) => job.repo))].sort((left, right) => left.localeCompare(right));
-  const workflows = [...new Set(jobs.map((job) => job.workflow))].sort((left, right) => left.localeCompare(right));
-  const repoButtons = [`<button type="button" class="repo-f" data-repo="" aria-pressed="true">All</button>`]
-    .concat(repos.map((repo) => `<button type="button" class="repo-f" data-repo="${escapeHtml(repo)}">${escapeHtml(repo)}</button>`))
-    .join("");
-  const workflowButtons = [`<button type="button" class="wf-f" data-workflow="" aria-pressed="true">All</button>`]
-    .concat(workflows.map((workflow) => `<button type="button" class="wf-f" data-workflow="${escapeHtml(workflow)}">${escapeHtml(workflow)}</button>`))
-    .join("");
-  return `<div class="filters"><div class="filter"><span class="k">Repo</span>${repoButtons}</div><div class="filter"><span class="k">Workflow</span>${workflowButtons}</div></div>`;
-}
 
-/** The `article.card` wrapper. The filters and `paintLiveness` read its data attributes. */
-function jobAttrs(job: JobView): string {
-  return `id="job-${escapeHtml(job.jobId)}" data-job="${escapeHtml(job.jobId)}" data-state="${escapeHtml(job.state)}" data-repo="${escapeHtml(job.repo)}" data-workflow="${escapeHtml(job.workflow)}"${activityAttrs(job)}${job.latestEventAt ? ` data-latest="${escapeHtml(job.latestEventAt)}"` : ""}`;
-}
 
 /** `feature` reads `Feature`. */
 export function workflowLabel(workflow: string): string {
@@ -660,17 +523,6 @@ export function repoTone(repo: string): number {
   return (hash % REPO_TONES) + 1;
 }
 
-function queueWhyHtml(job: JobView, titles: ReadonlyMap<string, string>): string {
-  if (job.held) return "";
-  const reason = job.queueReason ?? "";
-  const waits = /^waits for (.+)$/.exec(reason)?.[1] ?? (reason ? undefined : job.dependsOn.find((dep) => dep.state !== "done")?.jobId);
-  if (waits) {
-    return `<span class="queue-why waits">${icon("lock")}<span>Waits for ${escapeHtml(titles.get(waits) ?? waits)}</span></span>`;
-  }
-  const retry = /^retries at (.+)$/.exec(reason)?.[1];
-  if (retry) return `<span class="queue-why">Retries ${timeHtml(retry, "clock")}</span>`;
-  return `<span class="queue-why">${job.queuePosition === 1 ? "Next up" : "Ready"}</span>`;
-}
 
 export function trackLabel(
   steps: readonly StepMark[],
@@ -689,27 +541,6 @@ export function trackLabel(
   return step ? `Step ${index + 1} of ${total}: ${step.label}` : settled;
 }
 
-/**
- * What a running job is doing: the live step (name, `step N of M`, how long it has run) and the liveness words, or
- * the retry or reason when no step is live. The card and the list row both read it.
- */
-function runningParts(job: JobView, clock: BoardClock): { step?: { label: string; meta: string }; liveness: string; fallback: string } {
-  const index = job.steps.findIndex((step) => step.status === "running");
-  const step = job.steps[index];
-  const live = activityLiveness({
-    column: job.column,
-    ...(job.stallActivityAt ? { lastActivityAt: job.stallActivityAt } : {}),
-    ...(clock.now !== undefined ? { now: clock.now } : {}),
-    stallTimeoutMs: clock.stallTimeoutMs,
-  });
-  // The step pulse is the dot, so the liveness reads as words only.
-  const liveness = live.liveness === "idle" ? "" : livenessHtml(live, false);
-  const fallback = job.scheduledRetry && job.nextRetryAt ? `Retrying ${timeHtml(job.nextRetryAt, "clock")}` : escapeHtml(job.reason);
-  if (!step) return { liveness, fallback };
-  const phase = [...job.phases].reverse().find((item) => item.id === step.id && item.startedAt);
-  const ran = phase?.startedAt ? elapsed(phase.startedAt, clock) : "";
-  return { step: { label: step.label, meta: `step ${index + 1} of ${job.steps.length}${ran ? `, ${ran}` : ""}` }, liveness, fallback };
-}
 
 const DECISION_SKIP: ReadonlySet<string> = new Set(["verify", "approver", "approve", "security", "ux", "ui", "code", "standards", "merge", "evidence"]);
 
@@ -1265,41 +1096,14 @@ ${run.length > 0 ? `<div class="job-meta"><span class="lbl">Run</span>${run.join
 const PILL_WORD: Record<string, string> = { done: "done", failed: "failed", current: "in progress", human: "waiting for you", upcoming: "not started" };
 
 /** A step's look: done, failed, current (running), human (running and waiting on you), or upcoming. */
-function pillState(job: JobView, node: PhaseNode): "done" | "failed" | "current" | "human" | "upcoming" {
+export function pillState(job: JobView, node: PhaseNode): "done" | "failed" | "current" | "human" | "upcoming" {
   if (node.status === "done" || node.status === "skipped") return "done";
   if (node.status === "failed") return "failed";
   if (node.status === "running" && !job.finished) return job.column === "needs-you" ? "human" : "current";
   return "upcoming";
 }
 
-/** One step as a pill: a check when done, an x when failed, a dot while it runs, dimmed before it starts. */
-function phasePillHtml(job: JobView, node: PhaseNode, started: ReadonlySet<string>): string {
-  const active = !job.finished;
-  const state = pillState(job, node);
-  const mark = state === "done" ? icon("circle-check", "icon ph-mark") : state === "failed" ? icon("circle-x", "icon ph-mark") : `<span class="ph-dot" aria-hidden="true"></span>`;
-  const label = started.has(node.id) ? `<a href="${stepHref(job, node.id)}">${escapeHtml(node.label)}</a>` : escapeHtml(node.label);
-  const current = active && (state === "current" || state === "human" || state === "failed") ? ` aria-current="step"` : "";
-  const title = node.durationMs !== undefined ? `${node.label}, ${formatDuration(node.durationMs)}` : node.label;
-  return `<li class="ph-pill ${state}"${current} title="${escapeHtml(title)}">${mark}<span class="ph-name">${label}<span class="sr-only"> (${PILL_WORD[state]})</span></span></li>`;
-}
 
-/**
- * The job page's progress row: a named pill for each step, in run order. Steps that run at the same time sit together
- * in one dashed group. A group that has not started is one quiet pill, so the row stays one line until it runs.
- */
-function phaseChainHtml(job: JobView, started: ReadonlySet<string>, plan?: readonly (readonly string[])[]): string {
-  const groups = phaseGroups(job, plan);
-  if (groups.length === 0) return "";
-  const items = groups.map((group) => {
-    if (group.length === 1) return phasePillHtml(job, group[0] as PhaseNode, started);
-    if (group.every((node) => node.status === "pending")) {
-      const name = group.every((node) => isReviewStep(node.id)) ? "Reviews" : "In parallel";
-      return `<li class="ph-pill upcoming" title="${escapeHtml(group.map((node) => node.label).join(", "))}"><span class="ph-dot" aria-hidden="true"></span><span class="ph-name">${name} <span class="ph-count">${group.length}</span><span class="sr-only"> (not started)</span></span></li>`;
-    }
-    return `<li class="ph-par" role="group" aria-label="Run at the same time" title="These run at the same time"><ol class="ph-parlist">${group.map((node) => phasePillHtml(job, node, started)).join("")}</ol></li>`;
-  });
-  return `<ol class="ph-chain">${items.join(`<li class="ph-sep" aria-hidden="true"></li>`)}</ol>`;
-}
 
 const FLOW = { h: 32, gap: 10, col: 56, pad: 2, charW: 7, label: 40, box: 14 } as const;
 

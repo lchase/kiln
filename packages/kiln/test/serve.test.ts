@@ -9,6 +9,8 @@ import { buildAttention } from "../src/attention.js";
 import { packageRoot } from "../src/paths.js";
 import type { StatusJobView } from "../src/report.js";
 import { renderConsole, renderMessagePage, renderTextPage } from "../src/serve-page.js";
+import type { CardView } from "../src/pipeline-view.js";
+import { cardsOf } from "./pipeline-cards.js";
 import { reapLaunches } from "./reap.js";
 
 const root = packageRoot();
@@ -219,7 +221,7 @@ function viewJob(overrides: Partial<StatusJobView> & Pick<StatusJobView, "jobId"
   };
 }
 
-function page(jobs: StatusJobView[], section: "pipeline" | "repos" | "history" = "pipeline"): string {
+function page(jobs: StatusJobView[], section: "repos" | "history" = "repos"): string {
   return renderConsole("/* kiln-serve */", buildAttention(jobs), { csrf: "", repos: [], workflows: [], section });
 }
 
@@ -437,7 +439,7 @@ describe("serve pages", () => {
     assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
     assert.doesNotMatch(html, /<b>Approve/);
     assert.doesNotMatch(html, /<script>alert/);
-    assert.match(html, /<a class="btn primary" href="\/jobs\/job-1">Review<\/a>/);
+    assert.equal(cardsOf([viewJob({ jobId: "job-1", state: "needs-human", canApprove: true })])[0]?.needsYou?.action.href, "/jobs/job-1");
 
     const settled = page([viewJob({ jobId: "job-1", state: "done", title: "Done", prUrl: "javascript:alert(1)" })], "history");
     assert.match(settled, /javascript:alert\(1\)/);
@@ -477,16 +479,15 @@ describe("serve pages", () => {
         canRevise: true,
       }),
     ];
-    const board = page(jobs);
-    // The List view: every row of one column (a needs-you band is a section, the rest are articles).
-    const column = (name: string) =>
-      (board.match(new RegExp(`<(article|section) class="pl-row[^"]*"[^>]*data-column="${name}"[^]*?</\\1>`, "g")) ?? []).join("\n");
-    const hand = column("needs-hand");
-    const inbox = column("needs-you");
+    const cards = cardsOf(jobs);
+    const card = (id: string) => cards.find((item) => item.jobId === id);
     const repos = page(jobs, "repos");
-    assert.match(board, /\(1\) Kiln/);
-    assert.match(hand, /id="job-dead-1"/);
-    assert.doesNotMatch(hand, /id="job-fail-1"/);
+    assert.match(repos, /\(1\) Kiln/);
+    assert.equal(card("dead-1")?.column, "needs-hand");
+    assert.equal(card("dead-1")?.hand?.retry, true);
+    assert.notEqual(card("fail-1")?.column, "needs-hand");
+    assert.equal(card("gate-1")?.column, "needs-you");
+    assert.match(card("gate-1")?.needsYou?.sentence ?? "", /Waiting for your decision/);
     assert.match(repos, /id="job-fail-1"/);
     assert.match(repos, /class="job retrying"/);
     assert.match(repos, /retrying <time datetime="2026-10-26T03:00:00.000Z" data-time="clock">/);
@@ -495,12 +496,6 @@ describe("serve pages", () => {
     const failEnd = repos.indexOf('id="job-', failStart + 1);
     const fail = repos.slice(failStart, failEnd === -1 ? undefined : failEnd);
     assert.doesNotMatch(fail, /next retry /);
-    const gateStart = inbox.indexOf('id="job-gate-1"');
-    const gateEnd = inbox.indexOf('id="job-', gateStart + 1);
-    const gate = inbox.slice(gateStart, gateEnd === -1 ? undefined : gateEnd);
-    assert.doesNotMatch(gate, /attempt /);
-    assert.match(gate, /Waiting for your decision/);
-    assert.match(hand, /action="\/api\/jobs\/dead-1\/retry"/);
   });
 
   it("puts queued and blocked jobs in Queued, and does not format the clock as UTC", () => {
@@ -618,14 +613,13 @@ describe("kiln serve", () => {
     const server = await startServe(["--port", "0", "--no-tick"], { cwd, home });
     try {
       assert.match(server.url, /^http:\/\/127\.0\.0\.1:\d+$/);
-      const homePage = await text(`${server.url}/?view=list`);
+      const homePage = await text(`${server.url}/history`);
       assert.equal(homePage.status, 200);
       assert.match(homePage.body, /<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml,/);
       assert.match(homePage.body, /kiln-serve/);
       const favicon = await text(`${server.url}/favicon.ico`);
       assert.equal(favicon.status, 204);
       assert.equal(favicon.body, "");
-      assert.match(homePage.body, /Needs a hand/);
       assert.match(homePage.body, /<title>Kiln<\/title>/);
       assert.doesNotMatch(homePage.body, new RegExp(TOKEN));
 
@@ -690,23 +684,19 @@ describe("kiln serve", () => {
 
     const server = await startServe(["--port", "0", "--no-tick"], { cwd, home });
     try {
-      const landing = await text(`${server.url}/?view=list`);
+      const landing = await text(`${server.url}/history`);
       assert.equal(landing.status, 200);
-      assert.match(landing.body, /id="board"/);
-      assert.match(landing.body, /Show the weekly summary/);
-      assert.match(landing.body, /data-lane="queued"/);
-      assert.match(landing.body, /class="pl-row pl-ask needs-you"/);
       assert.match(landing.body, /<title>\(1\) Kiln<\/title>/);
-      // The same jobs as a list: a band for the one waiting on a decision, with the chain read from its own run folder.
-      const asList = await text(`${server.url}/?view=list`);
-      assert.equal(asList.status, 200);
-      const band = asList.body.slice(asList.body.indexOf('class="pl-row pl-ask needs-you"'), asList.body.indexOf("</section>", asList.body.indexOf('class="pl-row pl-ask needs-you"')));
-      assert.match(band, /Show the weekly summary/);
-      assert.match(band, /<li class="ph-par" role="group"/);
-      assert.match(band, /class="ph-pill human" aria-current="step"/);
-      assert.match(asList.body, /data-lane="queued"/);
+      // The Pipeline is the React page: /api/pipeline carries the cards, with the chain read from the run's own folder.
+      const pipeline = (await (await fetch(`${server.url}/api/pipeline`)).json()) as { cards: CardView[] };
+      const waitingCard = pipeline.cards.find((card) => card.jobId === upstream);
+      assert.equal(waitingCard?.column, "needs-you");
+      assert.match(waitingCard?.title ?? "", /Show the weekly summary/);
+      assert.ok(waitingCard?.chain?.some((group) => group.kind === "parallel"));
+      assert.ok(waitingCard?.chain?.some((group) => group.kind === "pill" && group.pill.state === "human"));
+      assert.equal(pipeline.cards.find((card) => card.jobId === downstream)?.column, "queued");
       const nav = landing.body.slice(landing.body.indexOf('<nav class="side"'), landing.body.indexOf("</nav>"));
-      assert.match(nav, /<a class="nav-link" href="\/" title="Pipeline" aria-current="page"><span class="nav-label">[^]*?<span class="nav-text">Pipeline<\/span><\/span><\/a>/);
+      assert.match(nav, /<a class="nav-link" href="\/" title="Pipeline"><span class="nav-label">[^]*?<span class="nav-text">Pipeline<\/span><\/span><\/a>/);
       assert.match(nav, /<a class="nav-link" href="\/inbox" title="Inbox">[^]*?<span class="nav-text">Inbox<\/span><\/span><span class="badge">\d+<\/span><\/a>/);
       assert.match(nav, /href="\/report"/);
       assert.doesNotMatch(nav, /href="\/hand"/);
@@ -728,7 +718,7 @@ describe("kiln serve", () => {
       assert.equal(row?.decision?.reject, true);
       assert.equal(view.counts.merge, 0);
       assert.doesNotMatch(inboxDoc.body, new RegExp(TOKEN));
-      assert.match(landing.body, new RegExp(`<a class="btn primary" href="/jobs/${upstream}">Review</a>`));
+      assert.equal(waitingCard?.needsYou?.action.href, `/jobs/${upstream}`);
       const inbox = await text(`${server.url}/jobs/${upstream}`);
       assert.equal(inbox.status, 200);
       assert.match(inbox.body, /Show the weekly summary/);
@@ -749,11 +739,12 @@ describe("kiln serve", () => {
       const log = await text(`${server.url}/jobs/${upstream}/log`);
       assert.equal(log.status, 200);
 
-      const board = await text(`${server.url}/board?view=list`);
+      const board = await text(`${server.url}/board`);
       assert.equal(board.status, 200);
-      assert.match(board.body, /needs? a hand/i);
-      assert.match(board.body, /id="drawer"/);
-      assert.doesNotMatch(board.body, /id="graph-panel"/);
+      assert.match(board.body, /<div id="root">/);
+      const oldPage = await text(`${server.url}/history`);
+      assert.match(oldPage.body, /id="drawer"/);
+      assert.doesNotMatch(oldPage.body, /id="graph-panel"/);
       const repos = await text(`${server.url}/repos`);
       assert.equal(repos.status, 200);
       assert.match(repos.body, new RegExp(`id="job-${downstream}"`));
@@ -984,9 +975,9 @@ describe("kiln serve", () => {
 
       const server = await startServe(["--port", "0", "--no-tick"], { cwd, home });
       try {
-        const html = await text(`${server.url}/?view=list`);
+        const html = await text(`${server.url}/history`);
         assert.equal(html.status, 200);
-        assert.match(html.body, /<title>Kiln<\/title>/);
+        assert.match(html.body, /<title>(\(\d+\) )?Kiln<\/title>/);
         const repos = await text(`${server.url}/repos`);
         assert.match(repos.body, /verify: expected 1 received 0/);
         assert.match(repos.body, new RegExp(`action="/api/jobs/${id}/retry"`));
@@ -996,9 +987,8 @@ describe("kiln serve", () => {
         assert.match(repos.body, /attempt 1\/3 · failed/);
         const rowStart = repos.body.indexOf(`id="job-${id}"`);
         const row = repos.body.slice(rowStart, repos.body.indexOf("</article>", rowStart));
-        const handStart = html.body.indexOf('data-column="needs-hand"');
-        const hand = html.body.slice(handStart, html.body.indexOf("</section>", handStart));
-        assert.doesNotMatch(hand, new RegExp(`id="job-${id}"`));
+        const cards = ((await (await fetch(`${server.url}/api/pipeline`)).json()) as { cards: CardView[] }).cards;
+        assert.notEqual(cards.find((card) => card.jobId === id)?.column, "needs-hand");
 
         const denied = await text(`${server.url}/api/jobs/${id}/retry`, {
           method: "POST",
@@ -1192,10 +1182,9 @@ describe("queue routes and board", () => {
       assert.doesNotMatch(after.body, new RegExp(`/api/jobs/${b}/hold"`));
       assert.match(after.body, /<span class="chip">Held<\/span>/);
 
-      const pipeline = await text(`${server.url}/?view=list`);
-      const order = [...pipeline.body.matchAll(/<article class="pl-row queued" id="job-([^"]+)"/g)].map((match) => match[1]);
-      assert.deepEqual(order, [c, a, b]);
-      assert.match(pipeline.body, new RegExp(`id="job-${b}"[^]*?<span class="chip">Held</span>`));
+      const queuedCards = ((await (await fetch(`${server.url}/api/pipeline`)).json()) as { cards: CardView[] }).cards.filter((card) => card.column === "queued");
+      assert.deepEqual(queuedCards.map((card) => card.jobId), [c, a, b]);
+      assert.equal(queuedCards.find((card) => card.jobId === b)?.queued?.held, true);
 
       const released = await text(`${server.url}/api/jobs/${b}/release`, {
         method: "POST",

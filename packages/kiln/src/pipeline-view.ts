@@ -1,6 +1,7 @@
 import type { StatsDocument } from "./board-view.js";
 import {
   PIPELINE_COLUMNS,
+  isReviewStep,
   activityLiveness,
   formatCost,
   formatDuration,
@@ -9,11 +10,13 @@ import {
   type PipelineColumn,
   type StepMark,
 } from "./job-view.js";
+import { phaseGroups } from "./phase-groups.js";
 import {
   elapsed,
   doneOutcome,
   inColumn,
   needsYouSentence,
+  pillState,
   repoTone,
   safeUrl,
   trackLabel,
@@ -30,6 +33,19 @@ export interface TrackView {
   label: string;
 }
 
+/** One step in a phase chain: done, failed, current (running), human (waiting on you), or upcoming. */
+export interface ChainPill {
+  label: string;
+  state: "done" | "failed" | "current" | "human" | "upcoming";
+  title: string;
+}
+
+/** The list row's phase chain: a pill per step, steps that run together grouped, and a group not started as one quiet pill. */
+export type ChainGroup =
+  | { kind: "pill"; pill: ChainPill }
+  | { kind: "quiet"; name: string; count: number; title: string }
+  | { kind: "parallel"; pills: ChainPill[] };
+
 export interface CardView {
   jobId: string;
   title: string;
@@ -42,6 +58,8 @@ export interface CardView {
   latestEventAt?: string;
   cost?: string;
   track?: TrackView;
+  /** The phase chain the List view draws for a job in flight. Absent when the run has no steps yet. */
+  chain?: ChainGroup[];
   launchFix?: { repo: string; field: string };
   queued?: {
     position?: number;
@@ -84,6 +102,22 @@ function track(job: JobView, mode: "running" | "needs-you" | "needs-hand"): Trac
     return { cls, label: step.label };
   });
   return { segs, label: trackLabel(job.steps, mode, marked, focus) };
+}
+
+function chain(job: JobView, plan: readonly (readonly string[])[] | undefined): ChainGroup[] | undefined {
+  const pill = (node: ReturnType<typeof phaseGroups>[number][number]): ChainPill => ({
+    label: node.label,
+    state: pillState(job, node),
+    title: node.durationMs !== undefined ? `${node.label}, ${formatDuration(node.durationMs)}` : node.label,
+  });
+  const groups = phaseGroups(job, plan).map((group): ChainGroup => {
+    if (group.length === 1) return { kind: "pill", pill: pill(group[0]!) };
+    if (group.every((node) => node.status === "pending")) {
+      return { kind: "quiet", name: group.every((node) => isReviewStep(node.id)) ? "Reviews" : "In parallel", count: group.length, title: group.map((node) => node.label).join(", ") };
+    }
+    return { kind: "parallel", pills: group.map(pill) };
+  });
+  return groups.length > 0 ? groups : undefined;
 }
 
 function queued(job: JobView, titles: ReadonlyMap<string, string>): NonNullable<CardView["queued"]> {
@@ -140,7 +174,7 @@ function done(job: JobView): NonNullable<CardView["done"]> {
   };
 }
 
-function card(job: JobView, clock: BoardClock, titles: ReadonlyMap<string, string>): CardView {
+function card(job: JobView, clock: BoardClock, titles: ReadonlyMap<string, string>, plans: Readonly<Record<string, string[][]>>): CardView {
   const cost = formatCost(job.costUsd);
   const base: CardView = {
     jobId: job.jobId,
@@ -155,29 +189,38 @@ function card(job: JobView, clock: BoardClock, titles: ReadonlyMap<string, strin
     ...(cost ? { cost } : {}),
     ...(job.launchBlock?.fix ? { launchFix: { repo: job.launchBlock.fix.repo, field: job.launchBlock.fix.field } } : {}),
   };
+  const withChain = (view: CardView): CardView => {
+    const steps = chain(job, plans[job.jobId]);
+    return steps ? { ...view, chain: steps } : view;
+  };
   switch (job.column) {
     case "queued":
       return { ...base, queued: queued(job, titles) };
     case "running": {
       const t = track(job, "running");
-      return { ...base, ...(t ? { track: t } : {}), running: running(job, clock) };
+      return withChain({ ...base, ...(t ? { track: t } : {}), running: running(job, clock) });
     }
     case "needs-you": {
       const t = track(job, "needs-you");
-      return { ...base, ...(t ? { track: t } : {}), needsYou: needsYou(job) };
+      return withChain({ ...base, ...(t ? { track: t } : {}), needsYou: needsYou(job) });
     }
     case "needs-hand": {
       const t = track(job, "needs-hand");
-      return { ...base, ...(t ? { track: t } : {}), hand: { reason: job.reason, retry: job.retry, review: Boolean(job.reviewPostError) } };
+      return withChain({ ...base, ...(t ? { track: t } : {}), hand: { reason: job.reason, retry: job.retry, review: Boolean(job.reviewPostError) } });
     }
     case "done":
       return { ...base, done: done(job) };
   }
 }
 
-export function buildPipelineView(jobs: readonly JobView[], clock: BoardClock, stats: StatsDocument): PipelineView {
+export function buildPipelineView(
+  jobs: readonly JobView[],
+  clock: BoardClock,
+  stats: StatsDocument,
+  plans: Readonly<Record<string, string[][]>> = {},
+): PipelineView {
   const titles = new Map(jobs.map((job) => [job.jobId, job.title]));
-  const cards = PIPELINE_COLUMNS.flatMap((column) => inColumn(jobs, column).map((job) => card(job, clock, titles)));
+  const cards = PIPELINE_COLUMNS.flatMap((column) => inColumn(jobs, column).map((job) => card(job, clock, titles, plans)));
   const count = (column: PipelineColumn) => cards.filter((item) => item.column === column).length;
   return {
     cards,
