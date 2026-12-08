@@ -723,6 +723,8 @@ describe("kiln serve", () => {
       const optIn = await text(`${server.url}/jobs/${upstream}?ui=next`);
       assert.equal(optIn.status, 200);
       assert.match(optIn.body, /<div id="root">/);
+      // The shell carries the tab icon the old pages had.
+      assert.match(optIn.body, /<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml,/);
       assert.equal((await text(`${server.url}/jobs/no-such-job?ui=next`)).status, 404);
       const pageDoc = await text(`${server.url}/api/jobs/${upstream}/page`);
       assert.equal(pageDoc.status, 200);

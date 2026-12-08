@@ -1,6 +1,8 @@
 import { ArrowLeft, Copy, ExternalLink } from "lucide-react";
 import { useEffect } from "react";
 import { GateActions } from "@/components/gate-actions";
+import { Changes, Result, Section, Steps, Timeline } from "@/components/job-body";
+import { SideRail } from "@/components/job-side";
 import { PhaseChain } from "@/components/phase-chain";
 import { Rendered } from "@/components/rendered";
 import { Badge } from "@/components/ui/badge";
@@ -63,7 +65,7 @@ export function JobPage({ jobId }: { jobId: string }) {
   const header = { ...actions, approve: !data.decision && actions.approve, reject: !data.decision && actions.reject, revise: !data.decision && actions.revise, retry: false };
   const leave = (removed: boolean) => (removed ? void (location.href = "/") : refresh());
   return (
-    <div className="flex max-w-5xl flex-col gap-4 p-6">
+    <div className="flex max-w-7xl flex-col gap-4 p-6">
       <header className="flex flex-col gap-3">
         <Button asChild variant="ghost" size="sm" className="self-start">
           <a href="/">
@@ -166,10 +168,23 @@ export function JobPage({ jobId }: { jobId: string }) {
         </section>
       )}
 
-      <p className="text-sm text-muted-foreground">
-        Steps, the diff, the event history and the pull request panel are still on{" "}
-        <a className="underline" href={`/jobs/${encodeURIComponent(data.jobId)}`}>the current job page</a>.
-      </p>
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <div className="flex min-w-0 flex-col gap-3">
+          <Steps body={data.body} />
+          {data.body.result && (
+            <Section id="result" title="Result">
+              <Result result={data.body.result} />
+            </Section>
+          )}
+          <Section id="changes" title="Diff" open={Boolean(data.decision)}>
+            <Changes jobId={data.jobId} changes={data.body.changes} />
+          </Section>
+          <Section id="timeline" title="Event history">
+            <Timeline runs={data.body.timeline} />
+          </Section>
+        </div>
+        <SideRail side={data.body.side} />
+      </div>
     </div>
   );
 }

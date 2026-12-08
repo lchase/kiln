@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { jobDetail } from "../src/board-view.js";
+import type { ArtifactSet } from "../src/artifacts.js";
 import type { KilnEvent } from "../src/events.js";
 import { buildJobPageView } from "../src/job-page-view.js";
 import type { StatusJobView, StatusState } from "../src/report.js";
@@ -92,5 +93,61 @@ describe("the job page payload", () => {
   it("links the pull request only when its address is a safe one", () => {
     assert.deepEqual(page(job("pr-1", "in-review", { prUrl: "https://github.com/o/r/pull/9", prNumber: 9 })).facts.pr, { href: "https://github.com/o/r/pull/9", number: 9 });
     assert.equal(page(job("pr-2", "in-review", { prUrl: "javascript:alert(1)", prNumber: 9 })).facts.pr, undefined);
+  });
+
+  describe("the body", () => {
+    const artifacts: ArtifactSet = {
+      start: [{ name: "ask", stepId: "ask", kind: "ask", chip: "Ask", tone: "neutral", preview: "the ask", format: "markdown", body: "<script>alert(1)</script> **bold**" }],
+      rounds: [
+        {
+          round: 1,
+          latest: true,
+          entries: [
+            { name: "verify", stepId: "verify", kind: "verify", chip: "FAIL", tone: "bad", detail: "exit 1", preview: "tests failed", format: "text", body: "1 failing <b>x</b>" },
+            { name: "approver", stepId: "approver", kind: "approver", chip: "APPROVE", tone: "pass", preview: "ok", format: "markdown", body: "fine" },
+          ],
+        },
+      ],
+    };
+    const bodyOf = (status: StatusJobView, events: KilnEvent[] = [], set: ArtifactSet = artifacts) =>
+      buildJobPageView(jobDetail({ job: status, events, maxFixRounds: 2 }), { running: false, cursor: "", events: [], raw: "" }, undefined, { stallTimeoutMs: 15 * 60 * 1000, now }, set).body;
+
+    it("lists started steps as rows, and links only those with a step page", () => {
+      const body = bodyOf(job("b-1", "needs-human", { steps: steps(3) }), [started("b-1", "spec"), started("b-1", "build"), started("b-1", "fix-1")]);
+      const ids = body.steps.map((row) => row.id);
+      assert.ok(ids.includes("spec") && ids.includes("build"));
+      assert.equal(body.steps.find((row) => row.id === "spec")?.href, "/jobs/b-1/steps/spec");
+      assert.equal(body.steps.find((row) => row.id === "build")?.produced?.href, "#changes");
+      assert.equal(body.open, undefined);
+    });
+
+    it("says nothing has started when no step has", () => {
+      assert.deepEqual(bodyOf(job("b-2", "queued")).steps, []);
+    });
+
+    it("renders artifact markdown escaped, keeps text as text, and opens failing entries and the latest approver", () => {
+      const side = bodyOf(job("b-3", "needs-human", { steps: steps(7) })).side;
+      assert.doesNotMatch(side.start[0]?.html ?? "", /<script>/);
+      const [verify, approver] = side.rounds[0]?.entries ?? [];
+      assert.equal(verify?.text, "1 failing <b>x</b>");
+      assert.equal(verify?.html, undefined);
+      assert.deepEqual([verify?.open, approver?.open], [true, true]);
+      assert.equal(side.rounds[0]?.rollup?.tone, "bad");
+    });
+
+    it("links the spec, log and findings pages only when they exist", () => {
+      assert.deepEqual(bodyOf(job("b-4", "queued")).side.links, []);
+    });
+
+    it("tells what happens next, and that a finished job has nothing", () => {
+      assert.match(bodyOf(job("b-5", "needs-human", { steps: steps(2) })).side.next, /\.$/);
+      assert.equal(bodyOf(job("b-6", "done", { steps: NINE.map((id) => ({ id, phase: "done" as const })) })).side.next, "Nothing. This job is finished.");
+    });
+
+    it("reads the event history by run", () => {
+      const body = bodyOf(job("b-7", "needs-human", { steps: steps(3) }), [started("b-7", "spec")]);
+      assert.equal(body.timeline[0]?.label, "Run run-1");
+      assert.ok((body.timeline[0]?.entries.length ?? 0) > 0);
+    });
   });
 });
