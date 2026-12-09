@@ -72,7 +72,7 @@ describe("pipeline view", () => {
       job("dead-1", "dead", { steps: steps(1, "failed"), repo: "api", workflow: "fix" }),
     ]);
     assert.deepEqual(v.cards.map((c) => c.column), ["running", "needs-you", "needs-hand", "done"]);
-    assert.deepEqual(v.counts, { running: 1, needsYou: 1, hand: 1 });
+    assert.deepEqual(v.counts, { running: 1, needsYou: 1, hand: 1, queued: 0 });
     assert.deepEqual(v.repos, ["api", "web"]);
     assert.deepEqual(v.workflows, ["feature", "fix"]);
   });
@@ -96,7 +96,7 @@ describe("pipeline view", () => {
     assert.equal(live.track?.segs.length, 9);
     assert.equal(live.track?.segs.filter((s) => s.cls === "current").length, 1);
     assert.equal(live.track?.segs.filter((s) => s.cls === "done").length, 1);
-    assert.deepEqual(live.running?.step, { label: "Build", meta: "step 2 of 9, 7m" });
+    assert.deepEqual(live.running?.step, { label: "Build", meta: "step 2 of 9, 7m", index: 2, total: 9, elapsed: "7m" });
     assert.equal(live.running?.note, "Edit src/reliability.ts +42 -6");
     assert.equal(find(v.cards, "run-2").running?.note, undefined);
     assert.equal(live.workflowLabel, "Feature");
@@ -237,6 +237,49 @@ describe("pipeline view", () => {
     assert.equal(v.stats.cap, 5);
     assert.equal(v.stats.runsStarted, 1);
     assert.equal(v.stats.runsFailed, 1);
+  });
+});
+
+describe("what the redesigned Pipeline reads", () => {
+  it("lists the Inbox's items in the Inbox's order, stuck jobs included, with the total", () => {
+    const v = view([
+      job("gate", "needs-human", { canApprove: true, steps: steps(8), dependents: ["waiting"] }),
+      job("up", "done"),
+      job("stuck", "failed", { steps: steps(1, "failed") }),
+      job("waiting", "queued", { dependsOn: [{ jobId: "gate", state: "needs-human" }] }),
+      job("run", "running", { steps: steps(1), stallActivityAt: new Date(now - 10_000).toISOString() }),
+    ]);
+    assert.equal(v.inbox.total, 2);
+    assert.deepEqual(v.inbox.items.map((i) => [i.jobId, i.kind, i.unblocks]), [["gate", "decide", 1], ["stuck", "stuck", 0]]);
+    assert.equal(v.inbox.items[0]?.repo, "web");
+    assert.equal(typeof v.inbox.items[0]?.repoTone, "number");
+  });
+
+  it("is empty when nothing waits on a person", () => {
+    const v = view([job("run", "running", { steps: steps(1), stallActivityAt: new Date(now - 10_000).toISOString() })]);
+    assert.deepEqual(v.inbox, { total: 0, items: [] });
+  });
+
+  it("counts the queued jobs", () => {
+    const v = view([job("q1", "queued"), job("q2", "queued"), job("d", "done")]);
+    assert.equal(v.counts.queued, 2);
+  });
+
+  it("splits a running card's step line into the parts the card lays out", () => {
+    const events = [event("run-1", "step.started", "2026-11-20T11:42:00.000Z", {}, "build")];
+    const v = view([job("run-1", "running", { steps: steps(1), stallActivityAt: new Date(now - 10_000).toISOString() })], events);
+    const step = find(v.cards, "run-1").running?.step;
+    assert.equal(step?.index, 2);
+    assert.equal(step?.total, 9);
+    assert.equal(step?.meta.startsWith("step 2 of 9"), true);
+  });
+
+  it("marks a done card finished today only on the server's current day", () => {
+    const today = [event("a", "run.finished", "2026-11-20T10:00:00.000Z", { status: "ok" })];
+    const earlier = [event("b", "run.finished", "2026-11-18T10:00:00.000Z", { status: "ok" })];
+    const v = view([job("a", "done"), job("b", "done")], [...today, ...earlier]);
+    assert.equal(find(v.cards, "a").done?.today, true);
+    assert.equal(find(v.cards, "b").done?.today, false);
   });
 });
 

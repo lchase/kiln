@@ -592,9 +592,10 @@ describe("serve settings", () => {
       }
       assert.match(await (await fetch(`${server.url}/settings`)).text(), /<html lang="en" data-theme="dark">/);
 
-      const view = (await (await fetch(`${server.url}/api/pipeline`)).json()) as { cards: unknown[]; counts: unknown; stats: { cap: unknown } };
+      const view = (await (await fetch(`${server.url}/api/pipeline`)).json()) as { cards: unknown[]; counts: unknown; inbox: unknown; stats: { cap: unknown } };
       assert.deepEqual(view.cards, []);
-      assert.deepEqual(view.counts, { running: 0, needsYou: 0, hand: 0 });
+      assert.deepEqual(view.counts, { running: 0, needsYou: 0, hand: 0, queued: 0 });
+      assert.deepEqual(view.inbox, { total: 0, items: [] });
       assert.equal(view.stats.cap, null);
 
       const inbox = (await (await fetch(`${server.url}/api/inbox`)).json()) as { items: unknown[]; counts: unknown };
