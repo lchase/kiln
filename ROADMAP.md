@@ -466,19 +466,23 @@ Delta, a workflow designer in three slices. Built-in workflows stay read-only. Y
 (`<kiln config dir>/workflows/*.yaml`, set by `overlay.workflows`).
 
 1. A Workflows pane in Settings (matching `SettingsSkills.dc.html`) listing built-in and yours with badges and a compact
-   step strip. Copy to edit writes a new YAML into the overlay under a new name, with a first-line comment
-   `# kiln: copied from <name>`, and shows a diff against the current built-in. Delete is refused while a job or
-   trigger names the workflow. There is no rename: clone to the new name and delete the old one.
+   step strip. Copy to edit writes a new YAML into the overlay under a new name, with a comment
+   `# kiln: copied from <name>` (found anywhere in the file, so edits above it are fine), and shows a diff against the
+   current built-in. Delete is refused while a job or trigger names the workflow. There is no rename: clone to the new
+   name and delete the old one.
 2. A read-only graph of one workflow (item 49).
-3. A full-screen editor page: a code editor (CodeMirror, with line numbers and inline error markers) and the live graph
-   side by side. It validates as you type (debounced) and redraws the graph when the YAML is valid. Clicking a step
-   opens a step panel whose model, skills, and prompt override are editable: a change rewrites that part of the YAML and
-   the editor updates. Structure (adding, removing, or reordering steps, and `needs`) is edited in the YAML only, and
-   there is no drag-and-drop or drawing of connections. Save runs `yak inspect` and is blocked on failure. Beyond yak it only warns when an edit removes a gate
-   Kiln expects (approve, verify, land, evidence). Save is refused with "changed on disk, reload" if the file changed
-   since it was opened. There is no autosave. Override prompt copies one step's prompt to
-   `prompts/user/<workflow>-<step>.md` and rewrites only that step in the clone, because the prompts overlay resolves
-   `prompts/...` by relative path and a same-path copy would also change every built-in that uses the prompt.
+3. A full-screen editor page, in two parts. Structure (adding, removing, or reordering steps, and `needs`) is edited in
+   the YAML only, and there is no drag-and-drop or drawing of connections.
+   - 3a, built: `/workflows/<name>/edit` for your own workflows. A CodeMirror editor (line numbers, theme colours, error
+     markers) beside the live graph and step panel. yak checks the text a moment after typing stops and the graph
+     redraws when it is valid. Save is blocked while yak refuses the text, and refused with "changed on disk, reload" if
+     the file changed since it was opened (a hash of the text, sent back on save). There is no autosave. An edit that
+     removes a step the original had among verify, evidence, approver, approve, or land only warns. The text is capped
+     at 48 KiB, and a save is written to a side file and renamed into place.
+   - 3b, to do: the step panel becomes editable for model, skills, and prompt override. A change rewrites that part of
+     the YAML (keeping its comments) and the editor updates. Override prompt copies one step's prompt to
+     `prompts/user/<workflow>-<step>.md` and rewrites only that step in the clone, because the prompts overlay resolves
+     `prompts/...` by relative path and a same-path copy would also change every built-in that uses the prompt.
 
 Rules for all three: a save applies to jobs launched after it (a job reads its workflow when it launches, so a queued job
 picks up an edit when it launches and a running job does not). The save, clone, and delete endpoints use the existing

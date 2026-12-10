@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import type { LoadedKilnConfig } from "./config.js";
 import { overlayMaterialize } from "./driver.js";
@@ -111,10 +112,17 @@ export async function workflowView(
   }
 }
 
+/** Draw text that is not saved yet: a scratch folder stands in for the overlay, so nothing in the overlay changes. */
+interface EditSource {
+  workflowsDir: string;
+  renderId: string;
+}
+
 async function viewEntry(
   config: LoadedKilnConfig,
   entry: WorkflowEntry,
   deps: WorkflowViewDeps,
+  edit?: EditSource,
 ): Promise<WorkflowViewEntry> {
   const { name, source } = entry;
   const fail = (message: string): WorkflowViewEntry => ({ name, source, error: scrub(message, config, name) });
@@ -123,9 +131,10 @@ async function viewEntry(
   const options = overlayMaterialize(config);
   // A shipped entry renders the shipped file, even when a local file reuses its name.
   if (source === "built-in") delete options.workflowsDir;
+  if (edit) options.workflowsDir = edit.workflowsDir;
   let rendered: string;
   try {
-    rendered = materializeWorkflow(viewsDir(config), name, name, {
+    rendered = materializeWorkflow(viewsDir(config), edit?.renderId ?? name, name, {
       ...options,
       onPrompt: (path, parts) => prompts.set(path, parts),
     });
@@ -155,6 +164,27 @@ async function viewEntry(
   const validated = await runYak(yakCli, ["validate", "--isolation", "worktree", rendered], config.kilnDir);
   if (validated.error) return { name, source, error: scrub(validated.error, config, name), view };
   return { name, source, view };
+}
+
+/**
+ * What yak makes of workflow text that is not saved: the steps it would draw, or the reason it would be refused. The
+ * text is written to a scratch folder and removed again. `name` must be a workflow of yours, not a built-in name.
+ */
+export async function checkWorkflowText(
+  config: LoadedKilnConfig,
+  name: string,
+  text: string,
+  deps: WorkflowViewDeps = {},
+): Promise<WorkflowViewEntry> {
+  const dir = mkdtempSync(join(tmpdir(), "kiln-wfedit-"));
+  try {
+    writeFileSync(join(dir, `${name}.yaml`), text);
+    return await viewEntry(config, { name, source: "user" }, deps, { workflowsDir: dir, renderId: `edit-${name}` });
+  } catch (error) {
+    return { name, source: "user", error: scrub(messageOf(error), config, name) };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 function viewsDir(config: LoadedKilnConfig): string {
