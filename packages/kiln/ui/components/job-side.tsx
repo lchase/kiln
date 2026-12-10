@@ -1,3 +1,4 @@
+import { NoteCard } from "@/components/note-card";
 import { Rendered } from "@/components/rendered";
 import { costCaption, costSegments, costTotal, type CostPart } from "@/lib/cost-bar";
 import type { ArtifactRow, JobBody } from "@/lib/types";
@@ -173,10 +174,11 @@ function PullRequest({ pr }: { pr: NonNullable<JobBody["side"]["pr"]> }) {
 }
 
 /** The right-hand column: artifacts, the pull request, what happens next, text pages and the job's facts. */
-export function SideRail({ side, cost }: { side: JobBody["side"]; cost: CostPart[] }) {
+export function SideRail({ side, cost, noteJobId }: { side: JobBody["side"]; cost: CostPart[]; noteJobId?: string }) {
   return (
     <aside aria-label="Job facts" className="flex flex-col gap-3">
       <CostCard parts={cost} />
+      {noteJobId && <NoteCard jobId={noteJobId} />}
       <Artifacts side={side} />
       {side.pr && <PullRequest pr={side.pr} />}
       <Card title="What happens next">

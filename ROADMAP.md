@@ -348,12 +348,12 @@ Built: the job page already follows an agent step live, with an activity stream 
 seconds, a now card, per-step cost, a cancel button, and a revise note after a gate. Nothing streams the browser.
 
 Built, first slices: a tab strip (Activity, Changes, Raw log) over the main panel, the Now strip (state chip, what
-the step is doing, "step N of M, elapsed"), "sandboxed" in the run facts, and a stacked cost bar in the rail.
+the step is doing, "step N of M, elapsed"), "sandboxed" in the run facts, a stacked cost bar in the rail, and a note
+for the next round kept in the browser per job and prefilled into the Revise box at the gate.
 
 Delta, needs item 11: claims that land mid-step, and a Preview tab. Claims appear while the step runs, read
 from the job's worktree, with a tolerant parser for a half-written file. The Preview tab shows the newest screenshot
-the evidence step saved; a true live screencast is not planned, because it widens the sandbox surface. A draft of the
-note for the next round can live in the browser. "Pause after this step" is item 27. SuperPlane pushes work-order
+the evidence step saved; a true live screencast is not planned, because it widens the sandbox surface. "Pause after this step" is item 27. SuperPlane pushes work-order
 updates over a websocket
 ([useFactoryWebsocket.ts](https://github.com/superplanehq/superplane/blob/4693a43/web_src/src/hooks/useFactoryWebsocket.ts))
 and streams active runner logs
