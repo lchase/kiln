@@ -72,6 +72,7 @@ import { formatServeStartup } from "./version.js";
 import { UI_ROUTES, readUiAsset, renderUiShell } from "./ui-shell.js";
 import { buildPipelineView, type PipelineView } from "./pipeline-view.js";
 import {
+  REUSED_BUILTIN_NAME,
   WORKFLOW_NAME,
   listWorkflowNames,
   workflowNamesNeedingTest,
@@ -79,6 +80,7 @@ import {
   workflowEntries,
 } from "./workflow.js";
 import { listWorkflowViews, workflowView } from "./workflow-view.js";
+import { WorkflowFileError, cloneWorkflow, copiedFromOf, deleteWorkflow, workflowDiff } from "./workflow-files.js";
 
 export interface ServeOptions {
   config: LoadedKilnConfig;
@@ -359,7 +361,31 @@ async function handle(
       sendJson(res, 403, { error: "Cross-origin request rejected." }, secrets);
       return;
     }
-    sendJson(res, 200, { workflows: await listWorkflowViews(config) }, secrets);
+    const views = await listWorkflowViews(config);
+    const workflows = views.map((entry) => {
+      if (entry.source !== "user" || entry.error === REUSED_BUILTIN_NAME) return entry;
+      try {
+        const copiedFrom = copiedFromOf(readFileSync(join(config.overlay.workflowsDir, `${entry.name}.yaml`), "utf8"));
+        return copiedFrom ? { ...entry, copiedFrom } : entry;
+      } catch {
+        return entry;
+      }
+    });
+    sendJson(res, 200, { workflows }, secrets);
+    return;
+  }
+
+  const diffOf = method === "GET" ? /^\/api\/workflows\/([^/]+)\/diff$/.exec(path)?.[1] : undefined;
+  if (diffOf !== undefined) {
+    if (!originAllowed(req, boundPort())) {
+      sendJson(res, 403, { error: "Cross-origin request rejected." }, secrets);
+      return;
+    }
+    try {
+      sendJson(res, 200, await workflowDiff(config, decodeURIComponent(diffOf)), secrets);
+    } catch (error) {
+      sendJson(res, statusCode(error) ?? 500, { error: error instanceof Error ? error.message : String(error) }, secrets);
+    }
     return;
   }
 
@@ -427,6 +453,20 @@ async function handle(
     }
     if (path === "/api/jobs") {
       await createJob(req, res, state, raw);
+      return;
+    }
+    if (path === "/api/workflows/clone" || path === "/api/workflows/delete") {
+      const body = jsonObject(raw);
+      try {
+        if (!body) throw new WorkflowFileError("Request body must be a JSON object.", 400);
+        if (path === "/api/workflows/clone") sendJson(res, 200, cloneWorkflow(config, body.from, body.name), secrets);
+        else {
+          deleteWorkflow(config, body.name);
+          sendJson(res, 200, { ok: true }, secrets);
+        }
+      } catch (error) {
+        sendJson(res, statusCode(error) ?? 500, { error: error instanceof Error ? error.message : String(error) }, secrets);
+      }
       return;
     }
     if (path === "/api/jobs/cancel") {
@@ -1013,6 +1053,16 @@ function redirectTarget(req: IncomingMessage): string {
     return `${url.pathname}${url.search}`;
   } catch {
     return "/";
+  }
+}
+
+/** A request body that is a JSON object, or undefined. */
+function jsonObject(raw: string): Record<string, unknown> | undefined {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
   }
 }
 

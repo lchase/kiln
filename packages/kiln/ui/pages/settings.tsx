@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Jira, Workflows } from "@/components/settings-misc";
+import { WorkflowList } from "@/components/settings-workflows";
 import { Row, type Fields } from "@/components/settings-parts";
 import { Repos, type RowCtl } from "@/components/settings-repos";
 import { Triggers } from "@/components/settings-triggers";
@@ -426,6 +427,7 @@ export function SettingsPage() {
             {section === "repos" && <Repos doc={doc} draft={draft} fields={fields} ctl={ctl<RepoRow>("repo")} />}
             {section === "triggers" && <Triggers draft={draft} fields={fields} triggers={ctl<TriggerRow>("trigger")} routes={ctl<RouteRow>("route")} />}
             {section === "jira" && <Jira doc={doc} draft={draft} fields={fields} edit={edit} />}
+            {section === "workflows" && <WorkflowList />}
             {section === "workflows" && <Workflows doc={doc} draft={draft} fields={fields} edit={edit} />}
             {section === "limits" && <Limits doc={doc} draft={draft} fields={fields} edit={edit} />}
             {section === "sandbox" && <Sandbox doc={doc} draft={draft} fields={fields} edit={edit} />}
