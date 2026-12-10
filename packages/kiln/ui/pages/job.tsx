@@ -20,6 +20,31 @@ function Card({ label, children }: { label: string; children: React.ReactNode })
   );
 }
 
+const NOW_LOOK: Record<string, { border: string; chip: string; word: string }> = {
+  working: { border: "border-live/60", chip: "bg-live text-background", word: "Running" },
+  quiet: { border: "border-changes/70", chip: "bg-changes text-background", word: "Quiet" },
+  stalled: { border: "border-destructive/70", chip: "bg-destructive text-white", word: "Stalled" },
+};
+
+/** The running step in one strip: its state, what it is doing, and where it sits in the workflow. */
+function NowStrip({ now }: { now: NonNullable<JobPageView["now"]> }) {
+  const look = NOW_LOOK[now.liveness.kind] ?? NOW_LOOK.working!;
+  const where = [now.step, now.progress && `step ${now.progress.index} of ${now.progress.total}`, now.progress?.elapsed].filter(Boolean).join(" · ");
+  return (
+    <section aria-label="Now" className={cn("flex flex-col gap-2 rounded-lg border bg-card px-4 py-3", look.border)}>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <span className={cn("rounded px-2 py-0.5 font-mono text-[11px] font-medium uppercase tracking-wider", look.chip)}>{now.liveness.label ?? look.word}</span>
+        <strong className="min-w-0 flex-1 basis-72 break-words text-[15px] font-medium">{now.note ?? `Working in ${now.step ?? "this run"}`}</strong>
+        <span className="text-xs text-muted-foreground">
+          {where}
+          {now.lastActivityAt && ` · last activity ${ago(now.lastActivityAt)}`}
+        </span>
+      </div>
+      {now.command && <code className="break-all rounded bg-muted px-2 py-1 font-mono text-xs">{now.command}</code>}
+    </section>
+  );
+}
+
 /** The top half of a job: its header and details, what to do about it, its steps, and what is happening or went wrong. */
 export function JobPage({ jobId }: { jobId: string }) {
   const { data, failed, refresh } = usePoll<JobPageView>(`/api/jobs/${encodeURIComponent(jobId)}/page`);
@@ -57,7 +82,7 @@ export function JobPage({ jobId }: { jobId: string }) {
       <header className="flex flex-col gap-3">
         <BackToPipeline />
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="min-w-0 break-words text-xl font-semibold">{data.title}</h1>
+          <h1 className="min-w-0 break-words text-2xl font-semibold tracking-tight">{data.title}</h1>
           <StateBadges tone={data.tone} stateWord={data.stateWord} held={data.held} />
         </div>
         <FactsCard jobId={data.jobId} facts={facts} />
@@ -116,19 +141,7 @@ export function JobPage({ jobId }: { jobId: string }) {
         </Card>
       )}
 
-      {data.now && (
-        <section aria-label="Now" className="flex flex-col gap-1.5 rounded-lg border bg-card p-4">
-          <p className="flex flex-wrap items-center gap-2 text-sm">
-            {data.now.liveness.label && (
-              <span className={cn(data.now.liveness.kind === "stalled" ? "text-destructive" : "text-live")}>{data.now.liveness.label}</span>
-            )}
-            <span className="font-medium">Now, in {data.now.step ?? "this run"}</span>
-            {data.now.lastActivityAt && <span className="text-xs text-muted-foreground">last activity {ago(data.now.lastActivityAt)}</span>}
-          </p>
-          {data.now.note && <p className="break-words text-sm text-muted-foreground">{data.now.note}</p>}
-          {data.now.command && <code className="break-all rounded bg-muted px-2 py-1 font-mono text-xs">{data.now.command}</code>}
-        </section>
-      )}
+      {data.now && <NowStrip now={data.now} />}
 
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="flex min-w-0 flex-col gap-3">
@@ -145,7 +158,7 @@ export function JobPage({ jobId }: { jobId: string }) {
             <Timeline runs={data.body.timeline} />
           </Section>
         </div>
-        <SideRail side={data.body.side} />
+        <SideRail side={data.body.side} cost={data.body.costParts} />
       </div>
     </div>
   );

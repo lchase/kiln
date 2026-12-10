@@ -75,6 +75,24 @@ describe("the job page payload", () => {
     assert.equal(view.failure, undefined);
   });
 
+  it("says where the running step sits, and whether the job is sandboxed", () => {
+    const view = page(job("run-1", "running", { steps: steps(3), sandboxed: true }), [started("run-1", "security")]);
+    assert.deepEqual(view.now?.progress, { index: 4, total: 9, elapsed: "1h" });
+    assert.equal(view.facts.sandboxed, true);
+    assert.equal(page(job("run-2", "running", { steps: steps(3) })).facts.sandboxed, undefined);
+  });
+
+  it("sums cost per step for the cost bar, with the reviews as one segment", () => {
+    const usage = (stepId: string, usd?: number) => ({ stepId, rounds: [], ...(usd !== undefined ? { usd } : {}) });
+    const events = ["spec", "build", "security", "ux"].map((step) => started("run-1", step));
+    const view = page(job("run-1", "running", { steps: steps(4), stepUsage: [usage("spec", 0.2), usage("build", 0.45), usage("security", 0.1), usage("ux", 0.24)] }), events);
+    assert.deepEqual(
+      view.body.costParts.map((part) => [part.label, Number(part.usd.toFixed(2))]),
+      [["Spec", 0.2], ["Build", 0.45], ["Reviews", 0.34]],
+    );
+    assert.deepEqual(page(job("run-2", "running", { steps: steps(1) })).body.costParts, []);
+  });
+
   it("links a step once it has started, and groups steps that run together", () => {
     const view = page(job("run-1", "running", { steps: steps(3) }), [started("run-1", "spec")]);
     const pills = (view.progress?.groups ?? []).flatMap((group) => (group.kind === "pill" ? [group.pill] : group.kind === "parallel" ? group.pills : []));

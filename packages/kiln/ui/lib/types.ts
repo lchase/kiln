@@ -1,3 +1,4 @@
+import type { CostPart } from "./cost-bar.js";
 /** The parts of GET /api/board the shell reads. Cards read more of it (see src/board-view.ts). */
 export interface BoardPayload {
   inboxCount: number;
@@ -115,6 +116,7 @@ export interface JobFacts {
   attempt?: { n: number; max: number };
   cost?: string;
   costPartial: boolean;
+  sandboxed?: boolean;
   pr?: { href: string; number?: number };
   branch?: string;
 }
@@ -137,7 +139,15 @@ export interface JobPageView {
   progress?: { groups: ChainGroup[]; outcome?: string };
   decision?: NonNullable<InboxRow["decision"]>;
   failure?: NonNullable<InboxRow["failure"]> & { reason: string };
-  now?: { step?: string; liveness: { kind: string; label?: string }; lastActivityAt?: string; note?: string; command?: string };  body: JobBody;
+  now?: {
+    step?: string;
+    liveness: { kind: string; label?: string };
+    lastActivityAt?: string;
+    note?: string;
+    command?: string;
+    progress?: { index: number; total: number; elapsed?: string };
+  };
+  body: JobBody;
 }
 
 /** Mirrors src/job-body-view.ts: keep the two in step. */
@@ -174,6 +184,8 @@ export interface ArtifactRow {
 export interface JobBody {
   open?: { id: string; label: string; href?: string; bits: string[]; events: LiveEvent[]; running: boolean };
   steps: StepRow[];
+  /** Cost per step, in workflow order, for the cost bar. */
+  costParts: CostPart[];
   result?: {
     pr?: { label: string; href?: string; sha?: string };
     verdict?: string;

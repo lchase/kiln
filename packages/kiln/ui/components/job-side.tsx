@@ -1,4 +1,5 @@
 import { Rendered } from "@/components/rendered";
+import { costCaption, costSegments, costTotal, type CostPart } from "@/lib/cost-bar";
 import type { ArtifactRow, JobBody } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -27,6 +28,31 @@ function Facts({ rows }: { rows: { label: string; value: string; href?: string }
         </div>
       ))}
     </dl>
+  );
+}
+
+/** What the job has cost so far: the total, one segment per step, and the figures in words. */
+function CostCard({ parts }: { parts: CostPart[] }) {
+  const segments = costSegments(parts);
+  if (segments.length === 0) return null;
+  return (
+    <section aria-label="Cost" className="flex flex-col gap-3 rounded-lg border bg-card p-4">
+      <header className="flex items-baseline justify-between">
+        <h2 className="text-sm font-semibold">Cost</h2>
+        <span className="text-sm font-medium tabular-nums">{costTotal(parts)}</span>
+      </header>
+      <div role="img" aria-label={costCaption(parts)} className="flex h-2 gap-0.5 overflow-hidden rounded-full">
+        {segments.map((segment, index) => (
+          <span
+            key={segment.label}
+            title={segment.label}
+            style={{ flexGrow: segment.share, flexBasis: 0 }}
+            className={cn("min-w-1", segment.live ? "bg-live" : index % 2 === 0 ? "bg-muted-foreground/40" : "bg-muted-foreground/70")}
+          />
+        ))}
+      </div>
+      <p className="text-xs leading-5 text-muted-foreground">{costCaption(parts)}</p>
+    </section>
   );
 }
 
@@ -147,9 +173,10 @@ function PullRequest({ pr }: { pr: NonNullable<JobBody["side"]["pr"]> }) {
 }
 
 /** The right-hand column: artifacts, the pull request, what happens next, text pages and the job's facts. */
-export function SideRail({ side }: { side: JobBody["side"] }) {
+export function SideRail({ side, cost }: { side: JobBody["side"]; cost: CostPart[] }) {
   return (
     <aside aria-label="Job facts" className="flex flex-col gap-3">
+      <CostCard parts={cost} />
       <Artifacts side={side} />
       {side.pr && <PullRequest pr={side.pr} />}
       <Card title="What happens next">
