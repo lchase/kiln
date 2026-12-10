@@ -155,9 +155,18 @@ function queued(job: JobView, titles: ReadonlyMap<string, string>): NonNullable<
   return { ...base, why: { kind: "plain", text: job.queuePosition === 1 ? "Next up" : "Ready" } };
 }
 
+/** Where the running step sits in the workflow and how long it has run. Shared by the Pipeline card and the job page. */
+export function stepProgress(job: JobView, clock: BoardClock): { label: string; index: number; total: number; elapsed?: string } | undefined {
+  const at = job.steps.findIndex((step) => step.status === "running");
+  const step = job.steps[at];
+  if (!step) return undefined;
+  const phase = [...job.phases].reverse().find((item) => item.id === step.id && item.startedAt);
+  const ran = phase?.startedAt ? elapsed(phase.startedAt, clock) : "";
+  return { label: step.label, index: at + 1, total: job.steps.length, ...(ran ? { elapsed: ran } : {}) };
+}
+
 function running(job: JobView, clock: BoardClock): NonNullable<CardView["running"]> {
-  const index = job.steps.findIndex((step) => step.status === "running");
-  const step = job.steps[index];
+  const progress = stepProgress(job, clock);
   const live = activityLiveness({
     column: job.column,
     ...(job.stallActivityAt ? { lastActivityAt: job.stallActivityAt } : {}),
@@ -166,14 +175,13 @@ function running(job: JobView, clock: BoardClock): NonNullable<CardView["running
   });
   const liveness = { kind: live.liveness, ...(live.label ? { label: live.label } : {}) };
   const note = job.latestNote ? { note: job.latestNote } : {};
-  if (!step) {
+  if (!progress) {
     const fallback = job.scheduledRetry && job.nextRetryAt ? { retryAt: job.nextRetryAt } : { text: job.reason };
     return { fallback, liveness, ...note };
   }
-  const phase = [...job.phases].reverse().find((item) => item.id === step.id && item.startedAt);
-  const ran = phase?.startedAt ? elapsed(phase.startedAt, clock) : "";
+  const { label, index, total, elapsed: ran } = progress;
   return {
-    step: { label: step.label, meta: `step ${index + 1} of ${job.steps.length}${ran ? `, ${ran}` : ""}`, index: index + 1, total: job.steps.length, ...(ran ? { elapsed: ran } : {}) },
+    step: { label, meta: `step ${index} of ${total}${ran ? `, ${ran}` : ""}`, index, total, ...(ran ? { elapsed: ran } : {}) },
     liveness,
     ...note,
   };

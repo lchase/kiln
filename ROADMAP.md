@@ -347,8 +347,11 @@ captures, a recording, and spec drift: those are items 26, 28, and 36.
 Built: the job page already follows an agent step live, with an activity stream and a raw log polled every two
 seconds, a now card, per-step cost, a cancel button, and a revise note after a gate. Nothing streams the browser.
 
+Built, first slice: the Now strip (state chip, what the step is doing, "step N of M, elapsed"), "sandboxed" in the run
+facts, and a stacked cost bar in the rail.
+
 Delta, needs item 11 for claims that land mid-step: a tab strip (Activity, Preview, Changes, Raw log) over the
-existing parts, a stacked cost bar, and a "step N of M, elapsed, sandbox" line. Claims appear while the step runs, read
+existing parts. Claims appear while the step runs, read
 from the job's worktree, with a tolerant parser for a half-written file. The Preview tab shows the newest screenshot
 the evidence step saved; a true live screencast is not planned, because it widens the sandbox surface. A draft of the
 note for the next round can live in the browser. "Pause after this step" is item 27. SuperPlane pushes work-order

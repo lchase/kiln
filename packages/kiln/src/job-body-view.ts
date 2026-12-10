@@ -88,9 +88,19 @@ export interface JobSideView {
   facts: { label: string; value: string }[];
 }
 
+/** One segment of the cost bar: what a step (or all the reviews) has cost so far. */
+export interface CostPart {
+  label: string;
+  usd: number;
+  /** The step is running now, so the number is still growing. */
+  live?: boolean;
+}
+
 export interface JobBodyView {
   open?: OpenStepView;
   steps: StepRowView[];
+  /** Cost per step, in workflow order, for the cost bar. Steps with no reported cost are left out. */
+  costParts: CostPart[];
   result?: ResultView;
   changes: {
     branch?: string;
@@ -195,6 +205,20 @@ function prCardOf(job: JobView, panel: PullRequestPanel): NonNullable<JobSideVie
  * The lower half of the job page as JSON: the steps, the result, the diff, the event history and the side rail.
  * Markdown is rendered and escaped here; everything else is data the page lays out.
  */
+/** Steps with a reported cost, in workflow order. Reviews share one segment, and a step that ran again adds to its own. */
+function costPartsOf(oldestFirst: readonly PhaseView[], openId: string | undefined): CostPart[] {
+  const parts = new Map<string, CostPart>();
+  for (const phase of oldestFirst) {
+    if (phase.costUsd === undefined || !Number.isFinite(phase.costUsd) || phase.costUsd <= 0) continue;
+    const label = (REVIEW_IDS as readonly string[]).includes(phase.id) ? "Reviews" : phase.label;
+    const part = parts.get(label) ?? { label, usd: 0 };
+    part.usd += phase.costUsd;
+    if (phase.id === openId) part.live = true;
+    parts.set(label, part);
+  }
+  return [...parts.values()];
+}
+
 export function buildJobBodyView(detail: JobDetail, feed: ActivityFeed, artifacts: ArtifactSet, clock: BoardClock): JobBodyView {
   const job = detail.job;
   const deciding = job.column === "needs-you" && job.inbox;
@@ -274,6 +298,7 @@ export function buildJobBodyView(detail: JobDetail, feed: ActivityFeed, artifact
         }
       : {}),
     steps: rows,
+    costParts: costPartsOf(ran, openId),
     ...(result ? { result } : {}),
     changes: {
       ...(changes.branch ? { branch: changes.branch } : {}),

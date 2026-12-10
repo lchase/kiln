@@ -4,7 +4,7 @@ import type { JobDetail } from "./board-view.js";
 import { buildJobBodyView, type JobBodyView } from "./job-body-view.js";
 import { decisionOf, failureOf, type InboxRowView } from "./inbox-payload.js";
 import { activityLiveness, formatCost, startedPhaseIds, stateTone, stepFocus, type JobView } from "./job-view.js";
-import { chain, type ChainGroup } from "./pipeline-view.js";
+import { chain, stepProgress, type ChainGroup } from "./pipeline-view.js";
 import { commandText, currentStepLabel, safeUrl, showReason, stateWord, type BoardClock } from "./view-helpers.js";
 import { renderMarkdown } from "./markdown.js";
 
@@ -31,6 +31,8 @@ export interface NowView {
   lastActivityAt?: string;
   note?: string;
   command?: string;
+  /** Where the running step sits in the workflow, and how long it has run. */
+  progress?: { index: number; total: number; elapsed?: string };
 }
 
 /** The details card: where the job runs, how the run is going, and the ids worth copying. */
@@ -41,6 +43,8 @@ export interface JobFacts {
   attempt?: { n: number; max: number };
   cost?: string;
   costPartial: boolean;
+  /** The job's agent steps run in the sandbox. */
+  sandboxed?: boolean;
   pr?: { href: string; number?: number };
   branch?: string;
 }
@@ -55,6 +59,7 @@ export function buildJobFacts(job: JobView): JobFacts {
     ...(job.attemptCount > 0 ? { attempt: { n: job.attemptCount, max: job.maxAttempts } } : {}),
     ...(cost ? { cost } : {}),
     costPartial: Boolean(cost && job.costPartial),
+    ...(job.sandboxed ? { sandboxed: true } : {}),
     ...(prHref ? { pr: { href: prHref, ...(job.prNumber ? { number: job.prNumber } : {}) } } : {}),
     ...(job.branch ? { branch: job.branch } : {}),
   };
@@ -112,12 +117,14 @@ export function buildJobPageView(
   const phase = feed.phase ?? job.phases.find((item) => item.status === "running")?.id;
   const command = commandText([...feed.events].reverse().find((event) => event.kind === "command" && (!phase || event.phase === phase)));
   const step = currentStepLabel(job);
+  const where = stepProgress(job, clock);
   const now: NowView = {
     ...(step ? { step } : {}),
     liveness: { kind: live.liveness, ...(live.label ? { label: live.label } : {}) },
     ...(job.lastActivityAt ? { lastActivityAt: job.lastActivityAt } : {}),
     ...(job.latestNote ? { note: job.latestNote } : {}),
     ...(command ? { command } : {}),
+    ...(where ? { progress: { index: where.index, total: where.total, ...(where.elapsed ? { elapsed: where.elapsed } : {}) } } : {}),
   };
   const fix = job.launchBlock?.fix;
   return {

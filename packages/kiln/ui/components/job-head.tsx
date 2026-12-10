@@ -72,10 +72,11 @@ export function FactsCard({ jobId, facts }: { jobId: string; facts: JobFacts }) 
           </Button>
         )}
       </Fact>
-      {(facts.since || facts.attempt || facts.cost) && (
+      {(facts.since || facts.attempt || facts.cost || facts.sandboxed) && (
         <Fact label="Run">
           {facts.since && <span>started {ago(facts.since)}</span>}
           {facts.attempt && <span>attempt {facts.attempt.n} of {facts.attempt.max}</span>}
+          {facts.sandboxed && <span>sandboxed</span>}
           {facts.cost && <span>{facts.cost}</span>}
           {facts.costPartial && <span className="text-xs text-muted-foreground" title="The steps' costs do not add up to this total">partial</span>}
         </Fact>
