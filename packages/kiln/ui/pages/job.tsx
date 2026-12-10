@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { GateActions } from "@/components/gate-actions";
 import { BackToPipeline, FactsCard, StateBadges } from "@/components/job-head";
 import { Changes, Result, Section, Steps, Timeline } from "@/components/job-body";
+import { JobTabs, RawLog } from "@/components/job-tabs";
 import { SideRail } from "@/components/job-side";
 import { PhaseChain } from "@/components/phase-chain";
 import { Rendered } from "@/components/rendered";
 import { usePoll } from "@/hooks/use-poll";
 import type { JobPageView } from "@/lib/types";
 import { ago } from "@/lib/time";
+import { tabFromUrl, type JobTab } from "@/lib/job-tabs";
 import { markSeen, readSeen } from "@/lib/seen";
 import { cn } from "@/lib/utils";
 
@@ -45,10 +47,13 @@ function NowStrip({ now }: { now: NonNullable<JobPageView["now"]> }) {
   );
 }
 
+const tabsOf = (hasLog: boolean): JobTab[] => (hasLog ? ["activity", "changes", "log"] : ["activity", "changes"]);
+
 /** The top half of a job: its header and details, what to do about it, its steps, and what is happening or went wrong. */
 export function JobPage({ jobId }: { jobId: string }) {
   const { data, failed, refresh } = usePoll<JobPageView>(`/api/jobs/${encodeURIComponent(jobId)}/page`);
   const [unseen, setUnseen] = useState(0);
+  const [picked, setPicked] = useState<JobTab>();
   const loaded = data !== undefined;
   const latestNow = useRef<string | undefined>(undefined);
   latestNow.current = data?.latest;
@@ -71,10 +76,27 @@ export function JobPage({ jobId }: { jobId: string }) {
   useEffect(() => {
     document.title = data ? `${data.title} · Kiln` : "Kiln";
   }, [data]);
+  const hasLog = data?.body.side.links.some((link) => link.href.endsWith("/log")) ?? false;
+  const tabs = tabsOf(hasLog);
+  // `?tab=changes` and `#changes` open that tab, now and when a link on the page points at it.
+  useEffect(() => {
+    const named = () => {
+      const tab = tabFromUrl(location.search, location.hash, tabsOf(hasLog));
+      if (!tab) return;
+      setPicked(tab);
+      document.getElementById(tab)?.scrollIntoView();
+    };
+    named();
+    window.addEventListener("hashchange", named);
+    return () => window.removeEventListener("hashchange", named);
+  }, [hasLog, loaded]);
   if (!data) {
     return <p role="status" className="p-6 text-sm text-muted-foreground">{failed ? "Could not load this job." : "Loading…"}</p>;
   }
   const { facts, actions } = data;
+  // A job at its gate opens on the diff, since that is what you are there to read.
+  const tab = picked && tabs.includes(picked) ? picked : data.decision ? "changes" : "activity";
+  const files = data.body.changes.files.length;
   const header = { ...actions, approve: !data.decision && actions.approve, reject: !data.decision && actions.reject, revise: !data.decision && actions.revise, retry: false };
   const leave = (removed: boolean) => (removed ? void (location.href = "/") : refresh());
   return (
@@ -145,15 +167,20 @@ export function JobPage({ jobId }: { jobId: string }) {
 
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="flex min-w-0 flex-col gap-3">
-          <Steps body={data.body} />
+          <JobTabs
+            value={tab}
+            onChange={setPicked}
+            panels={[
+              { tab: "activity", body: <Steps body={data.body} /> },
+              { tab: "changes", ...(files > 0 ? { badge: String(files) } : {}), body: <Changes jobId={data.jobId} changes={data.body.changes} /> },
+              ...(hasLog ? [{ tab: "log" as const, body: <RawLog jobId={data.jobId} /> }] : []),
+            ]}
+          />
           {data.body.result && (
             <Section id="result" title="Result">
               <Result result={data.body.result} />
             </Section>
           )}
-          <Section id="changes" title="Diff" open={Boolean(data.decision)}>
-            <Changes jobId={data.jobId} changes={data.body.changes} />
-          </Section>
           <Section id="timeline" title="Event history">
             <Timeline runs={data.body.timeline} />
           </Section>
