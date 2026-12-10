@@ -689,8 +689,8 @@ async function handle(
       return;
     }
     const tabRaw = url.searchParams.get("tab");
-    if (tabRaw && tabRaw !== "overview" && tabRaw !== "live" && tabRaw !== "changes" && tabRaw !== "timeline") {
-      sendHtml(res, 400, renderMessagePage("Job", "tab must be overview, live, changes, or timeline.", config.boardTheme), secrets);
+    if (tabRaw && tabRaw !== "overview" && tabRaw !== "live" && tabRaw !== "changes" && tabRaw !== "log" && tabRaw !== "timeline") {
+      sendHtml(res, 400, renderMessagePage("Job", "tab must be overview, live, changes, log, or timeline.", config.boardTheme), secrets);
       return;
     }
     sendUiShell(res, renderUiShell(config.boardTheme, csrf), secrets);
