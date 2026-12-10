@@ -1,20 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CircleCheck, Eye, Hand, Hourglass, Play, ChevronsLeftRightEllipsis, ChevronsRightLeft } from "lucide-react";
-import { JobCard } from "@/components/job-card";
+import { CircleCheck, Hand, Hourglass, Play, ChevronsLeftRightEllipsis, ChevronsRightLeft } from "lucide-react";
 import { AskBand, JobRow } from "@/components/job-row";
+import { PipelineBoard } from "@/components/pipeline-board";
 import { Button } from "@/components/ui/button";
 import { usePoll } from "@/hooks/use-poll";
 import { post } from "@/lib/api";
+import { statusLine } from "@/lib/pipeline-board";
 import type { CardView, Column, PipelineView } from "@/lib/types";
 import { cn } from "@/lib/utils";
-
-const COLUMNS: { id: Column; label: string; hint: string; empty: string; Icon: typeof Play }[] = [
-  { id: "queued", label: "Queued", hint: "Waiting for its turn to start.", empty: "Nothing queued.", Icon: Hourglass },
-  { id: "running", label: "Running", hint: "An agent is working on it now.", empty: "Nothing running.", Icon: Play },
-  { id: "needs-you", label: "Needs you", hint: "A decision is waiting for you: approve, reject, or revise.", empty: "Nothing needs you.", Icon: Eye },
-  { id: "needs-hand", label: "Needs a hand", hint: "It stopped and needs a person to look at it, then retry.", empty: "Nothing needs a hand.", Icon: Hand },
-  { id: "done", label: "Done", hint: "Finished: merged, landed, rejected, or cancelled.", empty: "Nothing finished.", Icon: CircleCheck },
-];
 
 const DONE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000; // finished work older than this folds away
 // Same localStorage keys as the old page, so a saved choice carries over.
@@ -22,18 +15,6 @@ const store = {
   get: (key: string, fallback = "") => localStorage.getItem(key) ?? fallback,
   set: (key: string, value: string) => localStorage.setItem(key, value),
 };
-
-const dollars = (n: number) => `$${n.toFixed(2)}`;
-
-function Stat({ label, value, note, bad }: { label: string; value: string; note: string; bad?: boolean }) {
-  return (
-    <div className="flex flex-col px-4 py-3">
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className={cn("text-2xl font-semibold tabular-nums", bad && "text-destructive")}>{value}</dd>
-      <dd className="text-xs text-muted-foreground">{note}</dd>
-    </div>
-  );
-}
 
 function Filter({ label, options, value, onPick }: { label: string; options: string[]; value: string; onPick: (v: string) => void }) {
   return (
@@ -149,7 +130,7 @@ export function PipelinePage() {
   const [retrying, setRetrying] = useState<ReadonlySet<string>>(new Set());
 
   useEffect(() => {
-    document.title = data && data.counts.needsYou > 0 ? `(${data.counts.needsYou}) Kiln` : "Kiln";
+    document.title = data && data.inbox.total > 0 ? `(${data.inbox.total}) Kiln` : "Kiln";
   }, [data]);
   useEffect(() => {
     if (!armed) return;
@@ -166,8 +147,10 @@ export function PipelinePage() {
     const passes = (c: CardView) => (!activeRepo || c.repo === activeRepo) && (!activeWorkflow || c.workflow === activeWorkflow);
     const filtered = (data?.cards ?? []).filter(passes);
     const older = (c: CardView) => c.column === "done" && c.latestEventAt !== undefined && Date.parse(c.latestEventAt) < cutoff;
-    return { cards: doneAll ? filtered : filtered.filter((c) => !older(c)), olderCount: filtered.filter(older).length };
+    return { cards: doneAll ? filtered : filtered.filter((c) => !older(c)), olderCount: filtered.filter(older).length, all: filtered };
   }, [data, activeRepo, activeWorkflow, doneAll]);
+
+  const shownIds = useMemo(() => new Set(shown.all.map((c) => c.jobId)), [shown]);
 
   const retryOne = useCallback(
     async (id: string) => {
@@ -222,13 +205,10 @@ export function PipelinePage() {
   if (!data) {
     return <p role="status" className="text-sm text-muted-foreground">{failed ? "Could not reach Kiln." : "Loading…"}</p>;
   }
-  const { counts, stats } = data;
-  const status = `${counts.running} running, ${counts.needsYou} ${counts.needsYou === 1 ? "needs" : "need"} you, ${counts.hand} ${counts.hand === 1 ? "needs" : "need"} a hand`;
-
-  const layout = COLUMNS.map((col) => {
-    const cards = shown.cards.filter((c) => c.column === col.id);
-    return { ...col, cards, slim: compact && cards.length === 0 };
-  });
+  const { counts } = data;
+  const status = statusLine(data);
+  const inboxShown = data.inbox.items.filter((item) => shownIds.has(item.jobId));
+  const olderToday = shown.all.filter((c) => c.column === "done" && !c.done?.today).length;
 
   return (
     <div className="flex h-full flex-col gap-4">
@@ -263,18 +243,6 @@ export function PipelinePage() {
         </span>
       </header>
 
-      <dl aria-label="Today" className="grid grid-cols-2 divide-x rounded-lg border bg-card sm:grid-cols-4">
-        <Stat
-          label="Spend today"
-          value={dollars(stats.spendUsd)}
-          note={stats.cap === null ? "no cap" : `of ${dollars(stats.cap)}`}
-          bad={stats.cap !== null && stats.spendUsd >= stats.cap}
-        />
-        <Stat label="Runs today" value={String(stats.runsFinished)} note={`${stats.runsStarted} started`} />
-        <Stat label="Failed today" value={String(stats.runsFailed)} note={stats.runsFailed === 0 ? "none" : "see Stats"} bad={stats.runsFailed > 0} />
-        <Stat label="Interventions" value={String(stats.interventions)} note="done by hand" />
-      </dl>
-
       <div className="flex flex-wrap gap-x-6 gap-y-1">
         <Filter label="Repo" options={data.repos} value={activeRepo} onPick={(v) => (store.set("kiln-repo", v), setRepo(v))} />
         <Filter label="Workflow" options={data.workflows} value={activeWorkflow} onPick={(v) => (store.set("kiln-workflow", v), setWorkflow(v))} />
@@ -295,52 +263,7 @@ export function PipelinePage() {
         />
       ) : (
       <div className="min-h-0 flex-1 overflow-auto">
-        <div
-          className="grid min-h-full gap-3"
-          style={{ gridTemplateColumns: layout.map((c) => (c.slim ? "3rem" : "minmax(13rem, 1fr)")).join(" ") }}
-        >
-          {layout.map((col) => (
-            <section key={col.id} aria-label={col.label} title={col.hint} data-column={col.id} className="flex min-w-0 flex-col gap-2 rounded-lg bg-muted/30 p-2">
-              {col.slim ? (
-                <div className="flex flex-col items-center gap-2 py-1 text-xs text-muted-foreground [writing-mode:vertical-rl]">
-                  <span>{col.label}</span>
-                  <span>0</span>
-                </div>
-              ) : (
-                <>
-                  <header className="flex items-center gap-2 px-1 text-sm font-medium">
-                    <col.Icon className="size-4 text-muted-foreground" aria-hidden="true" />
-                    <h3>{col.label}</h3>
-                    {col.cards.length > 0 && <span className="text-xs text-muted-foreground">{col.cards.length}</span>}
-                    {col.id === "queued" && <span className="text-xs font-normal text-muted-foreground">in launch order</span>}
-                  </header>
-                  {col.id === "needs-hand" && retryable.length > 0 && (
-                    <Button size="sm" variant="outline" aria-pressed={armed} onClick={() => void retryAll()}>
-                      {armed ? `Retry ${retryable.length} ${retryable.length === 1 ? "job" : "jobs"}? Click again` : `Retry all (${retryable.length})`}
-                    </Button>
-                  )}
-                  {col.cards.map((card) => (
-                    <JobCard key={card.jobId} card={card} onRetry={(id) => void retryOne(id)} retrying={retrying.has(card.jobId)} />
-                  ))}
-                  {col.cards.length === 0 && <p className="px-1 text-xs text-muted-foreground">{col.empty}</p>}
-                  {col.id === "done" && (shown.olderCount > 0 || doneAll) && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      aria-pressed={doneAll}
-                      onClick={() => {
-                        store.set("kiln-done-all", doneAll ? "off" : "on");
-                        setDoneAll(!doneAll);
-                      }}
-                    >
-                      {doneAll ? "Show this week only" : `Show ${shown.olderCount} older`}
-                    </Button>
-                  )}
-                </>
-              )}
-            </section>
-          ))}
-        </div>
+        <PipelineBoard cards={shown.all} inbox={inboxShown} compact={compact} olderCount={olderToday} doneAll={doneAll} onToggleDone={toggleDone} />
       </div>
       )}
     </div>
