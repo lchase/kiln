@@ -1227,14 +1227,14 @@ function repoList(config: LoadedKilnConfig): ServeRepo[] {
     .sort((left, right) => left.name.localeCompare(right.name));
 }
 
-/** What the Add job drawer offers: the repos, the workflows (and which need a test command), and the open jobs to run after. */
+/** What the Add job drawer offers: the repos, the workflows (and which need a test command), and the open jobs to run after (not cancelled: a cancelled upstream is never met). */
 function intakeDocument(state: LiveConfig) {
   const status = readStatus(state.config, undefined, pageHost());
   const needTest = new Set(workflowNamesNeedingTest(state.config.overlay.workflowsDir));
   return {
     repos: repoList(state.config),
     workflows: listWorkflowNames(state.config.overlay.workflowsDir).map((name) => ({ name, needsTest: needTest.has(name) })),
-    open: status.jobs.filter((job) => job.state !== "done").map((job) => ({ jobId: job.jobId, title: job.title })),
+    open: status.jobs.filter((job) => job.state !== "done" && job.state !== "cancelled").map((job) => ({ jobId: job.jobId, title: job.title })),
   };
 }
 

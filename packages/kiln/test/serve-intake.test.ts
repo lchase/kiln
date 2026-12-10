@@ -828,6 +828,11 @@ describe("serve config reload", () => {
       assert.ok(offered.workflows.some((workflow) => workflow.name === "feature"));
       assert.ok(offered.workflows.every((workflow) => typeof workflow.needsTest === "boolean"));
       assert.ok(offered.open.some((job) => job.jobId === id));
+      // A cancelled job is never a met dependency, so the drawer must not offer it.
+      const cancelled = runCli(["cancel", id], { cwd, home });
+      assert.equal(cancelled.status, 0, cancelled.stderr);
+      const after = JSON.parse((await text(`${server.url}/api/intake`)).body) as { open: { jobId: string }[] };
+      assert.ok(!after.open.some((job) => job.jobId === id));
 
       const raw = JSON.parse(readFileSync(configPath, "utf8")) as { maxAttempts?: number };
       raw.maxAttempts = 9;
