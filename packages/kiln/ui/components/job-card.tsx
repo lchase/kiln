@@ -28,12 +28,12 @@ const TIME = { hour: "numeric", minute: "2-digit" } as const;
 
 export const clock = (iso: string) => new Date(iso).toLocaleTimeString([], TIME);
 
-function Track({ card }: { card: CardView }) {
+export function Track({ card, quiet }: { card: CardView; quiet?: boolean }) {
   if (!card.track) return null;
   return (
     <div className="flex gap-0.5" role="img" aria-label={card.track.label}>
       {card.track.segs.map((seg, index) => (
-        <span key={index} title={seg.label} className={cn("h-1 flex-1 rounded-full", SEG[seg.cls])} />
+        <span key={index} title={seg.label} className={cn("h-1 flex-1 rounded-full", quiet && seg.cls === "current" ? "bg-changes" : SEG[seg.cls])} />
       ))}
     </div>
   );
