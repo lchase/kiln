@@ -443,11 +443,31 @@ themes with "show all", and Copy path with a read-only JSON view.
 Built: `/workflows.json` returns every workflow with its steps, containers, and skills (#142), but no page renders it.
 A skill check lists skill names and folder warnings. Local workflow and prompt overlays exist.
 
-Delta, needs item 3 for the rates: a list page with built-in and yours badges, a compact step strip, job counts, and
-first-pass approval rate per workflow. A Copy to edit action that records where it was copied from, and a diff against
-the original. A skills table with the steps that use each, an estimated token size, and a flag for skills no workflow
-names. Per-file prompt override status (matches or changed since the built-in changed) needs the built-in hash stored
-at copy time. An Add skill folder picker over the existing file browser.
+Delta, a workflow designer in three slices. Built-in workflows stay read-only. Yours live in the overlay folder
+(`<kiln config dir>/workflows/*.yaml`, set by `overlay.workflows`).
+
+1. A Workflows pane in Settings (matching `SettingsSkills.dc.html`) listing built-in and yours with badges and a compact
+   step strip. Copy to edit writes a new YAML into the overlay under a new name, with a first-line comment
+   `# kiln: copied from <name>`, and shows a diff against the current built-in. Delete is refused while a job or
+   trigger names the workflow. There is no rename: clone to the new name and delete the old one.
+2. A read-only graph of one workflow (item 49).
+3. A YAML editor with the live graph beside it. It validates as you type (debounced) and redraws the graph when the YAML
+   is valid. Save runs `yak inspect` and is blocked on failure. Beyond yak it only warns when an edit removes a gate
+   Kiln expects (approve, verify, land, evidence). Save is refused with "changed on disk, reload" if the file changed
+   since it was opened. There is no autosave. Override prompt copies one step's prompt to
+   `prompts/user/<workflow>-<step>.md` and rewrites only that step in the clone, because the prompts overlay resolves
+   `prompts/...` by relative path and a same-path copy would also change every built-in that uses the prompt.
+
+Rules for all three: a save applies to jobs launched after it (a job reads its workflow when it launches, so a queued job
+picks up an edit when it launches and a running job does not). The save, clone, and delete endpoints use the existing
+CSRF check, accept names matching `^[a-z0-9][a-z0-9-]*$` only, write only inside the overlay folder, and never overwrite
+a built-in. Command steps are labelled "runs a command on this machine". Slice 3 gets a security review before merge,
+because it writes files from HTTP.
+
+Later, needs item 3 for the rates: job counts and first-pass approval rate per workflow. Also later: a skills table with
+the steps that use each, an estimated token size, and a flag for skills no workflow names; per-file prompt override
+status (matches or changed since the built-in changed), which needs the built-in hash stored at copy time; and an Add
+skill folder picker over the existing file browser.
 
 ## Next: workflows and effects
 
@@ -688,16 +708,17 @@ Open questions:
 The graph data is already computed. `packages/kiln/src/workflow-view.ts` builds nodes, edges, and containers from
 `yak inspect` on the workflow a launch would run, and `GET /workflows.json` returns that (`packages/kiln/src/serve.ts`).
 No page draws it. Item 21 is a workflows list with a compact step strip, counts, and rates. This item draws one
-workflow and leaves it read-only. SuperPlane edits automations on a canvas
+workflow and leaves it read-only. It is slice 2 of the workflow designer in item 21, and the editor in slice 3 reuses it.
+SuperPlane edits automations on a canvas
 ([useCanvasData.ts](https://github.com/superplanehq/superplane/blob/4693a43/web_src/src/hooks/useCanvasData.ts)).
-A visual editor is in Not planned.
+A drag-and-drop canvas is in Not planned.
 
-Open questions:
-
-- Is the graph its own page for one workflow, or the step strip from item 21 drawn as boxes?
-- Does it show loops, maps, and parallel groups, or only the leaf steps in order?
-- What does a local overlay that replaces a built-in workflow show?
-- Is a static list of steps enough, so the graph is not worth a page?
+Decided: it is a page for one workflow inside the Workflows pane in Settings. It draws loops, maps, and parallel groups,
+not only the leaf steps. A local file that reuses a built-in name is an error entry, not an overlay that replaces it, so
+there is nothing to show for that case. Start with a `PhaseChain`-style view with parallel groups drawn as boxes. Add
+React Flow (`@xyflow/react`) with ELK for layout only if loops and maps make that unreadable on a real workflow. ELK
+rather than dagre, because dagre mislays sub-flows when a node inside a group connects to one outside it. Prototype
+both on one real workflow before choosing.
 
 ### 50. Multi-user Kiln
 
@@ -786,8 +807,8 @@ opinion matters, such as one of the reviewers.
 - Merging or approving on the operator's behalf. On its own pull requests Kiln may reply, resolve, and mark ready
   (item 4).
 - A live browser screencast. The Live run shows the newest screenshot instead.
-- A visual automation editor. Workflows stay files in the repo and the overlay, so a canvas would be a second place
-  they are defined.
+- A drag-and-drop workflow canvas. Workflows stay files in the repo and the overlay, so a canvas would be a second
+  place they are defined. A YAML editor that writes the same overlay file is in scope (item 21).
 - A dashboard or widget builder. The board is a fixed set of screens for reviewing jobs.
 - An integration catalog that does not ship code. A source is added when a real queue shows up and the code to read
   it exists (item 47).
