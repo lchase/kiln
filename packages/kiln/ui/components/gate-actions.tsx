@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
+import { useNoteDraft } from "@/components/note-card";
 import { post } from "@/lib/api";
 
 /** Which actions the server says apply to a job. Absent means not offered. */
@@ -41,12 +42,12 @@ export function useJobAction(jobId: string, done: (removed: boolean) => void) {
  * Remove, which ask for a second click. Each is a JSON POST with the CSRF header; the server's refusal shows inline.
  */
 export function GateActions({ jobId, flags, done }: { jobId: string; flags: ActionFlags; done: (removed: boolean) => void }) {
-  const [note, setNote] = useState("");
+  const { note, setNote, clear } = useNoteDraft(jobId);
   const [armed, setArmed] = useState<"stop" | "remove" | "">("");
   const { busy, error, run: send } = useJobAction(jobId, done);
   const run = async (action: string, body?: unknown) => {
     if (await send(action, body)) {
-      setNote("");
+      if (action === "revise" || action === "remove") clear();
       setArmed("");
     }
   };
@@ -83,14 +84,15 @@ export function GateActions({ jobId, flags, done }: { jobId: string; flags: Acti
       )}
       {flags.revise && (
         <form onSubmit={revise} className="flex gap-2">
-          <input
+          <textarea
+            rows={2}
             value={note}
             onChange={(event) => setNote(event.target.value)}
             maxLength={8000}
             required
             aria-label="Note for the next round"
             placeholder="Note for the next round"
-            className="h-9 min-w-0 flex-1 rounded-md border border-input bg-transparent px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="min-h-9 min-w-0 flex-1 resize-y rounded-md border border-input bg-transparent px-3 py-1.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
           <Button type="submit" variant="outline" disabled={busy}>Revise</Button>
         </form>

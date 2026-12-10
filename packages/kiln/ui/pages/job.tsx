@@ -185,7 +185,7 @@ export function JobPage({ jobId }: { jobId: string }) {
             <Timeline runs={data.body.timeline} />
           </Section>
         </div>
-        <SideRail side={data.body.side} cost={data.body.costParts} />
+        <SideRail side={data.body.side} cost={data.body.costParts} {...(data.now || actions.revise ? { noteJobId: data.jobId } : {})} />
       </div>
     </div>
   );
