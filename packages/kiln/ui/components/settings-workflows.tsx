@@ -89,6 +89,11 @@ function Row({ entry, reload }: { entry: WorkflowListEntry; reload: () => void }
         </strong>
         <span className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
           {entry.copiedFrom && <span>copied from {entry.copiedFrom}</span>}
+          {!entry.error && (
+            <Button variant="outline" size="sm" asChild>
+              <a href={`/workflows/${encodeURIComponent(entry.name)}`}>View steps</a>
+            </Button>
+          )}
           {entry.copiedFrom && (
             <Button variant="link" size="sm" disabled={busy} onClick={showDiff} aria-expanded={diff !== undefined}>
               {diff !== undefined ? "Hide diff" : `Diff against ${entry.copiedFrom}`}

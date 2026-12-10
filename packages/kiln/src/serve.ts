@@ -720,6 +720,22 @@ async function handle(
     return;
   }
 
+  const workflowPage = method === "GET" ? /^\/workflows\/([^/]+)$/.exec(path)?.[1] : undefined;
+  if (workflowPage !== undefined && !workflowPage.endsWith(".json")) {
+    let name = "";
+    try {
+      name = decodeURIComponent(workflowPage);
+    } catch {
+      /* a malformed name is unknown below */
+    }
+    if (!workflowEntries(config.overlay.workflowsDir).some((entry) => entry.name === name)) {
+      sendHtml(res, 404, renderMessagePage("Not found", `No workflow ${name || "with that name"}.`, config.boardTheme), secrets);
+      return;
+    }
+    sendUiShell(res, renderUiShell(config.boardTheme, csrf), secrets);
+    return;
+  }
+
   const jobPage = /^\/jobs\/([^/]+)$/.exec(path);
   if (jobPage?.[1]) {
     const jobId = parseJobId(jobPage[1]);

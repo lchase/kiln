@@ -451,8 +451,11 @@ Delta, a workflow designer in three slices. Built-in workflows stay read-only. Y
    `# kiln: copied from <name>`, and shows a diff against the current built-in. Delete is refused while a job or
    trigger names the workflow. There is no rename: clone to the new name and delete the old one.
 2. A read-only graph of one workflow (item 49).
-3. A YAML editor with the live graph beside it. It validates as you type (debounced) and redraws the graph when the YAML
-   is valid. Save runs `yak inspect` and is blocked on failure. Beyond yak it only warns when an edit removes a gate
+3. A full-screen editor page: a code editor (CodeMirror, with line numbers and inline error markers) and the live graph
+   side by side. It validates as you type (debounced) and redraws the graph when the YAML is valid. Clicking a step
+   opens a step panel whose model, skills, and prompt override are editable: a change rewrites that part of the YAML and
+   the editor updates. Structure (adding, removing, or reordering steps, and `needs`) is edited in the YAML only, and
+   there is no drag-and-drop or drawing of connections. Save runs `yak inspect` and is blocked on failure. Beyond yak it only warns when an edit removes a gate
    Kiln expects (approve, verify, land, evidence). Save is refused with "changed on disk, reload" if the file changed
    since it was opened. There is no autosave. Override prompt copies one step's prompt to
    `prompts/user/<workflow>-<step>.md` and rewrites only that step in the clone, because the prompts overlay resolves
@@ -704,6 +707,12 @@ Open questions:
 - Does the History page from item 15 stay a list of finished jobs?
 
 ### 49. A read-only step graph of a workflow
+
+Built (slice 2 of item 21): a page at `/workflows/<name>`, linked from the Workflows list with View steps. Steps flow
+top to bottom in rows by how far they sit from the start, with only direct dependencies drawn, a dashed box around each
+loop or map, and a step panel (model, needs, produces, skills, tools, prompt) for the selected step. The layout is
+`ui/lib/workflow-layout.ts`, and it needed no graph library: a transitive reduction keeps the edges readable on the
+13-step feature workflow. The text below is the plan it followed.
 
 The graph data is already computed. `packages/kiln/src/workflow-view.ts` builds nodes, edges, and containers from
 `yak inspect` on the workflow a launch would run, and `GET /workflows.json` returns that (`packages/kiln/src/serve.ts`).

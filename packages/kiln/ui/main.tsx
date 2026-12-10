@@ -13,6 +13,7 @@ import { StepPage } from "@/pages/step";
 import { TextPage } from "@/pages/text";
 import { TodayPage } from "@/pages/today";
 import { TriggersPage } from "@/pages/triggers";
+import { WorkflowPage } from "@/pages/workflow";
 
 const inbox = location.pathname === "/inbox";
 const path = location.pathname;
@@ -21,13 +22,14 @@ const step = /^\/jobs\/([^/]+)\/steps\/([^/]+)$/.exec(path);
 const text = /^\/jobs\/([^/]+)\/(spec|log|findings)$/.exec(path);
 const settings = path === "/settings" || path.startsWith("/settings/");
 const repoName = /^\/repos\/([^/]+)$/.exec(path)?.[1];
+const workflowName = /^\/workflows\/([^/]+)$/.exec(path)?.[1];
 const section =
   path === "/stats" ? "stats"
   : path === "/report" ? "report"
   : path === "/triggers" ? "triggers"
   : path === "/history" ? "history"
   : path === "/repos" || repoName ? "repos"
-  : settings ? "settings"
+  : settings || workflowName ? "settings"
   : inbox ? "inbox"
   : "pipeline";
 const page = path === "/history" ? (
@@ -42,6 +44,8 @@ const page = path === "/history" ? (
   <TodayPage />
 ) : path === "/triggers" ? (
   <TriggersPage />
+) : workflowName ? (
+  <WorkflowPage name={decodeURIComponent(workflowName)} />
 ) : settings ? (
   <SettingsPage />
 ) : jobId ? (
