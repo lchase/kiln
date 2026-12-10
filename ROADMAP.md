@@ -32,8 +32,8 @@ preflight checks.
 
 **Kiln is an open source, single-operator, local-first tool.** One person runs it on their own machine, for work
 repos and personal repos alike. State stays derived from files in the kiln home. A hosted worker fleet, multi-tenant
-scheduling, and org-wide administration are out of scope. A remote sandbox is a place to run one step, not a second
-control plane.
+scheduling, and org-wide administration are not scheduled. Whether to build any of that is item 50. A remote sandbox
+is a place to run one step, not a second control plane.
 
 Two things follow. Nothing specific to one employer goes in this repository: that belongs in the local overlay.
 And one operator needs to keep work and personal use apart, which `KILN_HOME` already allows (one kiln home each,
@@ -242,7 +242,9 @@ panel and Inbox items.
 
 The engine does not wait for screens. A pull request panel on the job page (each thread and its disposition) and
 `needs-you` threads in the Inbox (item 10) follow it. The replies and resolves are effects (item 22); until that item
-lands they are written as host-side code beside the existing fix loop.
+lands they are written as host-side code beside the existing fix loop. SuperPlane publishes a merge-confidence pull
+request check and answers review threads in its verify stage
+([.superplane/super.yml](https://github.com/superplanehq/superplane/blob/4693a43/.superplane/super.yml)).
 
 ### 41. Keep serve responsive
 
@@ -271,7 +273,8 @@ branch. Credentials are short-lived and scoped to that branch. Land, push, and `
 Kiln does not refine requirements, and that stays true. It can still refuse to waste a run. Flag a spec that has no
 testable acceptance criteria, names no behaviour, is too large for one pull request, is a likely duplicate, or
 describes an issue a merged change already delivered, before the job is queued.
-The operator can override.
+The operator can override. SuperPlane scores readiness and asks questions on an unclear draft before the work starts
+([draftReadiness.ts](https://github.com/superplanehq/superplane/blob/4693a43/web_src/src/pages/factories/lib/draftReadiness.ts)).
 
 ### 7. Replay evals
 
@@ -348,7 +351,11 @@ Delta, needs item 11 for claims that land mid-step: a tab strip (Activity, Previ
 existing parts, a stacked cost bar, and a "step N of M, elapsed, sandbox" line. Claims appear while the step runs, read
 from the job's worktree, with a tolerant parser for a half-written file. The Preview tab shows the newest screenshot
 the evidence step saved; a true live screencast is not planned, because it widens the sandbox surface. A draft of the
-note for the next round can live in the browser. "Pause after this step" is item 27.
+note for the next round can live in the browser. "Pause after this step" is item 27. SuperPlane pushes work-order
+updates over a websocket
+([useFactoryWebsocket.ts](https://github.com/superplanehq/superplane/blob/4693a43/web_src/src/hooks/useFactoryWebsocket.ts))
+and streams active runner logs
+([active-runner-task-log-storage.md](https://github.com/superplanehq/superplane/blob/4693a43/docs/design/active-runner-task-log-storage.md)).
 
 ### 14. Pipeline
 
@@ -506,13 +513,208 @@ into the spec, which writes the addition to the job's spec and re-runs the appro
 
 A Test this repo button on the Repo page that runs six probes with timings: clean checkout, worktree add and remove,
 sandbox image, egress, the test command in the sandbox, and a push check. Store the last result and when it ran. Reuses
-the sandbox probe and adds the rest.
+the sandbox probe and adds the rest. Run the health check automatically when a repo is added, not only from the
+button, since a missing test command surfaces only at launch (`configLaunchBlock` in `packages/kiln/src/driver.ts`,
+lines 2027-2034).
 
 ### 30. Blocked-host requests
 
 The sandbox proxy blocks a host silently. Yak emits the denied host, Kiln writes a `sandbox.blocked` event with the
 step and repo, and the Inbox gets a request item that can allow the host once or save it. The sandbox settings screen
 gets a blocked-in-seven-days table with an Allow action, and allowlists gain a per-repo layer. Needs item 2 and yak.
+
+## To de-FOG
+
+These are candidates from a SuperPlane comparison on Dec 9, 2026, against that repo's main at `4693a43`. None is
+scheduled. Each one goes through a de-FOG pass, which writes down the problem, who it is for, the scope, and the
+acceptance checks, before it moves into Now or Next.
+
+### 42. Per-run environment for worktrees
+
+This is the highest-value candidate here. A run worktree is a plain `git worktree add -b yak/<runId>`
+(`createWorktree` in `packages/yak/src/util/git.ts`, lines 49-70), called when the run starts
+(`packages/yak/src/engine/run.ts`, lines 246-258). Resume recreates a missing worktree
+(`materializeRunWorktree` in the same file, lines 144-165, called at lines 396-397) and leaves an existing one in
+place. A map
+step makes a nested worktree per item (`packages/yak/src/steps/map.ts`, lines 110-135). The environment Kiln adds is
+`KILN_*` variables on top of the process environment (`packages/kiln/src/driver.ts`, lines 1807-1815 on a fix round,
+lines 2155-2165 on the main launch). Cleanup is git only. `applyOne` in `packages/kiln/src/worktrees.ts` (lines
+161-212) snapshot-commits a dirty tree, runs `git worktree remove`, and deletes the branch when that is safe. There
+is no teardown command before the remove. Cancelled jobs and failed or dead runs already take that path (`planOne`,
+lines 118 and 123). A crash is a dead run. The jobs-at-once cap is factory-wide (`maxConcurrent` in
+`packages/kiln/src/config.ts`, line 59). SuperPlane runs setup commands on each runner task after checkout
+([workspace_agent_resources.go](https://github.com/superplanehq/superplane/blob/4693a43/pkg/components/runner/workspace_agent_resources.go)),
+passes secrets in as environment through `environmentFrom`
+([environment.go](https://github.com/superplanehq/superplane/blob/4693a43/pkg/components/runner/environment.go)), and
+uses one container per task
+([docker_executor.go](https://github.com/superplanehq/superplane/blob/4693a43/pkg/runners/agent/docker_executor.go)).
+It has no port slots. Items 1 and 2 contain the agent. This prepares the worktree the repo's own commands run in.
+
+The proposal to de-FOG is a per-repo setup block in the Kiln config: a list of gitignored files to copy into the
+worktree (copy, not symlink), a setup command, and a teardown command that runs before `git worktree remove`. Each
+concurrent run takes a port slot and exports that base port plus `COMPOSE_PROJECT_NAME=kiln-<runId>`, with the run id
+lowercased. An optional per-repo cap limits how many of that repo's runs are in flight. Setup runs again on resume,
+including when the worktree was kept, and it applies to map-item worktrees. It has to work on Podman. Whether Podman
+compose honours `COMPOSE_PROJECT_NAME` is unverified.
+
+Open questions:
+
+- Which gitignored files are copied, and is that list per repo or a convention in the checkout?
+- Does the setup command run on the host, and what is it allowed to start?
+- How is a port slot taken and given back on cancel, crash, and resume?
+- If Podman compose ignores `COMPOSE_PROJECT_NAME`, what keeps two runs from sharing a project name?
+
+### 43. Steer a running job
+
+A running job cannot take a new instruction. `kiln revise` stores a note and sends the job around again from a gate
+(`reviseJob` in `packages/kiln/src/driver.ts`, line 761). `kiln pause` stops new launches and leaves the running job
+alone (`packages/kiln/src/cli.ts`, lines 112-113). Item 27 pauses after the current step ends. Steering would send a
+message into the step.
+SuperPlane's `send_task_message` stores a message for the refinement agent on a draft task and does not wait for a
+reply
+([tools.go](https://github.com/superplanehq/superplane/blob/4693a43/pkg/mcpserver/tools.go)).
+The session records the wait
+([factory_planning_session.go](https://github.com/superplanehq/superplane/blob/4693a43/pkg/models/factory_planning_session.go)).
+That tool writes to the refinement session on a draft task.
+
+Open questions:
+
+- Should a message reach the agent inside the current step, or only once that step has ended?
+- What happens to a message that arrives after the step has finished?
+- Is this a separate action from item 27, and does the intervention ledger record it?
+- SuperPlane's tool is for a draft. Is the Kiln need a running build, a gate, or both?
+
+### 44. Hand off from the editor over MCP
+
+Jobs are added from the CLI (`kiln add` in `packages/kiln/src/cli.ts`) and from `POST /api/jobs` (`intakeJobs` in
+`packages/kiln/src/intake-http.ts`), using a prompt, a spec file, a tickets folder, or Jira. Kiln has no MCP server,
+so an editor cannot create a job or read a report except through that CLI or HTTP call. SuperPlane's `create_task`,
+`hand_off_task`, and `get_task_report` create a draft, hand a plan to Implement or Verify, and return usage, pull
+requests, and runs
+([tools.go](https://github.com/superplanehq/superplane/blob/4693a43/pkg/mcpserver/tools.go)).
+Verify tracks open pull requests and does not start an agent. The CLI and `POST /api/jobs` remain the intake.
+Webhook ingress (item 33) is a separate door.
+
+Open questions:
+
+- Is the caller an editor on the operator's machine, using the same localhost token as the board?
+- Does a hand-off create a job from a spec, attach an existing pull request, or both?
+- Which of create, hand-off, and report belong in a first slice?
+- What should the editor read back while the job is still running?
+
+### 45. Outcome metrics
+
+Item 3 already plans the numbers the board lacks: spend, stalls, retries, first-pass approval, time from queued to
+merged, and cost per merged pull request, from the event log plus one merged-pull-request source. This asks whether
+merged throughput, cycle time, success rate, and cost per job are that same aggregator or a separate report.
+SuperPlane's velocity query lists pull requests that merged or closed unmerged in a window, and the hours from first
+execution to close
+([factory_velocity.go](https://github.com/superplanehq/superplane/blob/4693a43/pkg/models/factory_velocity.go)).
+Cost is recorded on its own spend rows, in micros
+([workspace_usage_event.go](https://github.com/superplanehq/superplane/blob/4693a43/pkg/models/workspace_usage_event.go)).
+
+Open questions:
+
+- Once item 3 records a merged pull request, which of these four numbers is still missing?
+- Is success a merged pull request, a first-pass approval, or a job that finished without a person?
+- Is cost per job the dollars already stored on the job, retries and fix rounds included?
+- Who reads the report, and is it `kiln ledger`, the board, or both?
+
+### 46. Visual evidence and a preview-deploy check
+
+The unattended evidence step runs scripts only. Item 26 adds a folder for screenshots, video, and request
+transcripts, a per-repo command to start the app, and a probe for when it is ready. A preview deploy, and a check
+that the deploy worked, are separate from that. SuperPlane attaches a run that captures screenshots or a short video
+to the pull request
+([visual_evidence_run.go](https://github.com/superplanehq/superplane/blob/4693a43/pkg/models/visual_evidence_run.go)),
+and its verify stage deploys to a preview
+([.superplane/super.yml](https://github.com/superplanehq/superplane/blob/4693a43/.superplane/super.yml)).
+
+Open questions:
+
+- Is the preview deploy a check that must pass, or only a place to capture what item 26 stores?
+- Who supplies the deploy command, and where does the URL go in the evidence?
+- Does a failed preview mean the deploy failed, the probe failed, or a screenshot is missing?
+- Does this wait for item 26, or is a preview URL useful before browser capture exists?
+
+### 47. More intake sources
+
+Intake today is a spec file, a prompt, a tickets folder, and Jira, and triggers cover cron, Jira, pull requests, and
+review requests (`packages/kiln/src/intake-http.ts`, `packages/kiln/src/triggers.ts`). A further source is added only
+when a real one shows up. SuperPlane also starts work from GitHub issues
+([issue-intake.canvas.yaml](https://github.com/superplanehq/superplane/blob/4693a43/pkg/grpc/actions/factories/templates/github/issue-intake.canvas.yaml)),
+Linear
+([linear_intake.go](https://github.com/superplanehq/superplane/blob/4693a43/pkg/grpc/actions/factories/linear_intake.go)),
+Sentry
+([sentry_intake.go](https://github.com/superplanehq/superplane/blob/4693a43/pkg/grpc/actions/factories/sentry_intake.go)),
+Dependabot
+([search_dependabot_intake_setup_items.go](https://github.com/superplanehq/superplane/blob/4693a43/pkg/grpc/actions/factories/search_dependabot_intake_setup_items.go)),
+and a schedule
+([scheduled_intake_template.go](https://github.com/superplanehq/superplane/blob/4693a43/pkg/grpc/actions/factories/scheduled_intake_template.go)).
+Cron triggers already start work on a schedule (item 17). A catalog entry that does not ship code is in Not planned.
+
+Open questions:
+
+- Which source has a queue the CLI, the tickets folder, and Jira polling cannot see?
+- Does a new source reuse triggers and routes, or does it need its own workflow?
+- What would GitHub issues add on top of the pull request and review triggers?
+- Is a scheduled intake different from the cron trigger that already creates a job?
+
+### 48. A History tab on the job page
+
+The job page already has an Event history section, one list per run (`timelineOf` in `packages/kiln/src/job-view.ts`,
+drawn by `Timeline` in `packages/kiln/ui/components/job-body.tsx`, under the timeline section in
+`packages/kiln/ui/pages/job.tsx`). Each run is its own list, under a section on the page. The
+History item in the navigation is a list of finished jobs (`packages/kiln/ui/pages/history.tsx`). Item 15 is the
+design pass for that page. SuperPlane's task page is one chronological stream of the task's events
+([WorkOrderActivityTimeline.tsx](https://github.com/superplanehq/superplane/blob/4693a43/web_src/src/pages/factories/WorkOrderActivityTimeline.tsx)).
+The live view of a running step stays item 13.
+
+Open questions:
+
+- Is this a tab on the job page, or one stream in the Event history section that is already there?
+- Which events belong in it, and which stay on the live run (item 13)?
+- Does the stream cross retries and fix rounds, or stay split by run?
+- Does the History page from item 15 stay a list of finished jobs?
+
+### 49. A read-only step graph of a workflow
+
+The graph data is already computed. `packages/kiln/src/workflow-view.ts` builds nodes, edges, and containers from
+`yak inspect` on the workflow a launch would run, and `GET /workflows.json` returns that (`packages/kiln/src/serve.ts`).
+No page draws it. Item 21 is a workflows list with a compact step strip, counts, and rates. This item draws one
+workflow and leaves it read-only. SuperPlane edits automations on a canvas
+([useCanvasData.ts](https://github.com/superplanehq/superplane/blob/4693a43/web_src/src/hooks/useCanvasData.ts)).
+A visual editor is in Not planned.
+
+Open questions:
+
+- Is the graph its own page for one workflow, or the step strip from item 21 drawn as boxes?
+- Does it show loops, maps, and parallel groups, or only the leaf steps in order?
+- What does a local overlay that replaces a built-in workflow show?
+- Is a static list of steps enough, so the graph is not worth a page?
+
+### 50. Multi-user Kiln
+
+Considering, not now. Kiln is one operator on one machine. A second kiln home (`KILN_HOME`) keeps work and personal
+use apart, and state stays in files under that home. This asks whether more than one person should use one Kiln, and
+it replaces the Not planned line that ruled a hosted, multi-user Kiln out. Building it would pull in organizations
+([organization.go](https://github.com/superplanehq/superplane/blob/4693a43/pkg/models/organization.go)),
+role-based access
+([service.go](https://github.com/superplanehq/superplane/blob/4693a43/ee/rbac/service.go)),
+single sign-on
+([sso.md](https://github.com/superplanehq/superplane/blob/4693a43/docs/design/sso.md)),
+owner suggestions ranked from who recently changed the paths a task touches
+([taskowner.go](https://github.com/superplanehq/superplane/blob/4693a43/pkg/factories/taskowner/taskowner.go)),
+and cloud runners
+([fleets](https://github.com/superplanehq/superplane/blob/4693a43/pkg/fleets/README.md)).
+None of these get built before this item is de-FOGged.
+
+Open questions:
+
+- Is this a hosted service or one shared local server, and what identity and auth does that require?
+- Where do per-user Jira and Claude credentials live, and how does company config stay out of shared storage?
+- Who approves a gate when more than one person can see the job, and is the spend cap per user?
+- Does owner routing read a CODEOWNERS file, follow recent authors the way SuperPlane does, or stay undecided until this item says which?
 
 ## Later
 
@@ -577,5 +779,10 @@ opinion matters, such as one of the reviewers.
   (item 24).
 - Merging or approving on the operator's behalf. On its own pull requests Kiln may reply, resolve, and mark ready
   (item 4).
-- A hosted, multi-user Kiln.
 - A live browser screencast. The Live run shows the newest screenshot instead.
+- A visual automation editor. Workflows stay files in the repo and the overlay, so a canvas would be a second place
+  they are defined.
+- A dashboard or widget builder. The board is a fixed set of screens for reviewing jobs.
+- An integration catalog that does not ship code. A source is added when a real queue shows up and the code to read
+  it exists (item 47).
+- Hosted models or credits. The operator brings their own model credential, and Kiln does not sell model use.
