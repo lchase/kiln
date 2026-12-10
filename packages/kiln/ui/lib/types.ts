@@ -314,3 +314,40 @@ export interface WorkflowListEntry {
     containers: { kind: string; id: string; steps: string[]; maxIterations?: number | null; parent?: string | null }[];
   };
 }
+
+/** The prompt a step uses, as `GET /workflows/<name>.json` returns it. */
+export type WorkflowNodePrompt =
+  | { preambleRel: string; preamble: string; factoryRel: string | null; factory: string | null }
+  | { inline: string }
+  | { file: string };
+
+/** One step of a workflow, as `GET /workflows/<name>.json` returns it. */
+export interface WorkflowStep {
+  id: string;
+  kind: string;
+  model: string | null;
+  needs: string[];
+  produces: string | null;
+  tools: string[] | null;
+  skills: "all" | string[] | null;
+  schemaFields: string[];
+  schemaName?: string;
+  prompt: WorkflowNodePrompt | null;
+  container: string | null;
+}
+
+/** One workflow in full: every step, how they depend on each other, and the loops around them. */
+export interface WorkflowDetail {
+  name: string;
+  source: "built-in" | "user";
+  error?: string;
+  view?: {
+    nodes: WorkflowStep[];
+    edges: { from: string; to: string; artifact: string; previousRound?: true }[];
+    containers: (
+      | { kind: "loop"; id: string; until: string; maxIterations: number | null; steps: string[] }
+      | { kind: "map"; id: string; over: string; steps: string[] }
+      | { kind: "parallel"; id: string; steps: string[]; parent: string | null }
+    )[];
+  };
+}

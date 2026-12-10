@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -348,5 +348,39 @@ describe("workflow JSON routes", () => {
       assert.equal(body.includes(repo), false, "body has the repo path");
       assert.equal(body.includes(root), false, "body has the package path");
     }
+  });
+});
+
+describe("workflow page and file routes", () => {
+  it("serve the page, and clone, diff and delete only with the CSRF token", async () => {
+    const { dir, home, workflowsDir } = kilnHome();
+    const serve = await startServe(dir, home);
+    assert.equal((await fetch(`${serve.url}/workflows/feature`)).status, 200);
+    assert.equal((await fetch(`${serve.url}/workflows/nope`)).status, 404);
+
+    const send = (path: string, body: unknown, token?: string) =>
+      fetch(`${serve.url}${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(token ? { "X-Kiln-CSRF": token } : {}) },
+        body: JSON.stringify(body),
+      });
+    assert.equal((await send("/api/workflows/clone", { from: "fix", name: "mine" })).status, 403);
+    assert.equal(existsSync(join(workflowsDir, "mine.yaml")), false);
+
+    const shell = await (await fetch(`${serve.url}/`)).text();
+    const token = /data-csrf="([^"]+)"/.exec(shell)?.[1];
+    assert.ok(token, "the shell carries the CSRF token");
+
+    assert.equal((await send("/api/workflows/clone", { from: "fix", name: "mine" }, token)).status, 200);
+    assert.equal((await send("/api/workflows/clone", { from: "fix", name: "../escape" }, token)).status, 400);
+    assert.equal((await send("/api/workflows/clone", { from: "fix", name: "feature" }, token)).status, 409);
+    const diff = await fetch(`${serve.url}/api/workflows/mine/diff`);
+    assert.deepEqual(await diff.json(), { copiedFrom: "fix", diff: "" });
+    const listed = (await (await fetch(`${serve.url}/workflows.json`)).json()) as { workflows: (WorkflowViewEntry & { copiedFrom?: string })[] };
+    assert.equal(listed.workflows.find((entry) => entry.name === "mine")?.copiedFrom, "fix");
+
+    assert.equal((await send("/api/workflows/delete", { name: "fix" }, token)).status, 409);
+    assert.equal((await send("/api/workflows/delete", { name: "mine" }, token)).status, 200);
+    assert.equal(existsSync(join(workflowsDir, "mine.yaml")), false);
   });
 });
