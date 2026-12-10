@@ -43,8 +43,8 @@ export function JobRow({
   onQueue,
 }: {
   card: CardView;
-  onRetry: (id: string) => void;
-  retrying: boolean;
+  onRetry?: (id: string) => void;
+  retrying?: boolean;
   /** Run next, Hold and Release on a queued row. Without it the row has no queue buttons. */
   onQueue?: (id: string, action: "next" | "hold" | "release") => void;
 }) {
@@ -89,7 +89,7 @@ export function JobRow({
           icon={<TriangleAlert className="size-4 text-human" aria-hidden="true" />}
           action={
             <>
-              {h.retry && (
+              {h.retry && onRetry && (
                 <Button size="sm" variant="outline" disabled={retrying} onClick={() => onRetry(card.jobId)}>
                   {retrying ? "Retrying…" : "Retry"}
                 </Button>

@@ -1,12 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { CircleCheck, Hand, Hourglass, Play, ChevronsLeftRightEllipsis, ChevronsRightLeft } from "lucide-react";
-import { AskBand, JobRow } from "@/components/job-row";
-import { PipelineBoard } from "@/components/pipeline-board";
+import { useEffect, useMemo, useState } from "react";
+import { CircleCheck, Hourglass, Play, ChevronsLeftRightEllipsis, ChevronsRightLeft } from "lucide-react";
+import { JobRow } from "@/components/job-row";
+import { NeedsYouBand, PipelineBoard } from "@/components/pipeline-board";
 import { Button } from "@/components/ui/button";
 import { usePoll } from "@/hooks/use-poll";
-import { post } from "@/lib/api";
 import { statusLine } from "@/lib/pipeline-board";
-import type { CardView, Column, PipelineView } from "@/lib/types";
+import type { CardView, Column, InboxGlance, PipelineView } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const DONE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000; // finished work older than this folds away
@@ -16,22 +15,33 @@ const store = {
   set: (key: string, value: string) => localStorage.setItem(key, value),
 };
 
-function Filter({ label, options, value, onPick }: { label: string; options: string[]; value: string; onPick: (v: string) => void }) {
+/** A row of filter pills like the Inbox's. `dashed` marks the workflow hint pills of the mock. */
+function Pills({ label, all, options, value, onPick, dashed }: {
+  label: string;
+  all: string;
+  options: string[];
+  value: string;
+  onPick: (v: string) => void;
+  dashed?: boolean;
+}) {
   return (
-    <div className="flex flex-wrap items-center gap-1">
-      <span className="text-xs text-muted-foreground">{label}</span>
+    <nav aria-label={label} className="flex flex-wrap items-center gap-2">
       {["", ...options].map((option) => (
         <Button
           key={option || "all"}
-          size="sm"
-          variant={value === option ? "secondary" : "ghost"}
+          variant="outline"
           aria-pressed={value === option}
           onClick={() => onPick(option)}
+          className={cn(
+            "h-8 rounded-full px-3 text-[13px] text-muted-foreground",
+            dashed && "border-dashed",
+            value === option && "border-foreground bg-foreground text-background hover:bg-foreground/90 hover:text-background dark:bg-foreground dark:hover:bg-foreground/90",
+          )}
         >
-          {option || "All"}
+          {option || all}
         </Button>
       ))}
-    </div>
+    </nav>
   );
 }
 
@@ -45,40 +55,30 @@ function initialView(): View {
 }
 
 const LANES: { id: Column; label: string; Icon: typeof Play }[] = [
-  { id: "needs-hand", label: "Needs a hand", Icon: Hand },
   { id: "running", label: "Running", Icon: Play },
   { id: "queued", label: "Queued", Icon: Hourglass },
   { id: "done", label: "Finished", Icon: CircleCheck },
 ];
 
-/** The Pipeline in order of what needs you: a band per decision, then what is stuck, running, queued and finished. */
-function ListView({
+/** The Table: a band per Inbox row (stuck jobs too), then running, queued and finished jobs as rows. */
+function TableView({
   cards,
+  inbox,
   olderCount,
   doneAll,
   toggleDone,
-  retryable,
-  armed,
-  retryAll,
-  onRetry,
-  retrying,
 }: {
   cards: CardView[];
+  inbox: InboxGlance[];
   olderCount: number;
   doneAll: boolean;
   toggleDone: () => void;
-  retryable: number;
-  armed: boolean;
-  retryAll: () => void;
-  onRetry: (id: string) => void;
-  retrying: ReadonlySet<string>;
 }) {
-  const waiting = cards.filter((c) => c.column === "needs-you");
-  if (cards.length === 0) return <p className="text-sm text-muted-foreground">No jobs.</p>;
+  if (cards.length === 0 && inbox.length === 0) return <p className="text-sm text-muted-foreground">No jobs.</p>;
   return (
     <div className="flex flex-col gap-4">
-      {waiting.length > 0 ? (
-        waiting.map((card) => <AskBand key={card.jobId} card={card} />)
+      {inbox.length > 0 ? (
+        inbox.map((item) => <NeedsYouBand key={item.jobId} item={item} />)
       ) : (
         <p className="flex items-center gap-2 text-sm text-muted-foreground">
           <CircleCheck className="size-4 text-pass" aria-hidden="true" />
@@ -94,15 +94,10 @@ function ListView({
               <lane.Icon className="size-4 text-muted-foreground" aria-hidden="true" />
               <h3>{lane.label}</h3>
               <span className="text-xs text-muted-foreground">{rows.length}</span>
-              {lane.id === "needs-hand" && retryable > 0 && (
-                <Button size="sm" variant="outline" className="ml-auto" aria-pressed={armed} onClick={retryAll}>
-                  {armed ? `Retry ${retryable} ${retryable === 1 ? "job" : "jobs"}? Click again` : `Retry all (${retryable})`}
-                </Button>
-              )}
             </header>
             <div className="divide-y">
               {rows.map((card) => (
-                <JobRow key={card.jobId} card={card} onRetry={onRetry} retrying={retrying.has(card.jobId)} />
+                <JobRow key={card.jobId} card={card} />
               ))}
             </div>
           </section>
@@ -117,27 +112,18 @@ function ListView({
   );
 }
 
-/** The Pipeline, in the Columns or the List view. Both share the header, stats, filters and finished cap. */
+/** The Pipeline, as a Board or a Table. Both share the header, filters and finished cap. */
 export function PipelinePage() {
-  const { data, failed, refresh } = usePoll<PipelineView>("/api/pipeline");
+  const { data, failed } = usePoll<PipelineView>("/api/pipeline");
   const [view, setView] = useState<View>(initialView);
   const [compact, setCompact] = useState(() => store.get("kiln-compact") !== "off");
   const [repo, setRepo] = useState(() => store.get("kiln-repo"));
   const [workflow, setWorkflow] = useState(() => store.get("kiln-workflow"));
   const [doneAll, setDoneAll] = useState(() => store.get("kiln-done-all") === "on");
-  const [armed, setArmed] = useState(false);
-  const [note, setNote] = useState("");
-  const [retrying, setRetrying] = useState<ReadonlySet<string>>(new Set());
 
   useEffect(() => {
     document.title = data && data.inbox.total > 0 ? `(${data.inbox.total}) Kiln` : "Kiln";
   }, [data]);
-  useEffect(() => {
-    if (!armed) return;
-    const timer = setTimeout(() => setArmed(false), 6000);
-    return () => clearTimeout(timer);
-  }, [armed]);
-
   // A saved filter for a repo or workflow that no longer exists would hide everything.
   const activeRepo = data && data.repos.includes(repo) ? repo : "";
   const activeWorkflow = data && data.workflows.includes(workflow) ? workflow : "";
@@ -151,47 +137,6 @@ export function PipelinePage() {
   }, [data, activeRepo, activeWorkflow, doneAll]);
 
   const shownIds = useMemo(() => new Set(shown.all.map((c) => c.jobId)), [shown]);
-
-  const retryOne = useCallback(
-    async (id: string) => {
-      setRetrying((was) => new Set(was).add(id));
-      try {
-        await post(`/api/jobs/${encodeURIComponent(id)}/retry`);
-      } catch {
-        setNote("Retry failed.");
-      } finally {
-        setRetrying((was) => {
-          const next = new Set(was);
-          next.delete(id);
-          return next;
-        });
-        refresh();
-      }
-    },
-    [refresh],
-  );
-
-  const retryable = shown.cards.filter((c) => c.column === "needs-hand" && c.hand?.retry);
-  const retryAll = async () => {
-    if (!armed) {
-      setArmed(true);
-      return;
-    }
-    setArmed(false);
-    let ok = 0;
-    const failures = new Set<string>();
-    for (const [index, card] of retryable.entries()) {
-      setNote(`Retrying ${index + 1} of ${retryable.length}…`);
-      try {
-        await post(`/api/jobs/${encodeURIComponent(card.jobId)}/retry`);
-        ok += 1;
-      } catch {
-        failures.add("request failed");
-      }
-    }
-    setNote(`Retried ${ok} ${ok === 1 ? "job" : "jobs"}.${failures.size ? ` Skipped ${retryable.length - ok}.` : ""}`);
-    refresh();
-  };
 
   const chooseView = (next: View) => {
     document.cookie = `kiln-board=${next}; path=/; max-age=31536000; SameSite=Lax`;
@@ -219,12 +164,12 @@ export function PipelinePage() {
           {status}
         </p>
         <span className="ml-auto flex items-center gap-2">
-          <span role="group" aria-label="Board view" className="flex gap-1">
-            <Button size="sm" variant={view === "list" ? "secondary" : "ghost"} aria-pressed={view === "list"} onClick={() => chooseView("list")}>
-              List
-            </Button>
+          <span role="group" aria-label="View" className="flex gap-1">
             <Button size="sm" variant={view === "columns" ? "secondary" : "ghost"} aria-pressed={view === "columns"} onClick={() => chooseView("columns")}>
-              Columns
+              Board
+            </Button>
+            <Button size="sm" variant={view === "list" ? "secondary" : "ghost"} aria-pressed={view === "list"} onClick={() => chooseView("list")}>
+              Table
             </Button>
           </span>
           {view === "columns" && <Button
@@ -243,24 +188,13 @@ export function PipelinePage() {
         </span>
       </header>
 
-      <div className="flex flex-wrap gap-x-6 gap-y-1">
-        <Filter label="Repo" options={data.repos} value={activeRepo} onPick={(v) => (store.set("kiln-repo", v), setRepo(v))} />
-        <Filter label="Workflow" options={data.workflows} value={activeWorkflow} onPick={(v) => (store.set("kiln-workflow", v), setWorkflow(v))} />
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <Pills label="Repo" all="All repos" options={data.repos} value={activeRepo} onPick={(v) => (store.set("kiln-repo", v), setRepo(v))} />
+        <Pills label="Workflow" all="All workflows" dashed options={data.workflows} value={activeWorkflow} onPick={(v) => (store.set("kiln-workflow", v), setWorkflow(v))} />
       </div>
-      <p role="status" className="min-h-4 text-xs text-muted-foreground">{note}</p>
 
       {view === "list" ? (
-        <ListView
-          cards={shown.cards}
-          olderCount={shown.olderCount}
-          doneAll={doneAll}
-          toggleDone={toggleDone}
-          retryable={retryable.length}
-          armed={armed}
-          retryAll={() => void retryAll()}
-          onRetry={(id) => void retryOne(id)}
-          retrying={retrying}
-        />
+        <TableView cards={shown.cards} inbox={inboxShown} olderCount={shown.olderCount} doneAll={doneAll} toggleDone={toggleDone} />
       ) : (
       <div className="min-h-0 flex-1 overflow-auto">
         <PipelineBoard cards={shown.all} inbox={inboxShown} compact={compact} olderCount={olderToday} doneAll={doneAll} onToggleDone={toggleDone} />

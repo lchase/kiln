@@ -352,13 +352,15 @@ note for the next round can live in the browser. "Pause after this step" is item
 
 ### 14. Pipeline
 
-Built: most of it, under other names. Columns and List views, a needs-you lane, a running lane with a step track, a
-queued lane with the reason it waits, a done lane, repo and workflow filters, a spend strip, and a three-second poll.
+Built (#197, #198 and this change): the Board has four lanes (Queued, Running, Needs you, Done today) laid out like the
+mock. Needs you shows the top three Inbox rows with the kind chip, unblocks count and age, plus "+N more in Inbox".
+Running cards carry "step N of M", elapsed time and the quiet or stalled line, queued cards the Next up and Waits for
+chips, done cards fix rounds. A one-line status header replaced the stat tiles. The views are called Board and Table, and
+the Table lists every Inbox row (stuck jobs included) above the running, queued and finished rows. Repo and workflow
+filters are pills.
 
-Delta: relayout and wording. Rename List to Table or build a real table. Show the stats strip on both views with
-queued and merged-this-week counts (merged needs item 3). Scope the done lane to today, with fix rounds and the reject
-reason on each card. Add the kind chip, the unblocks count, and the age to needs-you cards, shared with item 10. Add a
-"step N of M" line and elapsed time to running cards. Decide whether "By repo" becomes a toggle on this page.
+Left: the merged-this-week count (needs item 3) and the reject reason on done cards. A real table, if the banded list is
+not enough. Whether "By repo" becomes a toggle on this page (kept as its own page for now).
 
 ### 15. Design the three screens that have no mock
 

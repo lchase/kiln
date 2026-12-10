@@ -1,4 +1,5 @@
 import { ArrowRight } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Track } from "@/components/job-card";
 import { KindChip, unblocksText } from "@/components/kind-chip";
 import { doneToday, fixRounds, moreText, needsYouSplit, quietLine } from "@/lib/pipeline-board";
@@ -153,5 +154,25 @@ export function PipelineBoard({ cards, inbox, compact, olderCount, doneAll, onTo
         </Lane>
       ))}
     </div>
+  );
+}
+
+/** One Inbox row in the Table: a highlighted band with the kind, the title and a way in. */
+export function NeedsYouBand({ item }: { item: InboxGlance }) {
+  return (
+    <section
+      data-job={item.jobId}
+      aria-label={`Needs you: ${item.title}`}
+      className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-human/50 bg-human/10 px-4 py-3"
+    >
+      <KindChip kind={item.kind} />
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <h3 className="break-words text-sm font-semibold">{item.title}</h3>
+        <span className={META}>{dot([item.repo, unblocksText(item.unblocks), ago(item.since)])}</span>
+      </div>
+      <Button asChild variant="outline">
+        <a href={`/inbox?job=${encodeURIComponent(item.jobId)}`}>Open in Inbox</a>
+      </Button>
+    </section>
   );
 }
