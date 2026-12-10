@@ -10,7 +10,9 @@ import {
   type PipelineColumn,
   type StepMark,
 } from "./job-view.js";
+import { buildInbox, type InboxKind } from "./inbox-view.js";
 import { phaseGroups } from "./phase-groups.js";
+import { localDay } from "./rails.js";
 import {
   elapsed,
   doneOutcome,
@@ -72,7 +74,7 @@ export interface CardView {
     blocked?: string;
   };
   running?: {
-    step?: { label: string; meta: string };
+    step?: { label: string; meta: string; index: number; total: number; elapsed?: string };
     fallback?: { text?: string; retryAt?: string };
     liveness: { kind: string; label?: string };
     note?: string;
@@ -81,15 +83,32 @@ export interface CardView {
   hand?: { reason: string; retry: boolean; review: boolean };
   done?: {
     outcome: { label: string; glyph: string };
+    /** Finished on the server's current day. The Done lane shows only these unless asked for older ones. */
+    today: boolean;
     metrics: { cost?: string; runTime?: string; added?: number; removed?: number; files?: number; fixRounds?: number };
   };
 }
 
+/** One thing waiting on a person, as the Inbox ranks it. The Needs you lane shows the first few. */
+export interface InboxGlance {
+  jobId: string;
+  kind: InboxKind;
+  title: string;
+  repo: string;
+  repoTone: number;
+  /** Jobs that wait on this one. */
+  unblocks: number;
+  /** When the job started, for its age. */
+  since?: string;
+}
+
 export interface PipelineView {
   cards: CardView[];
+  /** Everything the Inbox holds, ranked like the Inbox: decisions, merges, answers and stuck jobs. */
+  inbox: { total: number; items: InboxGlance[] };
   repos: string[];
   workflows: string[];
-  counts: { running: number; needsYou: number; hand: number };
+  counts: { running: number; needsYou: number; hand: number; queued: number };
   stats: { spendUsd: number; cap: number | null; runsStarted: number; runsFinished: number; runsFailed: number; interventions: number };
 }
 
@@ -153,7 +172,11 @@ function running(job: JobView, clock: BoardClock): NonNullable<CardView["running
   }
   const phase = [...job.phases].reverse().find((item) => item.id === step.id && item.startedAt);
   const ran = phase?.startedAt ? elapsed(phase.startedAt, clock) : "";
-  return { step: { label: step.label, meta: `step ${index + 1} of ${job.steps.length}${ran ? `, ${ran}` : ""}` }, liveness, ...note };
+  return {
+    step: { label: step.label, meta: `step ${index + 1} of ${job.steps.length}${ran ? `, ${ran}` : ""}`, index: index + 1, total: job.steps.length, ...(ran ? { elapsed: ran } : {}) },
+    liveness,
+    ...note,
+  };
 }
 
 function needsYou(job: JobView): NonNullable<CardView["needsYou"]> {
@@ -164,11 +187,12 @@ function needsYou(job: JobView): NonNullable<CardView["needsYou"]> {
   return { sentence: needsYouSentence(job), pr: Boolean(job.prNumber), action };
 }
 
-function done(job: JobView): NonNullable<CardView["done"]> {
+function done(job: JobView, clock: BoardClock): NonNullable<CardView["done"]> {
   const m = job.doneMetrics;
   const cost = formatCost(m?.costUsd ?? job.costUsd);
   return {
     outcome: doneOutcome(job),
+    today: job.latestEventAt !== undefined && localDay(new Date(job.latestEventAt)) === localDay(new Date(clock.now ?? Date.now())),
     metrics: {
       ...(cost ? { cost } : {}),
       ...(m?.runMs !== undefined ? { runTime: formatDuration(m.runMs) } : {}),
@@ -215,7 +239,7 @@ function card(job: JobView, clock: BoardClock, titles: ReadonlyMap<string, strin
       return withChain({ ...base, ...(t ? { track: t } : {}), hand: { reason: job.reason, retry: job.retry, review: Boolean(job.reviewPostError) } });
     }
     case "done":
-      return { ...base, done: done(job) };
+      return { ...base, done: done(job, clock) };
   }
 }
 
@@ -228,11 +252,23 @@ export function buildPipelineView(
   const titles = new Map(jobs.map((job) => [job.jobId, job.title]));
   const cards = PIPELINE_COLUMNS.flatMap((column) => inColumn(jobs, column).map((job) => card(job, clock, titles, plans)));
   const count = (column: PipelineColumn) => cards.filter((item) => item.column === column).length;
+  const inbox = buildInbox(jobs).map(
+    ({ job, kind, unblocks }): InboxGlance => ({
+      jobId: job.jobId,
+      kind,
+      title: job.title,
+      repo: job.repo,
+      repoTone: repoTone(job.repo),
+      unblocks,
+      ...(job.since ? { since: job.since } : {}),
+    }),
+  );
   return {
     cards,
+    inbox: { total: inbox.length, items: inbox },
     repos: [...new Set(jobs.map((job) => job.repo))].sort((a, b) => a.localeCompare(b)),
     workflows: [...new Set(jobs.map((job) => job.workflow))].sort((a, b) => a.localeCompare(b)),
-    counts: { running: count("running"), needsYou: count("needs-you"), hand: count("needs-hand") },
+    counts: { running: count("running"), needsYou: count("needs-you"), hand: count("needs-hand"), queued: count("queued") },
     stats: {
       spendUsd: stats.spend.usd,
       cap: stats.spend.cap,

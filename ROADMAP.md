@@ -303,11 +303,12 @@ Built: the Pipeline page has a "Needs you" column and a "Needs a hand" column, t
 with approve, revise, and reject (a note is required to revise), and the spend header, the `j` and `k` keys, and the
 data to count what a job unblocks all exist. `/inbox` redirects to the Pipeline today.
 
-Built so far: the `/inbox` route, a list on the left and the open item's card on the right, ranked by the jobs each
-one holds up, with a kind chip, age, reason and suggestion per row, kind filters with counts, `needs-you` pull
-request threads as `Answer` items, a rule for stuck jobs' suggestions, and `g i`. Left: keys to approve, revise and
-reject from the list (a one-key approve needs a confirm first), the read-only sandbox chip in the header, and the
-approver's recommendation as its own field rather than the first line of the ask.
+Built: the `/inbox` route laid out like the mock (#193 to #196): a card per item ranked by the jobs it holds up, with a
+kind chip, age, the recommendation and why, a detail card with the recommendation callout, facts per kind, a folded ask
+or failure detail and a note box, kind filters with counts, `needs-you` pull request threads as `Answer` items, a rule
+for stuck jobs' recommendations, the keys `j k a v r o` (a and r ask for a second press), `g i`, and the read-only
+sandbox line in the shell footer. Left: the Evidence fact shows "N of M claims proven" until item 11 gives per-criterion
+proof, and the mock's DB sign-off and blocked-host items have no backend.
 
 Original delta: an Inbox route with a list on the left and a detail pane on the right. Rank the list by how many jobs each item
 unblocks. Each row gets a kind chip (decide, merge, stuck), an age, a one-line reason, and the approver's recommendation

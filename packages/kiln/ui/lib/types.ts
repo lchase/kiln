@@ -49,7 +49,7 @@ export interface CardView {
     blocked?: string;
   };
   running?: {
-    step?: { label: string; meta: string };
+    step?: { label: string; meta: string; index: number; total: number; elapsed?: string };
     fallback?: { text?: string; retryAt?: string };
     liveness: { kind: string; label?: string };
     note?: string;
@@ -58,15 +58,27 @@ export interface CardView {
   hand?: { reason: string; retry: boolean; review: boolean };
   done?: {
     outcome: { label: string; glyph: string };
+    today: boolean;
     metrics: { cost?: string; runTime?: string; added?: number; removed?: number; files?: number; fixRounds?: number };
   };
 }
 
+export interface InboxGlance {
+  jobId: string;
+  kind: InboxKind;
+  title: string;
+  repo: string;
+  repoTone: number;
+  unblocks: number;
+  since?: string;
+}
+
 export interface PipelineView {
   cards: CardView[];
+  inbox: { total: number; items: InboxGlance[] };
   repos: string[];
   workflows: string[];
-  counts: { running: number; needsYou: number; hand: number };
+  counts: { running: number; needsYou: number; hand: number; queued: number };
   stats: { spendUsd: number; cap: number | null; runsStarted: number; runsFinished: number; runsFailed: number; interventions: number };
 }
 
