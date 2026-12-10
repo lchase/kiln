@@ -375,6 +375,10 @@ History, Stats, and Add job appear in the navigation or the flow but were not pa
 for each first (rough layout and copy, reacting to what the other ten screens now show), and fold the results back
 into this roadmap as items. The Stats build waits for item 3.
 
+Add job is done: a prompt-first composer (source tabs over a large prompt, repo and workflow pills, Issue, Title
+and Start after under Details, ⌘↵ to add). Left: History and Stats. A workflow phase-chain preview in the picker
+needs `/api/intake` to return each workflow's phases.
+
 ### 16. Repo page
 
 Built: a Settings pane with a repo table and one editor, with test command, base branch, delivery mode, PR title
