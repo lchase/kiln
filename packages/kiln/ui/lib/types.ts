@@ -301,3 +301,16 @@ export interface TriggerRowDoc {
   lastErrorAt?: string;
   recent: { ts: string; event: string; summary: string }[];
 }
+
+/** One row of `GET /workflows.json`: a workflow with the shape of its steps, or the reason it could not be read. */
+export interface WorkflowListEntry {
+  name: string;
+  source: "built-in" | "user";
+  error?: string;
+  /** For a workflow of yours: the one it was copied from. */
+  copiedFrom?: string;
+  view?: {
+    nodes: { id: string; container: string | null }[];
+    containers: { kind: string; id: string; steps: string[]; maxIterations?: number | null; parent?: string | null }[];
+  };
+}
