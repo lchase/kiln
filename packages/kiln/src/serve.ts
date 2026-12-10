@@ -393,7 +393,7 @@ async function handle(
     try {
       sendJson(res, 200, await workflowDiff(config, decodeURIComponent(diffOf)), secrets);
     } catch (error) {
-      sendJson(res, statusCode(error) ?? 500, { error: error instanceof Error ? error.message : String(error) }, secrets);
+      sendWorkflowError(res, error, secrets);
     }
     return;
   }
@@ -407,7 +407,7 @@ async function handle(
     try {
       sendJson(res, 200, readWorkflowSource(config, decodeURIComponent(sourceOf)), secrets);
     } catch (error) {
-      sendJson(res, statusCode(error) ?? 500, { error: error instanceof Error ? error.message : String(error) }, secrets);
+      sendWorkflowError(res, error, secrets);
     }
     return;
   }
@@ -466,7 +466,7 @@ async function handle(
       if (!body) throw new WorkflowFileError("Request body must be a JSON object.", 400);
       sendJson(res, 200, await saveWorkflow(config, decodeURIComponent(saveOf), body.text, body.base), secrets);
     } catch (error) {
-      sendJson(res, statusCode(error) ?? 500, { error: error instanceof Error ? error.message : String(error) }, secrets);
+      sendWorkflowError(res, error, secrets);
     }
     return;
   }
@@ -506,7 +506,7 @@ async function handle(
         if (!body) throw new WorkflowFileError("Request body must be a JSON object.", 400);
         sendJson(res, 200, await checkWorkflow(config, decodeURIComponent(checkOf), body.text), secrets);
       } catch (error) {
-        sendJson(res, statusCode(error) ?? 500, { error: error instanceof Error ? error.message : String(error) }, secrets);
+        sendWorkflowError(res, error, secrets);
       }
       return;
     }
@@ -520,7 +520,7 @@ async function handle(
           sendJson(res, 200, { ok: true }, secrets);
         }
       } catch (error) {
-        sendJson(res, statusCode(error) ?? 500, { error: error instanceof Error ? error.message : String(error) }, secrets);
+        sendWorkflowError(res, error, secrets);
       }
       return;
     }
@@ -1125,6 +1125,16 @@ function redirectTarget(req: IncomingMessage): string {
   } catch {
     return "/";
   }
+}
+
+/**
+ * Answer a failed workflow file call. A refusal Kiln raised on purpose carries its own status and wording. Anything
+ * else (a failed read, write or rename) could name absolute paths, so it gets a plain message.
+ */
+function sendWorkflowError(res: ServerResponse, error: unknown, secrets: string[]): void {
+  const status = statusCode(error);
+  const message = status !== undefined && error instanceof Error ? error.message : "Could not read or write the workflow files.";
+  sendJson(res, status ?? 500, { error: message }, secrets);
 }
 
 /** A request body that is a JSON object, or undefined. */

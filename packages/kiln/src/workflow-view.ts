@@ -1,9 +1,11 @@
 import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import type { LoadedKilnConfig } from "./config.js";
 import { overlayMaterialize } from "./driver.js";
+import { jobBasename } from "./paths.js";
 import { groupsFromPlan } from "./phase-groups.js";
 import { yakCliPath } from "./report.js";
 import {
@@ -177,13 +179,16 @@ export async function checkWorkflowText(
   deps: WorkflowViewDeps = {},
 ): Promise<WorkflowViewEntry> {
   const dir = mkdtempSync(join(tmpdir(), "kiln-wfedit-"));
+  // Each check renders to its own folder: two checks of one workflow at once must not read each other's text.
+  const renderId = `edit-${name}-${randomBytes(4).toString("hex")}`;
   try {
     writeFileSync(join(dir, `${name}.yaml`), text);
-    return await viewEntry(config, { name, source: "user" }, deps, { workflowsDir: dir, renderId: `edit-${name}` });
+    return await viewEntry(config, { name, source: "user" }, deps, { workflowsDir: dir, renderId });
   } catch (error) {
     return { name, source: "user", error: scrub(messageOf(error), config, name) };
   } finally {
     rmSync(dir, { recursive: true, force: true });
+    rmSync(join(viewsDir(config), "rendered", jobBasename(renderId)), { recursive: true, force: true });
   }
 }
 

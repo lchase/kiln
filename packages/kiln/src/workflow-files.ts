@@ -72,7 +72,7 @@ export function workflowUses(config: LoadedKilnConfig, name: string): string[] {
   if (jobs > 0) uses.push(jobs === 1 ? "1 job" : `${jobs} jobs`);
   const routes = config.routes.filter((route) => route.workflow === name).length;
   if (routes > 0) uses.push(routes === 1 ? "1 route" : `${routes} routes`);
-  if (config.workflowSandbox[name]) uses.push("a sandbox setting");
+  if (Object.hasOwn(config.workflowSandbox, name)) uses.push("a sandbox setting");
   return uses;
 }
 
@@ -100,7 +100,10 @@ export function workflowDiff(config: LoadedKilnConfig, name: string): Promise<{ 
   writeFileSync(mine, readFileSync(file, "utf8").replace(COPIED_FROM, ""));
   return new Promise((resolve, reject) => {
     // `git diff --no-index` exits 1 when the files differ, which is the answer, not a failure.
-    execFile("git", ["diff", "--no-index", "--no-color", "--", original, mine], { maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
+    // Run outside any repo with no user git config, and with no external diff or textconv, so only git's own diff runs.
+    const env = { ...process.env, HOME: scratch, XDG_CONFIG_HOME: scratch, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+    const args = ["diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv", "--", original, mine];
+    execFile("git", args, { cwd: scratch, env, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
       rmSync(scratch, { recursive: true, force: true });
       const code = (error as { code?: number } | null)?.code;
       if (error && code !== 1) return reject(error);

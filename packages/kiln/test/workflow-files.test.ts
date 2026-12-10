@@ -85,6 +85,13 @@ describe("deleting a workflow", () => {
     assert.equal(existsSync(join(config.overlay.workflowsDir, "gone.yaml")), false);
   });
 
+  it("deletes a workflow whose name is also an Object property", () => {
+    const config = kiln();
+    cloneWorkflow(config, "fix", "constructor");
+    deleteWorkflow(config, "constructor");
+    assert.equal(existsSync(join(config.overlay.workflowsDir, "constructor.yaml")), false);
+  });
+
   it("refuses a built-in, an unknown name, and a bad name", () => {
     const config = kiln();
     assert.throws(() => deleteWorkflow(config, "fix"), refused(409));
@@ -160,6 +167,22 @@ describe("editing a workflow of yours", () => {
     assert.match(broken.error ?? "", /line \d+/);
     assert.equal(broken.view, undefined);
     assert.equal(readFileSync(file, "utf8"), before);
+  });
+
+  it("keeps two checks of one workflow apart, and leaves no rendered folders behind", async () => {
+    const config = kiln();
+    const file = mine(config);
+    const text = readFileSync(file, "utf8");
+    const broken = text.replace("steps:", "steps:\n  - id: a\n   kind: command");
+    for (let round = 0; round < 3; round++) {
+      const [good, bad] = await Promise.all([checkWorkflow(config, "mine", text), checkWorkflow(config, "mine", broken)]);
+      assert.equal(good.error, undefined, "the good text is not judged as the broken text");
+      assert.ok(good.view);
+      assert.ok(bad.error);
+    }
+    const rendered = join(config.kilnDir, "views", "rendered");
+    const left = existsSync(rendered) ? readdirSync(rendered).filter((entry) => entry.startsWith("edit-")) : [];
+    assert.deepEqual(left, []);
   });
 
   it("warns, without refusing, when a step the original had is gone", async () => {
