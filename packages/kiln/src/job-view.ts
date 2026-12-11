@@ -2,7 +2,7 @@ import { scheduledRetry, attentionReason, conflictFixing, conflictLine } from ".
 import type { ActivityFeed } from "./activity.js";
 import { launchBlockLabel, type KilnEvent, type LaunchBlock } from "./events.js";
 import type { FailureClass } from "./failure.js";
-import { feedbackRoundLabel } from "./feedback.js";
+import { feedbackRoundLabel, openAsks, type OpenAsk } from "./feedback.js";
 import type { StatusJobView } from "./report.js";
 import { isStalled } from "./reliability.js";
 import { parseReviewDraft, type ReviewFinding, type ReviewSeverity } from "./review-post.js";
@@ -221,6 +221,8 @@ export interface JobView {
   dependsOn: { jobId: string; state: string; detail?: string }[];
   evidence: string[];
   feedback: FeedbackLine[];
+  /** Review threads Kiln left for a person after a fix round. */
+  openAsks?: OpenAsk[];
   notes: string[];
   historyLine?: string;
   findings: boolean;
@@ -374,6 +376,7 @@ export function projectJob(job: StatusJobView, events: readonly KilnEvent[]): Jo
     const url = round.items.find((item) => item.url)?.url;
     feedback.push({ label: feedbackRoundLabel(round), ...(url ? { url } : {}) });
   }
+  const asks = openAsks(job.feedbackRounds ?? []);
   const historyLine = finished ? finishedLine(job) : undefined;
   const attempt = attemptLine(job);
   const current = currentPhase(phases);
@@ -400,6 +403,7 @@ export function projectJob(job: StatusJobView, events: readonly KilnEvent[]): Jo
     ...(job.branch ? { branch: job.branch } : {}),
     ...(target.reviewUrl || job.reviewUrl ? { reviewUrl: target.reviewUrl ?? job.reviewUrl } : {}),
     timeline: timelineOf(own),
+    ...(asks.length > 0 ? { openAsks: asks } : {}),
     inbox,
     hand,
     finished,

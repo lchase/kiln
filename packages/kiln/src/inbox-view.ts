@@ -39,7 +39,7 @@ export interface InboxItem {
 export function inboxKindOf(job: JobView): InboxKind | undefined {
   if (job.inbox) return "decide";
   if (job.hand) return job.feedbackReason === "feedback-needs-you" ? "answer" : "stuck";
-  if (job.column === "needs-you") return "merge";
+  if (job.column === "needs-you") return job.openAsks?.length ? "answer" : "merge";
   return undefined;
 }
 
@@ -79,7 +79,12 @@ function recommendationOf(job: JobView, kind: InboxKind, extras: InboxExtras): R
       ? { verdict: "Merge on GitHub", why: "Kiln does not merge. Review the pull request, or leave a comment for a fix round." }
       : undefined;
   }
-  if (kind === "answer") return { verdict: "Answer the thread", why: "Kiln carries on once it is resolved." };
+  if (kind === "answer") {
+    if (job.openAsks?.length) {
+      return { verdict: "Answer the thread", why: "Reply in it to start another fix round, or resolve it to leave it. Then merge on GitHub." };
+    }
+    return { verdict: "Answer the thread", why: "Kiln carries on once it is resolved." };
+  }
   return stuckRecommendation(job);
 }
 
