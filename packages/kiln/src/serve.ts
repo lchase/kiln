@@ -83,6 +83,7 @@ import { listWorkflowViews, workflowView } from "./workflow-view.js";
 import {
   WorkflowFileError,
   checkWorkflow,
+  editWorkflowStep,
   cloneWorkflow,
   copiedFromOf,
   deleteWorkflow,
@@ -505,6 +506,17 @@ async function handle(
       try {
         if (!body) throw new WorkflowFileError("Request body must be a JSON object.", 400);
         sendJson(res, 200, await checkWorkflow(config, decodeURIComponent(checkOf), body.text), secrets);
+      } catch (error) {
+        sendWorkflowError(res, error, secrets);
+      }
+      return;
+    }
+    const stepOf = /^\/api\/workflows\/([^/]+)\/step$/.exec(path)?.[1];
+    if (stepOf !== undefined) {
+      const body = jsonObject(raw);
+      try {
+        if (!body) throw new WorkflowFileError("Request body must be a JSON object.", 400);
+        sendJson(res, 200, editWorkflowStep(config, decodeURIComponent(stepOf), body.text, body), secrets);
       } catch (error) {
         sendWorkflowError(res, error, secrets);
       }

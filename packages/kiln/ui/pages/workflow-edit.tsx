@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { StepPanel, WorkflowCanvas } from "@/components/workflow-graph";
+import { StepPanel, WorkflowCanvas, type StepChange } from "@/components/workflow-graph";
 import { YamlEditor, type Problem } from "@/components/yaml-editor";
 import { ApiError, sendJson } from "@/lib/api";
 import type { WorkflowDetail } from "@/lib/types";
@@ -109,6 +109,19 @@ export function WorkflowEditPage({ name }: { name: string }) {
     }
   }, [api, canSave, source, text]);
 
+  // A step change is only text: the server returns the edited text, and it goes through the same check and Save as typing.
+  const [stepError, setStepError] = useState("");
+  const changeStep = useCallback(
+    (change: StepChange) => {
+      setStepError("");
+      sendJson<{ text: string }>("POST", `${api}/step`, { text, step: selected, ...change })
+        .then((done) => setText(done.text))
+        .catch((error: unknown) => setStepError(error instanceof Error ? error.message : String(error)));
+    },
+    [api, selected, text],
+  );
+  useEffect(() => setStepError(""), [selected]);
+
   const status = checking ? "Checking…" : checked?.error ? `Will not save: ${firstLine(checked.error)}` : dirty ? "Unsaved changes" : "Saved";
   const step = shown?.nodes.find((node) => node.id === selected);
   return (
@@ -151,7 +164,7 @@ export function WorkflowEditPage({ name }: { name: string }) {
           </section>
           <div className="flex min-h-0 flex-col gap-3 overflow-auto">
             {shown ? <WorkflowCanvas view={shown} selected={selected} pick={setSelected} stale={Boolean(checked?.error) || checking} /> : <p className="text-sm text-muted-foreground">The steps appear here once yak accepts the text.</p>}
-            {step && <StepPanel step={step} />}
+            {step && <StepPanel step={step} edit={{ change: changeStep, error: stepError }} />}
           </div>
         </div>
       )}

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { NODE_H, NODE_W, layoutWorkflow } from "@/lib/workflow-layout";
 import { stepTitle } from "@/lib/step-strip";
 import type { WorkflowDetail, WorkflowStep } from "@/lib/types";
@@ -36,8 +38,78 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
 
 const list = (items: string[]) => (items.length ? items.join(", ") : "none");
 
-/** What one step is, read only: how it runs, what it takes in and hands on, and the prompt it is given. */
-export function StepPanel({ step }: { step: WorkflowStep }) {
+/** What the step panel can ask the editor to change. `null` takes the key out, which for skills means all of them. */
+export type StepChange = { model: string | null } | { skills: string[] | null };
+export interface StepEdit {
+  change: (change: StepChange) => void;
+  error?: string;
+}
+
+const MODELS = ["opus", "sonnet", "haiku"];
+
+/** Commits on Enter or when focus leaves, and only when the text really changed. */
+function ModelField({ step, edit }: { step: WorkflowStep; edit: StepEdit }) {
+  const commit = (value: string) => {
+    const next = value.trim();
+    if (next !== (step.model ?? "")) edit.change({ model: next === "" ? null : next });
+  };
+  return (
+    <>
+      <Input
+        key={`${step.id}:${step.model ?? ""}`}
+        aria-label={`Model of ${step.id}`}
+        list="kiln-models"
+        defaultValue={step.model ?? ""}
+        placeholder="the default model"
+        className="h-8 font-mono text-xs md:text-xs"
+        onBlur={(event) => commit(event.currentTarget.value)}
+        onKeyDown={(event) => event.key === "Enter" && event.currentTarget.blur()}
+      />
+      <datalist id="kiln-models">
+        {MODELS.map((model) => <option key={model} value={model} />)}
+      </datalist>
+    </>
+  );
+}
+
+function SkillsField({ step, edit }: { step: WorkflowStep; edit: StepEdit }) {
+  const named = step.skills !== "all" && step.skills !== null;
+  const names = named ? (step.skills as string[]) : [];
+  // Choosing "Only these" before naming any skill is a draft: nothing is written until a name is entered.
+  const [draft, setDraft] = useState(false);
+  const only = named || draft;
+  const commit = (value: string) => {
+    const next = value.split(",").map((name) => name.trim()).filter(Boolean);
+    if (next.join(",") !== names.join(",")) edit.change({ skills: next });
+  };
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div role="group" aria-label={`Skills of ${step.id}`} className="flex gap-1">
+        <Button size="sm" variant={only ? "ghost" : "secondary"} aria-pressed={!only} className="h-7 px-2 text-xs" onClick={() => (setDraft(false), named && edit.change({ skills: null }))}>
+          All skills
+        </Button>
+        <Button size="sm" variant={only ? "secondary" : "ghost"} aria-pressed={only} className="h-7 px-2 text-xs" onClick={() => setDraft(true)}>
+          Only these
+        </Button>
+      </div>
+      {only && (
+        <Input
+          key={`${step.id}:${names.join(",")}`}
+          aria-label={`Skill names for ${step.id}`}
+          defaultValue={names.join(", ")}
+          placeholder="tdd, review"
+          className="h-8 font-mono text-xs md:text-xs"
+          onBlur={(event) => commit(event.currentTarget.value)}
+          onKeyDown={(event) => event.key === "Enter" && event.currentTarget.blur()}
+        />
+      )}
+    </div>
+  );
+}
+
+/** What one step is: how it runs, what it takes in and hands on, and the prompt it is given. With `edit`, its model and skills can be changed. */
+export function StepPanel({ step, edit }: { step: WorkflowStep; edit?: StepEdit }) {
+  const agent = edit !== undefined && step.kind === "agent";
   return (
     <aside aria-label={`Step ${step.id}`} className="flex flex-col gap-3 rounded-lg border bg-card p-4 xl:sticky xl:top-4 xl:self-start">
       <header className="flex items-center justify-between gap-2">
@@ -47,13 +119,14 @@ export function StepPanel({ step }: { step: WorkflowStep }) {
         </Badge>
       </header>
       <dl className="flex flex-col gap-2.5">
-        {step.model && <Fact label="Model">{step.model}</Fact>}
+        {agent ? <Fact label="Model"><ModelField step={step} edit={edit} /></Fact> : step.model && <Fact label="Model">{step.model}</Fact>}
         <Fact label="Needs">{list(step.needs)}</Fact>
         {step.produces && <Fact label="Produces">{step.produces}{step.schemaFields.length > 0 && <span className="text-muted-foreground"> ({step.schemaFields.join(", ")})</span>}</Fact>}
-        {step.skills && <Fact label="Skills">{step.skills === "all" ? "all the skills Kiln has" : list(step.skills)}</Fact>}
+        {agent ? <Fact label="Skills"><SkillsField step={step} edit={edit} /></Fact> : step.skills && <Fact label="Skills">{step.skills === "all" ? "all the skills Kiln has" : list(step.skills)}</Fact>}
         {step.tools && <Fact label="Tools">{list(step.tools)}</Fact>}
         {step.kind === "command" && <Fact label="Runs">a command on this machine</Fact>}
       </dl>
+      {edit?.error && <p role="alert" className="text-xs text-destructive">{edit.error}</p>}
       {step.prompt && (
         <div className="flex flex-col gap-1">
           <h3 className="text-xs text-muted-foreground">Prompt</h3>

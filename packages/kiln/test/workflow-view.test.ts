@@ -396,6 +396,16 @@ describe("workflow page and file routes", () => {
     assert.ok(good.view?.nodes.length && !good.error);
     const bad = (await (await send("/api/workflows/mine/check", { text: "steps: [" }, token)).json()) as { error?: string };
     assert.ok(bad.error);
+    // The step panel: a pure text change, so nothing is written until the editor saves.
+    assert.equal((await send("/api/workflows/mine/step", { text: opened.text, step: "build", model: "sonnet" })).status, 403);
+    const stepped = await send("/api/workflows/mine/step", { text: opened.text, step: "build", model: "sonnet" }, token);
+    assert.equal(stepped.status, 200);
+    const steppedText = ((await stepped.json()) as { text: string }).text;
+    assert.equal(steppedText, opened.text.replace("      model: opus", "      model: sonnet"));
+    assert.equal(readFileSync(join(workflowsDir, "mine.yaml"), "utf8"), opened.text, "the file on disk is not touched");
+    assert.equal((await send("/api/workflows/mine/step", { text: opened.text, step: "land", model: "sonnet" }, token)).status, 400);
+    assert.equal((await send("/api/workflows/mine/step", { text: opened.text, step: "build", skills: ["a b"] }, token)).status, 400);
+    assert.equal((await send("/api/workflows/fix/step", { text: opened.text, step: "build", model: "sonnet" }, token)).status, 409);
     assert.equal((await put("mine", { text: opened.text, base: opened.base }, false)).status, 403);
     assert.equal((await put("mine", { text: "steps: [", base: opened.base })).status, 422);
     assert.equal((await put("fix", { text: opened.text, base: opened.base })).status, 409);
