@@ -7,12 +7,14 @@ import { after, describe, it } from "node:test";
 import { buildAttention } from "../src/attention.js";
 import { loadKilnConfig, type LoadedKilnConfig } from "../src/config.js";
 import { writeDelivery } from "../src/delivery.js";
-import { readStatus, retryJob, runStatus, runTick } from "../src/driver.js";
+import { answerThread, readStatus, retryJob, runStatus, runTick } from "../src/driver.js";
 import { recordingFeedback, snapshotKey, type PullRequestSnapshotCache } from "../src/pr-panel.js";
 import { readEvents } from "../src/events.js";
 import { projectJob } from "../src/job-view.js";
 import { ledgerRows } from "../src/ledger.js";
 import {
+  isKilnMarked,
+  openAsks,
   readFeedbackLedger,
   writeFeedbackLedger,
   type PullRequestFeedback,
@@ -902,6 +904,54 @@ describe("pull request feedback", { concurrency: 1 }, () => {
       assert.equal(fourth, "status");
       assert.equal(box.github.posts.length, 4, "a declined thread is not resolved, and nothing else is written");
       assert.match(box.github.statusBodies[0] ?? "", /^<!-- kiln:status -->\n\*\*Kiln\*\*\n\n- Round 1 \(.*\): 2 review threads: 1 fixed, 1 declined, 0 waiting on a person/);
+    });
+
+    describe("a thread left for the operator", () => {
+      const waiting = [
+        { id: "T_A", status: "fixed" },
+        { id: "T_B", status: "needs-you", reason: "Needs a schema change." },
+      ];
+      const setup = () => {
+        const box = world({ answerReviews: true });
+        finishedThreadFix(box, { commit: true, threads: waiting });
+        runTick(box.config, box.host, { now: new Date("2026-10-26T08:06:00.000Z") });
+        box.github.posts.length = 0;
+        return box;
+      };
+
+      it("Won't fix replies with Kiln's marker, resolves the thread, and stops it waiting", () => {
+        const box = setup();
+        answerThread(box.config, "widget", { threadId: "T_B", action: "decline", note: "Known trade-off, see @lead" }, box.host);
+        assert.equal(box.github.posts[0], "reply T_B\n<!-- kiln:reply -->\nNot changing this: Known trade-off, see @\u200blead");
+        assert.equal(box.github.posts[1], "resolve T_B");
+        const ledger = readFeedbackLedger(box.config.kilnDir, "widget");
+        assert.ok(ledger && ledger !== "corrupt");
+        assert.deepEqual(openAsks(ledger.rounds), []);
+      });
+
+      it("Later says it is out of scope and resolves the thread", () => {
+        const box = setup();
+        answerThread(box.config, "widget", { threadId: "T_B", action: "later", note: "" }, box.host);
+        assert.match(box.github.posts[0] ?? "", /^reply T_B\n<!-- kiln:reply -->\nOut of scope for this pull request\. It will be handled as a follow-up\.$/);
+        assert.equal(box.github.posts[1], "resolve T_B");
+      });
+
+      it("Fix replies as the operator with no Kiln marker, and leaves the thread open", () => {
+        const box = setup();
+        answerThread(box.config, "widget", { threadId: "T_B", action: "fix", note: "Use the conditional PUT." }, box.host);
+        assert.deepEqual(box.github.posts, ["reply T_B\nUse the conditional PUT."]);
+        assert.equal(isKilnMarked(box.github.posts[0] ?? ""), false);
+      });
+
+      it("refuses a thread that is not waiting on the operator and writes nothing", () => {
+        const box = setup();
+        for (const threadId of ["T_A", "T_NOT_HERE"]) {
+          assert.throws(() => answerThread(box.config, "widget", { threadId, action: "decline", note: "" }, box.host), /not waiting on you/);
+        }
+        assert.deepEqual(box.github.posts, []);
+        answerThread(box.config, "widget", { threadId: "T_B", action: "later", note: "" }, box.host);
+        assert.throws(() => answerThread(box.config, "widget", { threadId: "T_B", action: "later", note: "" }, box.host), /not waiting on you/);
+      });
     });
 
     it("writes each thing once: the next tick posts nothing again", () => {

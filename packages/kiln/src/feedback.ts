@@ -49,6 +49,8 @@ const ItemSchema = z.object({
   threadId: z.string().min(1).optional(),
   disposition: DispositionSchema.optional(),
   posted: PostedSchema.optional(),
+  /** What the operator did with a `needs-you` thread from the Inbox, so it stops waiting on them. */
+  settled: z.enum(["fix", "decline", "later"]).optional(),
 });
 
 const RoundSchema = z.object({
@@ -622,6 +624,8 @@ export function statusBody(ledger: FeedbackLedger): string {
 
 /** A review thread Kiln left for a person: what it was asked, and why Kiln did not act on it. */
 export interface OpenAsk {
+  /** GraphQL node id of the review thread. */
+  threadId: string;
   where?: string;
   reason: string;
   url?: string;
@@ -635,12 +639,12 @@ export function openAsks(rounds: readonly FeedbackRound[]): OpenAsk[] {
   const asks: OpenAsk[] = [];
   rounds.forEach((round, index) => {
     for (const item of round.items) {
-      if (!item.threadId || item.disposition?.status !== "needs-you") continue;
+      if (!item.threadId || item.disposition?.status !== "needs-you" || item.settled) continue;
       const taken = rounds.slice(index + 1).some((later) => later.items.some((other) => other.threadId === item.threadId));
       if (taken) continue;
       const [first = "", blank, ...rest] = item.summary.split("\n");
       const where = blank === "" && rest.length > 0 && !/\s/.test(first) ? first : undefined;
-      asks.push({ ...(where ? { where } : {}), reason: item.disposition.reason ?? "A person has to decide.", ...(item.url ? { url: item.url } : {}) });
+      asks.push({ threadId: item.threadId, ...(where ? { where } : {}), reason: item.disposition.reason ?? "A person has to decide.", ...(item.url ? { url: item.url } : {}) });
     }
   });
   return asks;

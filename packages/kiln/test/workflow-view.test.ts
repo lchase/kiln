@@ -352,6 +352,26 @@ describe("workflow JSON routes", () => {
 });
 
 describe("workflow page and file routes", () => {
+  it("answer a review thread only with the CSRF token, a known action and a thread that is waiting", async () => {
+    const { dir, home } = kilnHome();
+    const serve = await startServe(dir, home);
+    const shell = await (await fetch(`${serve.url}/`)).text();
+    const token = /data-csrf="([^"]+)"/.exec(shell)?.[1];
+    assert.ok(token);
+    const send = (body: unknown, withToken: boolean, raw?: string) =>
+      fetch(`${serve.url}/api/jobs/nojob/thread`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(withToken ? { "X-Kiln-CSRF": token } : {}) },
+        body: raw ?? JSON.stringify(body),
+      });
+    assert.equal((await send({ threadId: "T", action: "decline" }, false)).status, 403);
+    assert.equal((await send({ threadId: "T", action: "merge" }, true)).status, 400);
+    assert.equal((await send({ action: "fix" }, true)).status, 400);
+    assert.equal((await send({ threadId: "T", action: "fix", note: "x".repeat(2001) }, true)).status, 400);
+    assert.equal((await send(undefined, true, "not json")).status, 400);
+    assert.equal((await send({ threadId: "T", action: "later" }, true)).status, 404);
+  });
+
   it("serve the page, and clone, diff and delete only with the CSRF token", async () => {
     const { dir, home, workflowsDir } = kilnHome();
     const serve = await startServe(dir, home);

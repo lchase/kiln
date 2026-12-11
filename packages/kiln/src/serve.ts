@@ -25,6 +25,9 @@ import {
   removeJob,
   retryJob,
   reviseJob,
+  answerThread,
+  THREAD_ACTIONS,
+  ThreadActionError,
   startupRecovery,
 } from "./driver.js";
 import { browse } from "./fs-browse.js";
@@ -550,7 +553,7 @@ async function handle(
       redirect(res, redirectTarget(req));
       return;
     }
-    const action = /^\/api\/jobs\/([^/]+)\/(approve|reject|retry|revise|cancel|remove|next|hold|release)$/.exec(path);
+    const action = /^\/api\/jobs\/([^/]+)\/(approve|reject|retry|revise|cancel|remove|next|hold|release|thread)$/.exec(path);
     if (!action?.[1] || !action[2]) {
       sendJson(res, 404, { error: "Not found." }, secrets);
       return;
@@ -574,6 +577,10 @@ async function handle(
     }
     if (action[2] === "revise") {
       await revise(req, res, config, secrets, jobId, raw);
+      return;
+    }
+    if (action[2] === "thread") {
+      threadAnswer(res, config, secrets, jobId, raw);
       return;
     }
     if (action[2] !== "approve" && action[2] !== "reject") {
@@ -950,6 +957,37 @@ async function revise(
     return;
   }
   redirect(res, redirectTarget(req));
+}
+
+/** The Inbox's Fix, Won't fix and Later buttons for a review thread Kiln left for the operator. */
+function threadAnswer(res: ServerResponse, config: LoadedKilnConfig, secrets: string[], jobId: string, raw: string): void {
+  let body: { threadId?: unknown; action?: unknown; note?: unknown };
+  try {
+    body = JSON.parse(raw) as typeof body;
+  } catch {
+    sendJson(res, 400, { error: "Send JSON." }, secrets);
+    return;
+  }
+  const action = THREAD_ACTIONS.find((candidate) => candidate === body.action);
+  if (!action || typeof body.threadId !== "string" || body.threadId.length === 0 || body.threadId.length > 200) {
+    sendJson(res, 400, { error: "Name a thread and one of fix, decline or later." }, secrets);
+    return;
+  }
+  const note = typeof body.note === "string" ? body.note : "";
+  if (note.length > 2_000) {
+    sendJson(res, 400, { error: "A note must be 2000 characters or fewer." }, secrets);
+    return;
+  }
+  try {
+    answerThread(config, jobId, { threadId: body.threadId, action, note }, pageHost());
+  } catch (error) {
+    if (error instanceof ThreadActionError) {
+      sendJson(res, error.status, { error: error.message }, secrets);
+      return;
+    }
+    throw error;
+  }
+  sendJson(res, 200, { ok: true }, secrets);
 }
 
 function noteFromBody(req: IncomingMessage, raw: string): string | undefined {

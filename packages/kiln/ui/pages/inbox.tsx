@@ -20,6 +20,34 @@ const typing = (event: KeyboardEvent) => {
   return event.metaKey || event.ctrlKey || event.altKey || !!target?.matches("input, textarea, select") || !!target?.isContentEditable;
 };
 
+/** One review thread Kiln left for you: what it was asked and why it stopped, then Fix, Won't fix and Later. */
+function AskCard({ ask, busy, send }: { ask: NonNullable<InboxRow["asks"]>[number]; busy: boolean; send: (action: "fix" | "decline" | "later", note: string) => void }) {
+  const [note, setNote] = useState("");
+  return (
+    <section aria-label="Review thread waiting on you" className="flex flex-col gap-2.5 rounded-md border p-4">
+      {ask.where && <p className="break-all font-mono text-xs text-muted-foreground">{ask.where}</p>}
+      <p className="break-words text-sm">{ask.reason}</p>
+      <Textarea
+        rows={2}
+        value={note}
+        onChange={(event) => setNote(event.target.value)}
+        maxLength={2000}
+        aria-label="Note for the thread"
+        placeholder="Optional note. It is posted in the thread."
+        className="bg-background text-foreground"
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" disabled={busy} onClick={() => send("fix", note.trim())}>Fix</Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => send("decline", note.trim())}>Won&apos;t fix</Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => send("later", note.trim())}>Later</Button>
+        {ask.url && (
+          <a href={ask.url} target="_blank" rel="noopener" className="ml-auto text-xs text-muted-foreground underline underline-offset-2">Open on GitHub</a>
+        )}
+      </div>
+    </section>
+  );
+}
+
 /** The open item: what to do and why, what to check, then the buttons. The ask and failure detail sit folded below. */
 function Detail({ row, done }: { row: InboxRow; done: () => void }) {
   const [note, setNote] = useState("");
@@ -112,6 +140,9 @@ function Detail({ row, done }: { row: InboxRow; done: () => void }) {
         </label>
       )}
 
+      {row.asks?.map((ask) => (
+        <AskCard key={ask.threadId} ask={ask} busy={busy} send={(action, text) => void run("thread", { threadId: ask.threadId, action, note: text })} />
+      ))}
       <div className="flex flex-wrap items-center gap-2.5">
         {decision?.approve && (
           <Button disabled={busy} onClick={() => void run("approve")}>
