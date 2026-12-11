@@ -252,6 +252,22 @@ describe("decide", () => {
     assert.deepEqual(decide(open), [{ type: "launch", jobId: "sunday-heading", repo: "web" }]);
   });
 
+  it("never relaunches the workflow of a job that already has a pull request", () => {
+    const opened = job({
+      jobId: "opened",
+      repo: "web",
+      run: run("dead"),
+      runRetired: true,
+      attemptCount: 1,
+      lastFailureReason: "crashed",
+      nextRetryAt: "2026-01-01T00:00:10.000Z",
+      delivery: { prNumber: 7, merged: false },
+    });
+    assert.deepEqual(decide(observation({ jobs: [opened] }), new Date("2026-01-01T00:01:00.000Z")), []);
+    const fixed = job({ ...opened, jobId: "fixed", delivery: undefined, feedbackRounds: [{ round: 1 } as never] });
+    assert.deepEqual(decide(observation({ jobs: [fixed] }), new Date("2026-01-01T00:01:00.000Z")), []);
+  });
+
   it("retries a recorded failure when it is due and not a rejection or an exhausted job", () => {
     const again = job({
       jobId: "again",
