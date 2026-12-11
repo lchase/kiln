@@ -203,7 +203,7 @@ export function InboxPage() {
             variant="outline"
             aria-current={kind === k.id ? "page" : undefined}
             onClick={() => go(k.id, "")}
-            className={cn("h-9 rounded-full px-3.5", kind === k.id && "border-foreground bg-foreground text-background hover:bg-foreground/90 hover:text-background dark:bg-foreground dark:hover:bg-foreground/90")}
+            className={cn("h-9 rounded-md px-3.5", kind === k.id && "border-foreground bg-foreground text-background hover:bg-foreground/90 hover:text-background dark:bg-foreground dark:hover:bg-foreground/90")}
           >
             {k.label}
             <span className="font-bold tabular-nums">{data?.counts[k.id || "all"] ?? 0}</span>

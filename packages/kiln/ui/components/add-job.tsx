@@ -55,7 +55,7 @@ function Choice({ label, value, options, onChange }: { label: string; value: str
         aria-label={label}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        className="h-8 w-fit rounded-full border border-input bg-transparent px-3 text-[13px] dark:bg-input/30"
+        className="h-8 w-fit rounded-md border border-input bg-transparent px-3 text-[13px] dark:bg-input/30"
       >
         {options.length === 0 && <option value="">none</option>}
         {options.map((name) => <option key={name} value={name}>{name}</option>)}
@@ -72,7 +72,7 @@ function Choice({ label, value, options, onChange }: { label: string; value: str
           aria-pressed={name === value}
           onClick={() => onChange(name)}
           className={cn(
-            "h-8 rounded-full px-3 text-[13px] text-muted-foreground",
+            "h-8 rounded-md px-3 text-[13px] text-muted-foreground",
             name === value && "border-foreground bg-foreground text-background hover:bg-foreground/90 hover:text-background dark:bg-foreground dark:hover:bg-foreground/90",
           )}
         >
