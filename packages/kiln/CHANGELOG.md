@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.32.0](https://github.com/lchase/kiln/compare/kiln-v0.31.0...kiln-v0.32.0) (2026-12-11)
+
+
+### Features
+
+* **kiln:** answer a review thread from the Inbox with Fix, Won't fix or Later ([#222](https://github.com/lchase/kiln/issues/222)) ([ef98b6e](https://github.com/lchase/kiln/commit/ef98b6ec5bf526a26d75124d12531cd15e42b000))
+* **kiln:** change a step's model and skills from the step panel ([#214](https://github.com/lchase/kiln/issues/214)) ([61d2738](https://github.com/lchase/kiln/commit/61d2738322b6a6a12da284360f224d82a2ef0640))
+* **kiln:** give the spec stage the parent and sibling tickets, and fence deferred risks ([#216](https://github.com/lchase/kiln/issues/216)) ([3b96447](https://github.com/lchase/kiln/commit/3b96447963fcd9bd93f3e51173d7ff2c569b4e99))
+* **kiln:** read each trigger as one sentence on the Triggers page ([#227](https://github.com/lchase/kiln/issues/227)) ([2d37ae6](https://github.com/lchase/kiln/commit/2d37ae652ece864f8bf619b46096e4750b7dd89a))
+* **kiln:** spend today bar in the sidebar, and rounded-rectangle filter chips ([#220](https://github.com/lchase/kiln/issues/220)) ([22e367b](https://github.com/lchase/kiln/commit/22e367bbd104ff1aa4bff3c543ee64bb23c0b51c))
+
+
+### Bug Fixes
+
+* **desktop:** keep the page on a dock click, and fold the repo list under By repo ([#219](https://github.com/lchase/kiln/issues/219)) ([887f2b6](https://github.com/lchase/kiln/commit/887f2b62832504430003d4e626edf17a8318c571))
+* **kiln:** accept a site link when Jira is set up with a scoped token ([#221](https://github.com/lchase/kiln/issues/221)) ([326de09](https://github.com/lchase/kiln/commit/326de0942bd30f11aabc1e3ab63121e8e126ed12))
+* **kiln:** show a pull request with an open review thread as Answer in the Inbox ([#217](https://github.com/lchase/kiln/issues/217)) ([97f3259](https://github.com/lchase/kiln/commit/97f32591cd97dadb93e945cac07ac725d5dfc3de))
+* **kiln:** stop a crash retry from opening a second pull request ([#218](https://github.com/lchase/kiln/issues/218)) ([84efc6c](https://github.com/lchase/kiln/commit/84efc6ca23ab33aaf3ec261de18a2a83f04d29b2))
+
 ## [0.31.0](https://github.com/lchase/kiln/compare/kiln-v0.30.0...kiln-v0.31.0) (2026-12-11)
 
 
