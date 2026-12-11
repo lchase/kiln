@@ -125,6 +125,7 @@ export function AppShell({ section, children }: { section: NavSection; children:
             {link("/inbox", "inbox", "Inbox", Inbox, board ? board.inboxCount + board.handCount : undefined)}
             {link("/repos", "repos", "By repo", GitBranch)}
             {!collapsed &&
+              location.pathname.startsWith("/repos") &&
               board?.repos.map((group) => (
                 <a
                   key={group.repo}

@@ -64,7 +64,8 @@ function showLoading(failed = false) {
 }
 
 // Opens the window straight away: the loading screen while serve starts, the board once it has a URL.
-function show(path = "/") {
+function show(explicitPath) {
+  const path = explicitPath ?? "/";
   const fresh = !win || win.isDestroyed();
   if (fresh) {
     // backgroundColor matches loading.html so the window never flashes white before it paints.
@@ -103,6 +104,13 @@ function show(path = "/") {
     pending = path;
     startServer();
     if (fresh) showLoading();
+    return;
+  }
+  // Clicking the dock icon or the tray only brings the window back. A link (explicitPath) or a window that is
+  // not on the board yet (loading screen) loads a page; otherwise the user stays where they were.
+  if (explicitPath === undefined && !fresh && sameOrigin(win.webContents.getURL(), base)) {
+    win.show();
+    win.focus();
     return;
   }
   void win.loadURL(base + path);
