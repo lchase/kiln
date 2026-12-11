@@ -15,17 +15,17 @@ const store = {
   set: (key: string, value: string) => localStorage.setItem(key, value),
 };
 
-/** A row of filter pills like the Inbox's. `dashed` marks the workflow hint pills of the mock. */
-function Pills({ label, all, options, value, onPick, dashed }: {
+/** A labelled row of filter pills like the Inbox's. */
+function Pills({ label, all, options, value, onPick }: {
   label: string;
   all: string;
   options: string[];
   value: string;
   onPick: (v: string) => void;
-  dashed?: boolean;
 }) {
   return (
     <nav aria-label={label} className="flex flex-wrap items-center gap-2">
+      <span className="mr-1 text-xs font-medium uppercase tracking-wider text-muted-foreground" aria-hidden="true">{label}</span>
       {["", ...options].map((option) => (
         <Button
           key={option || "all"}
@@ -34,7 +34,6 @@ function Pills({ label, all, options, value, onPick, dashed }: {
           onClick={() => onPick(option)}
           className={cn(
             "h-8 rounded-full px-3 text-[13px] text-muted-foreground",
-            dashed && "border-dashed",
             value === option && "border-foreground bg-foreground text-background hover:bg-foreground/90 hover:text-background dark:bg-foreground dark:hover:bg-foreground/90",
           )}
         >
@@ -188,9 +187,9 @@ export function PipelinePage() {
         </span>
       </header>
 
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
         <Pills label="Repo" all="All repos" options={data.repos} value={activeRepo} onPick={(v) => (store.set("kiln-repo", v), setRepo(v))} />
-        <Pills label="Workflow" all="All workflows" dashed options={data.workflows} value={activeWorkflow} onPick={(v) => (store.set("kiln-workflow", v), setWorkflow(v))} />
+        <Pills label="Workflow" all="All workflows" options={data.workflows} value={activeWorkflow} onPick={(v) => (store.set("kiln-workflow", v), setWorkflow(v))} />
       </div>
 
       {view === "list" ? (
