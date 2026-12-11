@@ -273,7 +273,11 @@ export function normalizeIssueKey(raw: string, baseUrl?: string): string {
   } catch {
     expected = "";
   }
-  if (expected && url.hostname !== expected) {
+  // A scoped API token talks to Atlassian's gateway (api.atlassian.com/ex/jira/<site id>), which has no /browse pages,
+  // so a link a person copies from their site can never share its host. The link only supplies the key here; the
+  // request goes to the configured gateway, never to the pasted host.
+  const gateway = expected === "api.atlassian.com" && url.hostname.endsWith(".atlassian.net");
+  if (expected && !gateway && url.hostname !== expected) {
     throw new Error(
       `Jira URL host ${JSON.stringify(url.hostname)} does not match the configured Jira host ${JSON.stringify(expected)}.`,
     );
