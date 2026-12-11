@@ -742,6 +742,13 @@ describe("jira intake", () => {
     assert.equal(normalizeIssueKey("https://other.example.net/browse/PROJ-123"), "PROJ-123");
   });
 
+  it("takes a site link when the configured host is Atlassian's gateway for scoped tokens, and no other host", () => {
+    const gateway = "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-000000000000";
+    assert.equal(normalizeIssueKey("https://example.atlassian.net/browse/PROJ-123", gateway), "PROJ-123");
+    assert.throws(() => normalizeIssueKey("https://evil.example.com/browse/PROJ-123", gateway), /does not match/);
+    assert.throws(() => normalizeIssueKey("https://example.atlassian.net.evil.com/browse/PROJ-123", gateway), /does not match/);
+  });
+
   it("rejects a browse URL from a different Jira host and rejects garbage", async () => {
     const { config } = tempKiln({ baseUrl: "https://example.atlassian.net" });
     const url = "https://other.example.net/browse/PROJ-123";
