@@ -1,5 +1,76 @@
 # Changelog
 
+## [0.31.0](https://github.com/lchase/kiln/compare/kiln-v0.30.0...kiln-v0.31.0) (2026-12-11)
+
+
+### Features
+
+* **kiln:** add a standards review and an evidence step to the feature workflow ([#140](https://github.com/lchase/kiln/issues/140)) ([bf4bf2f](https://github.com/lchase/kiln/commit/bf4bf2f5e26ceab53ba4bbba6ac8bb348cc7afb9))
+* **kiln:** add Inbox keys to approve, revise, reject and open ([#195](https://github.com/lchase/kiln/issues/195)) ([6d34813](https://github.com/lchase/kiln/commit/6d34813a14529734e65b54c484a73c90970e57f5))
+* **kiln:** add Repos, Triggers, Jira and Local workflows sections to the React Settings page ([#187](https://github.com/lchase/kiln/issues/187)) ([bdb201e](https://github.com/lchase/kiln/commit/bdb201e28120cb22254cfe8c86e1adf6a088cde3))
+* **kiln:** add the Add job drawer to the React shell ([#191](https://github.com/lchase/kiln/issues/191)) ([1892cf6](https://github.com/lchase/kiln/commit/1892cf6c027f00e45734c2277ef370678352f6dc))
+* **kiln:** add the React app shell for ported pages ([#178](https://github.com/lchase/kiln/issues/178)) ([9f21240](https://github.com/lchase/kiln/commit/9f21240cdf8c60da43d5d0c585978026ba4ff6a8))
+* **kiln:** add the React job page body behind ?ui=next, restore the Kiln mark ([#183](https://github.com/lchase/kiln/issues/183)) ([16220b9](https://github.com/lchase/kiln/commit/16220b93d05fcbeb948769bd60bbe20d8f3ce607))
+* **kiln:** add the React job page, top half, behind ?ui=next ([#182](https://github.com/lchase/kiln/issues/182)) ([08980bc](https://github.com/lchase/kiln/commit/08980bcf5e56984adec576a7198299b2422ddcfc))
+* **kiln:** add the React Settings page (Limits, Sandbox, Appearance, Edit the file) behind ?ui=next ([#186](https://github.com/lchase/kiln/issues/186)) ([b69e553](https://github.com/lchase/kiln/commit/b69e553ed89c48fff220d34225ef0084bf7a0d62))
+* **kiln:** add the React step page, text pages and live feed behind ?ui=next ([#184](https://github.com/lchase/kiln/issues/184)) ([4ed44ea](https://github.com/lchase/kiln/commit/4ed44ea2bb8eb2bac63728d47ae4467dfc4a860d))
+* **kiln:** add the shadcn UI foundation and cut the board themes to three ([#177](https://github.com/lchase/kiln/issues/177)) ([b4bbc1f](https://github.com/lchase/kiln/commit/b4bbc1fe6c1fd50db13a2c2e6e8282b8bfc03b0f))
+* **kiln:** an Inbox for everything waiting on you ([#176](https://github.com/lchase/kiln/issues/176)) ([b266106](https://github.com/lchase/kiln/commit/b2661063ab717f23e19da288cd47cd02948a4463))
+* **kiln:** answer review threads on the pull request ([#169](https://github.com/lchase/kiln/issues/169)) ([df24b3d](https://github.com/lchase/kiln/commit/df24b3d5bcc7a465c90a1993bee072e218d446c1))
+* **kiln:** draw a workflow as a graph with a step panel ([#210](https://github.com/lchase/kiln/issues/210)) ([f977e35](https://github.com/lchase/kiln/commit/f977e3598e8ea1f6b229c8c4e027508db3e47972))
+* **kiln:** edit a workflow of yours in a full-screen editor ([#213](https://github.com/lchase/kiln/issues/213)) ([17e39aa](https://github.com/lchase/kiln/commit/17e39aafa0bff43b9099c7322b165d2016b0a87f))
+* **kiln:** give each Inbox row a recommendation, facts and meta line ([#193](https://github.com/lchase/kiln/issues/193)) ([6d3b2a9](https://github.com/lchase/kiln/commit/6d3b2a93b57f3fdc0f2a86cbf0ecfc1db5bc6850))
+* **kiln:** give Pipeline cards a chip, a state and a footer ([#212](https://github.com/lchase/kiln/issues/212)) ([cc51af9](https://github.com/lchase/kiln/commit/cc51af974d095e5557babe28872d706ee74c37ef))
+* **kiln:** give the Pipeline payload the Inbox rows and card fields ([#197](https://github.com/lchase/kiln/issues/197)) ([e6d8376](https://github.com/lchase/kiln/commit/e6d83761ad0ff416452ee6635dd2fc7eb6805646))
+* **kiln:** job header with a back button, details card, PR button and Stop job button ([#144](https://github.com/lchase/kiln/issues/144)) ([0d84314](https://github.com/lchase/kiln/commit/0d84314437faf0c1b235aea99dd87f8006e0f0e0))
+* **kiln:** keep a note for the next round on the job page ([#206](https://github.com/lchase/kiln/issues/206)) ([992f625](https://github.com/lchase/kiln/commit/992f625f08cdef21bb2e542d45a66fb6b653d669))
+* **kiln:** lay the Inbox out like the redesign mock ([#194](https://github.com/lchase/kiln/issues/194)) ([00282c0](https://github.com/lchase/kiln/commit/00282c02e8772bab10274e08698f72b381caf7dd))
+* **kiln:** lay the Pipeline Board out like the redesign mock ([#198](https://github.com/lchase/kiln/issues/198)) ([332b8d9](https://github.com/lchase/kiln/commit/332b8d9a0dd412db0c3f1b3d004263298d960bf2))
+* **kiln:** list workflows in Settings, with copy to edit, diff and delete ([#209](https://github.com/lchase/kiln/issues/209)) ([a2fc5c1](https://github.com/lchase/kiln/commit/a2fc5c1d09a94fb3ba08b5fc0423ea1ec028e8ee))
+* **kiln:** make Add job a prompt-first composer ([#201](https://github.com/lchase/kiln/issues/201)) ([3b167b2](https://github.com/lchase/kiln/commit/3b167b29b73bb30eaaa9e32274c38df8d731f547))
+* **kiln:** move the Inbox to React ([#180](https://github.com/lchase/kiln/issues/180)) ([1b50a6a](https://github.com/lchase/kiln/commit/1b50a6a2ff9c7a57753e8f37538b314031f4db2f))
+* **kiln:** move the Pipeline columns view to React ([#179](https://github.com/lchase/kiln/issues/179)) ([1edc2f2](https://github.com/lchase/kiln/commit/1edc2f2c1db0d1ab5dd17377d7a1aa5ac07ac951))
+* **kiln:** move the Pipeline List view to React ([#181](https://github.com/lchase/kiln/issues/181)) ([63fc665](https://github.com/lchase/kiln/commit/63fc6656d40c7db0a63d3cbf98be8db64632c9a3))
+* **kiln:** name the Pipeline views Board and Table and make the filters pills ([#199](https://github.com/lchase/kiln/issues/199)) ([800fec7](https://github.com/lchase/kiln/commit/800fec737fb05905b963fc9cc94231bfa65aaea1))
+* **kiln:** one work item per review thread, with a disposition for each ([#168](https://github.com/lchase/kiln/issues/168)) ([74f7d3d](https://github.com/lchase/kiln/commit/74f7d3d55b912113d1d260137e52e256d3af0a03))
+* **kiln:** put Activity, Changes and Raw log in tabs on the job page ([#205](https://github.com/lchase/kiln/issues/205)) ([621df1f](https://github.com/lchase/kiln/commit/621df1f58e5acfa16adc9fe3772cfcbd1645b619))
+* **kiln:** review a job's diff file by file at the approve gate ([#147](https://github.com/lchase/kiln/issues/147)) ([606d0b0](https://github.com/lchase/kiln/commit/606d0b0f8d3c70b8ad9f62ab634636147f090a77))
+* **kiln:** sandbox mode microvm ([#165](https://github.com/lchase/kiln/issues/165)) ([fdfda9b](https://github.com/lchase/kiln/commit/fdfda9bb3a6d0f6eeb8f34bb00701f97482f8085))
+* **kiln:** serve History and By repo from React ([#190](https://github.com/lchase/kiln/issues/190)) ([e606bf2](https://github.com/lchase/kiln/commit/e606bf2448eca4dc872a051940dc6a387bfcbb95))
+* **kiln:** serve Settings from React and delete the old settings page, script and CSS ([#188](https://github.com/lchase/kiln/issues/188)) ([da664d4](https://github.com/lchase/kiln/commit/da664d4a72f4d9a56794b26985a6a765b9776840))
+* **kiln:** serve Stats, Today and Triggers from React and delete the old renderers ([#06](https://github.com/lchase/kiln/issues/06)a) ([#189](https://github.com/lchase/kiln/issues/189)) ([cb7d1c7](https://github.com/lchase/kiln/commit/cb7d1c73f80fc19641813372edac8386ff9439f9))
+* **kiln:** serve the job, step and text pages from React and delete the old renderers ([#185](https://github.com/lchase/kiln/issues/185)) ([b4cc14b](https://github.com/lchase/kiln/commit/b4cc14b7898f83a3ae226f5f2481b67d2023c955))
+* **kiln:** ship pr, code-review, tdd, show-evidence and smart-review as built-in skills ([#138](https://github.com/lchase/kiln/issues/138)) ([ac0133c](https://github.com/lchase/kiln/commit/ac0133c239b17a7e9b39384b74e4e9164710312e))
+* **kiln:** show only the last week of finished work by default ([#175](https://github.com/lchase/kiln/issues/175)) ([e42a53b](https://github.com/lchase/kiln/commit/e42a53bd9e00f62ae283e860d9d30c8d98012114))
+* **kiln:** show step progress, a Now strip and a cost bar on the job page ([#204](https://github.com/lchase/kiln/issues/204)) ([542fde6](https://github.com/lchase/kiln/commit/542fde690e4d84550dedb185d1eab0890b31d532))
+* **kiln:** show the sandbox mode and tick in the shell footer ([#196](https://github.com/lchase/kiln/issues/196)) ([4c889fe](https://github.com/lchase/kiln/commit/4c889fe0ccc60b1f5f7e28e8651686f13881ae04))
+* **kiln:** triage CI before it costs a round, and count only rounds that changed something ([#171](https://github.com/lchase/kiln/issues/171)) ([58f5f42](https://github.com/lchase/kiln/commit/58f5f42a94974c0e68e83819a42c617dec4d60e9))
+* **serve:** needs-you action opens the PR for jobs waiting to merge ([#156](https://github.com/lchase/kiln/issues/156)) ([7cbfdee](https://github.com/lchase/kiln/commit/7cbfdee7df2f7ec38587314c7529401682e3d26d))
+
+
+### Bug Fixes
+
+* **kiln:** cancelled and rejected list rows no longer get a green icon ([#145](https://github.com/lchase/kiln/issues/145)) ([1a32274](https://github.com/lchase/kiln/commit/1a322740c0b61f79de2f1cb8f24cab9d9bf79718))
+* **kiln:** do not offer a cancelled job under Add job After ([#207](https://github.com/lchase/kiln/issues/207)) ([ecf4db1](https://github.com/lchase/kiln/commit/ecf4db12dcd65f4c9199497bd29e09a06e218abd))
+* **kiln:** guard host git on every agent-written worktree in a microVM ([#170](https://github.com/lchase/kiln/issues/170)) ([eba9448](https://github.com/lchase/kiln/commit/eba9448b333065f531e701e2b6a6f4657bdda51a))
+* **kiln:** keep progress pills visible on hover and drop versions line from PR bodies ([#143](https://github.com/lchase/kiln/issues/143)) ([63e4d66](https://github.com/lchase/kiln/commit/63e4d664555b7fd7c754697566794cbb32704a18))
+* **kiln:** stop, revise and retry wait for a running tick instead of failing ([#146](https://github.com/lchase/kiln/issues/146)) ([199071a](https://github.com/lchase/kiln/commit/199071a7e6793a98f0714de994ae018d35fa9dec))
+* **serve:** answer within seconds of starting, and stop the tick child with serve ([#157](https://github.com/lchase/kiln/issues/157)) ([790f292](https://github.com/lchase/kiln/commit/790f2924e747399415575805db87fd7bb9773d24))
+* **serve:** start listening when a previous tick still holds the lock ([#154](https://github.com/lchase/kiln/issues/154)) ([db88ac4](https://github.com/lchase/kiln/commit/db88ac417113e27e02d0f4f5d8842a4f3abc4bbf))
+* **yak:** stage skill directories under the repo so shuru can mount them ([#166](https://github.com/lchase/kiln/issues/166)) ([bd8b4f0](https://github.com/lchase/kiln/commit/bd8b4f0c6d2f22cd9c9e2208d97d545449bb474a))
+
+
+### Performance Improvements
+
+* **kiln:** stop redoing unchanged work on every page load ([#174](https://github.com/lchase/kiln/issues/174)) ([28de8fe](https://github.com/lchase/kiln/commit/28de8fe2d7f2db966f164872f24b6871d6f0aab6))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @lchase/yak bumped from 0.11.0 to 0.12.0
+
 ## [0.30.0](https://github.com/lchase/kiln/compare/kiln-v0.29.0...kiln-v0.30.0) (2026-12-02)
 
 

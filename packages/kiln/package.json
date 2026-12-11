@@ -1,6 +1,6 @@
 {
   "name": "@lchase/kiln",
-  "version": "0.30.0",
+  "version": "0.31.0",
   "description": "Run a workflow on any registered repo. A markdown spec is the input.",
   "license": "MIT",
   "type": "module",
@@ -40,7 +40,7 @@
     "node": ">=22.12"
   },
   "dependencies": {
-    "@lchase/yak": "0.11.0",
+    "@lchase/yak": "0.12.0",
     "cn": "^0.5.2",
     "zod": "^4.6.7"
   },
