@@ -33,7 +33,7 @@ function Pills({ label, all, options, value, onPick }: {
           aria-pressed={value === option}
           onClick={() => onPick(option)}
           className={cn(
-            "h-8 rounded-full px-3 text-[13px] text-muted-foreground",
+            "h-8 rounded-md px-3 text-[13px] text-muted-foreground",
             value === option && "border-foreground bg-foreground text-background hover:bg-foreground/90 hover:text-background dark:bg-foreground dark:hover:bg-foreground/90",
           )}
         >
