@@ -8,6 +8,10 @@ updates:
       npm:
         patterns: ["*"]
         update-types: [minor, patch]
+    # CI and engines.node (>=22.12) are on Node 22. The 26 types fail the typecheck against it.
+    ignore:
+      - dependency-name: "@types/node"
+        versions: [">=23"]
 
   # Keeps the commit SHAs the workflows pin up to date.
   - package-ecosystem: github-actions
