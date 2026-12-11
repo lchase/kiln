@@ -15,4 +15,8 @@ Task title: {{input.title}}
 Acceptance:
 {{input.acceptance}}
 
+Related tickets. If the task has a `## Related tickets (context only)` section, read it before you write the design. It holds the parent and the sibling tickets, which are context, not scope: do not build their work. For each sibling, ask what it expects from this job (an input shape, one item or a batch, an error code, an id rule, a format) and make every such contract an acceptance item, a line in the design, or a `## Deferred` line with the reason. Where the task and a sibling disagree, follow the sibling unless the task says otherwise, and name the conflict in the design.
+
+Deferred fence. A deferred risk that can corrupt data, leak PII or break a compliance duty (a link table left out of sync, a value written to a log) is not closed by a note. Give this job a guard for it, such as refusing the input that triggers it, and an acceptance item that tests the refusal.
+
 The factory agent instructions follow. Their frontmatter is the original definition; follow the prose, and return the JSON above instead of writing the file they name.

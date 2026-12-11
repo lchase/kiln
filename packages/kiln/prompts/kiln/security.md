@@ -23,4 +23,8 @@ Verify stdout and stderr may be truncated to the last 200 lines or 20480 bytes. 
 
 Use the verify output provided; do not re-run tests, builds, or anything that writes to the working tree. Read-only git and file inspection only.
 
+Two checks beyond the diff, before you return PASS:
+- Deferred fences. For each item the spec design defers that touches data integrity, PII or compliance (an out-of-sync link table, a value in a log), check the code refuses the input that triggers it. A deferral with no guard in the code is a `[must]`.
+- Callee logging. For each call the diff newly passes request or stored content into (a parser, validator or client), read that callee's `log.` and exception-message calls. One that prints the content is a `[must]` unless the diff redacts or copies the content before the call.
+
 The factory agent instructions follow. Their frontmatter is the original definition. Follow that prose except where it says to re-run tests or builds, or to write a file. Return the JSON above instead of writing the file they name.

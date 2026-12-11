@@ -35,6 +35,8 @@ interface JiraIssue {
   issueType?: string;
   acceptance: unknown;
   blockedBy: string[];
+  /** Key of the parent (epic or story), if the issue has one. */
+  parentKey?: string;
 }
 
 export interface AddJiraInput {
@@ -101,12 +103,14 @@ export async function addFromJira(config: LoadedKilnConfig, input: AddJiraInput)
   if (workflow === INVESTIGATION_WORKFLOW) assertWorkflowName(workflow, config.overlay.workflowsDir);
   const dependsOn = mergeDepends(dependencyIds(config, issue.blockedBy, warnings), input.dependsOn);
   assertDependsExist(config, dependsOn);
+  const relatedMarkdown = issue.parentKey ? await relatedTicketsMarkdown(client, key, issue.parentKey, warnings) : "";
   const specText = jiraIssueSpec({
     key,
     summary: issue.summary,
     browseUrl: `${credentials.baseUrl}/browse/${encodeURIComponent(key)}`,
     descriptionMarkdown: adfToMarkdown(issue.description),
     acceptanceMarkdown: acceptanceMarkdown(issue.acceptance),
+    relatedMarkdown,
   });
   assertCanStack(input.repo, dependsOn, input.stack, listValidJobs(config));
   const title = input.title?.trim() || issue.summary.trim();
@@ -297,12 +301,24 @@ function jiraIssueSpec(input: {
   browseUrl: string;
   descriptionMarkdown: string;
   acceptanceMarkdown: string;
+  relatedMarkdown?: string;
 }): string {
   const lines = [`# ${input.key}: ${input.summary}`, `Source: ${input.browseUrl}`];
   const description = input.descriptionMarkdown.trim();
   if (description) lines.push("", description);
   const acceptance = input.acceptanceMarkdown.trim();
   if (acceptance) lines.push("", "## Acceptance criteria", "", acceptance);
+  const related = input.relatedMarkdown?.trim();
+  if (related) {
+    lines.push(
+      "",
+      "## Related tickets (context only)",
+      "",
+      "The parent and the other tickets under it. Read them for the contracts other slices expect from this one. They are not this job's scope.",
+      "",
+      related,
+    );
+  }
   return `${lines.join("\n").trimEnd()}\n`;
 }
 
@@ -373,7 +389,7 @@ async function findAcceptanceCriteriaField(client: JiraClient): Promise<string |
 }
 
 function jiraIssueUrl(baseUrl: string, key: string, acceptanceField: string | undefined): string {
-  const fields = ["summary", "description", "issuetype", "issuelinks", "status"];
+  const fields = ["summary", "description", "issuetype", "issuelinks", "status", "parent"];
   if (acceptanceField) fields.push(acceptanceField);
   const query = new URLSearchParams({ fields: fields.join(",") });
   return `${baseUrl}/rest/api/3/issue/${encodeURIComponent(key)}?${query.toString()}`;
@@ -472,7 +488,110 @@ function parseIssue(key: string, payload: unknown, acceptanceField: string | und
     issueType: readIssueType(record.issuetype),
     acceptance: acceptanceField ? record[acceptanceField] : undefined,
     blockedBy: readBlockedBy(record.issuelinks, key),
+    ...readParentKey(record.parent, key),
   };
+}
+
+function readParentKey(value: unknown, selfKey: string): { parentKey?: string } {
+  const raw = typeof value === "object" && value !== null ? (value as { key?: unknown }).key : undefined;
+  if (typeof raw !== "string") return {};
+  const parent = raw.trim().toUpperCase();
+  return ISSUE_KEY.test(parent) && parent !== selfKey ? { parentKey: parent } : {};
+}
+
+/** Per-ticket and total caps keep a big epic from swamping the spec stage's prompt. */
+const RELATED_ITEM_MAX = 3_000;
+const RELATED_TOTAL_MAX = 24_000;
+const RELATED_SIBLING_LIMIT = 30;
+
+interface RelatedTicket {
+  key: string;
+  summary: string;
+  status?: string;
+  descriptionMarkdown: string;
+}
+
+/**
+ * The parent and the other children of the parent, as context for the spec stage. Slices of one epic state
+ * the contracts they expect from each other (batch patch, error codes), and the spec for one slice cannot
+ * honour a contract it never sees. Best effort: any Jira failure becomes a warning and the job is created
+ * without the section.
+ */
+async function relatedTicketsMarkdown(
+  client: JiraClient,
+  selfKey: string,
+  parentKey: string,
+  warnings: string[],
+): Promise<string> {
+  const base = client.credentials.baseUrl;
+  const tickets: RelatedTicket[] = [];
+  try {
+    const parent = await jiraGet(
+      `${base}/rest/api/3/issue/${encodeURIComponent(parentKey)}?${new URLSearchParams({ fields: "summary,description,status" })}`,
+      client,
+    );
+    if (parent.status === 200) {
+      const one = relatedTicket(JSON.parse(parent.body) as unknown);
+      if (one) tickets.push({ ...one, summary: `${one.summary} (parent)` });
+    } else {
+      warnings.push(`Could not read parent ${parentKey} (HTTP ${parent.status}); the spec has no epic context.`);
+    }
+    const query = new URLSearchParams({
+      jql: `parent = ${parentKey} ORDER BY key ASC`,
+      fields: "summary,description,status",
+      maxResults: String(RELATED_SIBLING_LIMIT),
+    });
+    const siblings = await jiraGet(`${base}/rest/api/3/search/jql?${query.toString()}`, client);
+    if (siblings.status === 200) {
+      const issues = (JSON.parse(siblings.body) as { issues?: unknown }).issues;
+      for (const item of Array.isArray(issues) ? issues : []) {
+        const one = relatedTicket(item);
+        if (one && one.key !== selfKey) tickets.push(one);
+      }
+    } else {
+      warnings.push(`Could not list the tickets under ${parentKey} (HTTP ${siblings.status}); the spec has no sibling context.`);
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    warnings.push(`Related tickets of ${parentKey} were skipped: ${redactSecrets(message, client.credentials).slice(0, 200)}`);
+  }
+  return renderRelated(tickets);
+}
+
+function relatedTicket(value: unknown): RelatedTicket | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const record = value as { key?: unknown; fields?: unknown };
+  if (typeof record.key !== "string" || typeof record.fields !== "object" || record.fields === null) return undefined;
+  const fields = record.fields as { summary?: unknown; description?: unknown; status?: { name?: unknown } };
+  if (typeof fields.summary !== "string" || !fields.summary.trim()) return undefined;
+  const status = typeof fields.status?.name === "string" ? fields.status.name.trim() : "";
+  return {
+    key: record.key.trim().toUpperCase(),
+    summary: fields.summary.trim().replace(/\s+/g, " "),
+    ...(status ? { status } : {}),
+    descriptionMarkdown: adfToMarkdown(fields.description).trim(),
+  };
+}
+
+function renderRelated(tickets: RelatedTicket[]): string {
+  if (tickets.length === 0) return "";
+  const blocks: string[] = [];
+  let total = 0;
+  for (const ticket of tickets) {
+    const heading = `### ${ticket.key}: ${ticket.summary}${ticket.status ? ` [${ticket.status}]` : ""}`;
+    const body =
+      ticket.descriptionMarkdown.length > RELATED_ITEM_MAX
+        ? `${ticket.descriptionMarkdown.slice(0, RELATED_ITEM_MAX)}\n...(truncated)`
+        : ticket.descriptionMarkdown;
+    const block = body ? `${heading}\n\n${body}` : heading;
+    if (total + block.length > RELATED_TOTAL_MAX) {
+      blocks.push("...(more related tickets omitted)");
+      break;
+    }
+    total += block.length;
+    blocks.push(block);
+  }
+  return blocks.join("\n\n");
 }
 
 function readIssueType(value: unknown): string | undefined {
