@@ -28,6 +28,34 @@ import { AddJob } from "@/components/add-job";
 import { post } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { sandboxLine } from "@/lib/sandbox-line";
+import { spendMeter } from "@/lib/spend-meter";
+
+function SpendMeterView({ spend, sandbox }: { spend: { usd: number; cap: number | null; blocked: boolean }; sandbox: string | undefined }) {
+  const meter = spendMeter(spend);
+  const tone = { pass: "bg-pass", changes: "bg-changes", human: "bg-human" }[meter.tone];
+  return (
+    <div className="flex flex-col gap-1.5 px-1 text-xs text-muted-foreground">
+      <p>
+        Spend today <strong className="font-semibold text-foreground tabular-nums">{meter.spent}</strong>
+        {meter.cap ? <> of {meter.cap}</> : null}
+        {spend.blocked ? <span className="ml-2 text-human">cap hit</span> : null}
+      </p>
+      {meter.percent !== undefined && (
+        <div
+          role="progressbar"
+          aria-label="Spend today"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(meter.percent)}
+          className="h-1 overflow-hidden rounded-full bg-muted"
+        >
+          <div className={cn("h-full rounded-full", tone)} style={{ width: `${meter.percent}%` }} />
+        </div>
+      )}
+      {sandbox && <p>{sandbox}</p>}
+    </div>
+  );
+}
 
 export type NavSection = "pipeline" | "inbox" | "repos" | "history" | "stats" | "report" | "triggers" | "settings";
 
@@ -168,11 +196,7 @@ export function AppShell({ section, children }: { section: NavSection; children:
             </Button>
           </div>
           {!collapsed && board && (
-            <p className="px-1 text-xs text-muted-foreground">
-              {board.spendText}
-              {board.spend.blocked ? <span className="ml-2 text-human">cap hit</span> : null}
-              {sandboxLine(board) && <span className="block">{sandboxLine(board)}</span>}
-            </p>
+            <SpendMeterView spend={board.spend} sandbox={sandboxLine(board)} />
           )}
           <Button
             variant="ghost"
