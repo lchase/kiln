@@ -55,6 +55,10 @@ is left. A feature the redesign implies stays inside its screen's item unless tw
 features are shared and have their own items: per-criterion proof data (item 11) and usage and outcome stats from the
 event log (item 3).
 
+**Open Factory Spec: borrow ideas, don't adopt the format (2026-12-10).** [OFS 0.1](https://github.com/warpdotdev/open-factory-spec/commit/a2e08ab)
+is a static config schema with no run, event, or state model and no conformance tests, and Warp's own platform runs
+`v1alpha1`. This changes if a second independent runtime ships OFS 0.1, or if Warp aligns to 0.1.
+
 ## Now
 
 ### 1. Close the gaps in the sandbox
@@ -78,6 +82,9 @@ stay useful as the fallback on other platforms.
 
 Done when a sandboxed feature job runs spec through approver, including the tests, with no agent-written code
 executing on the host, on the microVM provider (item 2) and on Docker and Podman.
+
+Open Factory Spec note. A step lists the secret names it may see. Today credentials reach the agent through the
+process environment. Each step also gets a network policy, and an empty allow list means deny all egress.
 
 ### 2. A sandbox provider interface in yak, and a microVM provider
 
@@ -201,6 +208,10 @@ Skill usage is a later slice: a `skill.used` event written when a step loads a s
 
 Done when a change to a prompt or a workflow can be judged by comparing these numbers before and after.
 
+Open Factory Spec note. Add scorers: sampled, after-the-fact LLM judges on finished jobs. A rubric maps labels to
+scores and sets a `passingScore`, and the sampling rate is configurable. Those scores are the evidence needed
+before a risk-based gate (item 9) is trusted.
+
 ### 4. Finish the pull request
 
 Kiln is strongest before the pull request: a spec, a review loop, evidence by criterion, and a human gate with a diff.
@@ -282,6 +293,10 @@ Record enough of a finished job (spec, base commit, workflow version) to run it 
 past jobs against a changed prompt, workflow, or model and compares verdicts, rounds, cost, and diff size. This makes
 overlay and prompt changes testable instead of a matter of taste.
 
+Open Factory Spec note. Add a configurations matrix (model and provider variants per step) and per-task
+`successCriteria`, so one replay compares the variants side by side against the base SHA already stored on the run
+as `baseRef`. Provider variants are item 40.
+
 ### 8. Bug and security workflows
 
 `bug` reproduces first: a failing test that shows the defect must exist before the fix is written. `security` takes a
@@ -293,6 +308,10 @@ Every feature job stops at a human gate today. Score each job from its diff size
 verdicts, and whether each acceptance criterion maps to a passing test. On repos that opt in, a low-risk job skips
 the gate and goes straight to a draft pull request. This waits for item 3: the metrics have to show the reviewers
 can be trusted before a gate is removed.
+
+Open Factory Spec note. Scorer results from item 3 are the evidence for relaxing a gate. A human gate can also stop
+only when a predicate holds, for example a schema or public API change. That predicate is a real expression (yak
+already evaluates these on `skipIf`), not an LLM reading an English `when` string.
 
 ## Next: the screen redesigns
 
@@ -471,6 +490,11 @@ Later, needs item 3 for the rates: job counts and first-pass approval rate per w
 the steps that use each, an estimated token size, and a flag for skills no workflow names; per-file prompt override
 status (matches or changed since the built-in changed), which needs the built-in hash stored at copy time; and an Add
 skill folder picker over the existing file browser.
+
+Open Factory Spec note. Publish JSON Schemas generated from the zod and yak schemas, so editors get autocomplete and
+validation for workflow YAML before this editor exists, and reserve an `x-` key prefix as an extension namespace so
+a strict schema can still carry annotations. Keep field names close to the spec where the meanings match (`gates`,
+`scorers`, `configurations`), so a later exporter stays small.
 
 ## Next: workflows and effects
 
@@ -770,6 +794,10 @@ operator approving each addition.
 Jira and GitHub are polled. A webhook can call the same issue-to-event function, but it needs a listener that is not
 localhost-only, and that needs authentication. Do it only if polling latency becomes a real problem.
 
+Open Factory Spec note. When this is built, copy that webhook design: `authMode` of `token`, `url-token`, or
+`signature`, a secret referenced by name, and a `deliveryIdHeader` for dedupe. Never use a credential-bearing
+header as the delivery id.
+
 ### 34. Multi-repo jobs
 
 One spec that spans repos is split by hand into jobs joined with `--after`. A workspace job would plan the split and
@@ -822,3 +850,6 @@ opinion matters, such as one of the reviewers.
 - An integration catalog that does not ship code. A source is added when a real queue shows up and the code to read
   it exists (item 47).
 - Hosted models or credits. The operator brings their own model credential, and Kiln does not sell model use.
+- An LLM foreman that picks the next stage from natural-language transitions. Keep yak's typed, deterministic gates
+  and loops.
+- A `factory.yaml` committed in the repo. Real config stays in `~/.kiln`.
