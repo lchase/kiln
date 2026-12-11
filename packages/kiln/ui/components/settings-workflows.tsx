@@ -94,6 +94,11 @@ function Row({ entry, reload }: { entry: WorkflowListEntry; reload: () => void }
               <a href={`/workflows/${encodeURIComponent(entry.name)}`}>View steps</a>
             </Button>
           )}
+          {mine && !entry.error && (
+            <Button variant="outline" size="sm" asChild>
+              <a href={`/workflows/${encodeURIComponent(entry.name)}/edit`}>Edit</a>
+            </Button>
+          )}
           {entry.copiedFrom && (
             <Button variant="link" size="sm" disabled={busy} onClick={showDiff} aria-expanded={diff !== undefined}>
               {diff !== undefined ? "Hide diff" : `Diff against ${entry.copiedFrom}`}

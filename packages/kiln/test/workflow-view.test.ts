@@ -379,6 +379,32 @@ describe("workflow page and file routes", () => {
     const listed = (await (await fetch(`${serve.url}/workflows.json`)).json()) as { workflows: (WorkflowViewEntry & { copiedFrom?: string })[] };
     assert.equal(listed.workflows.find((entry) => entry.name === "mine")?.copiedFrom, "fix");
 
+    // The editor: read the text, check it without saving, and save it with the hash it opened with.
+    assert.equal((await fetch(`${serve.url}/workflows/mine/edit`)).status, 200);
+    assert.equal((await fetch(`${serve.url}/workflows/nope/edit`)).status, 404);
+    const opened = (await (await fetch(`${serve.url}/api/workflows/mine/source`)).json()) as { text: string; base: string; copiedFrom: string };
+    assert.equal(opened.copiedFrom, "fix");
+    assert.equal((await fetch(`${serve.url}/api/workflows/fix/source`)).status, 409);
+    const put = (name: string, body: unknown, withToken = true) =>
+      fetch(`${serve.url}/api/workflows/${name}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", ...(withToken ? { "X-Kiln-CSRF": token } : {}) },
+        body: JSON.stringify(body),
+      });
+    assert.equal((await send("/api/workflows/mine/check", { text: opened.text })).status, 403);
+    const good = (await (await send("/api/workflows/mine/check", { text: opened.text }, token)).json()) as { view?: { nodes: unknown[] }; error?: string };
+    assert.ok(good.view?.nodes.length && !good.error);
+    const bad = (await (await send("/api/workflows/mine/check", { text: "steps: [" }, token)).json()) as { error?: string };
+    assert.ok(bad.error);
+    assert.equal((await put("mine", { text: opened.text, base: opened.base }, false)).status, 403);
+    assert.equal((await put("mine", { text: "steps: [", base: opened.base })).status, 422);
+    assert.equal((await put("fix", { text: opened.text, base: opened.base })).status, 409);
+    const edited = `# a note\n${opened.text}`;
+    const saved = await put("mine", { text: edited, base: opened.base });
+    assert.equal(saved.status, 200);
+    assert.equal(readFileSync(join(workflowsDir, "mine.yaml"), "utf8"), edited);
+    assert.equal((await put("mine", { text: edited, base: opened.base })).status, 409, "the old base is stale after a save");
+
     assert.equal((await send("/api/workflows/delete", { name: "fix" }, token)).status, 409);
     assert.equal((await send("/api/workflows/delete", { name: "mine" }, token)).status, 200);
     assert.equal(existsSync(join(workflowsDir, "mine.yaml")), false);

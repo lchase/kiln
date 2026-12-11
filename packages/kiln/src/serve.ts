@@ -80,7 +80,16 @@ import {
   workflowEntries,
 } from "./workflow.js";
 import { listWorkflowViews, workflowView } from "./workflow-view.js";
-import { WorkflowFileError, cloneWorkflow, copiedFromOf, deleteWorkflow, workflowDiff } from "./workflow-files.js";
+import {
+  WorkflowFileError,
+  checkWorkflow,
+  cloneWorkflow,
+  copiedFromOf,
+  deleteWorkflow,
+  readWorkflowSource,
+  saveWorkflow,
+  workflowDiff,
+} from "./workflow-files.js";
 
 export interface ServeOptions {
   config: LoadedKilnConfig;
@@ -384,7 +393,21 @@ async function handle(
     try {
       sendJson(res, 200, await workflowDiff(config, decodeURIComponent(diffOf)), secrets);
     } catch (error) {
-      sendJson(res, statusCode(error) ?? 500, { error: error instanceof Error ? error.message : String(error) }, secrets);
+      sendWorkflowError(res, error, secrets);
+    }
+    return;
+  }
+
+  const sourceOf = method === "GET" ? /^\/api\/workflows\/([^/]+)\/source$/.exec(path)?.[1] : undefined;
+  if (sourceOf !== undefined) {
+    if (!originAllowed(req, boundPort())) {
+      sendJson(res, 403, { error: "Cross-origin request rejected." }, secrets);
+      return;
+    }
+    try {
+      sendJson(res, 200, readWorkflowSource(config, decodeURIComponent(sourceOf)), secrets);
+    } catch (error) {
+      sendWorkflowError(res, error, secrets);
     }
     return;
   }
@@ -427,6 +450,27 @@ async function handle(
     return;
   }
 
+  const saveOf = method === "PUT" ? /^\/api\/workflows\/([^/]+)$/.exec(path)?.[1] : undefined;
+  if (saveOf !== undefined) {
+    const raw = await readBody(req);
+    if (!originAllowed(req, boundPort())) {
+      sendJson(res, 403, { error: "Cross-origin request rejected." }, secrets);
+      return;
+    }
+    if (!csrfOk(csrf, req, raw)) {
+      sendJson(res, 403, { error: "CSRF token rejected." }, secrets);
+      return;
+    }
+    const body = jsonObject(raw);
+    try {
+      if (!body) throw new WorkflowFileError("Request body must be a JSON object.", 400);
+      sendJson(res, 200, await saveWorkflow(config, decodeURIComponent(saveOf), body.text, body.base), secrets);
+    } catch (error) {
+      sendWorkflowError(res, error, secrets);
+    }
+    return;
+  }
+
   if (method === "PUT" && path === "/api/settings") {
     const raw = await readBody(req);
     if (!originAllowed(req, boundPort())) {
@@ -455,6 +499,17 @@ async function handle(
       await createJob(req, res, state, raw);
       return;
     }
+    const checkOf = /^\/api\/workflows\/([^/]+)\/check$/.exec(path)?.[1];
+    if (checkOf !== undefined) {
+      const body = jsonObject(raw);
+      try {
+        if (!body) throw new WorkflowFileError("Request body must be a JSON object.", 400);
+        sendJson(res, 200, await checkWorkflow(config, decodeURIComponent(checkOf), body.text), secrets);
+      } catch (error) {
+        sendWorkflowError(res, error, secrets);
+      }
+      return;
+    }
     if (path === "/api/workflows/clone" || path === "/api/workflows/delete") {
       const body = jsonObject(raw);
       try {
@@ -465,7 +520,7 @@ async function handle(
           sendJson(res, 200, { ok: true }, secrets);
         }
       } catch (error) {
-        sendJson(res, statusCode(error) ?? 500, { error: error instanceof Error ? error.message : String(error) }, secrets);
+        sendWorkflowError(res, error, secrets);
       }
       return;
     }
@@ -720,7 +775,7 @@ async function handle(
     return;
   }
 
-  const workflowPage = method === "GET" ? /^\/workflows\/([^/]+)$/.exec(path)?.[1] : undefined;
+  const workflowPage = method === "GET" ? /^\/workflows\/([^/]+?)(?:\/edit)?$/.exec(path)?.[1] : undefined;
   if (workflowPage !== undefined && !workflowPage.endsWith(".json")) {
     let name = "";
     try {
@@ -1070,6 +1125,16 @@ function redirectTarget(req: IncomingMessage): string {
   } catch {
     return "/";
   }
+}
+
+/**
+ * Answer a failed workflow file call. A refusal Kiln raised on purpose carries its own status and wording. Anything
+ * else (a failed read, write or rename) could name absolute paths, so it gets a plain message.
+ */
+function sendWorkflowError(res: ServerResponse, error: unknown, secrets: string[]): void {
+  const status = statusCode(error);
+  const message = status !== undefined && error instanceof Error ? error.message : "Could not read or write the workflow files.";
+  sendJson(res, status ?? 500, { error: message }, secrets);
 }
 
 /** A request body that is a JSON object, or undefined. */
