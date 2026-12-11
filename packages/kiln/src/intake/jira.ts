@@ -107,7 +107,7 @@ export async function addFromJira(config: LoadedKilnConfig, input: AddJiraInput)
   const specText = jiraIssueSpec({
     key,
     summary: issue.summary,
-    browseUrl: `${credentials.baseUrl}/browse/${encodeURIComponent(key)}`,
+    browseUrl: browseUrlFor(credentials.baseUrl, key, input.key),
     descriptionMarkdown: adfToMarkdown(issue.description),
     acceptanceMarkdown: acceptanceMarkdown(issue.acceptance),
     relatedMarkdown,
@@ -246,6 +246,22 @@ function parseSearchIssues(payload: unknown, credentials: JiraCredentials): Jira
   return out;
 }
 
+/**
+ * Where a person opens the issue. A scoped token's base URL is the API gateway, which has no /browse pages, so the
+ * site comes from the link they pasted (already checked as an atlassian.net host by `normalizeIssueKey`). A bare key
+ * with a gateway gives no site, so no link.
+ */
+export function browseUrlFor(baseUrl: string, key: string, rawInput: string): string | undefined {
+  const path = `/browse/${encodeURIComponent(key)}`;
+  if (new URL(baseUrl).hostname !== "api.atlassian.com") return `${baseUrl}${path}`;
+  try {
+    const site = new URL(rawInput.trim());
+    return site.protocol === "https:" && site.hostname.endsWith(".atlassian.net") ? `https://${site.hostname}${path}` : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** `KEY-123`, or an http(s) URL with `/browse/KEY-123` or `selectedIssue`. A URL from another host is rejected when `baseUrl` is set. */
 export function normalizeIssueKey(raw: string, baseUrl?: string): string {
   const trimmed = raw.trim();
@@ -302,12 +318,14 @@ export function adfToMarkdown(value: unknown): string {
 function jiraIssueSpec(input: {
   key: string;
   summary: string;
-  browseUrl: string;
+  /** Absent when the site address is unknown (a scoped token and a bare key). */
+  browseUrl?: string;
   descriptionMarkdown: string;
   acceptanceMarkdown: string;
   relatedMarkdown?: string;
 }): string {
-  const lines = [`# ${input.key}: ${input.summary}`, `Source: ${input.browseUrl}`];
+  const lines = [`# ${input.key}: ${input.summary}`];
+  if (input.browseUrl) lines.push(`Source: ${input.browseUrl}`);
   const description = input.descriptionMarkdown.trim();
   if (description) lines.push("", description);
   const acceptance = input.acceptanceMarkdown.trim();

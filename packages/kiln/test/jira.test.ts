@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { loadKilnConfig, type LoadedKilnConfig } from "../src/config.js";
-import { addFromJira, normalizeIssueKey, type AddJiraInput } from "../src/intake/jira.js";
+import { addFromJira, browseUrlFor, normalizeIssueKey, type AddJiraInput } from "../src/intake/jira.js";
 import { writeJob } from "../src/jobs.js";
 import { packageRoot } from "../src/paths.js";
 
@@ -747,6 +747,17 @@ describe("jira intake", () => {
     assert.equal(normalizeIssueKey("https://example.atlassian.net/browse/PROJ-123", gateway), "PROJ-123");
     assert.throws(() => normalizeIssueKey("https://evil.example.com/browse/PROJ-123", gateway), /does not match/);
     assert.throws(() => normalizeIssueKey("https://example.atlassian.net.evil.com/browse/PROJ-123", gateway), /does not match/);
+  });
+
+  it("links the issue on the person's site, never on the gateway", () => {
+    const gateway = "https://api.atlassian.com/ex/jira/00000000-0000-0000-0000-000000000000";
+    assert.equal(browseUrlFor("https://acme.atlassian.net", "PROJ-1", "PROJ-1"), "https://acme.atlassian.net/browse/PROJ-1");
+    assert.equal(
+      browseUrlFor(gateway, "PROJ-1", "https://acme.atlassian.net/browse/PROJ-1?focusedCommentId=9"),
+      "https://acme.atlassian.net/browse/PROJ-1",
+    );
+    assert.equal(browseUrlFor(gateway, "PROJ-1", "PROJ-1"), undefined);
+    assert.equal(browseUrlFor(gateway, "PROJ-1", "https://acme.atlassian.net.evil.com/browse/PROJ-1"), undefined);
   });
 
   it("rejects a browse URL from a different Jira host and rejects garbage", async () => {
