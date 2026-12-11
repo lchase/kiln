@@ -410,6 +410,8 @@ export function canRetry(job: ObservedJob, observation: Observation, now: Date):
 function retryPending(job: ObservedJob): boolean {
   if (job.cancelled || job.error || job.launching || job.retriesExhausted || job.stopReason || job.ledgerError) return false;
   if (job.run && !job.runRetired) return false;
+  // A job with a pull request is answered by fix rounds. Launching its workflow again opens a second pull request.
+  if (job.delivery?.prNumber !== undefined || job.feedbackRounds?.length) return false;
   if (!job.nextRetryAt) return false;
   if (job.run?.gateDecision === "reject" || isLanded(job)) return false;
   return job.run?.status !== "suspended";

@@ -17,7 +17,7 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import { authenticationFailureLine } from "./auth.js";
 import { attemptsFor, type LoadedKilnConfig } from "./config.js";
-import { appendEvent, readEvents } from "./events.js";
+import { appendEvent, readEvents, type KilnEvent } from "./events.js";
 import { decideFailure, failureFingerprint, isSandboxStartFlake } from "./failure.js";
 import { fingerprintCount } from "./rails.js";
 import { jobBasename } from "./paths.js";
@@ -136,7 +136,7 @@ export function recoverRuns(
     if (job.error) continue;
     const existing = readAttemptLedger(config.kilnDir, job.jobId);
     if (existing === "corrupt") continue;
-    const pending = pendingFailure(job, config, options);
+    const pending = pendingFailure(job, config, options, events);
     if (!pending) continue;
     if (pending.killPid !== undefined && !killTree(pending.killPid)) continue;
     const recorded = recordFailure(config, job, existing, pending, options.now, events);
@@ -191,7 +191,18 @@ interface PendingFailure {
   killPid?: number;
 }
 
-function pendingFailure(job: ObservedJob, config: LoadedKilnConfig, options: RecoverOptions): PendingFailure | undefined {
+/** Yak logged `run.finished` ok for this run, so a process that is gone afterwards exited normally. */
+function finishedOk(events: readonly KilnEvent[], runId: string | undefined): boolean {
+  if (!runId) return false;
+  return events.some((event) => event.event === "run.finished" && event.run_id === runId && event.properties.status === "ok");
+}
+
+function pendingFailure(
+  job: ObservedJob,
+  config: LoadedKilnConfig,
+  options: RecoverOptions,
+  events: readonly KilnEvent[],
+): PendingFailure | undefined {
   // `kiln cancel` killed it on purpose: not a crash, not retried, worktree left as is.
   if (job.cancelled) return undefined;
   if (job.run?.gateDecision === "reject") return undefined;
@@ -225,6 +236,8 @@ function pendingFailure(job: ObservedJob, config: LoadedKilnConfig, options: Rec
   if (runLive) return undefined;
 
   if (run && (run.status === "dead" || (run.status === "alive" && run.pid !== undefined && !isPidAlive(run.pid)))) {
+    // A fix run can end before its journal says so. Its exit is not a crash.
+    if (finishedOk(events, run.runId)) return undefined;
     return classifyAuth(job, options.startup
       ? { reason: "orphaned", runId: run.runId, pid: run.pid, detail: "process gone at startup" }
       : { reason: "crashed", runId: run.runId, pid: run.pid, detail: "process exited" });

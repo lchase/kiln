@@ -7,7 +7,7 @@ import { after, describe, it } from "node:test";
 import { AUTH_FAILED_LINE } from "../src/auth.js";
 import { loadKilnConfig } from "../src/config.js";
 import { readStatus, runStatus, runTick, startupRecovery } from "../src/driver.js";
-import { readEvents } from "../src/events.js";
+import { appendEvent, readEvents } from "../src/events.js";
 import { defaultHost } from "../src/host.js";
 import { activityLiveness, projectJob } from "../src/job-view.js";
 import { KilnConfigError } from "../src/errors.js";
@@ -526,6 +526,21 @@ describe("run reliability", () => {
         await waitForExit(child).catch(() => killGroup(child.pid));
       }
     }
+  });
+
+  it("does not call a run a crash when yak already logged it finished ok", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kiln-rel-finished-"));
+    keep.push(dir);
+    const checkout = join(dir, "web");
+    initRepo(checkout);
+    const config = load(dir, checkout, { maxAttempts: 3, stallTimeoutMs: 60_000 });
+    const id = add(config, "Finish then exit");
+    const runId = "2000-04-01T00-00-00Z-a";
+    journal(checkout, runId, [{ t: "run.started", at: "2020-01-01T00:00:00.000Z", runId, tag: `kiln:${id}`, pid: 2_147_483_646 }]);
+    appendEvent(config.kilnDir, { job_id: id, run_id: runId, event: "run.finished", properties: { status: "ok", tokens: 1, usd: 0.01 } });
+    const out = runTick(config, undefined, { startup: false, now: new Date("2026-05-01T00:00:00.000Z") });
+    assert.doesNotMatch(out, new RegExp(`crash ${id}`));
+    assert.equal(existsSync(join(config.kilnDir, "attempts", `${id}.json`)), false);
   });
 
   it("retries a crash until the budget is spent and then stays dead", () => {
