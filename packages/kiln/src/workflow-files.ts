@@ -1,3 +1,4 @@
+import { StepEditError, editStep, stepChangeOf } from "./workflow-edit.js";
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
@@ -159,6 +160,20 @@ function sizeProblem(text: unknown): string | undefined {
   if (typeof text !== "string") return "Send the workflow text.";
   if (Buffer.byteLength(text) > MAX_WORKFLOW_BYTES) return `A workflow is at most ${MAX_WORKFLOW_BYTES / 1024} KiB.`;
   return undefined;
+}
+
+/** The text with one step's model or skills changed. Writes nothing: the editor holds the text until it is saved. */
+export function editWorkflowStep(config: LoadedKilnConfig, name: unknown, text: unknown, body: Record<string, unknown>): { text: string } {
+  ownFile(config, name);
+  const problem = sizeProblem(text);
+  if (problem || typeof text !== "string") throw new WorkflowFileError(problem ?? "Send the workflow text.", 400);
+  try {
+    const { step, change } = stepChangeOf(body);
+    return { text: editStep(text, step, change) };
+  } catch (error) {
+    if (error instanceof StepEditError) throw new WorkflowFileError(error.message, 400);
+    throw error;
+  }
 }
 
 /** Run yak over text that is not saved. Writes nothing. */

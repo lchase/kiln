@@ -479,10 +479,15 @@ Delta, a workflow designer in three slices. Built-in workflows stay read-only. Y
      the file changed since it was opened (a hash of the text, sent back on save). There is no autosave. An edit that
      removes a step the original had among verify, evidence, approver, approve, or land only warns. The text is capped
      at 48 KiB, and a save is written to a side file and renamed into place.
-   - 3b, to do: the step panel becomes editable for model, skills, and prompt override. A change rewrites that part of
-     the YAML (keeping its comments) and the editor updates. Override prompt copies one step's prompt to
-     `prompts/user/<workflow>-<step>.md` and rewrites only that step in the clone, because the prompts overlay resolves
-     `prompts/...` by relative path and a same-path copy would also change every built-in that uses the prompt.
+   - 3b, built: the step panel of an agent step edits its model and skills. A change calls `POST /api/workflows/<n>/step`,
+     which returns the text with only that value spliced in at the position yak's parser reports (a document
+     round-trip would reflow every list), so comments and spacing stay. The editor takes the new text, and it goes
+     through the same check and Save as typing. Nothing is written until Save.
+   - 3c, to do: Override prompt copies one step's prompt (the preamble and factory body, without the factory directive)
+     to `prompts/user/<workflow>-<step>.md` and rewrites only that step in the clone, because the prompts overlay
+     resolves `prompts/...` by relative path and a same-path copy would also change every built-in that uses the
+     prompt. The panel edits that file with the same hash check as Save. It writes a file, so it gets its own security
+     review.
 
 Rules for all three: a save applies to jobs launched after it (a job reads its workflow when it launches, so a queued job
 picks up an edit when it launches and a running job does not). The save, clone, and delete endpoints use the existing
