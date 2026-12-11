@@ -81,7 +81,7 @@ function recommendationOf(job: JobView, kind: InboxKind, extras: InboxExtras): R
   }
   if (kind === "answer") {
     if (job.openAsks?.length) {
-      return { verdict: "Answer the thread", why: "Reply in it to start another fix round, or resolve it to leave it. Then merge on GitHub." };
+      return { verdict: "Answer the thread", why: "Choose Fix, Won't fix or Later for each thread below. Then merge on GitHub." };
     }
     return { verdict: "Answer the thread", why: "Kiln carries on once it is resolved." };
   }

@@ -40,6 +40,8 @@ import {
   openFeedbackRound,
   parseThreadResults,
   planFeedback,
+  openAsks,
+  cleanReply,
   readFeedbackLedger,
   roundsExhausted,
   checkRunId,
@@ -751,6 +753,67 @@ function canManualRetry(state: string, job: ObservedJob): boolean {
 /** Needs-human because conflict rounds ran out while the pull request is open. */
 function isConflictStop(state: string, job: ObservedJob): boolean {
   return state === "needs-human" && job.feedbackExhausted === true && job.prConflict !== undefined;
+}
+
+export const THREAD_ACTIONS = ["fix", "decline", "later"] as const;
+export type ThreadAction = (typeof THREAD_ACTIONS)[number];
+
+/** A refusal the Inbox shows as is. `status` is the HTTP code the server answers with. */
+export class ThreadActionError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * What the operator decided about one review thread Kiln left for them. `fix` replies in the thread as the
+ * operator, which opens the next fix round on the next tick. `decline` and `later` reply and resolve the thread,
+ * and no agent runs. The thread must be one the ledger shows waiting, so a request cannot name any other thread.
+ */
+export function answerThread(
+  config: LoadedKilnConfig,
+  jobId: string,
+  input: { threadId: string; action: ThreadAction; note: string },
+  host: KilnHost = defaultHost(),
+): void {
+  const note = cleanReply(input.note, 2_000);
+  return withActionLock(config.kilnDir, () => {
+    const ledger = readFeedbackLedger(config.kilnDir, jobId);
+    if (!ledger || ledger === "corrupt") throw new ThreadActionError(`No review threads recorded for ${jobId}.`, 404);
+    if (!openAsks(ledger.rounds).some((ask) => ask.threadId === input.threadId)) {
+      throw new ThreadActionError("That thread is not waiting on you.", 409);
+    }
+    const job = observe(config, host).jobs.get(jobId);
+    const prNumber = readDelivery(config.kilnDir, jobId)?.prNumber;
+    const checkout = job ? config.repos[job.repo]?.path : undefined;
+    const github = host.github;
+    if (!job || !prNumber || !checkout || !github.replyToThread || !github.resolveThread) {
+      throw new ThreadActionError("Kiln cannot reach this pull request.", 409);
+    }
+    const reply = {
+      fix: note || "Please make this change.",
+      decline: `${KILN_MARKER}reply -->\nNot changing this${note ? `: ${note}` : "."}`,
+      later: `${KILN_MARKER}reply -->\nOut of scope for this pull request${note ? `: ${note}` : "."} It will be handled as a follow-up.`,
+    }[input.action];
+    try {
+      github.replyToThread({ checkout, threadId: input.threadId, body: reply });
+    } catch (error) {
+      throw new ThreadActionError(`GitHub refused the reply: ${errorMessage(error)}`, 502);
+    }
+    for (const round of ledger.rounds) {
+      for (const item of round.items) if (item.threadId === input.threadId) item.settled = input.action;
+    }
+    writeFeedbackLedger(config.kilnDir, ledger);
+    if (input.action === "fix") return;
+    try {
+      github.resolveThread({ checkout, threadId: input.threadId });
+    } catch (error) {
+      throw new ThreadActionError(`Replied, but GitHub would not resolve the thread: ${errorMessage(error)}`, 502);
+    }
+  });
 }
 
 /**

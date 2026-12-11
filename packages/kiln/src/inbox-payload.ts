@@ -25,6 +25,8 @@ export interface InboxRowView {
   pr?: { href: string; number?: number };
   /** Decide: the approver's verdicts, the ask and deliverable, and which gate buttons apply. */
   decision?: { verdicts: { label: string; verdict: string }[]; html: string; approve: boolean; reject: boolean; revise: boolean };
+  /** Answer: the review threads Kiln left for you, each with Fix, Won't fix and Later. */
+  asks?: { threadId: string; where?: string; reason: string; url?: string }[];
   /** Stuck: where it failed, and whether Retry applies. */
   failure?: { tag: string; step?: string; detailHtml: string; retry: boolean };
 }
@@ -126,6 +128,7 @@ export function buildInboxView(jobs: readonly JobView[], extrasOf?: (job: JobVie
       ...(href ? { pr: { href, ...(job.prNumber !== undefined ? { number: job.prNumber } : {}) } } : {}),
       ...(item.kind === "decide" ? { decision: decisionOf(job) } : {}),
       ...(item.kind === "stuck" ? { failure: failureOf(job) } : {}),
+      ...(item.kind === "answer" && job.openAsks?.length ? { asks: job.openAsks } : {}),
     };
   });
   return { items, counts: inboxCounts(all) };

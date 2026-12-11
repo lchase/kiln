@@ -103,7 +103,7 @@ describe("a pull request with a review thread Kiln left for a person", () => {
 
   it("lists the thread a pushed round left open, with where and why", () => {
     const asks = openAsks([round(1, [thread("T1", "fixed"), thread("T2", "needs-you")])]);
-    assert.deepEqual(asks, [{ where: "src/A.java:12", reason: "Needs a schema change." }]);
+    assert.deepEqual(asks, [{ threadId: "T2", where: "src/A.java:12", reason: "Needs a schema change." }]);
   });
 
   it("drops it once a later round took the thread up", () => {
@@ -111,7 +111,7 @@ describe("a pull request with a review thread Kiln left for a person", () => {
   });
 
   it("shows as Answer instead of Merge", () => {
-    const open = job("pr", { column: "needs-you", prUrl: "https://example.com/pull/4", openAsks: [{ reason: "Decide." }] });
+    const open = job("pr", { column: "needs-you", prUrl: "https://example.com/pull/4", openAsks: [{ threadId: "T1", reason: "Decide." }] });
     assert.equal(inboxKindOf(open), "answer");
     assert.equal(inboxKindOf(job("pr2", { column: "needs-you" })), "merge");
   });
