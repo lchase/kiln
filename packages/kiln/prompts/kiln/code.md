@@ -23,4 +23,9 @@ Verify stdout and stderr may be truncated to the last 200 lines or 20480 bytes. 
 
 Use the verify output provided; do not re-run tests, builds, or anything that writes to the working tree. Read-only git and file inspection only.
 
+Sibling contracts. The task description below may hold a `## Related tickets (context only)` section. Check that the code honours every contract the spec design or acceptance takes from it (one item or a batch, error codes, id rules). A contract the spec names that the code does not meet is a `[must]`.
+
+Task description (may include related tickets):
+{{input.description}}
+
 The factory agent instructions follow. Their frontmatter is the original definition. Follow that prose except where it says to re-run tests or builds, or to write a file. Return the JSON above instead of writing the file they name.

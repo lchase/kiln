@@ -314,7 +314,7 @@ describe("jira intake", () => {
     const issueCall = stub.calls.find((call) => call.url.includes("/rest/api/3/issue/PROJ-1"));
     assert.ok(issueCall);
     const fields = new URL(issueCall.url).searchParams.get("fields");
-    assert.equal(fields, "summary,description,issuetype,issuelinks,status");
+    assert.equal(fields, "summary,description,issuetype,issuelinks,status,parent");
     const expectedAuth = `Basic ${Buffer.from(`${EMAIL}:${TOKEN}`, "utf8").toString("base64")}`;
     for (const call of stub.calls) {
       assert.equal(call.authorization, expectedAuth);
@@ -361,7 +361,7 @@ describe("jira intake", () => {
     assert.ok(issueCall);
     assert.equal(
       new URL(issueCall.url).searchParams.get("fields"),
-      "summary,description,issuetype,issuelinks,status,customfield_10050",
+      "summary,description,issuetype,issuelinks,status,parent,customfield_10050",
     );
   });
 
@@ -795,5 +795,103 @@ describe("jira intake", () => {
     assert.match(result.report, /issue PROJ-123/);
     assert.ok(stub.calls.some((call) => call.url.includes("/rest/api/3/issue/PROJ-123")));
     assert.equal(existsSync(join(config.kilnDir, "jobs")), false);
+  });
+});
+
+describe("jira intake: related tickets", () => {
+  const adf = (text: string) => ({
+    type: "doc",
+    version: 1,
+    content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+  });
+  const child = (key: string, summary: string, text: string) =>
+    issue(key, { summary, description: adf(text), status: { name: "To Do" } });
+
+  function epicRoutes(opts: { searchStatus?: number } = {}): (url: string) => Route {
+    return (url) => {
+      if (url.includes("/rest/api/3/field")) return { status: 200, body: [] };
+      if (url.includes("/rest/api/3/search/jql")) {
+        if (opts.searchStatus && opts.searchStatus !== 200) return { status: opts.searchStatus, body: {} };
+        return {
+          status: 200,
+          body: {
+            issues: [
+              child("PROJ-1", "Own slice", "self must not repeat"),
+              child("PROJ-2", "Read scenarios", "Return DATASET_NOT_JSON for CSV."),
+              child("PROJ-3", "Patch scenarios", "Takes a list of {scenario_id, fields}."),
+            ],
+          },
+        };
+      }
+      if (url.includes("/rest/api/3/issue/PROJ-9")) return { status: 200, body: child("PROJ-9", "The epic", "Epic goal text.") };
+      if (url.includes("/rest/api/3/issue/PROJ-1")) {
+        return {
+          status: 200,
+          body: issue("PROJ-1", {
+            summary: "Write service",
+            description: adf("Own description."),
+            issuetype: { name: "Sub-task" },
+            issuelinks: [],
+            parent: { key: "PROJ-9" },
+          }),
+        };
+      }
+      return { status: 404, body: {} };
+    };
+  }
+
+  it("adds the parent and sibling tickets to the spec, without the ticket itself", async () => {
+    const { config } = tempKiln();
+    const stub = stubFetch(epicRoutes());
+    const result = await addFromJira(config, addInput("PROJ-1", stub.fetch, envCreds()));
+    assert.equal(result.warnings.length, 0);
+    const job = readJobs(config)[0];
+    assert.ok(job);
+    const text = specText(config, job);
+    assert.match(text, /## Related tickets \(context only\)/);
+    assert.match(text, /### PROJ-9: The epic \(parent\) \[To Do\]\n\nEpic goal text\./);
+    assert.match(text, /### PROJ-2: Read scenarios \[To Do\]\n\nReturn DATASET_NOT_JSON for CSV\./);
+    assert.match(text, /### PROJ-3: Patch scenarios/);
+    assert.equal(text.includes("self must not repeat"), false);
+    const search = stub.calls.find((call) => call.url.includes("/search/jql"));
+    assert.equal(new URL(search?.url ?? BASE).searchParams.get("jql"), "parent = PROJ-9 ORDER BY key ASC");
+  });
+
+  it("still creates the job, with a warning, when the sibling search fails", async () => {
+    const { config } = tempKiln();
+    const stub = stubFetch(epicRoutes({ searchStatus: 500 }));
+    const result = await addFromJira(config, addInput("PROJ-1", stub.fetch, envCreds()));
+    assert.equal(result.created, true);
+    assert.equal(result.warnings.length, 1);
+    assert.match(result.warnings[0] ?? "", /PROJ-9 \(HTTP 500\)/);
+    const job = readJobs(config)[0];
+    assert.ok(job);
+    assert.match(specText(config, job), /### PROJ-9: The epic \(parent\)/);
+  });
+
+  it("truncates a long related description", async () => {
+    const { config } = tempKiln();
+    const long = "x".repeat(5_000);
+    const handler = epicRoutes();
+    const stub = stubFetch((url) =>
+      url.includes("/rest/api/3/issue/PROJ-9") ? { status: 200, body: child("PROJ-9", "The epic", long) } : handler(url),
+    );
+    await addFromJira(config, addInput("PROJ-1", stub.fetch, envCreds()));
+    const job = readJobs(config)[0];
+    assert.ok(job);
+    const text = specText(config, job);
+    assert.match(text, /\.\.\.\(truncated\)/);
+    assert.equal(text.includes("x".repeat(3_001)), false);
+  });
+
+  it("makes no extra request for a ticket without a parent", async () => {
+    const { config } = tempKiln();
+    const body = issue("PROJ-1", { summary: "Alone", description: adf("Text."), issuetype: { name: "Story" }, issuelinks: [] });
+    const stub = stubFetch(routes(body));
+    await addFromJira(config, addInput("PROJ-1", stub.fetch, envCreds()));
+    assert.equal(stub.calls.some((call) => call.url.includes("/search/jql")), false);
+    const job = readJobs(config)[0];
+    assert.ok(job);
+    assert.equal(specText(config, job).includes("Related tickets"), false);
   });
 });
