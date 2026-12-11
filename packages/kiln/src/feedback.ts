@@ -620,6 +620,32 @@ export function statusBody(ledger: FeedbackLedger): string {
   return lines.join("\n");
 }
 
+/** A review thread Kiln left for a person: what it was asked, and why Kiln did not act on it. */
+export interface OpenAsk {
+  where?: string;
+  reason: string;
+  url?: string;
+}
+
+/**
+ * Threads a fix round marked `needs-you` that no later round has taken up. A reply in the thread opens a new round
+ * with the same thread id, so a later round for it ends the wait whatever it decided.
+ */
+export function openAsks(rounds: readonly FeedbackRound[]): OpenAsk[] {
+  const asks: OpenAsk[] = [];
+  rounds.forEach((round, index) => {
+    for (const item of round.items) {
+      if (!item.threadId || item.disposition?.status !== "needs-you") continue;
+      const taken = rounds.slice(index + 1).some((later) => later.items.some((other) => other.threadId === item.threadId));
+      if (taken) continue;
+      const [first = "", blank, ...rest] = item.summary.split("\n");
+      const where = blank === "" && rest.length > 0 && !/\s/.test(first) ? first : undefined;
+      asks.push({ ...(where ? { where } : {}), reason: item.disposition.reason ?? "A person has to decide.", ...(item.url ? { url: item.url } : {}) });
+    }
+  });
+  return asks;
+}
+
 /** One line for a disposition, for the round drawer. */
 export function dispositionText(disposition: ThreadDisposition | undefined): string {
   if (!disposition) return "";

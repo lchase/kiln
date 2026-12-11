@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { buildInbox, inboxCounts, inboxKindOf, parseInboxKind, stuckRecommendation } from "../src/inbox-view.js";
+import { openAsks, type FeedbackRound } from "../src/feedback.js";
 import type { JobView } from "../src/job-view.js";
 
 function job(id: string, extra: Partial<JobView> = {}): JobView {
@@ -86,5 +87,32 @@ describe("a decide row's recommendation", () => {
   it("does not tell the operator to approve what the approver escalated", () => {
     const [item] = buildInbox([gate], () => approver("ESCALATE"));
     assert.equal(item?.recommendation?.verdict, "Read it before you decide");
+  });
+});
+
+describe("a pull request with a review thread Kiln left for a person", () => {
+  const thread = (threadId: string, status: "fixed" | "needs-you"): FeedbackRound["items"][number] => ({
+    kind: "thread",
+    source: `thread:${threadId}:c1`,
+    summary: "src/A.java:12\n\nreviewer: please change this",
+    threadId,
+    disposition: status === "fixed" ? { status, sha: "abc1234" } : { status, reason: "Needs a schema change." },
+  });
+  const round = (n: number, items: FeedbackRound["items"]): FeedbackRound =>
+    ({ round: n, headSha: "a".repeat(40), trigger: "review", items, outcome: "pushed", at: "2026-10-26T01:00:00.000Z" }) as FeedbackRound;
+
+  it("lists the thread a pushed round left open, with where and why", () => {
+    const asks = openAsks([round(1, [thread("T1", "fixed"), thread("T2", "needs-you")])]);
+    assert.deepEqual(asks, [{ where: "src/A.java:12", reason: "Needs a schema change." }]);
+  });
+
+  it("drops it once a later round took the thread up", () => {
+    assert.deepEqual(openAsks([round(1, [thread("T2", "needs-you")]), round(2, [thread("T2", "fixed")])]), []);
+  });
+
+  it("shows as Answer instead of Merge", () => {
+    const open = job("pr", { column: "needs-you", prUrl: "https://example.com/pull/4", openAsks: [{ reason: "Decide." }] });
+    assert.equal(inboxKindOf(open), "answer");
+    assert.equal(inboxKindOf(job("pr2", { column: "needs-you" })), "merge");
   });
 });

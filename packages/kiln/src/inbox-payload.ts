@@ -85,7 +85,7 @@ function factsOf(item: InboxItem, waitingOn: { title: string }[]): { label: stri
     );
   } else if (kind === "answer") {
     facts.push(
-      ["Thread", job.reason],
+      ["Thread", job.openAsks?.[0] ? [job.openAsks[0].where, job.openAsks[0].reason].filter(Boolean).join(": ") : job.reason],
       ["Pull request", job.prNumber !== undefined ? `#${job.prNumber}` : undefined],
       ["Evidence", evidence],
       ["Waiting on this", waiting],
