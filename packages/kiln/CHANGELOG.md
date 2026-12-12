@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.32.1](https://github.com/lchase/kiln/compare/kiln-v0.32.0...kiln-v0.32.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **kiln:** link the Jira issue on the person's site when the token is a scoped one ([#228](https://github.com/lchase/kiln/issues/228)) ([709e5ba](https://github.com/lchase/kiln/commit/709e5ba89bcbf317764aa3fff0cd7290c35a0d9f))
+* **kiln:** make the shortcut hint on the Add job button readable ([#230](https://github.com/lchase/kiln/issues/230)) ([1f5574b](https://github.com/lchase/kiln/commit/1f5574b529b6bf5a2ee878c86930153aaac73394))
+
 ## [0.32.0](https://github.com/lchase/kiln/compare/kiln-v0.31.0...kiln-v0.32.0) (2026-12-11)
 
 
