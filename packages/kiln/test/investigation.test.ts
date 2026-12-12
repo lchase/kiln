@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -84,6 +84,32 @@ function runCli(
     env,
   });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+/**
+ * A stand-in Jira in its own process. `spawnSync` blocks this one, so a server here could not answer
+ * the CLI. It logs `METHOD path` per request to `logPath` and answers comments and attachments.
+ */
+async function startJiraStub(logPath: string): Promise<{ baseUrl: string; stop: () => void }> {
+  const script = [
+    "const http = require('node:http');",
+    "const fs = require('node:fs');",
+    "http.createServer((req, res) => {",
+    "  req.resume();",
+    "  req.on('end', () => {",
+    "    fs.appendFileSync(process.env.STUB_LOG, req.method + ' ' + req.url + '\\n');",
+    "    const comment = req.url.endsWith('/comment');",
+    "    res.writeHead(comment ? 201 : 200, { 'content-type': 'application/json' });",
+    "    res.end(JSON.stringify(comment ? { id: '1' } : [{ id: '2' }]));",
+    "  });",
+    "}).listen(0, '127.0.0.1', function () { console.log(this.address().port); });",
+  ].join("\n");
+  const child = spawn(process.execPath, ["-e", script], { env: { ...process.env, STUB_LOG: logPath } });
+  const port = await new Promise<string>((resolve, reject) => {
+    child.once("error", reject);
+    child.stdout.once("data", (chunk: Buffer) => resolve(String(chunk).trim()));
+  });
+  return { baseUrl: `http://127.0.0.1:${port}`, stop: () => child.kill() };
 }
 
 function sleep(seconds: number): void {
@@ -368,6 +394,49 @@ describe("investigation run", { concurrency: 1 }, () => {
     assert.equal(readFileSync(ghLog, "utf8"), "");
     assert.doesNotMatch(git(origin, ["show-ref"]), /yak\//);
     assert.equal(git(origin, ["rev-parse", "refs/heads/main"]).trim(), main);
+  });
+
+  it("writes an approved spike back to the Jira issue it came from", { timeout: 120_000 }, async () => {
+    const { cwd, home, env } = boot();
+    const log = join(cwd, "jira.log");
+    writeFileSync(log, "");
+    const jira = await startJiraStub(log);
+    try {
+      const jiraEnv = { ...env, JIRA_BASE_URL: jira.baseUrl, JIRA_EMAIL: "dev@example.com", JIRA_API_TOKEN: "kiln-test-token" };
+      const added = runCli(
+        ["add", "investigation", "--repo", "web", "--prompt", "Probe the platform.", "--title", "Probe the platform"],
+        { cwd, home, env: jiraEnv },
+      );
+      assert.equal(added.status, 0, added.stderr);
+      const jobsDir = join(home, ".kiln", "jobs");
+      const file = readdirSync(jobsDir).find((name) => name.endsWith(".json"));
+      assert.ok(file);
+      const stored = JSON.parse(readFileSync(join(jobsDir, file), "utf8")) as { id: string; source?: unknown };
+      stored.source = { kind: "jira", ref: "ACME-1" };
+      writeFileSync(join(jobsDir, file), `${JSON.stringify(stored, null, 2)}\n`);
+
+      assert.equal(runCli(["tick"], { cwd, home, env: jiraEnv }).status, 0);
+      waitForStatus(cwd, home, stored.id, new RegExp(`${stored.id}\\s+web\\s+investigation\\s+needs-human`), jiraEnv);
+      assert.equal(readFileSync(log, "utf8"), "", "nothing is posted before approval");
+
+      const approved = runCli(["approve", stored.id], { cwd, home, env: jiraEnv });
+      assert.equal(approved.status, 0, `${approved.stdout}\n${approved.stderr}`);
+      assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), [
+        "POST /rest/api/3/issue/ACME-1/comment",
+        "POST /rest/api/3/issue/ACME-1/attachments",
+      ]);
+      const events = readFileSync(join(home, ".kiln", "events.jsonl"), "utf8");
+      assert.equal(events.split("\n").filter((line) => line.includes('"jira.posted"')).length, 2);
+      assert.doesNotMatch(events, /jira\.failed/);
+
+      // The step already posted, so posting again by hand sends nothing.
+      const again = runCli(["post-result", stored.id], { cwd, home, env: jiraEnv });
+      assert.equal(again.status, 0, again.stderr);
+      assert.match(again.stdout, /Already posted to ACME-1/);
+      assert.equal(readFileSync(log, "utf8").trim().split("\n").length, 2);
+    } finally {
+      jira.stop();
+    }
   });
 
   it("rejects an investigation without findings and leaves the dependent blocked", { timeout: 90_000 }, () => {

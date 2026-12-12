@@ -78,13 +78,16 @@ export function gateAnswerCommand(
   gate: ObservedGate,
   choice: string,
   title?: string,
+  /** Reaches steps that run after the gate, such as `post-result`. Values are shell-quoted. */
+  env: Record<string, string> = {},
 ): string {
   const pendingDir = shellQuote(`.runs/${runId}/pending`);
   const answerFile = shellQuote(`.runs/${runId}/pending/${gate.stepId}.answer.json`);
   const field = gate.answerField ?? "decision";
   const answer = JSON.stringify({ [field]: choice });
-  const titlePrefix = title ? `KILN_TASK_TITLE=${shellQuote(title)} ` : "";
-  return `cd ${shellQuote(checkout)} && mkdir -p ${pendingDir} && printf '%s\\n' ${shellQuote(answer)} > ${answerFile} && ${titlePrefix}${yakInvocation("resume", runId)}`;
+  const assigns = [...(title ? [["KILN_TASK_TITLE", title]] : []), ...Object.entries(env)];
+  const prefix = assigns.map(([name, value]) => `${name}=${shellQuote(value)} `).join("");
+  return `cd ${shellQuote(checkout)} && mkdir -p ${pendingDir} && printf '%s\\n' ${shellQuote(answer)} > ${answerFile} && ${prefix}${yakInvocation("resume", runId)}`;
 }
 
 export type StatusState = JobState | "invalid";

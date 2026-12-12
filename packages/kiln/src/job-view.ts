@@ -755,6 +755,10 @@ function summarizeEvent(event: KilnEvent): string {
       return `Posted the review on ${event.properties.repo}#${event.properties.number}`;
     case "review.failed":
       return `Could not post the review · ${event.properties.class}`;
+    case "jira.posted":
+      return `Posted the ${event.properties.part} to ${event.properties.issue}`;
+    case "jira.failed":
+      return `Could not post to ${event.properties.issue} · ${oneLine(event.properties.detail, 120)}`;
     default:
       return event.event;
   }

@@ -61,6 +61,8 @@ export const EVENT_NAMES = [
   "trigger.skipped",
   "review.posted",
   "review.failed",
+  "jira.posted",
+  "jira.failed",
 ] as const;
 export type EventName = (typeof EVENT_NAMES)[number];
 
@@ -281,6 +283,21 @@ const ReviewFailed = z.object({
   once,
 });
 
+/** One part of a spike write-back landed on the source Jira issue. */
+const JiraPosted = z.object({
+  issue: z.string().min(1),
+  part: z.enum(["comment", "attachment"]),
+  /** Jira's id for the comment or attachment, when it returned one. */
+  id: z.string().min(1).optional(),
+  once,
+});
+const JiraFailed = z.object({
+  issue: z.string().min(1),
+  part: z.enum(["comment", "attachment", "setup"]),
+  detail: z.string().min(1),
+  once,
+});
+
 const envelope = {
   id: z.string().min(1),
   ts: z.string().regex(ISO_UTC, "ts must be ISO-8601 UTC"),
@@ -362,6 +379,8 @@ export const EventSchema = z.discriminatedUnion("event", [
   }),
   z.object({ ...envelope, event: z.literal("review.posted"), job_id: z.string().min(1), properties: ReviewPosted }),
   z.object({ ...envelope, event: z.literal("review.failed"), job_id: z.string().min(1), properties: ReviewFailed }),
+  z.object({ ...envelope, event: z.literal("jira.posted"), job_id: z.string().min(1), properties: JiraPosted }),
+  z.object({ ...envelope, event: z.literal("jira.failed"), job_id: z.string().min(1), properties: JiraFailed }),
 ]);
 
 export type KilnEvent = z.infer<typeof EventSchema>;

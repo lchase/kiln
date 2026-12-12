@@ -78,7 +78,7 @@ describe("workflow leaf steps", () => {
   it("lists the feature and investigation steps a run actually starts", () => {
     const feature = workflowLeafSteps(readFileSync(join(packageRoot(), "workflows", "feature.yaml"), "utf8"));
     assert.deepEqual(feature, ["spec", "build", "verify", "security", "ux", "ui", "code", "standards", "merge", "evidence", "approver", "approve", "land"]);
-    assert.deepEqual(workflowStepPlan("investigation"), ["explore", "approve"]);
+    assert.deepEqual(workflowStepPlan("investigation"), ["explore", "approve", "post-result"]);
     assert.deepEqual(workflowStepPlan("../feature"), []);
     assert.deepEqual(
       leafStepIds([

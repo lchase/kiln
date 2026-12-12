@@ -19,6 +19,7 @@ import {
 import { productionHost } from "./host.js";
 import { pauseFactory, resumeFactory } from "./rails.js";
 import { parseSince, renderLedgerFile } from "./ledger.js";
+import { postResultToJira } from "./jira-post.js";
 import { startServe } from "./serve.js";
 import { addFromFile } from "./intake/file.js";
 import { addFromJira } from "./intake/jira.js";
@@ -35,6 +36,7 @@ function usage(): never {
       "       kiln repo list [--config <file>]",
       "       kiln add <workflow> --repo <name> (--spec <file.md> | --prompt <text> | --jira <KEY or URL>) [--title <text>] [--issue <KEY>] [--after <jobId>]... [--stack] [--dry-run] [--config <file>]",
       "       kiln import <dir> --repo <name> [--workflow <name>] [--context <file.md>] [--stack] [--dry-run] [--config <file>]",
+      "       kiln post-result <jobId> [--config <file>]",
       "       kiln tick [--config <file>]",
       "       kiln status [jobId] [--config <file>]",
       "       kiln approve <jobId> [--config <file>]",
@@ -94,6 +96,10 @@ function usage(): never {
       "yak/<run-id> and opens a draft pull request. An investigation is done when",
       "its gate is approved. It does not open a pull request. status prints the",
       "derived state, and the findings path once an investigation is approved.",
+      "post-result writes an approved investigation back to the Jira issue it came from:",
+      "one formatted comment and the findings attached as a markdown file. The investigation",
+      "workflow runs it after approval. Run it again to retry, and it posts only what is missing.",
+      "It uses the same Jira credentials as add, and the token needs permission to comment and attach.",
       "approve and reject answer the human gate. Approving a review draft posts",
       "it as a pull request comment and does not approve or merge that pull request.",
       "retry launches a failed or dead",
@@ -675,6 +681,23 @@ function pauseCommand(argv: string[], pause: boolean): void {
   process.stdout.write(pause ? (changed ? "paused\n" : "already paused\n") : changed ? "resumed\n" : "already running\n");
 }
 
+async function postResultCommand(argv: string[]): Promise<void> {
+  const flags = parseFlags(argv);
+  rejectServeFlags(flags);
+  const jobId = flags.positionals[0];
+  if (!jobId || flags.positionals.length !== 1 || flags.test || flags.note || hasIntakeFlags(flags) || flags.deliver || flags.base || flags.stack) {
+    usage();
+  }
+  assertJobId(jobId);
+  const config = resolveKilnConfig({ configPath: flags.configPath });
+  process.stdout.write(
+    await postResultToJira(config, jobId, {
+      ...(process.env.KILN_RUN_ID ? { runId: process.env.KILN_RUN_ID } : {}),
+      ...(process.env.KILN_CHECKOUT ? { checkout: process.env.KILN_CHECKOUT } : {}),
+    }),
+  );
+}
+
 function gateCommand(choice: "approve" | "reject", argv: string[]): void {
   const flags = parseFlags(argv);
   rejectServeFlags(flags);
@@ -752,6 +775,10 @@ async function main(): Promise<void> {
   }
   if (command === "status") {
     statusCommand(argv.slice(1));
+    return;
+  }
+  if (command === "post-result") {
+    await postResultCommand(argv.slice(1));
     return;
   }
   if (command === "approve") {

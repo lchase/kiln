@@ -521,6 +521,10 @@ As effects: move the issue to In Progress when a job starts, comment the pull re
 when the pull request opens, and close it when the operator merges (seen on the next poll, with the merged source from
 item 3). Each is opt-in per trigger. Needs item 22.
 
+An approved spike already writes its findings back to its source issue, as a comment and an attached file. That is the
+`post-result` command step in `workflows/investigation.yaml`, a plain step that calls `kiln post-result`. Item 22 would
+turn it into a declared `jira.comment` effect.
+
 ### 24. A refinement workflow
 
 The operator opts in per Jira label. Rounds of a diligence skill ask questions, each with a recommended answer. The
