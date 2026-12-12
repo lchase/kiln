@@ -421,6 +421,30 @@ describe("markdown", () => {
     assert.match(html, /<code>a &lt; b<\/code>/);
     assert.match(html, /&amp;/);
   });
+
+  it("renders the document shapes a findings file uses: nested lists, tables, rules, bold, and caps headings at h3", () => {
+    const html = renderMarkdown(
+      [
+        "#### Deep",
+        "",
+        "- **Update.** Keeps the id (`A.java:1`).",
+        "  - nested point",
+        "",
+        "| Repo | Uses |",
+        "| --- | --- |",
+        "| ui | yes |",
+        "",
+        "---",
+        "",
+        "[docs](https://example.com/a)",
+      ].join("\n"),
+    );
+    assert.match(html, /<h3>Deep<\/h3>/);
+    assert.match(html, /<li><strong>Update\.<\/strong> Keeps the id \(<code>A\.java:1<\/code>\)\.\s*<ul>\s*<li>nested point<\/li>/);
+    assert.match(html, /<table>[\s\S]*<th>Repo<\/th>[\s\S]*<td>ui<\/td>/);
+    assert.match(html, /<hr>/);
+    assert.match(html, /<a href="https:\/\/example\.com\/a" rel="noopener noreferrer">docs<\/a>/);
+  });
 });
 
 describe("version badge", () => {
@@ -699,7 +723,7 @@ describe("job page", () => {
 
   it("renders a markdown build summary in the Diff as markdown, and a real diffstat as plain text", () => {
     const md = pageOf(featureJob("build"), loopEvents(), loopFeed, { diffStat: "# Build: x\n\n## Changes\n- `a.ts` (new)" }).body.changes.diffStat;
-    assert.match(md?.html ?? "", /<h1>Build: x<\/h1><h2>Changes<\/h2><ul><li><code>a\.ts<\/code> \(new\)<\/li><\/ul>/);
+    assert.match(md?.html ?? "", /<h1>Build: x<\/h1>\s*<h2>Changes<\/h2>\s*<ul>\s*<li><code>a\.ts<\/code> \(new\)<\/li>\s*<\/ul>/);
     assert.equal(md?.text, undefined);
     const stat = pageOf(featureJob("build"), loopEvents(), loopFeed, { diffStat: " a.ts | 3 ++-\n 1 file changed" }).body.changes.diffStat;
     assert.match(stat?.text ?? "", /a\.ts \| 3 \+\+-/);

@@ -676,8 +676,12 @@ describe("kiln serve", () => {
 
       const page = await text(`${server.url}/api/jobs/${id}/text/findings`);
       assert.equal(page.status, 200);
-      const findings = JSON.parse(page.body) as { text: string };
+      const findings = JSON.parse(page.body) as { text: string; html?: string };
       assert.match(findings.text, /\[redacted\]/);
+      // The findings page gets the rendered document too: headings become tags, raw HTML stays escaped, the secret is masked.
+      assert.match(findings.html ?? "", /<h1>Findings<\/h1>/);
+      assert.match(findings.html ?? "", /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+      assert.match(findings.html ?? "", /\[redacted\]/);
       assert.doesNotMatch(page.body, new RegExp(TOKEN));
 
       const missing = await text(`${server.url}/api/jobs/${featureId}/text/findings`);

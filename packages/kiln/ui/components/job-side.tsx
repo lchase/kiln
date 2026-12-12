@@ -1,3 +1,4 @@
+import { ArrowUpRight, FileText } from "lucide-react";
 import { NoteCard } from "@/components/note-card";
 import { Rendered } from "@/components/rendered";
 import { costCaption, costSegments, costTotal, type CostPart } from "@/lib/cost-bar";
@@ -57,7 +58,23 @@ function CostCard({ parts }: { parts: CostPart[] }) {
   );
 }
 
+/** An artifact with a page of its own: one row, a document icon, and a link to the full view. */
+function ArtifactLink({ entry, href }: { entry: ArtifactRow; href: string }) {
+  return (
+    <a href={href} className="flex items-center gap-3 rounded border px-2 py-2 hover:border-foreground/40 hover:bg-muted">
+      <FileText className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="font-medium">{entry.chip}</span>
+        <span className="text-xs text-muted-foreground">{[entry.label, entry.detail].filter(Boolean).join(" · ")}</span>
+      </span>
+      <ArrowUpRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <span className="sr-only">Open the full document</span>
+    </a>
+  );
+}
+
 function Artifact({ entry }: { entry: ArtifactRow }) {
+  if (entry.href) return <ArtifactLink entry={entry} href={entry.href} />;
   return (
     <details open={entry.open || undefined} className="rounded border">
       <summary className="flex cursor-pointer flex-col gap-0.5 px-2 py-1.5">

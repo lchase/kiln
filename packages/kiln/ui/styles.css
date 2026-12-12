@@ -172,3 +172,21 @@
 .rendered a { text-decoration: underline; }
 .rendered pre, .rendered code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.8125rem; }
 .rendered pre { overflow-x: auto; border-radius: 0.375rem; background: var(--muted); padding: 0.75rem; }
+
+/* Nested lists, tables, rules and quotes: every rendered block uses these. */
+.rendered ul ul, .rendered ol ul { list-style: circle; margin-top: 0.25rem; }
+.rendered ol ol, .rendered ul ol { margin-top: 0.25rem; }
+.rendered li + li { margin-top: 0.25rem; }
+.rendered blockquote { border: 1px solid var(--border); border-radius: 0.375rem; background: var(--muted); padding: 0.5rem 0.75rem; color: var(--muted-foreground); }
+.rendered hr { border: 0; border-top: 1px solid var(--border); }
+.rendered table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: 0.8125rem; }
+.rendered th, .rendered td { border: 1px solid var(--border); padding: 0.375rem 0.625rem; text-align: left; vertical-align: top; }
+.rendered th { background: var(--muted); font-weight: 600; }
+.rendered :not(pre) > code { border-radius: 0.25rem; background: var(--muted); padding: 0.0625rem 0.3125rem; overflow-wrap: anywhere; }
+
+/* A whole document read on its own page (the findings): headings step down, sections breathe. */
+.rendered-doc > h1 { font-size: 1.5rem; line-height: 2rem; letter-spacing: -0.01em; }
+.rendered-doc > h2 { font-size: 1.1875rem; line-height: 1.75rem; margin-top: 2rem; padding-top: 1.25rem; border-top: 1px solid var(--border); }
+.rendered-doc > h3 { font-size: 1rem; line-height: 1.5rem; margin-top: 1.5rem; }
+.rendered-doc > h1 + *, .rendered-doc > h2 + *, .rendered-doc > h3 + * { margin-top: 0.5rem; }
+.rendered-doc pre { font-size: 0.8125rem; line-height: 1.25rem; }

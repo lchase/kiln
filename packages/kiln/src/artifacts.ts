@@ -10,7 +10,7 @@ import { STEP_NAME, planOf } from "./step-result.js";
  */
 
 export type ArtifactTone = "pass" | "bad" | "warn" | "neutral";
-export type ArtifactKind = "ask" | "spec" | "build" | "verify" | "review" | "approver" | "evidence" | "other";
+export type ArtifactKind = "ask" | "spec" | "build" | "verify" | "review" | "approver" | "evidence" | "findings" | "other";
 
 export interface ArtifactEntry {
   /** The artifact's file name without the round or `.json`: `security`, `decision`. */
@@ -310,6 +310,11 @@ function describe(name: string, stepId: string, record: Record<string, unknown>)
       format: "markdown",
       body: clip(`## Goal\n\n${goal}\n\n## Design\n\n${design}\n\n${acceptance}`),
     };
+  }
+  // An investigation's whole output is one markdown document. It has its own page, so the rail only points there.
+  if (name === "findings" && table !== undefined) {
+    const words = table.split(/\s+/).filter(Boolean).length;
+    return { ...base, kind: "findings", chip: "Findings", tone: "neutral", detail: `${words.toLocaleString("en-US")} words`, preview: previewOf(table), format: "markdown", body: clip(table) };
   }
   const sections: string[] = [];
   for (const [key, value] of Object.entries(record)) {

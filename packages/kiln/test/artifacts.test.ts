@@ -97,6 +97,12 @@ describe("readRunArtifacts", () => {
     assert.deepEqual(words(["PROVEN", "FAILED"]), ["evidence", "FAILED", "bad", "1 of 2 proven"]);
   });
 
+  it("points an investigation's findings document at its own page instead of expanding it", () => {
+    const set = readRunArtifacts(run([{ id: "explore", kind: "agent", produces: "findings" }], { "findings.json": { markdown: "# Findings: T\n\n## Answers\n\nOne two three." } }));
+    const found = [...set.start, ...set.rounds.flatMap((round) => round.entries)].find((item) => item.name === "findings");
+    assert.deepEqual([found?.kind, found?.chip, found?.detail], ["findings", "Findings", "8 words"]);
+  });
+
   it("skips the aggregate and the person's own click", () => {
     const set = readRunArtifacts(run(LOOP_PLAN, TWO_ROUNDS));
     const names = [...set.start, ...set.rounds.flatMap((round) => round.entries)].map((entry) => entry.name);
