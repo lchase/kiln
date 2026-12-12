@@ -371,7 +371,7 @@ export function AddJob({ open, onClose }: { open: boolean; onClose: () => void }
             </Button>
             <Button type="submit" disabled={blocked || sending}>
               Add job
-              <KeyHint className="ml-1 border-transparent bg-background/20 opacity-80">⌘↵</KeyHint>
+              <KeyHint className="ml-1 border-transparent bg-primary-foreground/15 font-sans text-xs opacity-100">⌘↵</KeyHint>
             </Button>
           </DialogFooter>
         </form>
