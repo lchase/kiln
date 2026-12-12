@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.33.0](https://github.com/lchase/kiln/compare/kiln-v0.32.1...kiln-v0.33.0) (2026-12-12)
+
+
+### Features
+
+* **kiln:** read findings as a document and link to them from the job rail ([#231](https://github.com/lchase/kiln/issues/231)) ([103e215](https://github.com/lchase/kiln/commit/103e2154891ed9e226e10f10317c8475c2214c27))
+
 ## [0.32.1](https://github.com/lchase/kiln/compare/kiln-v0.32.0...kiln-v0.32.1) (2026-12-12)
 
 
