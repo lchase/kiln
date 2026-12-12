@@ -67,6 +67,8 @@ export interface ArtifactView {
   /** Markdown the server rendered and escaped, else `text` as is. */
   html?: string;
   text?: string;
+  /** Set when the artifact has a page of its own, so the rail links there instead of expanding. */
+  href?: string;
 }
 
 export interface JobSideView {
@@ -123,7 +125,11 @@ function artifactOf(job: JobView, entry: ArtifactEntry, open: boolean): Artifact
     ...(entry.detail ? { detail: entry.detail } : {}),
     preview: entry.preview,
     open,
-    ...(entry.format === "markdown" ? { html: renderMarkdown(entry.body) } : { text: entry.body }),
+    ...(entry.kind === "findings"
+      ? { href: `/jobs/${encodeURIComponent(job.jobId)}/findings` }
+      : entry.format === "markdown"
+        ? { html: renderMarkdown(entry.body) }
+        : { text: entry.body }),
   };
 }
 
@@ -159,6 +165,7 @@ function producedOf(job: JobView, phase: PhaseView): StepRowView["produced"] {
   const id = encodeURIComponent(job.jobId);
   if (phase.id === "spec" && job.spec) return { label: "Read the spec", href: `/jobs/${id}/spec` };
   if ((REVIEW_IDS as readonly string[]).includes(phase.id) && job.findings) return { label: "Read the findings", href: `/jobs/${id}/findings` };
+  if (phase.id === "explore" && job.findings) return { label: "Read the findings", href: `/jobs/${id}/findings` };
   if (phase.id === "build" || phase.id === "fix" || phase.id === "draft") return { label: "See the changes", href: "#changes" };
   return undefined;
 }

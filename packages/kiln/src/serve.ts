@@ -54,6 +54,7 @@ import {
 } from "./board-view.js";
 import { appendEvent, eventsForJob, readEvents } from "./events.js";
 import { INVESTIGATION_WORKFLOW } from "./findings.js";
+import { renderMarkdown } from "./markdown.js";
 import { cachedGitHub, defaultHost, type KilnHost, type PullRequestViewCache } from "./host.js";
 import { intakeJobs } from "./intake-http.js";
 import { isJobId, jobBasename, packageRoot } from "./paths.js";
@@ -736,7 +737,7 @@ async function handle(
       sendJson(res, 404, { error: text.error }, secrets);
       return;
     }
-    sendJson(res, 200, { jobId: job?.jobId, title: text.title, text: text.text }, secrets);
+    sendJson(res, 200, { jobId: job?.jobId, title: text.title, text: text.text, ...(apiText[2] === "findings" ? { html: renderMarkdown(text.text) } : {}) }, secrets);
     return;
   }
 

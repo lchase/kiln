@@ -180,6 +180,7 @@ export interface ArtifactRow {
   open: boolean;
   html?: string;
   text?: string;
+  href?: string;
 }
 
 export interface JobBody {
