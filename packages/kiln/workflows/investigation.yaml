@@ -16,6 +16,11 @@
 #   ## Unconfirmed
 #   ## Implications for dependent tickets
 # On approve, Kiln copies that markdown to `<kilnDir>/findings/<jobId>.md`.
+# A job that came from a Jira issue also gets the findings written back to it:
+# the post-result step posts a formatted comment and attaches the markdown file.
+# Kiln does the posting with its own Jira credentials. The agent never sees them.
+# A failed post does not fail the run. It is recorded on the job, and
+# `kiln post-result <jobId>` tries again.
 # A later job that depends on this one receives the file as a
 # `## Findings from <title>` section in the spec yak sees.
 #
@@ -68,3 +73,10 @@ steps:
       render:
         inline: "Approve findings for \"{{input.title}}\"?\n\n{{findings.markdown}}"
     produces: approval
+
+  - id: post-result
+    needs: [input, findings, approval]
+    skipIf: 'approval.decision != "approve"'
+    command:
+      run: 'node "$KILN_CLI" post-result "$KILN_JOB" --config "$KILN_CONFIG"'
+      failOn: never

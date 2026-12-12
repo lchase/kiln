@@ -23,7 +23,7 @@ interface AdfNode {
   content?: unknown;
 }
 
-interface JiraCredentials {
+export interface JiraCredentials {
   baseUrl: string;
   email: string;
   apiToken: string;
@@ -344,7 +344,7 @@ function jiraIssueSpec(input: {
   return `${lines.join("\n").trimEnd()}\n`;
 }
 
-function resolveJiraCredentials(config: LoadedKilnConfig, env: NodeJS.ProcessEnv): JiraCredentials {
+export function resolveJiraCredentials(config: LoadedKilnConfig, env: NodeJS.ProcessEnv): JiraCredentials {
   const file = config.jira;
   const baseUrl = firstSet(env[ENV_BASE_URL], file?.baseUrl);
   const email = firstSet(env[ENV_EMAIL], file?.email);
@@ -441,7 +441,7 @@ async function jiraGet(url: string, client: JiraClient): Promise<{ status: numbe
   return { status: response.status, body: redactSecrets(body, credentials) };
 }
 
-function authorizationHeader(credentials: JiraCredentials): string {
+export function authorizationHeader(credentials: JiraCredentials): string {
   const encoded = Buffer.from(`${credentials.email}:${credentials.apiToken}`, "utf8").toString("base64");
   return `Basic ${encoded}`;
 }
@@ -458,7 +458,7 @@ function failStatus(key: string, status: number, body: string, credentials: Jira
   throw new Error(redactSecrets(message, credentials));
 }
 
-function jiraErrorDetail(body: string): string {
+export function jiraErrorDetail(body: string): string {
   const trimmed = body.trim();
   if (!trimmed) return "";
   try {
@@ -733,7 +733,7 @@ function renderDryRun(input: {
 }
 
 /** The API token is sent as a Basic header and must not appear in errors or job files. */
-function redactSecrets(text: string, credentials: JiraCredentials): string {
+export function redactSecrets(text: string, credentials: JiraCredentials): string {
   const basic = Buffer.from(`${credentials.email}:${credentials.apiToken}`, "utf8").toString("base64");
   return text.split(credentials.apiToken).join("[redacted]").split(basic).join("[redacted]");
 }

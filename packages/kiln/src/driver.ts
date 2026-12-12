@@ -353,7 +353,11 @@ export function answerJob(
       spendBlocked: world.observation.spendBlocked === true,
     });
   }
-  const command = gateAnswerCommand(job.run.checkout, job.run.runId, gate, choice, job.run.title ?? job.title);
+  const command = gateAnswerCommand(job.run.checkout, job.run.runId, gate, choice, job.run.title ?? job.title, {
+    ...kilnStepEnv(config, jobId),
+    KILN_RUN_ID: job.run.runId,
+    KILN_CHECKOUT: job.run.checkout,
+  });
   const result = spawnSync("sh", ["-c", command], { encoding: "utf8" });
   const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
   if (result.status !== 0) {
@@ -1888,6 +1892,18 @@ function launchFixRun(
 }
 
 /**
+ * What a command step needs to call back into Kiln: the job, this CLI, and the config it
+ * was started with. Steps use these as `node "$KILN_CLI" <subcommand> "$KILN_JOB"`.
+ */
+function kilnStepEnv(config: LoadedKilnConfig, jobId: string): Record<string, string> {
+  return {
+    KILN_JOB: jobId,
+    KILN_CLI: join(packageRoot(), "dist", "cli.js"),
+    KILN_CONFIG: config.configPath,
+  };
+}
+
+/**
  * Names why a sandboxed workflow cannot launch. Does not write a round or a
  * breadcrumb. `undefined` when this workflow stays on the host or the checks pass.
  */
@@ -2220,6 +2236,7 @@ function launchJob(
     KILN_TEST: testCommand,
     KILN_TASK_TITLE: job.title,
     KILN_VERIFY_WRAPPER: join(packageRoot(), "dist", "truncate-output.js"),
+    ...kilnStepEnv(config, job.id),
     // A microVM agent cannot write git state, so verify commits what the agent wrote first.
     ...(resolveSandbox(config.sandbox, config.workflowSandbox[job.workflow]).mode === "microvm"
       ? { KILN_COMMIT_BEFORE_VERIFY: "1" }

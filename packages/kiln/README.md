@@ -603,6 +603,8 @@ The run then suspends on a human gate. There is no build, review, verify, or lan
 
 `deliver=pr` does not change this. Kiln does not push the investigation branch and does not run `gh pr create`.
 
+A job that came from a Jira issue (`kiln add ... --jira KEY`) is also written back to that issue. After the gate is approved, the workflow's last step, `post-result`, runs `kiln post-result <job-id>` on the host: Kiln posts the findings as one formatted comment (cut at a paragraph break to stay under Jira's size limit) and attaches the full markdown as `<KEY>-findings.md`. Secrets are masked first. The agent never sees the Jira token. The token needs permission to comment and attach, which `kiln add --jira` alone does not. A failure does not fail the run: it is recorded as `jira.failed` on the job's activity, and `kiln post-result <job-id>` tries again and posts only the part that is missing (`jira.posted` marks each part that landed). A job from any other source posts nothing. The step is plain workflow YAML, so a workflow of your own can add the same step.
+
 A later job whose `dependsOn` includes that investigation receives the findings in the spec yak sees. Kiln appends a `## Findings from <title>` section for each investigation dependency. The copy under `<kiln-dir>/specs/` is left as it was. After merged still waits until the investigation is `done`. `--stack` onto an investigation is an error: there is no branch to target.
 
 `adapter: "mock"` reads `test/fixtures/kiln-investigation/explore.json` from the checkout. The prompt is `prompts/kiln/investigation.md`. The published package includes `prompts` and `workflows`.

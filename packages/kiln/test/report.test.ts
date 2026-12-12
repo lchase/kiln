@@ -191,6 +191,19 @@ describe("gateAnswerCommand", () => {
     assert.match(command, /KILN_TASK_TITLE=/);
     assert.doesNotMatch(command, /node_modules\/\.bin/);
   });
+
+  it("hands steps that run after the gate their environment, quoted", () => {
+    const command = gateAnswerCommand(
+      "/tmp/checkout",
+      "run-1",
+      { stepId: "approve", prompt: "Approve?", answerField: "decision", choices: ["approve", "reject"] },
+      "approve",
+      undefined,
+      { KILN_JOB: "job-1", KILN_CONFIG: "/tmp/my home/kiln.config.json" },
+    );
+    assert.match(command, /KILN_JOB='job-1' KILN_CONFIG='\/tmp\/my home\/kiln\.config\.json' /);
+    assert.doesNotMatch(command, /KILN_TASK_TITLE/);
+  });
 });
 
 describe("renderStatus", () => {
