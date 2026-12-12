@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.34.0](https://github.com/lchase/kiln/compare/kiln-v0.33.0...kiln-v0.34.0) (2026-12-12)
+
+
+### Features
+
+* **kiln:** write an approved spike back to its Jira issue ([#233](https://github.com/lchase/kiln/issues/233)) ([c570180](https://github.com/lchase/kiln/commit/c570180068a9f824377d7b4fd1b43cffdbdf122f))
+
 ## [0.33.0](https://github.com/lchase/kiln/compare/kiln-v0.32.1...kiln-v0.33.0) (2026-12-12)
 
 
