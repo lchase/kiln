@@ -197,6 +197,16 @@ function finishedOk(events: readonly KilnEvent[], runId: string | undefined): bo
   return events.some((event) => event.event === "run.finished" && event.run_id === runId && event.properties.status === "ok");
 }
 
+/** The run's journal ends in `run.finished`, read now rather than at observation time. */
+function journalFinished(run: { checkout: string; runId: string }): boolean {
+  try {
+    const lines = readFileSync(join(run.checkout, ".runs", run.runId, "journal.jsonl"), "utf8").trimEnd().split("\n");
+    return (JSON.parse(lines.at(-1) ?? "") as { t?: unknown }).t === "run.finished";
+  } catch {
+    return false;
+  }
+}
+
 function pendingFailure(
   job: ObservedJob,
   config: LoadedKilnConfig,
@@ -238,6 +248,8 @@ function pendingFailure(
   if (run && (run.status === "dead" || (run.status === "alive" && run.pid !== undefined && !isPidAlive(run.pid)))) {
     // A fix run can end before its journal says so. Its exit is not a crash.
     if (finishedOk(events, run.runId)) return undefined;
+    // The observation was read while the run was alive. It can have written `run.finished` and exited since.
+    if (journalFinished(run)) return undefined;
     return classifyAuth(job, options.startup
       ? { reason: "orphaned", runId: run.runId, pid: run.pid, detail: "process gone at startup" }
       : { reason: "crashed", runId: run.runId, pid: run.pid, detail: "process exited" });
