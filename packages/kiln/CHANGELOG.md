@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.34.1](https://github.com/lchase/kiln/compare/kiln-v0.34.0...kiln-v0.34.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* **kiln:** do not record a crash for a run that finished after it was observed ([#235](https://github.com/lchase/kiln/issues/235)) ([06e475f](https://github.com/lchase/kiln/commit/06e475f41bfd185ad982562dfec8cd1502cfd1c5))
+
 ## [0.34.0](https://github.com/lchase/kiln/compare/kiln-v0.33.0...kiln-v0.34.0) (2026-12-12)
 
 
