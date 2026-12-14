@@ -17,6 +17,7 @@ import {
   isPidAlive,
   isStalled,
   readAttemptLedger,
+  recoverRuns,
   RETRY_BASE_MS,
   retryDelayMs,
   MAX_RETRY_BACKOFF_MS,
@@ -540,6 +541,33 @@ describe("run reliability", () => {
     appendEvent(config.kilnDir, { job_id: id, run_id: runId, event: "run.finished", properties: { status: "ok", tokens: 1, usd: 0.01 } });
     const out = runTick(config, undefined, { startup: false, now: new Date("2026-05-01T00:00:00.000Z") });
     assert.doesNotMatch(out, new RegExp(`crash ${id}`));
+    assert.equal(existsSync(join(config.kilnDir, "attempts", `${id}.json`)), false);
+  });
+
+  it("does not call a run a crash when it finished after it was observed alive", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kiln-rel-race-"));
+    keep.push(dir);
+    const checkout = join(dir, "web");
+    initRepo(checkout);
+    const config = load(dir, checkout, { maxAttempts: 3, stallTimeoutMs: 60_000 });
+    const id = add(config, "Finish between observe and recover");
+    const runId = "2000-04-02T00-00-00Z-a";
+    const deadPid = 2_147_483_646;
+    // On disk the run has already finished ok. The observation below is the older read, taken while it was alive.
+    journal(checkout, runId, [
+      { t: "run.started", at: "2020-01-01T00:00:00.000Z", runId, tag: `kiln:${id}`, pid: deadPid },
+      { t: "run.finished", at: "2020-01-01T00:00:01.000Z", status: "ok" },
+    ]);
+    const observed = {
+      jobId: id,
+      repo: "web",
+      workflow: "feature",
+      title: "Finish between observe and recover",
+      dependsOn: [],
+      run: { runId, checkout, status: "alive", pid: deadPid, gates: [] },
+    } as unknown as Parameters<typeof recoverRuns>[1][number];
+    const notes = recoverRuns(config, [observed], { startup: false, now: new Date("2026-05-01T00:00:00.000Z") });
+    assert.deepEqual(notes, []);
     assert.equal(existsSync(join(config.kilnDir, "attempts", `${id}.json`)), false);
   });
 
