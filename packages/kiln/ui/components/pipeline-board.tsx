@@ -212,9 +212,11 @@ export function PipelineBoard({ cards, inbox, compact, olderCount, doneAll, onTo
         </Lane>
       ) : (
         <Lane key={l.id} id={l.id} label={l.label} note={doneAll ? "Everything finished" : "Finished today"} count={l.n} className={cn("basis-72", l.n > 0 ? "grow-[3]" : "grow-0")}>
-          <div className="grid gap-2.5 [grid-template-columns:repeat(auto-fill,minmax(15rem,1fr))]">
-            {done.map((c) => <DoneCard key={c.jobId} card={c} />)}
-          </div>
+          {done.length > 0 && (
+            <div className="grid gap-2.5 [grid-template-columns:repeat(auto-fill,minmax(15rem,1fr))]">
+              {done.map((c) => <DoneCard key={c.jobId} card={c} />)}
+            </div>
+          )}
           {l.n === 0 && <EmptySlot icon={GitMerge} text="Nothing finished today" />}
           {(olderCount > 0 || doneAll) && (
             <button type="button" aria-pressed={doneAll} onClick={onToggleDone} className="self-start px-1 text-xs text-muted-foreground hover:text-foreground hover:underline">

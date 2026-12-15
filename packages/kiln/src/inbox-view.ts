@@ -62,9 +62,15 @@ export function stuckRecommendation(job: JobView): Recommendation | undefined {
   return undefined;
 }
 
+/** The approver gave up and handed the choice to a person, rather than approving or rejecting. */
+export function isEscalated(approver: { decision: string } | undefined): boolean {
+  return !!approver && /ESCALATE/i.test(approver.decision);
+}
+
 function decideRecommendation(job: JobView, extras: InboxExtras): Recommendation | undefined {
   const approver = extras.approver;
   if (approver) {
+    if (isEscalated(approver)) return { verdict: "The agent is stuck and needs your call", why: previewOf(approver.reason) };
     const approve = /APPROVE/i.test(approver.decision);
     return { verdict: approve ? "Approve" : "Read it before you decide", why: previewOf(approver.reason) };
   }

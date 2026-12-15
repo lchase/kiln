@@ -108,9 +108,18 @@ function Detail({ row, done }: { row: InboxRow; done: () => void }) {
         </dl>
       )}
 
+      {decision?.escalated && (
+        <div role="note" className="flex flex-col gap-1 rounded-md border border-human/60 bg-human/10 px-4 py-3.5 text-sm">
+          <strong className="font-medium">The agent could not finish and handed the call to you.</strong>
+          <span className="text-muted-foreground">
+            Read what it found below. Approve lets the run go on as it stands, Revise sends your note back to it, Reject stops the job.
+          </span>
+        </div>
+      )}
+
       {folded && (
-        <details className="rounded-md border">
-          <summary className="cursor-pointer px-4 py-2.5 text-sm font-medium">{folded.title}</summary>
+        <details className="rounded-md border" open={!!decision?.escalated}>
+          <summary className="cursor-pointer px-4 py-2.5 text-sm font-medium">{decision?.escalated ? "What the agent found and the options" : folded.title}</summary>
           <div className="flex flex-col gap-2 border-t p-4">
             {failure && <p className="break-words text-sm">{row.reason}</p>}
             <Rendered html={folded.html} />

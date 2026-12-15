@@ -102,7 +102,7 @@ export interface InboxRow {
   unblocks: number;
   since?: string;
   pr?: { href: string; number?: number };
-  decision?: { verdicts: { label: string; verdict: string }[]; html: string; approve: boolean; reject: boolean; revise: boolean };
+  decision?: { verdicts: { label: string; verdict: string }[]; html: string; approve: boolean; reject: boolean; revise: boolean; escalated?: boolean };
   asks?: { threadId: string; where?: string; reason: string; url?: string }[];
   failure?: { tag: string; step?: string; detailHtml: string; retry: boolean };
 }
