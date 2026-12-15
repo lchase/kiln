@@ -1,6 +1,6 @@
-import { ArrowRight, Ban, CircleCheck, CircleX, GitBranch, GitMerge, Hourglass, Lock, Play } from "lucide-react";
+import { ArrowRight, Ban, CircleCheck, CircleX, GitMerge, Hourglass, Lock, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { IssueChip, Track } from "@/components/job-card";
+import { IssueChip, RepoTag, Track } from "@/components/job-card";
 import { KindChip, unblocksText } from "@/components/kind-chip";
 import { doneToday, fixRounds, moreText, needsYouSplit, quietLine } from "@/lib/pipeline-board";
 import { ago } from "@/lib/time";
@@ -72,11 +72,10 @@ const Lead = ({ chip, issueKey }: { chip: React.ReactNode; issueKey?: string }) 
 const WorkflowChip = ({ card }: { card: CardView }) => <Lead chip={<span className={CHIP}>{card.workflowLabel}</span>} issueKey={card.issueKey} />;
 
 /** A card's last row: the repo, then the small facts. */
-function Foot({ repo, parts }: { repo: string; parts: (string | undefined)[] }) {
+function Foot({ repo, tone, parts }: { repo: string; tone: number; parts: (string | undefined)[] }) {
   return (
     <span className={cn(META, "flex items-center gap-1.5 border-t pt-2.5")}>
-      <GitBranch className="size-3 shrink-0" aria-hidden="true" />
-      <span className="truncate font-medium text-foreground">{repo}</span>
+      <RepoTag repo={repo} tone={tone} />
       {parts.filter(Boolean).map((part) => (
         <span key={part} className="shrink-0 before:mr-1.5 before:content-['·']">{part}</span>
       ))}
@@ -105,7 +104,7 @@ function QueuedCard({ card }: { card: CardView }) {
       )}
       {q.why.kind === "retry" && q.why.at && <span className={META}>Retries {new Date(q.why.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>}
       {q.blocked && <span className="text-xs text-human">{q.blocked}</span>}
-      <Foot repo={card.repo} parts={[q.position !== undefined ? `#${q.position} in line` : undefined]} />
+      <Foot repo={card.repo} tone={card.repoTone} parts={[q.position !== undefined ? `#${q.position} in line` : undefined]} />
     </article>
   );
 }
@@ -127,7 +126,7 @@ function RunningCard({ card }: { card: CardView }) {
       <Track card={card} quiet={Boolean(quiet)} />
       {headline && <span className={cn("line-clamp-2 text-xs leading-4", quiet ? "text-changes" : "text-live")}>{headline}</span>}
       <span className={cn(META, "truncate")}>{dot(where)}</span>
-      <Foot repo={card.repo} parts={[card.cost]} />
+      <Foot repo={card.repo} tone={card.repoTone} parts={[card.cost]} />
     </a>
   );
 }
@@ -138,7 +137,7 @@ function NeedsYouCard({ item }: { item: InboxGlance }) {
       <Top left={<Lead chip={<KindChip kind={item.kind} />} issueKey={item.issueKey} />} state={ago(item.since)} />
       <span className={TITLE}>{item.title}</span>
       {unblocksText(item.unblocks) && <span className="text-xs text-human">{unblocksText(item.unblocks)}</span>}
-      <Foot repo={item.repo} parts={[]} />
+      <Foot repo={item.repo} tone={item.repoTone} parts={[]} />
     </a>
   );
 }
@@ -161,7 +160,7 @@ function DoneCard({ card }: { card: CardView }) {
       <a className={cn(TITLE, "hover:underline", card.state !== "done" && "text-muted-foreground")} href={`/jobs/${encodeURIComponent(card.jobId)}`}>
         {card.title}
       </a>
-      <Foot repo={card.repo} parts={[d.metrics.cost, fixRounds(d.metrics.fixRounds), card.latestEventAt ? ago(card.latestEventAt) : undefined]} />
+      <Foot repo={card.repo} tone={card.repoTone} parts={[d.metrics.cost, fixRounds(d.metrics.fixRounds), card.latestEventAt ? ago(card.latestEventAt) : undefined]} />
     </article>
   );
 }

@@ -1,5 +1,5 @@
 import { CircleCheck, Eye, ExternalLink, Hourglass, Play, TriangleAlert } from "lucide-react";
-import { Fix, IssueChip, OUTCOME_ICON, QueuedWhy, REPO_TEXT, RunningLine } from "@/components/job-card";
+import { Fix, IssueChip, OUTCOME_ICON, QueuedWhy, RepoTag, RunningLine } from "@/components/job-card";
 import { PhaseChain } from "@/components/phase-chain";
 import { Button } from "@/components/ui/button";
 import type { CardView } from "@/lib/types";
@@ -27,7 +27,7 @@ function Row({ card, icon, children, action }: { card: CardView; icon: React.Rea
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="flex flex-wrap items-baseline gap-x-3">
           <Title card={card} />
-          <span className={cn("text-xs", REPO_TEXT[card.repoTone])}>{card.repo}</span>
+          <RepoTag repo={card.repo} tone={card.repoTone} />
           <span className="text-xs text-muted-foreground">{card.workflowLabel}</span>
         </span>
         {children}

@@ -86,6 +86,16 @@ export function RunningLine({ r }: { r: NonNullable<CardView["running"]> }) {
   );
 }
 
+/** The repo with its branch icon, in the repo's own colour. The Board and the Table draw it the same way. */
+export function RepoTag({ repo, tone }: { repo: string; tone: number }) {
+  return (
+    <span className={cn("flex min-w-0 items-center gap-1 text-xs", REPO_TEXT[tone])}>
+      <GitBranch className="size-3 shrink-0" aria-hidden="true" />
+      <span className="truncate font-medium">{repo}</span>
+    </span>
+  );
+}
+
 /** The source issue key (Jira jobs), so a card can be matched to its ticket. */
 export function IssueChip({ issueKey }: { issueKey?: string }) {
   return issueKey ? (
