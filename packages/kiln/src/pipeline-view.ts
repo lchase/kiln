@@ -93,6 +93,7 @@ export interface CardView {
 /** One thing waiting on a person, as the Inbox ranks it. The Needs you lane shows the first few. */
 export interface InboxGlance {
   jobId: string;
+  issueKey?: string;
   kind: InboxKind;
   title: string;
   repo: string;
@@ -265,6 +266,7 @@ export function buildPipelineView(
   const inbox = buildInbox(jobs).map(
     ({ job, kind, unblocks }): InboxGlance => ({
       jobId: job.jobId,
+      ...(job.issueKey ? { issueKey: job.issueKey } : {}),
       kind,
       title: job.title,
       repo: job.repo,

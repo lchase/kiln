@@ -61,7 +61,15 @@ function Top({ left, state, tone }: { left: React.ReactNode; state?: React.React
   );
 }
 
-const WorkflowChip = ({ card }: { card: CardView }) => <span className={CHIP}>{card.workflowLabel}</span>;
+/** A card's kind chip, with the source issue key beside it when the job came from Jira. */
+const Lead = ({ chip, issueKey }: { chip: React.ReactNode; issueKey?: string }) => (
+  <span className="flex min-w-0 items-center gap-2">
+    {chip}
+    {issueKey && <span className="truncate font-mono text-xs text-muted-foreground">{issueKey}</span>}
+  </span>
+);
+
+const WorkflowChip = ({ card }: { card: CardView }) => <Lead chip={<span className={CHIP}>{card.workflowLabel}</span>} issueKey={card.issueKey} />;
 
 /** A card's last row: the repo, then the small facts. */
 function Foot({ repo, parts }: { repo: string; parts: (string | undefined)[] }) {
@@ -127,7 +135,7 @@ function RunningCard({ card }: { card: CardView }) {
 function NeedsYouCard({ item }: { item: InboxGlance }) {
   return (
     <a data-job={item.jobId} href={`/inbox?job=${encodeURIComponent(item.jobId)}`} className={cn(CARD, LINK_CARD)}>
-      <Top left={<KindChip kind={item.kind} />} state={ago(item.since)} />
+      <Top left={<Lead chip={<KindChip kind={item.kind} />} issueKey={item.issueKey} />} state={ago(item.since)} />
       <span className={TITLE}>{item.title}</span>
       {unblocksText(item.unblocks) && <span className="text-xs text-human">{unblocksText(item.unblocks)}</span>}
       <Foot repo={item.repo} parts={[]} />

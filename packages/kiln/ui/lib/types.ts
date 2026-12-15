@@ -67,6 +67,7 @@ export interface CardView {
 
 export interface InboxGlance {
   jobId: string;
+  issueKey?: string;
   kind: InboxKind;
   title: string;
   repo: string;
