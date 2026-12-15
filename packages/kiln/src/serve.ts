@@ -14,22 +14,8 @@ import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AUTH_PREFLIGHT_PREFIX } from "./auth.js";
 import { loadKilnConfig, reviewBotsFor, type LoadedKilnConfig } from "./config.js";
-import {
-  answerJob,
-  cancelJob,
-  cancelQueuedJobs,
-  holdJob,
-  prioritizeJob,
-  readStatus,
-  releaseJob,
-  removeJob,
-  retryJob,
-  reviseJob,
-  answerThread,
-  THREAD_ACTIONS,
-  ThreadActionError,
-  startupRecovery,
-} from "./driver.js";
+import { forkRunner } from "./actions.js";
+import { readStatus, THREAD_ACTIONS, startupRecovery, type CancelJobResult } from "./driver.js";
 import { browse } from "./fs-browse.js";
 import {
   branchOf,
@@ -160,6 +146,7 @@ export function startServe(options: ServeOptions): Promise<void> {
       if (stopped) return;
       stopped = true;
       tickChild?.kill("SIGTERM");
+      actionRunner.killAll();
       if (timer) clearInterval(timer);
       if (firstTick) clearTimeout(firstTick);
       server.close(() => resolvePromise());
@@ -580,11 +567,11 @@ async function handle(
       return;
     }
     if (action[2] === "cancel" || action[2] === "remove") {
-      stopOrRemove(req, res, config, secrets, jobId, action[2]);
+      await stopOrRemove(req, res, config, secrets, jobId, action[2]);
       return;
     }
     if (action[2] === "next" || action[2] === "hold" || action[2] === "release") {
-      queueAction(req, res, config, secrets, jobId, action[2]);
+      await queueAction(req, res, config, secrets, jobId, action[2]);
       return;
     }
     if (action[2] === "revise") {
@@ -592,7 +579,7 @@ async function handle(
       return;
     }
     if (action[2] === "thread") {
-      threadAnswer(res, config, secrets, jobId, raw);
+      await threadAnswer(res, config, secrets, jobId, raw);
       return;
     }
     if (action[2] !== "approve" && action[2] !== "reject") {
@@ -900,20 +887,40 @@ async function cancelQueued(
     sendJson(res, 400, { error: "workflow must be a string." }, secrets);
     return;
   }
-  try {
-    const result = cancelQueuedJobs(config, {
-      ...(typeof repo === "string" && repo.length > 0 ? { repo } : {}),
-      ...(typeof workflow === "string" && workflow.length > 0 ? { workflow } : {}),
-    });
-    sendJson(res, 200, { ok: true, cancelled: result.cancelled }, secrets);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    sendJson(res, 400, { error: message }, secrets);
+  const reply = await actionRunner.run(config, {
+    kind: "cancel-queued",
+    ...(typeof repo === "string" && repo.length > 0 ? { repo } : {}),
+    ...(typeof workflow === "string" && workflow.length > 0 ? { workflow } : {}),
+  });
+  if ("error" in reply) {
+    sendJson(res, 400, { error: reply.error.message }, secrets);
+    return;
   }
+  sendJson(res, 200, { ok: true, cancelled: (reply.ok as { cancelled: string[] }).cancelled }, secrets);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The runner every lock-taking button goes through: a child process, so a click never holds up page requests. */
+const actionRunner = forkRunner({
+  views: () => [...pullRequestViews].filter(([, entry]) => entry.view),
+  stale: () => ticksRun,
+});
+
+/** Answer a refused action: 404 for a missing job, 409 for any other refusal, unless the driver named a status. */
+function refuse(
+  req: IncomingMessage,
+  res: ServerResponse,
+  config: LoadedKilnConfig,
+  secrets: string[],
+  title: string,
+  error: { message: string; status?: number },
+): void {
+  const status = error.status ?? (error.message.startsWith("No job ") ? 404 : 409);
+  if (wantsJson(req)) sendJson(res, status, { error: error.message }, secrets);
+  else sendHtml(res, status, renderMessagePage(title, error.message, config.boardTheme), secrets);
 }
 
 async function answer(
@@ -924,13 +931,9 @@ async function answer(
   jobId: string,
   choice: "approve" | "reject",
 ): Promise<void> {
-  try {
-    answerJob(config, jobId, choice, pageHost());
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    const status = message.startsWith("No job ") ? 404 : 409;
-    if (wantsJson(req)) sendJson(res, status, { error: message }, secrets);
-    else sendHtml(res, status, renderMessagePage("Could not answer", message, config.boardTheme), secrets);
+  const reply = await actionRunner.run(config, { kind: "answer", jobId, choice });
+  if ("error" in reply) {
+    refuse(req, res, config, secrets, "Could not answer", reply.error);
     return;
   }
   const job = findJob(config, jobId, true);
@@ -956,13 +959,9 @@ async function revise(
     else sendHtml(res, 400, renderMessagePage("Could not revise", message, config.boardTheme), secrets);
     return;
   }
-  try {
-    reviseJob(config, jobId, note, pageHost());
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    const status = message.startsWith("No job ") ? 404 : 409;
-    if (wantsJson(req)) sendJson(res, status, { error: message }, secrets);
-    else sendHtml(res, status, renderMessagePage("Could not revise", message, config.boardTheme), secrets);
+  const reply = await actionRunner.run(config, { kind: "revise", jobId, note });
+  if ("error" in reply) {
+    refuse(req, res, config, secrets, "Could not revise", reply.error);
     return;
   }
   const job = findJob(config, jobId, true);
@@ -974,7 +973,7 @@ async function revise(
 }
 
 /** The Inbox's Fix, Won't fix and Later buttons for a review thread Kiln left for the operator. */
-function threadAnswer(res: ServerResponse, config: LoadedKilnConfig, secrets: string[], jobId: string, raw: string): void {
+async function threadAnswer(res: ServerResponse, config: LoadedKilnConfig, secrets: string[], jobId: string, raw: string): Promise<void> {
   let body: { threadId?: unknown; action?: unknown; note?: unknown };
   try {
     body = JSON.parse(raw) as typeof body;
@@ -992,14 +991,10 @@ function threadAnswer(res: ServerResponse, config: LoadedKilnConfig, secrets: st
     sendJson(res, 400, { error: "A note must be 2000 characters or fewer." }, secrets);
     return;
   }
-  try {
-    answerThread(config, jobId, { threadId: body.threadId, action, note }, pageHost());
-  } catch (error) {
-    if (error instanceof ThreadActionError) {
-      sendJson(res, error.status, { error: error.message }, secrets);
-      return;
-    }
-    throw error;
+  const reply = await actionRunner.run(config, { kind: "thread", jobId, threadId: body.threadId, action, note });
+  if ("error" in reply) {
+    sendJson(res, reply.error.status ?? 500, { error: reply.error.message }, secrets);
+    return;
   }
   sendJson(res, 200, { ok: true }, secrets);
 }
@@ -1024,13 +1019,9 @@ async function retry(
   secrets: string[],
   jobId: string,
 ): Promise<void> {
-  try {
-    retryJob(config, jobId, pageHost());
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    const status = message.startsWith("No job ") ? 404 : 409;
-    if (wantsJson(req)) sendJson(res, status, { error: message }, secrets);
-    else sendHtml(res, status, renderMessagePage("Could not retry", message, config.boardTheme), secrets);
+  const reply = await actionRunner.run(config, { kind: "retry", jobId });
+  if ("error" in reply) {
+    refuse(req, res, config, secrets, "Could not retry", reply.error);
     return;
   }
   const job = findJob(config, jobId, true);
@@ -1041,59 +1032,49 @@ async function retry(
   redirect(res, redirectTarget(req));
 }
 
-function stopOrRemove(
+async function stopOrRemove(
   req: IncomingMessage,
   res: ServerResponse,
   config: LoadedKilnConfig,
   secrets: string[],
   jobId: string,
   kind: "cancel" | "remove",
-): void {
-  let body: Record<string, unknown>;
-  try {
-    if (kind === "cancel") {
-      const result = cancelJob(config, jobId);
-      body = { ok: true, outcome: result.outcome, ...(result.was ? { was: result.was } : {}), message: result.message };
-    } else {
-      const result = removeJob(config, jobId);
-      body = { ok: true, removed: result.removed, ...(result.branch ? { branch: result.branch } : {}) };
-    }
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    const status = message.startsWith("No job ") ? 404 : 409;
-    const title = kind === "cancel" ? "Could not stop" : "Could not remove";
-    if (wantsJson(req)) sendJson(res, status, { error: message }, secrets);
-    else sendHtml(res, status, renderMessagePage(title, message, config.boardTheme), secrets);
+): Promise<void> {
+  const reply = await actionRunner.run(config, { kind, jobId });
+  if ("error" in reply) {
+    refuse(req, res, config, secrets, kind === "cancel" ? "Could not stop" : "Could not remove", reply.error);
     return;
   }
   if (wantsJson(req)) {
-    sendJson(res, 200, kind === "cancel" ? { ...body, job: findJob(config, jobId, true) } : body, secrets);
+    if (kind === "cancel") {
+      const result = reply.ok as CancelJobResult;
+      const body = { ok: true, outcome: result.outcome, ...(result.was ? { was: result.was } : {}), message: result.message };
+      sendJson(res, 200, { ...body, job: findJob(config, jobId, true) }, secrets);
+    } else {
+      const result = reply.ok as { branch?: string; removed: string[] };
+      sendJson(res, 200, { ok: true, removed: result.removed, ...(result.branch ? { branch: result.branch } : {}) }, secrets);
+    }
     return;
   }
   redirect(res, kind === "remove" ? "/" : redirectTarget(req));
 }
 
 /** Run next, Hold, and Release. A refusal is `changed: false` with a message, not an error. */
-function queueAction(
+async function queueAction(
   req: IncomingMessage,
   res: ServerResponse,
   config: LoadedKilnConfig,
   secrets: string[],
   jobId: string,
-  kind: "next" | "hold" | "release",
-): void {
-  let result: { changed: boolean; message: string };
-  try {
-    const run = kind === "next" ? prioritizeJob : kind === "hold" ? holdJob : releaseJob;
-    result = run(config, jobId);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    const status = message.startsWith("No job ") ? 404 : 409;
-    if (wantsJson(req)) sendJson(res, status, { error: message }, secrets);
-    else sendHtml(res, status, renderMessagePage("Could not change the queue", message, config.boardTheme), secrets);
+  action: "next" | "hold" | "release",
+): Promise<void> {
+  const reply = await actionRunner.run(config, { kind: "queue", jobId, action });
+  if ("error" in reply) {
+    refuse(req, res, config, secrets, "Could not change the queue", reply.error);
     return;
   }
   if (wantsJson(req)) {
+    const result = reply.ok as { changed: boolean; message: string };
     sendJson(res, 200, { ok: true, changed: result.changed, message: result.message, job: findJob(config, jobId, true) }, secrets);
     return;
   }
