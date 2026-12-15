@@ -86,7 +86,7 @@ describe("a decide row's recommendation", () => {
 
   it("does not tell the operator to approve what the approver escalated", () => {
     const [item] = buildInbox([gate], () => approver("ESCALATE"));
-    assert.equal(item?.recommendation?.verdict, "Read it before you decide");
+    assert.equal(item?.recommendation?.verdict, "The agent is stuck and needs your call");
   });
 });
 

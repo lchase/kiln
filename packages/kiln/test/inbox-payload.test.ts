@@ -48,6 +48,17 @@ describe("the Inbox payload", () => {
     assert.deepEqual(view.counts, { all: 1, decide: 1, merge: 0, answer: 0, stuck: 0 });
   });
 
+  it("flags an escalated gate, recommends reading it, and drops the stray Reason heading from the ask", () => {
+    const gate = job("esc", { inbox: true, column: "needs-you", ask: "Approve it? Agent decision: ESCALATE. ## Reason", canApprove: true, canReject: true, canRevise: true });
+    const view = buildInboxView([gate], () => ({ approver: { decision: "ESCALATE", reason: "Blocked: pick option 1 or 2." } }));
+    const row = view.items[0];
+    assert.equal(row?.decision?.escalated, true);
+    assert.equal(row?.recommendation?.verdict, "The agent is stuck and needs your call");
+    assert.doesNotMatch(row?.decision?.html ?? "", /## Reason|Reason<\/h/);
+    const plain = buildInboxView([gate], () => ({ approver: { decision: "APPROVE", reason: "ok" } })).items[0];
+    assert.equal(plain?.decision?.escalated, undefined);
+  });
+
   it("names the failed step and whether Retry applies for a stuck job", () => {
     const stuck = job("stuck", {
       hand: true,

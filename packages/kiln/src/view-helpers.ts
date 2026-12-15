@@ -119,7 +119,7 @@ export function showReason(job: JobView): boolean {
 }
 
 export function decisionBody(job: JobView): string {
-  const ask = job.ask ? `<div class="ask prose">${renderMarkdown(job.ask)}</div>` : "";
+  const ask = job.ask ? `<div class="ask prose">${renderMarkdown(job.ask.replace(/\s*##\s*Reason\s*$/, ""))}</div>` : "";
   const policy =
     job.workflow === "review" && job.canApprove
       ? `<p class="meta">Approving posts this draft as a pull request comment. Kiln does not approve the pull request or merge it.</p>`
