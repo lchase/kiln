@@ -77,6 +77,11 @@ describe("issue key", () => {
     const keys = Object.fromEntries(view.cards.map((card) => [card.jobId, card.issueKey]));
     assert.deepEqual(keys, { a: "AIAGP-12", b: undefined, c: undefined });
   });
+
+  it("reaches the Needs you card too", () => {
+    const v = view([job("gate", "needs-human", { canApprove: true, steps: steps(8), source: { kind: "jira", ref: "AIAGP-14" } })]);
+    assert.equal(v.inbox.items[0]?.issueKey, "AIAGP-14");
+  });
 });
 
 describe("pipeline view", () => {
