@@ -244,7 +244,8 @@ disposition for every thread from the fix step, kept in the feedback ledger. A t
 `needs-you`, never "done". A round where every thread was declined closes as `answered` and the job carries on; any
 `needs-you` stops the job with "A review thread needs your answer". With `answerReviews` on (top level or per repo, off
 by default), after a round Kiln replies in each thread it fixed ("Fixed in `sha`") or declined (the reason), resolves
-the fixed ones, and keeps one status comment up to date. Its comments carry a hidden marker so it never reads them as
+the fixed ones, and keeps one status comment up to date. It also revises the plain-language summary at the top of the
+pull request description when the fix agent says its change made that summary wrong (see the README). Its comments carry a hidden marker so it never reads them as
 feedback. CI is triaged before it costs a round: a failing Actions check is rerun once, a check already red on the
 base branch waits and spends nothing, and only a repeat failure starts a round. Only rounds that changed something count
 toward `maxFixRounds` (default now 4); a hard cap of three times that ends a job that never settles. Still to build: the

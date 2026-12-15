@@ -37,6 +37,8 @@ steps:
           properties:
             summary: { type: string }
             status: { type: string, enum: [READY, BLOCKED] }
+            # A replacement for the pull request's plain-language summary. Leave it out unless this change made the old one wrong.
+            prSummary: { type: string }
             # One entry per review thread the task lists under "Thread". Empty when it lists none.
             threads:
               type: array

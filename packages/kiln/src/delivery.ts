@@ -9,6 +9,7 @@ import type { GitRemote, KilnHost, PullRequestRef } from "./host.js";
 import { HostError } from "./host.js";
 import { readJobSpec } from "./jobs.js";
 import { jobBasename } from "./paths.js";
+import { summaryBlock } from "./pr-summary.js";
 import {
   chooseRemoteBranch,
   defaultRemoteBranch,
@@ -272,7 +273,7 @@ export function pullRequestBody(request: DeliverRequest): string {
   const reviews = reviewerLines(runArtifactsDir(request));
   const { prSummary } = approverNotes(request);
   return [
-    ...(prSummary ? [prSummary, ""] : []),
+    ...(prSummary ? [summaryBlock(prSummary), ""] : []),
     summary,
     "",
     `Kiln job: ${request.job.id}`,

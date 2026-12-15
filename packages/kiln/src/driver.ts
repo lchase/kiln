@@ -16,6 +16,7 @@ import {
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { claudeCredentialPreflight } from "./auth.js";
 import { buildAttention, type KilnStatus } from "./attention.js";
+import { reviseSummary } from "./pr-summary.js";
 import { answersReviews, attemptsFor, fixRoundsFor, reviewBotsFor, type LoadedKilnConfig } from "./config.js";
 import {
   clearLaunchError,
@@ -23,6 +24,7 @@ import {
   deliveryPath,
   launchErrorPath,
   plannedRemoteBranch,
+  approverNotes,
   readDelivery,
   readLaunchError,
   resolveLaunchBase,
@@ -38,6 +40,7 @@ import {
   feedbackSpec,
   KILN_MARKER,
   openFeedbackRound,
+  parsePrSummary,
   parseThreadResults,
   planFeedback,
   openAsks,
@@ -246,6 +249,7 @@ export function runTick(
     bindOpenFixRuns(config, midway);
     const published = publishReadyFixes(config, host, midway);
     published.push(...answerReviewThreads(config, host, midway));
+    published.push(...reviseDescriptions(config, host, midway));
     evaluateTriggers({
       config,
       now,
@@ -1344,7 +1348,8 @@ function publishReadyFixes(config: LoadedKilnConfig, host: KilnHost, world: Worl
       continue;
     }
     // What the agent said about each review thread, kept in the ledger whatever happens next.
-    const threadResults = parseThreadResults(readLatestArtifact(join(checkout, ".runs", job.run.runId), "build"));
+    const buildResult = readLatestArtifact(join(checkout, ".runs", job.run.runId), "build");
+    const threadResults = parseThreadResults(buildResult);
     const hasThreads = open.items.some((item) => item.threadId);
     if (hasThreads) applyThreadResults(open, threadResults, sha === open.headSha ? undefined : sha);
     if (sha === open.headSha && hasThreads && open.items.every((item) => item.threadId)) {
@@ -1396,6 +1401,8 @@ function publishReadyFixes(config: LoadedKilnConfig, host: KilnHost, world: Worl
       ...(record.prUrl ? { prUrl: record.prUrl } : {}),
     });
     open.outcome = "pushed";
+    const revisedSummary = parsePrSummary(buildResult);
+    if (revisedSummary) open.prSummary = revisedSummary;
     if (open.trigger === "conflict") delete ledger.conflict;
     writeFeedbackLedger(config.kilnDir, ledger);
     recordFeedbackOutcome(config.kilnDir, job.jobId, job.run.runId, open, "pushed");
@@ -1470,6 +1477,44 @@ function answerReviewThreads(config: LoadedKilnConfig, host: KilnHost, world: Wo
       }
     }
     if (changed) notes.push(`answered ${job.jobId}  #${prNumber}`);
+  }
+  return notes;
+}
+
+/**
+ * After a fix round pushed, replace the plain-language lead of the pull request body when the fix agent said its
+ * change made the old one wrong. Only for a repo that turned `answerReviews` on, once per round, and only the
+ * marked lead: a body with no marker (opened before this existed) or a lead someone edited is left as it is.
+ * A failed read or write is tried again next tick.
+ */
+function reviseDescriptions(config: LoadedKilnConfig, host: KilnHost, world: World): string[] {
+  const notes: string[] = [];
+  const github = host.github;
+  if (!github.readPullRequestBody || !github.writePullRequestBody) return notes;
+  for (const job of world.observation.jobs) {
+    if (job.cancelled || !answersReviews(config, job.repo)) continue;
+    const prNumber = job.delivery?.prNumber;
+    const checkout = config.repos[job.repo]?.path;
+    if (!prNumber || !checkout) continue;
+    const ledger = readFeedbackLedger(config.kilnDir, job.jobId);
+    if (!ledger || ledger === "corrupt") continue;
+    for (const round of ledger.rounds) {
+      if (round.outcome !== "pushed" || !round.prSummary || round.summary) continue;
+      try {
+        const revision = reviseSummary(github.readPullRequestBody({ checkout, number: prNumber }), round.prSummary);
+        if ("body" in revision) {
+          github.writePullRequestBody({ checkout, number: prNumber, body: revision.body });
+          round.summary = "revised";
+          notes.push(`description revised ${job.jobId}  #${prNumber}`);
+        } else {
+          round.summary = "skipped";
+          notes.push(`description left as is ${job.jobId}  #${prNumber}  (${revision.skipped})`);
+        }
+        writeFeedbackLedger(config.kilnDir, ledger);
+      } catch (error) {
+        notes.push(`description ${job.jobId} failed: ${errorMessage(error)}`);
+      }
+    }
   }
   return notes;
 }
@@ -1781,7 +1826,7 @@ function startFix(
   });
   let specText: string;
   try {
-    specText = feedbackSpec(specHandedToYak(config, world, job), plan.items, ledger.conflict?.base);
+    specText = feedbackSpec(specHandedToYak(config, world, job), plan.items, ledger.conflict?.base, currentPrSummary(config, job));
   } catch (error) {
     const message = errorMessage(error);
     writeLaunchError(config.kilnDir, job.id, message);
@@ -1809,7 +1854,7 @@ function launchOpenFix(
   let headSha: string;
   try {
     clearLaunchError(config.kilnDir, job.id);
-    specText = feedbackSpec(specHandedToYak(config, world, job), open.items, conflictBase(config.kilnDir, job.id));
+    specText = feedbackSpec(specHandedToYak(config, world, job), open.items, conflictBase(config.kilnDir, job.id), currentPrSummary(config, job));
     headSha = resolveCommit(host, checkout, open.headSha);
   } catch (error) {
     const message = errorMessage(error);
@@ -1821,6 +1866,21 @@ function launchOpenFix(
     return { jobId: job.id, repo: job.repo, kind: "fix", output: message };
   }
   return launchFixRun(config, job, host, checkout, headSha, specText, open.round, sandboxFacts);
+}
+
+/**
+ * The plain-language lead the pull request body opens with now: the last one a fix round replaced it with, else the
+ * approver's. Undefined when there is none, and then the fix agent is shown nothing to revise.
+ */
+function currentPrSummary(config: LoadedKilnConfig, job: Job): string | undefined {
+  const ledger = readFeedbackLedger(config.kilnDir, job.id);
+  if (ledger && ledger !== "corrupt") {
+    const revised = [...ledger.rounds].reverse().find((round) => round.summary === "revised" && round.prSummary);
+    if (revised) return revised.prSummary;
+  }
+  const checkout = config.repos[job.repo]?.path;
+  const runId = readDelivery(config.kilnDir, job.id)?.runId;
+  return checkout && runId ? approverNotes({ checkout, runId }).prSummary : undefined;
 }
 
 function conflictBase(kilnDir: string, jobId: string): string | undefined {
