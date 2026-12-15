@@ -7,6 +7,7 @@ import { after, describe, it } from "node:test";
 import { buildAttention } from "../src/attention.js";
 import { loadKilnConfig, type LoadedKilnConfig } from "../src/config.js";
 import { writeDelivery } from "../src/delivery.js";
+import { summaryBlock } from "../src/pr-summary.js";
 import { answerThread, readStatus, retryJob, runStatus, runTick } from "../src/driver.js";
 import { recordingFeedback, snapshotKey, type PullRequestSnapshotCache } from "../src/pr-panel.js";
 import { readEvents } from "../src/events.js";
@@ -51,6 +52,20 @@ class ClosedGitHub implements GitHubHost {
   /** Run ids Kiln asked GitHub to rerun. */
   reruns: string[] = [];
   failReruns = false;
+  /** The pull request description as Kiln sees it, and every body Kiln wrote over it. */
+  prBody = "";
+  bodyWrites: string[] = [];
+  failBodyWrite = false;
+
+  readPullRequestBody(): string {
+    return this.prBody;
+  }
+
+  writePullRequestBody(input: { body: string }): void {
+    if (this.failBodyWrite) throw new Error("GitHub said no");
+    this.prBody = input.body;
+    this.bodyWrites.push(input.body);
+  }
 
   rerunFailedChecks(input: { runId: string }): void {
     if (this.failReruns) throw new Error("GitHub said no");
@@ -750,7 +765,7 @@ describe("pull request feedback", { concurrency: 1 }, () => {
   /** A finished fix run for a round of review threads. `commit` makes the fix branch move past the pull request head. */
   function finishedThreadFix(
     box: World,
-    options: { commit: boolean; threads: unknown[] },
+    options: { commit: boolean; threads: unknown[]; prSummary?: string },
   ): { fixSha: string; remoteName: string } {
     const remoteName = "kiln/sample-widget-widget";
     writeDelivery(box.config.kilnDir, {
@@ -790,7 +805,7 @@ describe("pull request feedback", { concurrency: 1 }, () => {
     );
     writeFileSync(
       join(fixDir, "artifacts", "build.json"),
-      `${JSON.stringify({ summary: "answered the reviewers", status: "READY", threads: options.threads })}\n`,
+      `${JSON.stringify({ summary: "answered the reviewers", status: "READY", threads: options.threads, ...(options.prSummary ? { prSummary: options.prSummary } : {}) })}\n`,
     );
     writeFeedbackLedger(box.config.kilnDir, {
       jobId: box.jobId,
@@ -951,6 +966,78 @@ describe("pull request feedback", { concurrency: 1 }, () => {
         assert.deepEqual(box.github.posts, []);
         answerThread(box.config, "widget", { threadId: "T_B", action: "later", note: "" }, box.host);
         assert.throws(() => answerThread(box.config, "widget", { threadId: "T_B", action: "later", note: "" }, box.host), /not waiting on you/);
+      });
+    });
+
+    describe("the pull request description", () => {
+      const lead = "Old lead.";
+      const withLead = () => `${summaryBlock(lead)}\n\nSpec paragraph.\n`;
+
+      it("gets its lead replaced when the fix agent says its change made the lead wrong, and nothing else changes", () => {
+        const box = world({ answerReviews: true });
+        box.github.prBody = withLead();
+        finishedThreadFix(box, { commit: true, threads: fixedAndDeclined, prSummary: "New lead." });
+        const tick = runTick(box.config, box.host, { now: new Date("2026-10-26T08:06:00.000Z") });
+        assert.match(tick, /description revised widget/);
+        assert.equal(box.github.prBody, `${summaryBlock("New lead.")}\n\nSpec paragraph.\n`);
+        const ledger = readFeedbackLedger(box.config.kilnDir, box.jobId);
+        assert.ok(ledger && ledger !== "corrupt");
+        assert.equal(ledger.rounds[0]?.summary, "revised");
+      });
+
+      it("is written once: the next tick leaves it alone", () => {
+        const box = world({ answerReviews: true });
+        box.github.prBody = withLead();
+        finishedThreadFix(box, { commit: true, threads: fixedAndDeclined, prSummary: "New lead." });
+        runTick(box.config, box.host, { now: new Date("2026-10-26T08:06:00.000Z") });
+        runTick(box.config, box.host, { now: new Date("2026-10-26T08:07:00.000Z") });
+        assert.equal(box.github.bodyWrites.length, 1);
+      });
+
+      it("is left alone when the agent gave no new lead", () => {
+        const box = world({ answerReviews: true });
+        box.github.prBody = withLead();
+        finishedThreadFix(box, { commit: true, threads: fixedAndDeclined });
+        runTick(box.config, box.host, { now: new Date("2026-10-26T08:06:00.000Z") });
+        assert.deepEqual(box.github.bodyWrites, []);
+      });
+
+      it("is left alone unless the repo turned answerReviews on", () => {
+        const box = world();
+        box.github.prBody = withLead();
+        finishedThreadFix(box, { commit: true, threads: fixedAndDeclined, prSummary: "New lead." });
+        runTick(box.config, box.host, { now: new Date("2026-10-26T08:06:00.000Z") });
+        assert.deepEqual(box.github.bodyWrites, []);
+      });
+
+      it("is left alone, and not retried, when there is no marker or a person edited the lead", () => {
+        const plain = world({ answerReviews: true });
+        plain.github.prBody = "A body from before markers.\n";
+        finishedThreadFix(plain, { commit: true, threads: fixedAndDeclined, prSummary: "New lead." });
+        const tick = runTick(plain.config, plain.host, { now: new Date("2026-10-26T08:06:00.000Z") });
+        assert.match(tick, /description left as is widget.*no-block/);
+        runTick(plain.config, plain.host, { now: new Date("2026-10-26T08:07:00.000Z") });
+        assert.deepEqual(plain.github.bodyWrites, []);
+        const ledger = readFeedbackLedger(plain.config.kilnDir, plain.jobId);
+        assert.ok(ledger && ledger !== "corrupt");
+        assert.equal(ledger.rounds[0]?.summary, "skipped");
+
+        const edited = world({ answerReviews: true });
+        edited.github.prBody = withLead().replace(lead, "Edited by a person.");
+        finishedThreadFix(edited, { commit: true, threads: fixedAndDeclined, prSummary: "New lead." });
+        assert.match(runTick(edited.config, edited.host, { now: new Date("2026-10-26T08:06:00.000Z") }), /\(edited\)/);
+        assert.deepEqual(edited.github.bodyWrites, []);
+      });
+
+      it("is tried again next tick when GitHub refused the write", () => {
+        const box = world({ answerReviews: true });
+        box.github.prBody = withLead();
+        finishedThreadFix(box, { commit: true, threads: fixedAndDeclined, prSummary: "New lead." });
+        box.github.failBodyWrite = true;
+        assert.match(runTick(box.config, box.host, { now: new Date("2026-10-26T08:06:00.000Z") }), /description widget failed: GitHub said no/);
+        box.github.failBodyWrite = false;
+        runTick(box.config, box.host, { now: new Date("2026-10-26T08:07:00.000Z") });
+        assert.equal(box.github.bodyWrites.length, 1);
       });
     });
 

@@ -60,6 +60,10 @@ export interface GitHubHost {
    * gh user, or post it when there is none. Optional like `replyToThread`.
    */
   upsertStatusComment?(input: { checkout: string; number: number; marker: string; body: string }): { url: string };
+  /** The pull request's description. Optional like `replyToThread`. */
+  readPullRequestBody?(input: { checkout: string; number: number }): string;
+  /** Replace the pull request's description. Optional like `replyToThread`. */
+  writePullRequestBody?(input: { checkout: string; number: number; body: string }): void;
   /**
    * Rerun the failed jobs of one GitHub Actions run (`runId` is digits). Used once per failing check before it
    * costs a fix round. Optional like `replyToThread`.
@@ -665,6 +669,27 @@ export const realGitHub: GitHubHost = {
 
   upsertStatusComment(input) {
     return upsertStatusComment(input);
+  },
+
+  readPullRequestBody(input) {
+    const repo = githubOwnerRepo(input.checkout);
+    const result = runGh(input.checkout, ["api", `repos/${repo.owner}/${repo.name}/pulls/${input.number}`, "--jq", ".body // \"\""]);
+    if (result.status !== 0) {
+      throw new HostError(`Could not read the pull request description: ${(result.stderr || result.stdout).trim() || "gh api failed"}`);
+    }
+    return result.stdout.replace(/\n$/, "");
+  },
+
+  writePullRequestBody(input) {
+    const repo = githubOwnerRepo(input.checkout);
+    const sent = runGh(
+      input.checkout,
+      ["api", "--method", "PATCH", `repos/${repo.owner}/${repo.name}/pulls/${input.number}`, "--input", "-"],
+      JSON.stringify({ body: input.body }),
+    );
+    if (sent.status !== 0) {
+      throw new HostError(`Could not update the pull request description: ${(sent.stderr || sent.stdout).trim() || "gh api failed"}`);
+    }
   },
 
   rerunFailedChecks(input) {

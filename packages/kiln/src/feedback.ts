@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import { HostError } from "./host.js";
 import { jobBasename } from "./paths.js";
+import { MAX_SUMMARY_CHARS } from "./pr-summary.js";
 
 /**
  * Feedback ledger under `<kilnDir>/feedback/<jobId>.json`.
@@ -66,6 +67,10 @@ const RoundSchema = z.object({
   outcome: z.enum(["fixed", "pushed", "unchanged", "answered"]).optional(),
   /** When this round was opened. Review feedback newer than this can start another round. */
   at: z.string().min(1),
+  /** The plain-language lead the fix agent wrote for the pull request, when its change made the old one wrong. */
+  prSummary: z.string().min(1).optional(),
+  /** What Kiln did with `prSummary`: replaced the lead in the pull request body, or left the body as it was. */
+  summary: z.enum(["revised", "skipped"]).optional(),
 });
 
 const LedgerSchema = z.object({
@@ -488,7 +493,7 @@ export function conflictSummary(base: string, result: { files: readonly string[]
 }
 
 /** Original spec plus the feedback items the fix agent has to address. */
-export function feedbackSpec(spec: string, items: readonly FeedbackItem[], base?: string): string {
+export function feedbackSpec(spec: string, items: readonly FeedbackItem[], base?: string, currentSummary?: string): string {
   const blocks = items.map((item) => {
     const body = item.summary.trim();
     const head = item.threadId ? `### Thread \`${item.threadId}\`\n\n` : "";
@@ -518,6 +523,9 @@ export function feedbackSpec(spec: string, items: readonly FeedbackItem[], base?
     "",
     "## Pull request feedback",
     "",
+    ...(currentSummary
+      ? ["The pull request description currently opens with this summary:", "", `> ${currentSummary.replace(/\n+/g, "\n> ")}`, ""]
+      : []),
     ...conflict,
     "Address every item below. Commit on the current branch.",
     "Do not push. Do not force-push. Do not open a pull request. Do not approve one. Do not comment on one.",
@@ -548,6 +556,13 @@ export function parseThreadResults(result: unknown): Map<string, ThreadDispositi
     if (id && parsed.success) out.set(id, parsed.data);
   }
   return out;
+}
+
+/** The fix agent's revised pull request lead, trimmed and capped, or undefined when it gave none. */
+export function parsePrSummary(result: unknown): string | undefined {
+  const raw = typeof result === "object" && result !== null ? (result as { prSummary?: unknown }).prSummary : undefined;
+  const text = typeof raw === "string" ? raw.trim() : "";
+  return text && text.length <= MAX_SUMMARY_CHARS ? text : undefined;
 }
 
 /**

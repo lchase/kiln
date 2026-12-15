@@ -8,6 +8,7 @@ import { after, describe, it } from "node:test";
 import { Worker } from "node:worker_threads";
 import { loadKilnConfig } from "../src/config.js";
 import { approverNotes, pullRequestBody } from "../src/delivery.js";
+import { summaryBlock } from "../src/pr-summary.js";
 import { evidenceSection } from "../src/evidence.js";
 import { appendEvent, eventsPath, readEvents, type KilnEvent } from "../src/events.js";
 import { ledgerRows, parseSince, renderLedger } from "../src/ledger.js";
@@ -526,7 +527,7 @@ describe("pull request evidence", () => {
       join(artifacts, "decision.json"),
       JSON.stringify({ decision: "APPROVE", reason: "ok", prSummary: "S", changeType: "feat" }),
     );
-    assert.equal(pullRequestBody(request), `S\n\n${today}`);
+    assert.equal(pullRequestBody(request), `${summaryBlock("S")}\n\n${today}`);
     assert.deepEqual(approverNotes(request), { prSummary: "S", changeType: "feat" });
 
     writeFileSync(join(artifacts, "decision.2.json"), JSON.stringify({ decision: "APPROVE", reason: "ok", changeType: "feature" }));

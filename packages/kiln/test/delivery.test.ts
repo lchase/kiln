@@ -460,7 +460,7 @@ describe("delivery", { concurrency: 1 }, () => {
       changeType: "feat",
     });
     assert.equal(typed?.title, "feat: Run a job next");
-    assert.match(typed?.body ?? "", /^Jobs can now run next\.\n\nShip the weekly summary/);
+    assert.match(typed?.body ?? "", /^<!-- kiln:summary [0-9a-f]{16} -->\nJobs can now run next\.\n<!-- \/kiln:summary -->\n\nShip the weekly summary/);
 
     const invalid = deliver("02: Keep the title", "2026-10-25T00-00-00Z-ty02", {
       decision: "APPROVE",

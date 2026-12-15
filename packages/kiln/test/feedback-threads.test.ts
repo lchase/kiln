@@ -159,6 +159,12 @@ describe("the fix task and what the agent answers", () => {
     assert.match(text, /Do not leave a thread out/);
   });
 
+  it("quotes the pull request's current summary only when it has one", () => {
+    const items = [{ kind: "check", source: "check:x:y", summary: "y failed" }];
+    assert.match(feedbackSpec("Spec", items, undefined, "Line one.\nLine two."), /currently opens with this summary:\n\n> Line one\.\n> Line two\./);
+    assert.doesNotMatch(feedbackSpec("Spec", items), /currently opens with/);
+  });
+
   it("says nothing about threads when there are none", () => {
     const text = feedbackSpec("Spec", [{ kind: "check", source: "check:x:y", summary: "y failed" }]);
     assert.doesNotMatch(text, /Thread/);
