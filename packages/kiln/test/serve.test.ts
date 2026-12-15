@@ -943,3 +943,39 @@ describe("queue routes and board", () => {
     }
   });
 });
+
+describe("serve button actions", () => {
+  it(
+    "keep answering page requests while a click waits for the tick lock",
+    { timeout: 60_000 },
+    async () => {
+      const { cwd, home } = workDir("kiln-serve-lock-");
+      const web = join(cwd, "repos", "web");
+      initCheckout(web);
+      assert.equal(runCli(["repo", "add", "web", web, "--test", testCommand], { cwd, home }).status, 0);
+      const server = await startServe(["--port", "0", "--no-tick"], { cwd, home });
+      // A live process holds tick.lock, as a long tick does.
+      const holder = spawn("sleep", ["60"]);
+      children.push(holder);
+      mkdirSync(join(home, ".kiln"), { recursive: true });
+      writeFileSync(join(home, ".kiln", "tick.lock"), String(holder.pid));
+      try {
+        const csrf = csrfFrom((await text(`${server.url}/repos`)).body);
+        const click = text(`${server.url}/api/jobs/j20200101000000aaaa/hold`, {
+          method: "POST",
+          headers: { Origin: server.url, Accept: "application/json", "X-Kiln-CSRF": csrf },
+        });
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        const started = Date.now();
+        assert.equal((await text(`${server.url}/api/status`)).status, 200);
+        assert.ok(Date.now() - started < 3_000, "a page request waited on the click");
+        holder.kill("SIGKILL");
+        const answered = await click;
+        assert.equal(answered.status, 404);
+        assert.match(answered.body, /No job j20200101000000aaaa/);
+      } finally {
+        await stop(server.child);
+      }
+    },
+  );
+});
