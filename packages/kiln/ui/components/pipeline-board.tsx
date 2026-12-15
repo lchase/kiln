@@ -12,6 +12,15 @@ const LINK_CARD = "transition-colors hover:border-foreground/40";
 const META = "text-xs leading-4 text-muted-foreground";
 const CHIP = "inline-flex w-fit shrink-0 items-center rounded-sm bg-muted px-2 py-0.5 font-mono text-[11px] font-medium uppercase tracking-wider text-muted-foreground";
 const TITLE = "line-clamp-3 text-[15px] font-semibold leading-5";
+/** An empty lane: a dashed slot where a card would go, so the lane keeps its shape. */
+function EmptySlot({ icon: Icon, text, good }: { icon: typeof Hourglass; text: string; good?: boolean }) {
+  return (
+    <div className="flex min-h-24 flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed px-3 py-4 text-center">
+      <Icon className={cn("size-4", good ? "text-pass" : "text-muted-foreground")} aria-hidden="true" />
+      <p className={META}>{text}</p>
+    </div>
+  );
+}
 const dot = (parts: (string | undefined)[]) => parts.filter(Boolean).join(" · ");
 
 /** The lane's dot and subtitle: one colour per kind of wait, the same ones the job page uses. */
@@ -181,25 +190,25 @@ export function PipelineBoard({ cards, inbox, compact, olderCount, doneAll, onTo
       ) : l.id === "queued" ? (
         <Lane key={l.id} id={l.id} label={l.label} note="Waiting for a slot or another job" count={l.n}>
           {queued.map((c) => <QueuedCard key={c.jobId} card={c} />)}
-          {l.n === 0 && <p className={META}>Nothing queued.</p>}
+          {l.n === 0 && <EmptySlot icon={Hourglass} text="Nothing queued" />}
         </Lane>
       ) : l.id === "running" ? (
         <Lane key={l.id} id={l.id} label={l.label} note="Agents working now" count={l.n}>
           {running.map((c) => <RunningCard key={c.jobId} card={c} />)}
-          {l.n === 0 && <p className={META}>Nothing running.</p>}
+          {l.n === 0 && <EmptySlot icon={Play} text="Nothing running" />}
         </Lane>
       ) : l.id === "needs-you" ? (
         <Lane key={l.id} id={l.id} label={l.label} note="Waiting on a call from you" count={l.n} aside={<a className="text-live hover:underline" href="/inbox">Open Inbox</a>}>
           {shown.map((i) => <NeedsYouCard key={i.jobId} item={i} />)}
           {more > 0 && <p className={cn(META, "px-1")}>{moreText(more)}</p>}
-          {l.n === 0 && <p className={META}>Nothing needs you.</p>}
+          {l.n === 0 && <EmptySlot icon={CircleCheck} good text="All clear, nothing needs you" />}
         </Lane>
       ) : (
         <Lane key={l.id} id={l.id} label={l.label} note={doneAll ? "Everything finished" : "Finished today"} count={l.n} className={cn("basis-72", l.n > 0 ? "grow-[3]" : "grow-0")}>
           <div className="grid gap-2.5 [grid-template-columns:repeat(auto-fill,minmax(15rem,1fr))]">
             {done.map((c) => <DoneCard key={c.jobId} card={c} />)}
           </div>
-          {l.n === 0 && <p className={META}>Nothing finished today.</p>}
+          {l.n === 0 && <EmptySlot icon={GitMerge} text="Nothing finished today" />}
           {(olderCount > 0 || doneAll) && (
             <button type="button" aria-pressed={doneAll} onClick={onToggleDone} className="self-start px-1 text-xs text-muted-foreground hover:text-foreground hover:underline">
               {doneAll ? "Show today only" : `Show ${olderCount} older`}
