@@ -209,6 +209,9 @@ export type PullRequestViewCache = Map<string, PullRequestViewEntry>;
  */
 export const PULL_REQUEST_VIEW_TTL_MS = 180_000;
 
+/** What a page sees for a pull request the tick has not read yet. */
+export const PULL_REQUEST_LOADING = "pull request state is still loading";
+
 /**
  * Wrap `view` so a long-lived process does not run `gh pr view` for every
  * job on every request. `refresh` always asks gh and stores the answer:
@@ -220,7 +223,20 @@ export const PULL_REQUEST_VIEW_TTL_MS = 180_000;
  */
 export function cachedGitHub(
   github: GitHubHost,
-  options: { cache: PullRequestViewCache; mode: "read" | "refresh"; ttlMs?: number; now?: () => number },
+  options: {
+    cache: PullRequestViewCache;
+    mode: "read" | "refresh";
+    ttlMs?: number;
+    /** `refresh` only: reuse an answer younger than this. The tick reads each pull request several times; 0 asks gh every time. */
+    reuseMs?: number;
+    /**
+     * `read` only: answer from any cached entry however old, and never ask gh. A miss throws
+     * `PULL_REQUEST_LOADING`. For a process whose tick keeps the cache fresh: a page that
+     * asked gh itself froze the server for ~0.6s per open pull request.
+     */
+    stale?: boolean;
+    now?: () => number;
+  },
 ): GitHubHost {
   const ttlMs = options.ttlMs ?? PULL_REQUEST_VIEW_TTL_MS;
   const now = options.now ?? Date.now;
@@ -230,7 +246,13 @@ export function cachedGitHub(
       const key = `${checkout}\0${number}`;
       const hit = options.cache.get(key);
       if (hit?.view && (hit.view.state === "MERGED" || hit.view.mergedAt)) return hit.view;
-      if (options.mode === "read" && hit && now() - hit.at < ttlMs) {
+      if (options.mode === "read" && options.stale) {
+        if (!hit) throw new Error(PULL_REQUEST_LOADING);
+        if (hit.view) return hit.view;
+        throw hit.error;
+      }
+      const freshFor = options.mode === "read" ? ttlMs : (options.reuseMs ?? 0);
+      if (hit && now() - hit.at < freshFor) {
         if (hit.view) return hit.view;
         throw hit.error;
       }

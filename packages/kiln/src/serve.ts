@@ -8,7 +8,7 @@ import { groupsFromPlan } from "./phase-groups.js";
 import { fork } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync, writeFile } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -52,15 +52,17 @@ import {
   type JobDetail,
   type StatWindow,
 } from "./board-view.js";
-import { appendEvent, eventsForJob, readEvents } from "./events.js";
+import { appendEvent, eventsForJob, eventsPath, readEvents } from "./events.js";
 import { INVESTIGATION_WORKFLOW } from "./findings.js";
 import { renderMarkdown } from "./markdown.js";
-import { cachedGitHub, defaultHost, type KilnHost, type PullRequestViewCache } from "./host.js";
+import { cachedGitHub, defaultHost, type KilnHost, type PullRequestViewCache, type PullRequestViewEntry } from "./host.js";
 import { intakeJobs } from "./intake-http.js";
 import { isJobId, jobBasename, packageRoot } from "./paths.js";
 import { pullRequestPanel, snapshotKey, type PullRequestSnapshotCache } from "./pr-panel.js";
 import { SANDBOX_PREFLIGHT_PREFIX, sandboxTargets } from "./sandbox.js";
+import type { KilnStatus } from "./attention.js";
 import type { StatusJobView } from "./report.js";
+import { ttlCached } from "./ttl-cache.js";
 import { shellFaviconHref } from "./favicon.js";
 import { renderMessagePage } from "./message-page.js";
 import { allJobs, isSettingsSection } from "./view-helpers.js";
@@ -203,7 +205,8 @@ export function startServe(options: ServeOptions): Promise<void> {
           ticking = false;
         });
       };
-      firstTickPending = true;
+      ticksRun = true;
+      loadPullRequestViews(state.config.kilnDir);
       firstTick = setTimeout(tick, 0);
       timer = setInterval(tick, options.tickSeconds * 1000);
     });
@@ -221,30 +224,35 @@ const pullRequestViews: PullRequestViewCache = new Map();
 const pullRequestSnapshots: PullRequestSnapshotCache = new Map();
 
 /**
- * True from serve start until its first tick has filled `pullRequestViews`. Until then a page that missed the cache
- * would run `gh pr view` for every job on the main thread, ~0.6s each, and nothing else (not even the desktop's
- * readiness poll) is answered meanwhile. A page shows the pull request as not loaded for those seconds instead.
+ * True when ticks run. Then pages read pull request state from `pullRequestViews` only, however old: a page that
+ * missed the cache would run `gh pr view` for every job on the main thread, ~0.6s each, and nothing else (not even
+ * the desktop's readiness poll, or a button click) is answered meanwhile. A page shows the pull request as not
+ * loaded until a tick has read it. The cache is saved to `PR_VIEW_FILE`, so a restart starts warm, not blank.
  */
-let firstTickPending = false;
+let ticksRun = false;
+
+const PR_VIEW_FILE = "pr-views.json";
+
+function loadPullRequestViews(kilnDir: string): void {
+  try {
+    const saved = JSON.parse(readFileSync(join(kilnDir, PR_VIEW_FILE), "utf8")) as [string, PullRequestViewEntry][];
+    for (const [key, entry] of saved) if (entry.view) pullRequestViews.set(key, entry);
+  } catch {
+    // Missing or unreadable: start cold, the first tick fills it.
+  }
+}
+
+function savePullRequestViews(kilnDir: string): void {
+  const saved = [...pullRequestViews].filter(([, entry]) => entry.view);
+  writeFile(join(kilnDir, PR_VIEW_FILE), JSON.stringify(saved), () => {});
+}
 
 /** The tick child now running. Serve stopping must not leave it holding `tick.lock` for the next serve and for stop/revise clicks. */
 let tickChild: ReturnType<typeof fork> | undefined;
 
 function pageHost(): KilnHost {
   const host = defaultHost();
-  const github = cachedGitHub(host.github, { cache: pullRequestViews, mode: "read" });
-  return {
-    ...host,
-    github: {
-      ...github,
-      view(checkout, number) {
-        if (firstTickPending && !pullRequestViews.has(`${checkout}\0${number}`)) {
-          throw new Error("pull request state is still loading");
-        }
-        return github.view(checkout, number);
-      },
-    },
-  };
+  return { ...host, github: cachedGitHub(host.github, { cache: pullRequestViews, mode: "read", stale: ticksRun }) };
 }
 
 /**
@@ -267,6 +275,7 @@ function startTick(state: LiveConfig, triggerStartup: boolean, done: () => void)
   }
   child.once("message", (reply: TickReply) => {
     for (const [key, entry] of reply.views) pullRequestViews.set(key, entry);
+    savePullRequestViews(state.config.kilnDir);
     for (const [key, entry] of reply.snapshots) pullRequestSnapshots.set(key, entry);
     if (reply.error !== undefined) fail(reply.error);
     const report = reply.report ?? "";
@@ -280,7 +289,6 @@ function startTick(state: LiveConfig, triggerStartup: boolean, done: () => void)
   tickChild = child;
   child.once("exit", () => {
     if (tickChild === child) tickChild = undefined;
-    firstTickPending = false;
     done();
   });
   const request: TickRequest = { config: state.config, triggerStartup };
@@ -491,6 +499,9 @@ async function handle(
   }
 
   if (method === "POST") {
+    // Whatever this click changes, the page that refetches next must see it, not a snapshot from before.
+    statusSnapshots.clear();
+    res.once("finish", () => statusSnapshots.clear());
     const raw = await readBody(req);
     if (!originAllowed(req, boundPort())) {
       sendJson(res, 403, { error: "Cross-origin request rejected." }, secrets);
@@ -922,7 +933,7 @@ async function answer(
     else sendHtml(res, status, renderMessagePage("Could not answer", message, config.boardTheme), secrets);
     return;
   }
-  const job = findJob(config, jobId);
+  const job = findJob(config, jobId, true);
   if (wantsJson(req)) {
     sendJson(res, 200, { ok: true, job }, secrets);
     return;
@@ -954,7 +965,7 @@ async function revise(
     else sendHtml(res, status, renderMessagePage("Could not revise", message, config.boardTheme), secrets);
     return;
   }
-  const job = findJob(config, jobId);
+  const job = findJob(config, jobId, true);
   if (wantsJson(req)) {
     sendJson(res, 200, { ok: true, job }, secrets);
     return;
@@ -1022,7 +1033,7 @@ async function retry(
     else sendHtml(res, status, renderMessagePage("Could not retry", message, config.boardTheme), secrets);
     return;
   }
-  const job = findJob(config, jobId);
+  const job = findJob(config, jobId, true);
   if (wantsJson(req)) {
     sendJson(res, 200, { ok: true, job }, secrets);
     return;
@@ -1056,7 +1067,7 @@ function stopOrRemove(
     return;
   }
   if (wantsJson(req)) {
-    sendJson(res, 200, kind === "cancel" ? { ...body, job: findJob(config, jobId) } : body, secrets);
+    sendJson(res, 200, kind === "cancel" ? { ...body, job: findJob(config, jobId, true) } : body, secrets);
     return;
   }
   redirect(res, kind === "remove" ? "/" : redirectTarget(req));
@@ -1083,7 +1094,7 @@ function queueAction(
     return;
   }
   if (wantsJson(req)) {
-    sendJson(res, 200, { ok: true, changed: result.changed, message: result.message, job: findJob(config, jobId) }, secrets);
+    sendJson(res, 200, { ok: true, changed: result.changed, message: result.message, job: findJob(config, jobId, true) }, secrets);
     return;
   }
   redirect(res, redirectTarget(req));
@@ -1134,14 +1145,28 @@ function resolveStep(
   return { detail, activity, runDir, stepId };
 }
 
-function findJob(config: LoadedKilnConfig, jobId: string): StatusJobView | undefined {
-  try {
-    return readStatus(config, jobId, pageHost()).jobs[0];
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (message === `No job ${jobId}.`) return undefined;
-    throw error;
-  }
+/**
+ * The derived status of every job, shared by every page and poll for this long. Each read walks every job's
+ * files (~120 ms for 25 jobs), and a screen polls two or three endpoints every 3 s, plus one job's page.
+ * A click clears it (see `handle`), so what a page fetches after an action is never from before it.
+ */
+const STATUS_TTL_MS = 1_000;
+const statusSnapshots = new Map<string, { at: number; value: KilnStatus }>();
+let statusEventsStamp = "";
+
+function currentStatus(config: LoadedKilnConfig, fresh = false): KilnStatus {
+  // Any event appended since the snapshot (a CLI cancel, a tick, a click) ends it early; only files that
+  // are written without an event, such as a run's session log, wait out the ttl.
+  const stamp = fileStamp(eventsPath(config.kilnDir));
+  const key = stamp ? `${stamp.mtimeMs}:${stamp.size}` : "none";
+  if (fresh || key !== statusEventsStamp) statusSnapshots.clear();
+  statusEventsStamp = key;
+  return ttlCached(statusSnapshots, config.kilnDir, STATUS_TTL_MS, Date.now(), () => readStatus(config, undefined, pageHost()));
+}
+
+/** One job from the shared snapshot, not a walk of all of them. `fresh` for the read right after an action. */
+function findJob(config: LoadedKilnConfig, jobId: string, fresh = false): StatusJobView | undefined {
+  return currentStatus(config, fresh).jobs.find((job) => job.jobId === jobId);
 }
 
 /**
@@ -1360,6 +1385,7 @@ function refreshLiveConfig(state: LiveConfig): void {
   try {
     const next = loadKilnConfig(path);
     state.config = next;
+    statusSnapshots.clear();
     state.secrets = secretValues(next);
     state.configError = undefined;
     state.mtimeMs = file.mtimeMs;
@@ -1413,7 +1439,7 @@ function repoList(config: LoadedKilnConfig): ServeRepo[] {
 
 /** What the Add job drawer offers: the repos, the workflows (and which need a test command), and the open jobs to run after (not cancelled: a cancelled upstream is never met). */
 function intakeDocument(state: LiveConfig) {
-  const status = readStatus(state.config, undefined, pageHost());
+  const status = currentStatus(state.config);
   const needTest = new Set(workflowNamesNeedingTest(state.config.overlay.workflowsDir));
   return {
     repos: repoList(state.config),
@@ -1425,7 +1451,7 @@ function intakeDocument(state: LiveConfig) {
 function statusDocument(state: LiveConfig): unknown {
   const spend = spendFor(state.config.kilnDir, state.config.dailyDollarCap);
   return {
-    ...readStatus(state.config, undefined, pageHost()),
+    ...currentStatus(state.config),
     repos: repoList(state.config),
     configError: state.configError ?? null,
     paused: isPaused(state.config.kilnDir),
@@ -1453,14 +1479,14 @@ function runDirOf(config: LoadedKilnConfig, job: StatusJobView): string | undefi
 }
 
 function pipelinePayload(state: LiveConfig): PipelineView {
-  const status = readStatus(state.config, undefined, pageHost());
+  const status = currentStatus(state.config);
   const events = readEvents(state.config.kilnDir, { warn: () => {} });
   const board = buildBoard(status.jobs, events, (job) => doneDiffFiles(state, job, events));
   return buildPipelineView(allJobs(board), { stallTimeoutMs: state.config.stallTimeoutMs }, statsDocument(state, "today"), activePhasePlans(state.config, status.jobs, board));
 }
 
 function inboxPayload(state: LiveConfig): InboxView {
-  const status = readStatus(state.config, undefined, pageHost());
+  const status = currentStatus(state.config);
   const events = readEvents(state.config.kilnDir, { warn: () => {} });
   const raw = new Map(status.jobs.map((job) => [job.jobId, job]));
   return buildInboxView(allJobs(buildBoard(status.jobs, events)), (job) => {
@@ -1488,7 +1514,7 @@ function inboxExtras(state: LiveConfig, job: StatusJobView, events: ReturnType<t
 }
 
 function boardPayload(state: LiveConfig): unknown {
-  const status = readStatus(state.config, undefined, pageHost());
+  const status = currentStatus(state.config);
   const events = readEvents(state.config.kilnDir, { warn: () => {} });
   const spend = spendFor(state.config.kilnDir, state.config.dailyDollarCap);
   return {
@@ -1518,7 +1544,7 @@ function reportDocument(state: LiveConfig) {
 
 function unseenDocument(state: LiveConfig, seenValues: string[]) {
   const events = readEvents(state.config.kilnDir, { warn: () => {} });
-  const board = buildBoard(readStatus(state.config, undefined, pageHost()).jobs, events);
+  const board = buildBoard(currentStatus(state.config).jobs, events);
   return unseenChanges(events, parseSeenQuery(seenValues), new Set(board.inbox.map((job) => job.jobId)));
 }
 

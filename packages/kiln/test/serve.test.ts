@@ -755,6 +755,8 @@ describe("kiln serve", () => {
         const plainStatus = runCli(["status"], { cwd, home });
         mkdirSync(join(runDir, "sessions"));
         writeFileSync(join(runDir, "sessions", "spec.jsonl"), readFileSync(join(root, "test", "fixtures", "usage", "spec.jsonl")));
+        // A session log is written without an event, so a page shows it once the status snapshot's 1 s ttl has passed.
+        await new Promise((resolve) => setTimeout(resolve, 1_100));
         const withUsage = JSON.parse((await text(`${server.url}/api/jobs/${id}`)).body) as Record<string, unknown>;
         for (const key of Object.keys(before)) assert.ok(key in withUsage, `${key} is still there`);
         assert.deepEqual(withUsage.stepUsage, [

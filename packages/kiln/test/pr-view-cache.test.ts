@@ -86,4 +86,28 @@ describe("pull request view cache", () => {
     clock += 100;
     assert.deepEqual(page.view("/repo", 7), open);
   });
+
+  it("stale page reads never ask gh: an old entry is served, a miss says still loading", () => {
+    const { github, calls } = fakeGitHub([open]);
+    const cache: PullRequestViewCache = new Map([["/repo\0" + 7, { at: 0, view: open }]]);
+    const page = cachedGitHub(github, { cache, mode: "read", stale: true, ttlMs: 100, now: () => 1_000_000 });
+
+    assert.deepEqual(page.view("/repo", 7), open);
+    assert.throws(() => page.view("/repo", 8), /still loading/);
+    assert.equal(calls(), 0);
+  });
+
+  it("lets the tick reuse an answer it just read when reuseMs is set", () => {
+    const { github, calls } = fakeGitHub([open, merged]);
+    const cache: PullRequestViewCache = new Map();
+    let clock = 1_000;
+    const tick = cachedGitHub(github, { cache, mode: "refresh", reuseMs: 30_000, now: () => clock });
+
+    assert.deepEqual(tick.view("/repo", 7), open);
+    assert.deepEqual(tick.view("/repo", 7), open);
+    assert.equal(calls(), 1);
+    clock += 30_000;
+    assert.deepEqual(tick.view("/repo", 7), merged);
+    assert.equal(calls(), 2);
+  });
 });
