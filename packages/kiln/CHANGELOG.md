@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.35.0](https://github.com/lchase/kiln/compare/kiln-v0.34.1...kiln-v0.35.0) (2026-12-15)
+
+
+### Features
+
+* **kiln:** draw empty Pipeline lanes as dashed placeholder slots ([#239](https://github.com/lchase/kiln/issues/239)) ([e92688b](https://github.com/lchase/kiln/commit/e92688b5cc7d99f0e2851cfe86d6bace752cb777))
+* **kiln:** revise the pull request summary after a fix round when it went stale ([#241](https://github.com/lchase/kiln/issues/241)) ([24a49e2](https://github.com/lchase/kiln/commit/24a49e220301392fa0259397c1ee490784bbc245))
+* **kiln:** show the Jira issue key and a matching repo tag on Board cards ([#240](https://github.com/lchase/kiln/issues/240)) ([3d21ab8](https://github.com/lchase/kiln/commit/3d21ab8e4600e1471fb1e182c33448bd80e7124f))
+* **kiln:** show the Jira issue key on pipeline cards and list rows ([#237](https://github.com/lchase/kiln/issues/237)) ([08e14c9](https://github.com/lchase/kiln/commit/08e14c969e5108c83f98b1580f8695ff90a2baf8))
+
+
+### Performance Improvements
+
+* **kiln:** run button actions in a child process so a click never freezes the server ([#243](https://github.com/lchase/kiln/issues/243)) ([ccfcf08](https://github.com/lchase/kiln/commit/ccfcf0872c7d013576065970e1629df7a37b1dc2))
+* **kiln:** stop page reads from blocking the server on gh and repeated status walks ([#242](https://github.com/lchase/kiln/issues/242)) ([3c8eb7d](https://github.com/lchase/kiln/commit/3c8eb7de23ed395e0b3ac68b5358bae83073dbb6))
+
 ## [0.34.1](https://github.com/lchase/kiln/compare/kiln-v0.34.0...kiln-v0.34.1) (2026-12-14)
 
 
