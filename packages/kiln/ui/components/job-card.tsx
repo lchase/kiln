@@ -87,9 +87,9 @@ export function RunningLine({ r }: { r: NonNullable<CardView["running"]> }) {
 }
 
 /** The source issue key (Jira jobs), so a card can be matched to its ticket. */
-export function IssueChip({ card }: { card: CardView }) {
-  return card.issueKey ? (
-    <span className="shrink-0 rounded border px-1.5 font-mono text-xs text-muted-foreground">{card.issueKey}</span>
+export function IssueChip({ issueKey }: { issueKey?: string }) {
+  return issueKey ? (
+    <span className="shrink-0 rounded border px-1.5 font-mono text-xs text-muted-foreground">{issueKey}</span>
   ) : null;
 }
 
@@ -113,7 +113,7 @@ function Shell({ card, children }: { card: CardView; children: ReactNode }) {
       data-state={card.state}
       className="flex flex-col gap-2 rounded-lg border bg-card p-3 text-sm"
     >
-      <IssueChip card={card} />
+      <IssueChip issueKey={card.issueKey} />
       <a className="line-clamp-2 font-medium hover:underline" href={`/jobs/${encodeURIComponent(card.jobId)}`}>
         {card.title}
       </a>
@@ -231,7 +231,7 @@ export function JobCard({ card, onRetry, retrying }: { card: CardView; onRetry: 
           className="flex flex-col gap-1.5 rounded-lg border bg-card p-3 text-sm"
         >
           <span className="flex items-center gap-2">
-            <IssueChip card={card} />
+            <IssueChip issueKey={card.issueKey} />
             <a className="line-clamp-1 font-medium hover:underline" href={`/jobs/${encodeURIComponent(card.jobId)}`}>
               {card.title}
             </a>

@@ -1,6 +1,6 @@
 import { ArrowRight, Ban, CircleCheck, CircleX, GitBranch, GitMerge, Hourglass, Lock, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Track } from "@/components/job-card";
+import { IssueChip, Track } from "@/components/job-card";
 import { KindChip, unblocksText } from "@/components/kind-chip";
 import { doneToday, fixRounds, moreText, needsYouSplit, quietLine } from "@/lib/pipeline-board";
 import { ago } from "@/lib/time";
@@ -65,7 +65,7 @@ function Top({ left, state, tone }: { left: React.ReactNode; state?: React.React
 const Lead = ({ chip, issueKey }: { chip: React.ReactNode; issueKey?: string }) => (
   <span className="flex min-w-0 items-center gap-2">
     {chip}
-    {issueKey && <span className="truncate font-mono text-xs text-muted-foreground">{issueKey}</span>}
+    <IssueChip issueKey={issueKey} />
   </span>
 );
 

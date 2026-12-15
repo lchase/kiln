@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 function Title({ card, className }: { card: CardView; className?: string }) {
   return (
     <span className="flex min-w-0 items-baseline gap-2">
-      <IssueChip card={card} />
+      <IssueChip issueKey={card.issueKey} />
       <a className={cn("min-w-0 break-words font-medium hover:underline", className)} href={`/jobs/${encodeURIComponent(card.jobId)}`}>
         {card.title}
       </a>
