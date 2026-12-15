@@ -155,6 +155,8 @@ export interface TimelineRun {
 export interface JobView {
   jobId: string;
   title: string;
+  /** The Jira issue key when the job came from Jira and the title does not already carry it. */
+  issueKey?: string;
   repo: string;
   workflow: string;
   state: string;
@@ -384,6 +386,7 @@ export function projectJob(job: StatusJobView, events: readonly KilnEvent[]): Jo
   return {
     jobId: job.jobId,
     title: job.title || job.jobId,
+    ...(job.source?.kind === "jira" && !(job.title ?? "").includes(job.source.ref) ? { issueKey: job.source.ref } : {}),
     repo: job.repo,
     workflow: job.workflow,
     state: job.state,

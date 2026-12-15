@@ -53,6 +53,7 @@ export type ChainGroup =
 export interface CardView {
   jobId: string;
   title: string;
+  issueKey?: string;
   repo: string;
   repoTone: number;
   workflow: string;
@@ -216,6 +217,7 @@ function card(job: JobView, clock: BoardClock, titles: ReadonlyMap<string, strin
   const base: CardView = {
     jobId: job.jobId,
     title: job.title,
+    ...(job.issueKey ? { issueKey: job.issueKey } : {}),
     repo: job.repo,
     repoTone: repoTone(job.repo),
     workflow: job.workflow,

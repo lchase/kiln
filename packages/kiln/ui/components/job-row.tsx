@@ -1,5 +1,5 @@
 import { CircleCheck, Eye, ExternalLink, Hourglass, Play, TriangleAlert } from "lucide-react";
-import { Fix, OUTCOME_ICON, QueuedWhy, REPO_TEXT, RunningLine } from "@/components/job-card";
+import { Fix, IssueChip, OUTCOME_ICON, QueuedWhy, REPO_TEXT, RunningLine } from "@/components/job-card";
 import { PhaseChain } from "@/components/phase-chain";
 import { Button } from "@/components/ui/button";
 import type { CardView } from "@/lib/types";
@@ -7,9 +7,12 @@ import { cn } from "@/lib/utils";
 
 function Title({ card, className }: { card: CardView; className?: string }) {
   return (
-    <a className={cn("min-w-0 break-words font-medium hover:underline", className)} href={`/jobs/${encodeURIComponent(card.jobId)}`}>
-      {card.title}
-    </a>
+    <span className="flex min-w-0 items-baseline gap-2">
+      <IssueChip card={card} />
+      <a className={cn("min-w-0 break-words font-medium hover:underline", className)} href={`/jobs/${encodeURIComponent(card.jobId)}`}>
+        {card.title}
+      </a>
+    </span>
   );
 }
 

@@ -86,6 +86,13 @@ export function RunningLine({ r }: { r: NonNullable<CardView["running"]> }) {
   );
 }
 
+/** The source issue key (Jira jobs), so a card can be matched to its ticket. */
+export function IssueChip({ card }: { card: CardView }) {
+  return card.issueKey ? (
+    <span className="shrink-0 rounded border px-1.5 font-mono text-xs text-muted-foreground">{card.issueKey}</span>
+  ) : null;
+}
+
 function Foot({ card }: { card: CardView }) {
   return (
     <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
@@ -106,6 +113,7 @@ function Shell({ card, children }: { card: CardView; children: ReactNode }) {
       data-state={card.state}
       className="flex flex-col gap-2 rounded-lg border bg-card p-3 text-sm"
     >
+      <IssueChip card={card} />
       <a className="line-clamp-2 font-medium hover:underline" href={`/jobs/${encodeURIComponent(card.jobId)}`}>
         {card.title}
       </a>
@@ -222,9 +230,12 @@ export function JobCard({ card, onRetry, retrying }: { card: CardView; onRetry: 
           data-state={card.state}
           className="flex flex-col gap-1.5 rounded-lg border bg-card p-3 text-sm"
         >
-          <a className="line-clamp-1 font-medium hover:underline" href={`/jobs/${encodeURIComponent(card.jobId)}`}>
-            {card.title}
-          </a>
+          <span className="flex items-center gap-2">
+            <IssueChip card={card} />
+            <a className="line-clamp-1 font-medium hover:underline" href={`/jobs/${encodeURIComponent(card.jobId)}`}>
+              {card.title}
+            </a>
+          </span>
           <p className="flex items-center justify-between gap-2 text-xs">
             <span className={cn("flex items-center gap-1", card.state === "done" ? "text-pass" : "text-muted-foreground")}>
               <Icon className="size-3" aria-hidden="true" />
