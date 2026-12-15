@@ -31,6 +31,7 @@ export type ChainGroup =
 export interface CardView {
   jobId: string;
   title: string;
+  issueKey?: string;
   repo: string;
   repoTone: number;
   workflow: string;

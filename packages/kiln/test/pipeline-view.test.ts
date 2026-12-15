@@ -63,6 +63,22 @@ function find(cards: CardView[], id: string): CardView {
   return found;
 }
 
+describe("issue key", () => {
+  it("shows the Jira key unless the title already carries it", () => {
+    const view = buildPipelineView(
+      allJobs(buildBoard([
+        job("a", "queued", { source: { kind: "jira", ref: "AIAGP-12" } }),
+        job("b", "queued", { title: "AIAGP-13: fix it", source: { kind: "jira", ref: "AIAGP-13" } }),
+        job("c", "queued", { source: { kind: "file", ref: "/x.md" } }),
+      ], [])),
+      { stallTimeoutMs: stall, now },
+      statsFor([], { window: "today" }),
+    );
+    const keys = Object.fromEntries(view.cards.map((card) => [card.jobId, card.issueKey]));
+    assert.deepEqual(keys, { a: "AIAGP-12", b: undefined, c: undefined });
+  });
+});
+
 describe("pipeline view", () => {
   it("groups cards by column in order, counts the three that need attention, and lists repos and workflows", () => {
     const v = view([
