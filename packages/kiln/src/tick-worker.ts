@@ -9,6 +9,12 @@ import { recordingFeedback, type PullRequestSnapshotCache, type PullRequestSnaps
  * page request until it finished. The server sends the config it is using
  * and gets back the tick report and the pull request states the tick read.
  */
+/**
+ * One tick observes the jobs about five times, and each pass asked gh about every open pull request
+ * (~0.6s each): a tick took over a minute. An answer read this tick is reused for this long.
+ */
+const TICK_REUSE_MS = 30_000;
+
 export interface TickRequest {
   config: LoadedKilnConfig;
   triggerStartup: boolean;
@@ -32,7 +38,7 @@ process.once("message", (request: TickRequest) => {
       request.config,
       {
         ...host,
-        github: cachedGitHub(host.github, { cache, mode: "refresh" }),
+        github: cachedGitHub(host.github, { cache, mode: "refresh", reuseMs: TICK_REUSE_MS }),
         ...(host.feedback ? { feedback: recordingFeedback(host.feedback, snapshots) } : {}),
       },
       { startup: request.triggerStartup, triggerStartup: request.triggerStartup },

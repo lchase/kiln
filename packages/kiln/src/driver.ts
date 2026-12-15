@@ -116,6 +116,7 @@ import {
 } from "./reliability.js";
 import { projectRunJournal, promptsHash } from "./project.js";
 import { postApprovedReview, reviewPostForJob } from "./review-post.js";
+import { ttlCached } from "./ttl-cache.js";
 import {
   gateAnswerCommand,
   renderStatus,
@@ -967,7 +968,7 @@ function observe(config: LoadedKilnConfig, host: KilnHost, now = new Date()): Wo
       run &&
       run.status === "suspended" &&
       entry.job?.workflow !== INVESTIGATION_WORKFLOW
-        ? readDiffSummary(config, run.checkout, run.runId)
+        ? ttlCached(diffSummaries, `${run.checkout}\0${run.runId}`, DIFF_SUMMARY_TTL_MS, Date.now(), () => readDiffSummary(config, run.checkout, run.runId))
         : undefined;
     jobs.push({
       jobId: entry.meta.jobId,
@@ -2450,6 +2451,13 @@ function readRunStepPlan(runDir: string): string[] {
     return [];
   }
 }
+
+/**
+ * A run waiting at a gate does not change, but every status read asked git for its diff on the main thread
+ * (10-50 ms each, up to 5 s). Pages poll every few seconds: answer from the last read for this long.
+ */
+const DIFF_SUMMARY_TTL_MS = 10_000;
+const diffSummaries = new Map<string, { at: number; value: string | undefined }>();
 
 function readDiffSummary(config: LoadedKilnConfig, checkout: string, runId: string): string | undefined {
   const worktree = join(checkout, ".yak", "worktrees", runId);
