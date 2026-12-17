@@ -21,6 +21,7 @@ import {
   isKilnOwnActivity,
   prTriggerEvents,
   recordOwnedPullRequest,
+  requestRun,
   reviewSlotsInUse,
   routeTrigger,
   triggerRows,
@@ -138,6 +139,22 @@ describe("trigger failures", () => {
     assert.equal(skipped[0]?.event === "trigger.skipped" ? skipped[0].properties.reason : "", "paused");
     evaluateTriggers({ config, now: local(2026, 11, 3, 10, 5), startup: false, reviews: { list: () => [] } });
     assert.equal(readEvents(config.kilnDir, { warn: () => {} }).filter((event) => event.event === "trigger.skipped").length, 1);
+  });
+
+  it("run now fires a schedule trigger off its cron slot, once", () => {
+    const { config } = harness();
+    let calls = 0;
+    const reviews = { list: (): ReviewRequest[] => { calls += 1; return []; } };
+    const off = local(2026, 11, 3, 10, 5);
+    evaluateTriggers({ config, now: off, startup: false, reviews });
+    assert.equal(calls, 0);
+    assert.equal(requestRun(config, "review-requests"), true);
+    evaluateTriggers({ config, now: off, startup: false, reviews });
+    assert.equal(calls, 1);
+    evaluateTriggers({ config, now: local(2026, 11, 3, 10, 6), startup: false, reviews });
+    assert.equal(calls, 1);
+    assert.equal(requestRun(config, "pr-activity"), false);
+    assert.equal(requestRun(config, "nope"), false);
   });
 
   it("records a capped trigger as skipped", () => {

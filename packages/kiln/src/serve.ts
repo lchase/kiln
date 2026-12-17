@@ -59,7 +59,7 @@ import { kilnVersion } from "./project.js";
 import { readSettings, saveSettings, settingsStatus } from "./settings.js";
 import type { TickReply, TickRequest } from "./tick-worker.js";
 import { resolveBoardTheme } from "./theme.js";
-import { triggerRows } from "./triggers.js";
+import { requestRun, triggerRows } from "./triggers.js";
 import { formatServeStartup } from "./version.js";
 import { UI_ROUTES, readUiAsset, renderUiShell } from "./ui-shell.js";
 import { buildPipelineView, type PipelineView } from "./pipeline-view.js";
@@ -536,6 +536,12 @@ async function handle(
       } catch (error) {
         sendWorkflowError(res, error, secrets);
       }
+      return;
+    }
+    const runOf = /^\/api\/triggers\/([^/]+)\/run$/.exec(path)?.[1];
+    if (runOf !== undefined) {
+      const ok = requestRun(config, decodeURIComponent(runOf));
+      sendJson(res, ok ? 200 : 409, ok ? { ok: true } : { error: "Trigger is unknown, off, or not runnable." }, secrets);
       return;
     }
     if (path === "/api/jobs/cancel") {

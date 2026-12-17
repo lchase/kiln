@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { csrfToken } from "@/lib/api";
 import { usePoll } from "@/hooks/use-poll";
 import { Button } from "@/components/ui/button";
 import { outcomeDots, triggerSentence, triggerState } from "@/lib/trigger-sentence";
@@ -27,6 +29,24 @@ const DOT = {
 } as const;
 const DOT_LABEL = { made: "Started a job", fired: "Checked, nothing new", skipped: "Skipped", failed: "Failed" } as const;
 
+/** Queues one fire for the next tick (a few seconds). The Last fire line updates on the next poll. */
+function RunNow({ id }: { id: string }) {
+  const [state, setState] = useState<"idle" | "queued" | "failed">("idle");
+  const click = async () => {
+    const res = await fetch(`/api/triggers/${encodeURIComponent(id)}/run`, {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json", "X-Kiln-CSRF": csrfToken() },
+      body: "{}",
+    }).catch(() => undefined);
+    setState(res?.ok ? "queued" : "failed");
+  };
+  return (
+    <Button variant="outline" size="sm" disabled={state === "queued"} onClick={() => void click()}>
+      {state === "queued" ? "Queued, runs next tick" : state === "failed" ? "Run failed, retry" : "Run now"}
+    </Button>
+  );
+}
+
 function Rule({ row }: { row: TriggerRowDoc }) {
   const state = STATE[triggerState(row)];
   const dots = outcomeDots(row.recent);
@@ -44,9 +64,12 @@ function Rule({ row }: { row: TriggerRowDoc }) {
           </span>
           <span className="font-mono text-xs text-muted-foreground">{row.id}</span>
         </div>
-        <Button asChild variant="outline" size="sm">
-          <a href="/settings/triggers">Edit</a>
-        </Button>
+        <div className="flex items-center gap-2">
+          {row.enabled && row.kind !== "pr" && <RunNow id={row.id} />}
+          <Button asChild variant="outline" size="sm">
+            <a href="/settings/triggers">Edit</a>
+          </Button>
+        </div>
       </div>
       <p className="text-base leading-6 [&_strong]:font-semibold">
         {triggerSentence(row).map((piece, at) => (piece.strong ? <strong key={at}>{piece.text}</strong> : <span key={at}>{piece.text}</span>))}
