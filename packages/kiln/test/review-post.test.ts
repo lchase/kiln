@@ -239,6 +239,36 @@ describe("postApprovedReview", () => {
     assert.equal(raw.includes("APPROVE"), false);
   });
 
+  it("retries once with the findings in the body when GitHub answers 422", () => {
+    const kilnDir = tempDir("kiln-post-");
+    const checkout = tempDir("kiln-checkout-");
+    draftFile(checkout, "run-sample", sampleDraft(true));
+    const github = new RecordingGitHub();
+    github.postCommentReview = function (this: RecordingGitHub, input: PullRequestCommentReview) {
+      this.calls.push(input);
+      if (input.comments.length > 0) throw new Error("Could not post the pull request review: gh: Unprocessable Entity (HTTP 422)");
+      return { id: "4242", url: "https://example.com/sample/pull/7#pullrequestreview-4242" };
+    };
+    postApprovedReview(inputFor(kilnDir, checkout, github));
+    assert.equal(github.calls.length, 2);
+    assert.ok((github.calls[0]?.comments.length ?? 0) > 0);
+    assert.equal(github.calls[1]?.comments.length, 0);
+    assert.ok((github.calls[1]?.body ?? "").includes(warning));
+    const events = readEvents(kilnDir, { warn: () => {} });
+    assert.equal(events.filter((event) => event.event === "review.posted").length, 1);
+    assert.equal(events.filter((event) => event.event === "review.failed").length, 0);
+  });
+
+  it("does not retry a 422 that has no inline comments, and fails once", () => {
+    const kilnDir = tempDir("kiln-post-");
+    const checkout = tempDir("kiln-checkout-");
+    draftFile(checkout, "run-sample", { markdown: "Body only.", findings: [] });
+    const github = new RecordingGitHub();
+    github.fail = new Error("gh: Unprocessable Entity (HTTP 422)");
+    assert.throws(() => postApprovedReview(inputFor(kilnDir, checkout, github)), /Could not post the review/);
+    assert.equal(github.calls.length, 1);
+  });
+
   it("does not call gh while paused or over the daily cap", () => {
     const kilnDir = tempDir("kiln-post-");
     const checkout = tempDir("kiln-checkout-");

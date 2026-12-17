@@ -144,6 +144,31 @@ export function buildCommentReview(draft: ReviewDraft): CommentReviewBody {
   };
 }
 
+const UNPROCESSABLE = /\b422\b|Unprocessable/i;
+
+/** The same review with no inline comments: every finding is listed in the body with its file and line. */
+export function buildFoldedReview(draft: ReviewDraft): CommentReviewBody {
+  const base = draft.markdown.trim();
+  const extra = draft.findings.filter((finding) => !base.includes(finding.comment.trim()));
+  const lines = [base];
+  if (extra.length > 0) {
+    lines.push("", "## Findings", "", "GitHub could not place these on the diff, so they are listed here with their location.", "");
+    for (const finding of extra) {
+      const path = commentPath(finding.file);
+      const line = commentLine(finding.line);
+      const where = path ? ` \`${path}${line !== undefined ? `:${line}` : ""}\`` : "";
+      lines.push(`- **${finding.severity}**${where} ${finding.comment.trim()}`);
+    }
+  }
+  return {
+    body: redact(`${lines.join("\n")}\n`),
+    comments: [],
+    findings: draft.findings.length,
+    inline: 0,
+    skipped: draft.findings.length,
+  };
+}
+
 export interface PostApprovedReviewInput {
   kilnDir: string;
   jobId: string;
@@ -179,20 +204,31 @@ export function postApprovedReview(input: PostApprovedReviewInput): void {
   if (!draft) {
     failPost(input, target, "deterministic", "The draft artifact is missing or unreadable.");
   }
-  const review = buildCommentReview(draft);
+  let review = buildCommentReview(draft);
   const poster = input.host.github.postCommentReview ?? realGitHub.postCommentReview;
   if (!poster) {
     failPost(input, target, "deterministic", "gh cannot post a review from this host.");
   }
-  let posted: { id: string; url: string };
-  try {
-    posted = poster.call(input.host.github, {
+  const send = (body: CommentReviewBody) =>
+    poster.call(input.host.github, {
       checkout: input.checkout,
       number: target.number,
       commitId: target.sha,
-      body: review.body,
-      comments: review.comments,
+      body: body.body,
+      comments: body.comments,
     });
+  let posted: { id: string; url: string };
+  try {
+    try {
+      posted = send(review);
+    } catch (error) {
+      // GitHub answers 422 for the whole review when one inline comment cites a line that is not
+      // in the pull request diff. Retry once with every finding in the body, so one bad line
+      // does not lose the review.
+      if (review.comments.length === 0 || !UNPROCESSABLE.test(publicDetail(error))) throw error;
+      review = buildFoldedReview(draft);
+      posted = send(review);
+    }
   } catch (error) {
     const detail = publicDetail(error);
     failPost(input, target, classifyFailureText(detail), detail);
