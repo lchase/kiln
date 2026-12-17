@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.36.0](https://github.com/lchase/kiln/compare/kiln-v0.35.0...kiln-v0.36.0) (2026-12-17)
+
+
+### Features
+
+* **kiln:** add Run now to triggers ([#248](https://github.com/lchase/kiln/issues/248)) ([bc43c56](https://github.com/lchase/kiln/commit/bc43c5617ef044258d7264a62e3799b2f513e579))
+* **kiln:** review pull requests with a spec gate, six reviewers and a merge step ([#249](https://github.com/lchase/kiln/issues/249)) ([33340e9](https://github.com/lchase/kiln/commit/33340e932ff44d5c75c413fe4c94b660011ce90d))
+
+
+### Bug Fixes
+
+* **kiln:** do not report or repeat a review post that GitHub already created ([#252](https://github.com/lchase/kiln/issues/252)) ([4583367](https://github.com/lchase/kiln/commit/45833671fb2c819b6bde0499507b19ec9c41c100))
+* **kiln:** keep findings outside the diff out of inline review comments ([#251](https://github.com/lchase/kiln/issues/251)) ([261e85b](https://github.com/lchase/kiln/commit/261e85bc74798684ceece47bf4db7d02b104c499))
+* **kiln:** make an escalated Inbox decision explain itself, top-align the empty Done slot ([#244](https://github.com/lchase/kiln/issues/244)) ([980fa68](https://github.com/lchase/kiln/commit/980fa682b23f70a0ea600dd99544699f3899a41c))
+* **kiln:** post a review with the findings in the body when GitHub rejects an inline line ([#250](https://github.com/lchase/kiln/issues/250)) ([3fc9d53](https://github.com/lchase/kiln/commit/3fc9d5334bf30b13de5dc237d366e74ec28b8226))
+
 ## [0.35.0](https://github.com/lchase/kiln/compare/kiln-v0.34.1...kiln-v0.35.0) (2026-12-15)
 
 
