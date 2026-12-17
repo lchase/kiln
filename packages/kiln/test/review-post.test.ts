@@ -18,6 +18,7 @@ import {
   type ReviewRequest,
 } from "../src/host.js";
 import { pauseFactory, resumeFactory } from "../src/rails.js";
+import { patchNewLines } from "../src/host.js";
 import { buildCommentReview, parseReviewDraft, postApprovedReview } from "../src/review-post.js";
 
 const keep: string[] = [];
@@ -237,6 +238,23 @@ describe("postApprovedReview", () => {
     const raw = readFileSync(join(kilnDir, "events.jsonl"), "utf8");
     assert.equal(raw.includes("ghp_"), false);
     assert.equal(raw.includes("APPROVE"), false);
+  });
+
+  it("reads the new-side lines of a patch and skips removed lines", () => {
+    const patch = ["@@ -1,3 +10,4 @@", " ctx", "-old", "+new", "+newer", " tail", "\\ No newline at end of file", "@@ -40,1 +50,1 @@", "+x"].join("\n");
+    assert.deepEqual([...patchNewLines(patch)], [10, 11, 12, 13, 50]);
+  });
+
+  it("keeps findings on lines outside the diff out of the inline comments", () => {
+    const draft = parseReviewDraft(sampleDraft(true));
+    assert.ok(draft);
+    const review = buildCommentReview(draft, new Map<string, Set<number> | null>([["src/sample.ts", new Set([12])]]));
+    assert.deepEqual(review.comments.map((comment) => comment.line), [12]);
+    assert.equal(review.skipped, 3);
+    const unchangedFile = buildCommentReview(draft, new Map([["src/other.ts", new Set([1])]]));
+    assert.equal(unchangedFile.comments.length, 0);
+    const noPatch = buildCommentReview(draft, new Map<string, Set<number> | null>([["src/sample.ts", null]]));
+    assert.equal(noPatch.comments.length, 2);
   });
 
   it("retries once with the findings in the body when GitHub answers 422", () => {
