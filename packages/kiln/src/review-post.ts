@@ -123,13 +123,21 @@ export function parseReviewDraft(value: unknown): ReviewDraft | undefined {
  * inline comments. Anything else is folded into the body when the markdown
  * does not already contain it. Line numbers are never invented.
  */
-export function buildCommentReview(draft: ReviewDraft): CommentReviewBody {
+export function buildCommentReview(
+  draft: ReviewDraft,
+  diffLines?: ReadonlyMap<string, ReadonlySet<number> | null> | null,
+): CommentReviewBody {
   const comments: PullRequestReviewComment[] = [];
   const skipped: ReviewFinding[] = [];
   for (const finding of draft.findings) {
     const path = commentPath(finding.file);
     const line = commentLine(finding.line);
-    if (!path || line === undefined) {
+    // A line GitHub cannot attach a comment to (outside the diff, or in a file the pull request does
+    // not change) stays in the body: one such comment makes GitHub reject the whole review. A file with
+    // no known patch (null) is tried inline.
+    const known = path && diffLines ? diffLines.get(path) : undefined;
+    const outside = path !== undefined && line !== undefined && diffLines != null && known !== null && (known === undefined || !known.has(line));
+    if (!path || line === undefined || outside) {
       skipped.push(finding);
       continue;
     }
@@ -204,7 +212,7 @@ export function postApprovedReview(input: PostApprovedReviewInput): void {
   if (!draft) {
     failPost(input, target, "deterministic", "The draft artifact is missing or unreadable.");
   }
-  let review = buildCommentReview(draft);
+  let review = buildCommentReview(draft, input.host.github.diffLines?.(input.checkout, target.number) ?? null);
   const poster = input.host.github.postCommentReview ?? realGitHub.postCommentReview;
   if (!poster) {
     failPost(input, target, "deterministic", "gh cannot post a review from this host.");
@@ -338,7 +346,7 @@ function foldSkipped(markdown: string, skipped: readonly ReviewFinding[]): strin
     "",
     "## Not posted on a line",
     "",
-    "These findings had no file and line Kiln could check, so they are only in this review.",
+    "These findings had no line in this pull request's diff, so they are only in this review.",
     "",
   ];
   for (const finding of extra) lines.push(`- **${finding.severity}** ${finding.comment.trim()}`);

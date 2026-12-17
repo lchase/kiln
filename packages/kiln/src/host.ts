@@ -49,6 +49,13 @@ export interface GitHubHost {
    */
   postCommentReview?(input: PullRequestCommentReview): PostedPullRequestReview;
   /**
+   * Every file in one pull request, with the new-side lines GitHub can attach an inline comment to.
+   * A file GitHub gave no patch for (binary, too large) maps to null: its lines are unknown.
+   * A file that is not in the map is not in the pull request. Null when the list could not be read.
+   * Optional like `postCommentReview`.
+   */
+  diffLines?(checkout: string, number: number): ReadonlyMap<string, ReadonlySet<number> | null> | null;
+  /**
    * Reply in a review thread. `threadId` is the thread's GraphQL node id. Writes one comment and nothing else.
    * Optional so older test doubles keep compiling. Production always sets it.
    */
@@ -671,6 +678,10 @@ export const realGitHub: GitHubHost = {
     return submitCommentReview(input);
   },
 
+  diffLines(checkout, number) {
+    return pullRequestDiffLines(checkout, number);
+  },
+
   replyToThread(input) {
     graphql(
       input.checkout,
@@ -845,6 +856,46 @@ export function submitCommentReview(input: PullRequestCommentReview): PostedPull
   const url = typeof parsed.html_url === "string" ? parsed.html_url.trim() : "";
   if (!id || !url) throw new HostError("gh api did not return a review id and URL.");
   return { id, url };
+}
+
+/** New-side lines in a unified patch: added and context lines, which are the ones a RIGHT-side comment can hit. */
+export function patchNewLines(patch: string): Set<number> {
+  const lines = new Set<number>();
+  let next = 0;
+  for (const row of patch.split("\n")) {
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(row);
+    if (hunk) {
+      next = Number(hunk[1]);
+      continue;
+    }
+    if (next === 0 || row.startsWith("-") || row.startsWith("\\")) continue;
+    lines.add(next);
+    next += 1;
+  }
+  return lines;
+}
+
+function pullRequestDiffLines(checkout: string, number: number): Map<string, Set<number> | null> | null {
+  try {
+    const repo = githubOwnerRepo(checkout);
+    const result = runGh(checkout, [
+      "api",
+      "--paginate",
+      `repos/${repo.owner}/${repo.name}/pulls/${number}/files?per_page=100`,
+      "--jq",
+      ".[] | [.filename, .patch] | @json",
+    ]);
+    if (result.status !== 0) return null;
+    const files = new Map<string, Set<number> | null>();
+    for (const row of result.stdout.split("\n")) {
+      if (!row.trim()) continue;
+      const [name, patch] = JSON.parse(row) as [unknown, unknown];
+      if (typeof name === "string") files.set(name, typeof patch === "string" ? patchNewLines(patch) : null);
+    }
+    return files;
+  } catch {
+    return null;
+  }
 }
 
 function githubOwnerRepo(checkout: string): { owner: string; name: string } {
