@@ -87,6 +87,8 @@ export interface TriggerRuntime {
   lastFire?: string;
   lastError?: string;
   lastErrorAt?: string;
+  /** Set by the Triggers page "Run now"; the next tick fires this trigger regardless of its schedule, then clears it. */
+  runNow?: boolean;
 }
 
 export interface TriggerRecent {
@@ -434,8 +436,10 @@ function runSchedule(
 ): void {
   if (!trigger.cron) throw new Error(`Trigger ${trigger.id} needs a cron expression.`);
   const state = readRuntime(input.config.kilnDir)[trigger.id];
-  const slot = dueCronSlot(trigger.cron, state?.lastFire, now, startup);
+  const forced = state?.runNow === true;
+  const slot = forced ? now : dueCronSlot(trigger.cron, state?.lastFire, now, startup);
   if (!slot) return;
+  if (forced) remember(input.config.kilnDir, trigger.id, { runNow: false });
   const stamp = slot.toISOString();
   const reason = blockReason(input.config, now);
   if (reason) {
@@ -563,7 +567,9 @@ function runJira(
   const every = parseEvery(trigger.every);
   const state = readRuntime(input.config.kilnDir)[trigger.id];
   const last = state?.lastFire ? Date.parse(state.lastFire) : Number.NaN;
-  if (Number.isFinite(last) && now.getTime() - last < every) return;
+  const forced = state?.runNow === true;
+  if (!forced && Number.isFinite(last) && now.getTime() - last < every) return;
+  if (forced) remember(input.config.kilnDir, trigger.id, { runNow: false });
   const stamp = now.toISOString();
   const reason = blockReason(input.config, now);
   if (reason) {
@@ -979,6 +985,8 @@ function remember(kilnDir: string, id: string, patch: TriggerRuntime): void {
   else if (patch.lastError !== undefined) next.lastError = patch.lastError;
   if (patch.lastErrorAt === undefined && "lastErrorAt" in patch) delete next.lastErrorAt;
   else if (patch.lastErrorAt !== undefined) next.lastErrorAt = patch.lastErrorAt;
+  if (patch.runNow === true) next.runNow = true;
+  else if (patch.runNow === false) delete next.runNow;
   all[id] = next;
   const path = join(kilnDir, "triggers", "state.json");
   mkdirSync(join(kilnDir, "triggers"), { recursive: true });
@@ -1108,4 +1116,12 @@ function publicError(message: string): string {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** Ask the next tick to fire one enabled trigger now. Returns false when the trigger is unknown, a pr trigger, or off. */
+export function requestRun(config: LoadedKilnConfig, id: string): boolean {
+  const trigger = effectiveTriggers(config.triggers).find((candidate) => candidate.id === id);
+  if (!trigger || trigger.kind === "pr" || trigger.enabled === false) return false;
+  remember(config.kilnDir, id, { runNow: true });
+  return true;
 }
