@@ -253,6 +253,9 @@ describe("review request drafts", () => {
       "  Suggested comment: Name the empty state before rendering it.",
       "",
     ].join("\n");
+    for (const lens of ["correctness", "standards", "security"]) {
+      writeFileSync(join(fixture, `${lens}.json`), `${JSON.stringify([{ output: { findings: "No findings." } }])}\n`);
+    }
     writeFileSync(
       join(fixture, "draft.json"),
       `${JSON.stringify([{ output: { markdown, findings: [{ severity: "warning", file: "src/sample.ts", line: 12, comment: "Name the empty state before rendering it." }] } }])}\n`,

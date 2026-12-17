@@ -372,6 +372,9 @@ describe("approving a review gate", () => {
       `  Suggested comment: ${unlocated}`,
       "",
     ].join("\n");
+    for (const lens of ["correctness", "standards", "security"]) {
+      writeFileSync(join(fixture, `${lens}.json`), `${JSON.stringify([{ output: { findings: "No findings." } }])}\n`);
+    }
     writeFileSync(
       join(fixture, "draft.json"),
       `${JSON.stringify([

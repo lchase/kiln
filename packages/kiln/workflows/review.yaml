@@ -1,6 +1,9 @@
 # Draft review of one pull request, run by yak (@lchase/yak).
 #
-# The agent returns findings (severity, file, line, suggested comment).
+# Three independent read-only reviewers run in parallel (correctness and design via
+# smart-review, standards and spec via code-review, security). `draft` merges them:
+# dedupes, confirms each finding against the code, ranks, and returns findings
+# (severity, file, line, suggested comment).
 # A person approves or rejects the draft in the Inbox. Approving posts the
 # draft as a pull request comment. Kiln does not approve the pull request
 # or merge it. Rejecting or revising does not post.
@@ -43,12 +46,62 @@ steps:
       capture: [stdout, stderr, exitCode]
     produces: diff
 
-  - id: draft
+  - id: correctness
     needs: [input, diff]
     agent:
       model: opus
       prompt:
         file: prompts/kiln/review.md
+      schema:
+        inline:
+          type: object
+          additionalProperties: false
+          properties:
+            findings: { type: string, minLength: 1 }
+          required: [findings]
+      tools: [Read, Grep, Glob, Skill]
+      skills: [smart-review]
+    produces: correctness
+
+  - id: standards
+    needs: [input, diff]
+    agent:
+      model: opus
+      prompt:
+        file: prompts/kiln/review-standards.md
+      schema:
+        inline:
+          type: object
+          additionalProperties: false
+          properties:
+            findings: { type: string, minLength: 1 }
+          required: [findings]
+      tools: [Read, Grep, Glob, Skill]
+      skills: [code-review]
+    produces: standards
+
+  - id: security
+    needs: [input, diff]
+    agent:
+      model: opus
+      prompt:
+        file: prompts/kiln/review-security.md
+      schema:
+        inline:
+          type: object
+          additionalProperties: false
+          properties:
+            findings: { type: string, minLength: 1 }
+          required: [findings]
+      tools: [Read, Grep, Glob]
+    produces: security
+
+  - id: draft
+    needs: [input, correctness, standards, security]
+    agent:
+      model: opus
+      prompt:
+        file: prompts/kiln/review-merge.md
       schema:
         inline:
           type: object
