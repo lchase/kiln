@@ -44,6 +44,8 @@ class RecordingGitHub implements GitHubHost {
   readonly calls: PullRequestCommentReview[] = [];
   creates = 0;
   fail: Error | undefined;
+  landedAfterFail = false;
+  lookups = 0;
 
   findByHead(): null {
     return null;
@@ -56,6 +58,12 @@ class RecordingGitHub implements GitHubHost {
 
   view(): { state: "OPEN"; mergedAt: null } {
     return { state: "OPEN", mergedAt: null };
+  }
+
+  findPostedReview(input: { bodies: readonly string[] }) {
+    this.lookups += 1;
+    if (!this.landedAfterFail || this.calls.length === 0) return null;
+    return input.bodies.length > 0 ? { id: "9", url: "https://example.com/sample/pull/7#pullrequestreview-9" } : null;
   }
 
   postCommentReview(input: PullRequestCommentReview) {
@@ -255,6 +263,32 @@ describe("postApprovedReview", () => {
     assert.equal(unchangedFile.comments.length, 0);
     const noPatch = buildCommentReview(draft, new Map<string, Set<number> | null>([["src/sample.ts", null]]));
     assert.equal(noPatch.comments.length, 2);
+  });
+
+  it("records a post as done when a 502 hid a review that GitHub created", () => {
+    const kilnDir = tempDir("kiln-post-");
+    const checkout = tempDir("kiln-checkout-");
+    draftFile(checkout, "run-sample", sampleDraft(true));
+    const github = new RecordingGitHub();
+    github.fail = new Error("gh: Server Error (HTTP 502)");
+    github.landedAfterFail = true;
+    postApprovedReview(inputFor(kilnDir, checkout, github));
+    assert.equal(github.calls.length, 1);
+    const events = readEvents(kilnDir, { warn: () => {} });
+    assert.equal(events.filter((event) => event.event === "review.posted").length, 1);
+    assert.equal(events.filter((event) => event.event === "review.failed").length, 0);
+  });
+
+  it("does not post again when the review is already on the pull request", () => {
+    const kilnDir = tempDir("kiln-post-");
+    const checkout = tempDir("kiln-checkout-");
+    draftFile(checkout, "run-sample", sampleDraft(true));
+    const github = new RecordingGitHub();
+    github.landedAfterFail = true;
+    github.calls.push({ checkout, number: 7, commitId: "x", body: "earlier attempt", comments: [] });
+    postApprovedReview(inputFor(kilnDir, checkout, github));
+    assert.equal(github.calls.length, 1);
+    assert.equal(readEvents(kilnDir, { warn: () => {} }).filter((event) => event.event === "review.posted").length, 1);
   });
 
   it("retries once with the findings in the body when GitHub answers 422", () => {

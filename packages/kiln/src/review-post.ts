@@ -225,21 +225,35 @@ export function postApprovedReview(input: PostApprovedReviewInput): void {
       body: body.body,
       comments: body.comments,
     });
-  let posted: { id: string; url: string };
-  try {
+  // A post that answered 502 or timed out can still have created the review. Look for it before
+  // posting again, and before reporting a failure, so approving twice cannot post twice.
+  const landed = () =>
+    input.host.github.findPostedReview?.({
+      checkout: input.checkout,
+      number: target.number,
+      commitId: target.sha,
+      bodies: [review.body, buildFoldedReview(draft).body],
+    }) ?? null;
+  let posted = landed();
+  if (!posted) {
     try {
-      posted = send(review);
+      try {
+        posted = send(review);
+      } catch (error) {
+        // GitHub answers 422 for the whole review when one inline comment cites a line that is not
+        // in the pull request diff. Retry once with every finding in the body, so one bad line
+        // does not lose the review.
+        if (review.comments.length === 0 || !UNPROCESSABLE.test(publicDetail(error))) throw error;
+        review = buildFoldedReview(draft);
+        posted = send(review);
+      }
     } catch (error) {
-      // GitHub answers 422 for the whole review when one inline comment cites a line that is not
-      // in the pull request diff. Retry once with every finding in the body, so one bad line
-      // does not lose the review.
-      if (review.comments.length === 0 || !UNPROCESSABLE.test(publicDetail(error))) throw error;
-      review = buildFoldedReview(draft);
-      posted = send(review);
+      posted = landed();
+      if (!posted) {
+        const detail = publicDetail(error);
+        failPost(input, target, classifyFailureText(detail), detail);
+      }
     }
-  } catch (error) {
-    const detail = publicDetail(error);
-    failPost(input, target, classifyFailureText(detail), detail);
   }
   appendEvent(input.kilnDir, {
     job_id: input.jobId,
