@@ -352,7 +352,7 @@ describe("review workflow", () => {
 
     const fixtures = join(repo, "test", "fixtures", "kiln-review");
     mkdirSync(fixtures, { recursive: true });
-    for (const lens of ["correctness", "standards", "security"]) {
+    for (const lens of ["specgate", "correctness", "security", "performance", "design", "tests", "standards"]) {
       writeFileSync(join(fixtures, `${lens}.json`), `${JSON.stringify([{ output: { findings: "No findings." } }])}\n`);
     }
     writeFileSync(

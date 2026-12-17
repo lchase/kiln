@@ -2248,6 +2248,8 @@ function launchJob(
   let specText: string;
   /** Base commit the review workflow's host `diff` step compares the pull request head against. */
   let reviewBase: string | undefined;
+  /** Pull request number the review workflow's host `comments` step reads existing comments from. */
+  let reviewPr: number | undefined;
   try {
     clearLaunchError(config.kilnDir, job.id);
     const blocked = commitAgentSandbox(config, job.id, job.workflow, workflow, logPath, sandboxFacts);
@@ -2258,7 +2260,10 @@ function launchJob(
     const pinned = reviewHeadOf(job);
     if (pinned) {
       const number = Number(job.source?.ref.split(":")[2]);
-      if (Number.isInteger(number) && number > 0) ensureReviewHead(repo.path, number, pinned);
+      if (Number.isInteger(number) && number > 0) {
+        ensureReviewHead(repo.path, number, pinned);
+        reviewPr = number;
+      }
       baseSha = resolveCommit(host, repo.path, pinned);
       reviewBase = resolveLaunchBase({
         checkout: repo.path,
@@ -2303,6 +2308,7 @@ function launchJob(
       ? { KILN_COMMIT_BEFORE_VERIFY: "1" }
       : {}),
     ...(reviewBase ? { KILN_REVIEW_BASE: reviewBase } : {}),
+    ...(reviewPr ? { KILN_REVIEW_PR: String(reviewPr) } : {}),
   };
   return spawnLogged(config, host, { jobId: job.id, repo: job.repo, cwd: repo.path, args, env, logPath });
 }

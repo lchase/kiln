@@ -1,7 +1,7 @@
 # Draft review of one pull request, run by yak (@lchase/yak).
 #
-# Three independent read-only reviewers run in parallel (correctness and design,
-# standards and spec, security). `draft` merges them:
+# A spec gate runs first, then six independent read-only reviewers in parallel
+# (correctness, security, performance, design, tests, standards). `draft` merges them:
 # dedupes, confirms each finding against the code, ranks, and returns findings
 # (severity, file, line, suggested comment).
 # A person approves or rejects the draft in the Inbox. Approving posts the
@@ -16,9 +16,9 @@
 # The pull request is someone else's code, so no agent has a shell or the Skill tool: a skill
 # in the pull request's own .claude/skills could shadow a packaged one, so the method is in the prompts.
 # ponytail: yak still loads the worktree's project settings (settingSources); sandbox that in yak.
-# The pull request is someone else's code, so the agent has no shell. `diff`
-# is a host command step that prints the change, and `draft` reads it from
-# the prompt. `KILN_REVIEW_BASE` is the base commit Kiln resolved at launch.
+# `diff` is a host command step that prints the change and the reviewers read it
+# from their prompts. `KILN_REVIEW_BASE` is the base commit Kiln resolved at launch.
+# `KILN_REVIEW_PR` is the pull request number the `comments` step reads.
 #
 # `adapter: "mock"` reads `test/fixtures/kiln-review/draft.json` from the checkout.
 name: kiln-review
@@ -49,8 +49,42 @@ steps:
       capture: [stdout, stderr, exitCode]
     produces: diff
 
-  - id: correctness
+  # Existing comments, so the merge step does not repeat what is already said.
+  # A failure here prints gh's message instead of failing the review; the merge
+  # step is told comments were unavailable and drops nothing.
+  - id: comments
+    needs: [input]
+    command:
+      run: |
+        pr="${KILN_REVIEW_PR:-}"
+        [ -n "$pr" ] || { echo "Comments were unavailable: no pull request number."; exit 0; }
+        {
+          gh api "repos/{owner}/{repo}/pulls/$pr/comments" --paginate --jq '.[] | "inline \(.path):\(.line // .original_line) @\(.user.login): \(.body)"' \
+            && gh api "repos/{owner}/{repo}/issues/$pr/comments" --paginate --jq '.[] | "comment @\(.user.login): \(.body)"' \
+            && gh api "repos/{owner}/{repo}/pulls/$pr/reviews" --paginate --jq '.[] | select(.body != "") | "review @\(.user.login): \(.body)"' \
+            || echo "Comments were unavailable: gh failed."
+        } 2>&1 | head -c 60000
+      capture: [stdout]
+    produces: comments
+
+  - id: specgate
     needs: [input, diff]
+    agent:
+      model: opus
+      prompt:
+        file: prompts/kiln/review-spec.md
+      schema:
+        inline:
+          type: object
+          additionalProperties: false
+          properties:
+            findings: { type: string, minLength: 1 }
+          required: [findings]
+      tools: [Read, Grep, Glob]
+    produces: specgate
+
+  - id: correctness
+    needs: [input, diff, specgate]
     agent:
       model: opus
       prompt:
@@ -65,24 +99,8 @@ steps:
       tools: [Read, Grep, Glob]
     produces: correctness
 
-  - id: standards
-    needs: [input, diff]
-    agent:
-      model: opus
-      prompt:
-        file: prompts/kiln/review-standards.md
-      schema:
-        inline:
-          type: object
-          additionalProperties: false
-          properties:
-            findings: { type: string, minLength: 1 }
-          required: [findings]
-      tools: [Read, Grep, Glob]
-    produces: standards
-
   - id: security
-    needs: [input, diff]
+    needs: [input, diff, specgate]
     agent:
       model: opus
       prompt:
@@ -97,8 +115,72 @@ steps:
       tools: [Read, Grep, Glob]
     produces: security
 
+  - id: performance
+    needs: [input, diff, specgate]
+    agent:
+      model: opus
+      prompt:
+        file: prompts/kiln/review-performance.md
+      schema:
+        inline:
+          type: object
+          additionalProperties: false
+          properties:
+            findings: { type: string, minLength: 1 }
+          required: [findings]
+      tools: [Read, Grep, Glob]
+    produces: performance
+
+  - id: design
+    needs: [input, diff, specgate]
+    agent:
+      model: opus
+      prompt:
+        file: prompts/kiln/review-design.md
+      schema:
+        inline:
+          type: object
+          additionalProperties: false
+          properties:
+            findings: { type: string, minLength: 1 }
+          required: [findings]
+      tools: [Read, Grep, Glob]
+    produces: design
+
+  - id: tests
+    needs: [input, diff, specgate]
+    agent:
+      model: opus
+      prompt:
+        file: prompts/kiln/review-tests.md
+      schema:
+        inline:
+          type: object
+          additionalProperties: false
+          properties:
+            findings: { type: string, minLength: 1 }
+          required: [findings]
+      tools: [Read, Grep, Glob]
+    produces: tests
+
+  - id: standards
+    needs: [input, diff, specgate]
+    agent:
+      model: opus
+      prompt:
+        file: prompts/kiln/review-standards.md
+      schema:
+        inline:
+          type: object
+          additionalProperties: false
+          properties:
+            findings: { type: string, minLength: 1 }
+          required: [findings]
+      tools: [Read, Grep, Glob]
+    produces: standards
+
   - id: draft
-    needs: [input, correctness, standards, security]
+    needs: [input, comments, specgate, correctness, security, performance, design, tests, standards]
     agent:
       model: opus
       prompt:

@@ -17,7 +17,7 @@ const PROMPT_COUNTS: Record<string, number> = {
   feature: FEATURE_PROMPTS,
   investigation: INVESTIGATION_PROMPTS,
   fix: FIX_PROMPTS,
-  review: 4,
+  review: 8,
 };
 
 /** Workflow name for a draft pull-request review. It ends at a gate and does not open a pull request. */

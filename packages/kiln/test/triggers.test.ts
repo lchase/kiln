@@ -253,7 +253,7 @@ describe("review request drafts", () => {
       "  Suggested comment: Name the empty state before rendering it.",
       "",
     ].join("\n");
-    for (const lens of ["correctness", "standards", "security"]) {
+    for (const lens of ["specgate", "correctness", "security", "performance", "design", "tests", "standards"]) {
       writeFileSync(join(fixture, `${lens}.json`), `${JSON.stringify([{ output: { findings: "No findings." } }])}\n`);
     }
     writeFileSync(
@@ -412,10 +412,10 @@ describe("trigger settings", () => {
     writeFileSync(prompt, "Plugin review prompt. Cite file and line. Do not post.\n");
     const rendered = materializeWorkflow(dir, "jreview", "review", { reviewPrompt: prompt });
     const text = readFileSync(rendered, "utf8");
-    const file = text.match(/file: "([^"]+)"/)?.[1];
-    assert.ok(file);
-    assert.match(readFileSync(file, "utf8"), /Plugin review prompt/);
-    assert.doesNotMatch(readFileSync(file, "utf8"), /Kiln runs this review/);
+    const files = [...text.matchAll(/file: "([^"]+)"/g)].map((match) => readFileSync(match[1] ?? "", "utf8"));
+    const overlaid = files.filter((body) => /Plugin review prompt/.test(body));
+    assert.equal(overlaid.length, 1);
+    assert.doesNotMatch(overlaid[0] ?? "", /Kiln runs this review/);
   });
 });
 
