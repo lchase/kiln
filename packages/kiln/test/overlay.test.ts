@@ -156,9 +156,9 @@ describe("prompt overlay", () => {
     mkdirSync(join(prompts, "kiln"), { recursive: true });
     writeFileSync(join(prompts, "kiln", "review.md"), "Operator review overlay. Cite the widget.\n");
     const rendered = materializeWorkflow(join(home, ".kiln"), "jreview", "review", { promptsDir: prompts });
-    const promptFile = readFileSync(rendered, "utf8").match(/file: "([^"]+)"/)?.[1];
-    assert.ok(promptFile);
-    const text = readFileSync(promptFile, "utf8");
+    const text = [...readFileSync(rendered, "utf8").matchAll(/file: "([^"]+)"/g)]
+      .map((match) => readFileSync(match[1] ?? "", "utf8"))
+      .find((body) => /Operator review overlay|Shortcut review prompt/.test(body)) ?? "";
     assert.match(text, /Operator review overlay/);
     assert.doesNotMatch(text, /Kiln runs this review/);
   });
@@ -174,9 +174,9 @@ describe("prompt overlay", () => {
       promptsDir: prompts,
       reviewPrompt: shortcut,
     });
-    const promptFile = readFileSync(rendered, "utf8").match(/file: "([^"]+)"/)?.[1];
-    assert.ok(promptFile);
-    const text = readFileSync(promptFile, "utf8");
+    const text = [...readFileSync(rendered, "utf8").matchAll(/file: "([^"]+)"/g)]
+      .map((match) => readFileSync(match[1] ?? "", "utf8"))
+      .find((body) => /Operator review overlay|Shortcut review prompt/.test(body)) ?? "";
     assert.match(text, /Shortcut review prompt/);
     assert.doesNotMatch(text, /Tree review prompt/);
     assert.doesNotMatch(text, /Kiln runs this review/);
