@@ -1,7 +1,7 @@
 # Draft review of one pull request, run by yak (@lchase/yak).
 #
-# Three independent read-only reviewers run in parallel (correctness and design via
-# smart-review, standards and spec via code-review, security). `draft` merges them:
+# Three independent read-only reviewers run in parallel (correctness and design,
+# standards and spec, security). `draft` merges them:
 # dedupes, confirms each finding against the code, ranks, and returns findings
 # (severity, file, line, suggested comment).
 # A person approves or rejects the draft in the Inbox. Approving posts the
@@ -13,6 +13,9 @@
 # the packaged prompt. Without it, a file in the kiln home prompts/ tree wins.
 # The packaged file is the generic default.
 #
+# The pull request is someone else's code, so no agent has a shell or the Skill tool: a skill
+# in the pull request's own .claude/skills could shadow a packaged one, so the method is in the prompts.
+# ponytail: yak still loads the worktree's project settings (settingSources); sandbox that in yak.
 # The pull request is someone else's code, so the agent has no shell. `diff`
 # is a host command step that prints the change, and `draft` reads it from
 # the prompt. `KILN_REVIEW_BASE` is the base commit Kiln resolved at launch.
@@ -59,8 +62,7 @@ steps:
           properties:
             findings: { type: string, minLength: 1 }
           required: [findings]
-      tools: [Read, Grep, Glob, Skill]
-      skills: [smart-review]
+      tools: [Read, Grep, Glob]
     produces: correctness
 
   - id: standards
@@ -76,8 +78,7 @@ steps:
           properties:
             findings: { type: string, minLength: 1 }
           required: [findings]
-      tools: [Read, Grep, Glob, Skill]
-      skills: [code-review]
+      tools: [Read, Grep, Glob]
     produces: standards
 
   - id: security
