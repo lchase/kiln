@@ -56,6 +56,12 @@ export interface GitHubHost {
    */
   diffLines?(checkout: string, number: number): ReadonlyMap<string, ReadonlySet<number> | null> | null;
   /**
+   * A review by the gh user on `commitId` whose body is one of `bodies`, or null. A post that answered 502
+   * or timed out can still have created the review, so Kiln looks before it fails or posts again.
+   * Null when none is found or the list cannot be read. Optional like `postCommentReview`.
+   */
+  findPostedReview?(input: { checkout: string; number: number; commitId: string; bodies: readonly string[] }): PostedPullRequestReview | null;
+  /**
    * Reply in a review thread. `threadId` is the thread's GraphQL node id. Writes one comment and nothing else.
    * Optional so older test doubles keep compiling. Production always sets it.
    */
@@ -682,6 +688,10 @@ export const realGitHub: GitHubHost = {
     return pullRequestDiffLines(checkout, number);
   },
 
+  findPostedReview(input) {
+    return findPostedPullRequestReview(input);
+  },
+
   replyToThread(input) {
     graphql(
       input.checkout,
@@ -856,6 +866,38 @@ export function submitCommentReview(input: PullRequestCommentReview): PostedPull
   const url = typeof parsed.html_url === "string" ? parsed.html_url.trim() : "";
   if (!id || !url) throw new HostError("gh api did not return a review id and URL.");
   return { id, url };
+}
+
+function findPostedPullRequestReview(input: {
+  checkout: string;
+  number: number;
+  commitId: string;
+  bodies: readonly string[];
+}): PostedPullRequestReview | null {
+  try {
+    const repo = githubOwnerRepo(input.checkout);
+    const me = runGh(input.checkout, ["api", "user", "--jq", ".login"]).stdout.trim();
+    if (!me) return null;
+    const result = runGh(input.checkout, [
+      "api",
+      "--paginate",
+      `repos/${repo.owner}/${repo.name}/pulls/${input.number}/reviews?per_page=100`,
+      "--jq",
+      ".[] | [.id, .user.login, .commit_id, .html_url, .body] | @json",
+    ]);
+    if (result.status !== 0) return null;
+    const wanted = input.bodies.map((body) => body.trim());
+    for (const row of result.stdout.split("\n")) {
+      if (!row.trim()) continue;
+      const [id, login, commit, url, body] = JSON.parse(row) as [unknown, unknown, unknown, unknown, unknown];
+      if (login !== me || commit !== input.commitId || typeof body !== "string") continue;
+      if (!wanted.includes(body.trim())) continue;
+      if ((typeof id === "number" || typeof id === "string") && typeof url === "string") return { id: String(id), url };
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 /** New-side lines in a unified patch: added and context lines, which are the ones a RIGHT-side comment can hit. */
