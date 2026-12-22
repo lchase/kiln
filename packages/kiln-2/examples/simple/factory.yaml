@@ -1,0 +1,29 @@
+# The smallest useful factory: plan, ask for approval, then build.
+schemaVersion: "0.2.0"
+name: Simple
+repositories:
+  - { owner: your-name, name: your-repo }
+workerDefaults:
+  model: sonnet
+
+blueprint:
+  worker: lead
+  start: { to: plan }
+  stages:
+    plan:
+      worker: planner
+      prompt: { file: stages/plan.md }
+      outputs: The steps to take, in order.
+      x-kiln:
+        artifacts:
+          plan: { schema: schemas/plan.json }
+      gates:
+        plan_ok:
+          prompt: Is this plan right?
+          outputs: Approve, or say what to change.
+      to: build
+    build:
+      worker: builder
+      prompt: { file: stages/build.md }
+      outputs: The change, committed, with its tests.
+      to: end

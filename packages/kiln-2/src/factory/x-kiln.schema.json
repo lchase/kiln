@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "x-kiln.schema.json",
+  "title": "Kiln's additions to Open Factory Spec 0.2.0, under the key x-kiln",
+  "$defs": {
+    "route": {
+      "description": "On one entry of a `to` list.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "if": {
+          "description": "A fixed rule, `<output>.<field> <operator> <value>`. Kiln decides it, not the foreman.",
+          "type": "string",
+          "minLength": 1
+        },
+        "maxVisits": {
+          "description": "How often this route may be taken in one visit to its group. After that the task stops as stuck.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "otherwise": {
+          "description": "Marks the last route, taken when no other one applies.",
+          "const": true
+        }
+      },
+      "not": { "required": ["if", "otherwise"] }
+    },
+    "stage": {
+      "description": "On a stage with a prompt.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "artifacts": {
+          "description": "What the stage must produce. Kiln checks each output against its schema.",
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$" },
+          "additionalProperties": {
+            "type": "object",
+            "required": ["schema"],
+            "additionalProperties": false,
+            "properties": {
+              "schema": {
+                "description": "Path to a JSON Schema file, from the factory's root folder.",
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    "group": {
+      "description": "On a stage that holds its own stages.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "parallel": {
+          "description": "Run all of the group's stages at the same time, and wait for every one.",
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

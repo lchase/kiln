@@ -1,0 +1,285 @@
+import { createHash } from 'node:crypto'
+import { mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
+import path from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { describeFactory } from '../../src/factory/describe.js'
+import type { GroupStage, WorkStage } from '../../src/factory/types.js'
+import { copyExample } from './helpers.js'
+
+describe('the example factories', () => {
+  it('loads a straight workflow that Kiln can run', () => {
+    const factory = copyExample('simple').load()
+
+    expect(factory.notYet).toEqual([])
+    expect(factory.workers.map(({ name, role, model }) => [name, role, model])).toEqual([
+      ['builder', 'implement', 'opus'],
+      ['lead', 'foreman', 'sonnet'],
+      ['planner', 'spec', 'sonnet'],
+    ])
+    const [plan, build] = factory.workflow?.stages as [WorkStage, WorkStage]
+    expect(plan).toMatchObject({ name: 'plan', worker: 'planner', to: [{ to: 'build' }], gates: [{ name: 'plan_ok' }] })
+    expect(plan.prompt).toContain('List the steps to take')
+    expect(plan.artifacts[0]).toMatchObject({ name: 'plan', schema: { required: ['steps'] } })
+    expect(build.to).toEqual([{ to: 'end', otherwise: false }])
+  })
+
+  it('loads groups inside groups, loops and both kinds of route', () => {
+    const factory = copyExample('delivery').load()
+    const delivery = factory.workflow?.stages.find(({ name }) => name === 'delivery') as GroupStage
+    const [, test, reviews] = delivery.group.stages as [WorkStage, WorkStage, GroupStage]
+
+    expect(delivery.group.worker).toBe('delivery-lead')
+    expect(test.to).toMatchObject([
+      { to: 'build', maxVisits: 3, rule: { output: 'tests', field: ['failed'], operator: '>', value: 0 } },
+      { to: 'reviews', otherwise: true },
+    ])
+    expect(reviews.group).toMatchObject({ parallel: true, stages: [{ name: 'correctness' }, { name: 'security' }] })
+    expect(reviews.to[2]).toMatchObject({ to: 'end', rule: undefined, otherwise: false })
+    expect(describeFactory(factory)).toContain('-> build (if tests.failed > 0, at most 3 times)')
+  })
+
+  it('names what it cannot run yet, with the line', () => {
+    const { notYet } = copyExample('delivery').load()
+    expect(notYet).toContainEqual({
+      file: 'factory.yaml',
+      line: 26,
+      message: "blueprint.stages.delivery.stages: Kiln can't run a stage that holds other stages yet",
+    })
+    expect(notYet.some(({ message }) => message.includes('at the same time'))).toBe(true)
+    expect(notYet.some(({ message }) => message.includes('choose between routes'))).toBe(true)
+  })
+})
+
+describe('mistakes in factory.yaml', () => {
+  // Each case changes the straight example in one way.
+  it.each([
+    ['a misspelled key', 'worker: planner', 'worker: planner\n      promt: x', /^factory\.yaml:15: blueprint\.stages\.plan\.promt: isn't a known key/],
+    ['a missing key', '      to: build\n', '', /^factory\.yaml:13: blueprint\.stages\.plan: is missing "to"/],
+    ['an unknown next stage', 'to: build', 'to: biuld', /^factory\.yaml:24: .*"biuld" isn't a stage in this group\. It has: plan, build/],
+    ['an unknown worker', 'worker: planner', 'worker: planer', /^factory\.yaml:14: .*there is no worker "planer"/],
+    ['a prompt file that is missing', 'stages/plan.md', 'stages/plan2.md', /^factory\.yaml:15: .*no file "stages\/plan2\.md"/],
+    ['a prompt file outside the factory', 'stages/plan.md', '../plan.md', /^factory\.yaml:15: .*outside the factory folder/],
+    ['a key used twice', 'name: Simple', 'name: Simple\nname: Again', /^factory\.yaml:4: this key is already used/],
+    ['another spec version', '"0.2.0"', '"0.3.0"', /^factory\.yaml:2: schemaVersion: Kiln reads version "0\.2\.0"/],
+    ['a reserved stage name', '    build:\n', '    foreman:\n', /^factory\.yaml:25: .*is a reserved name/],
+    ['a start that skips everything', 'start: { to: plan }', 'start: { to: end }', /^factory\.yaml:11: .*can't go straight to "end"/],
+    ['a path that never ends', 'to: end', 'to: plan', /^factory\.yaml:11: .*no path from here reaches "end"/],
+    ['a root worker that is not the foreman', 'worker: lead', 'worker: builder', /^factory\.yaml:10: .*must be the foreman, "lead"/],
+    ['broken YAML', 'name: Simple', 'name: [Simple', /^factory\.yaml:\d+: /],
+  ])('reports %s', (_, from, to, expected) => {
+    const factory = copyExample('simple')
+    factory.replace('factory.yaml', from, to)
+    const problems = factory.problems()
+    expect(problems).toHaveLength(1)
+    expect(problems[0]).toMatch(expected)
+  })
+
+  it('reports a stage with no work in it once', () => {
+    const factory = copyExample('simple')
+    factory.replace('factory.yaml', '      prompt: { file: stages/build.md }\n', '')
+    expect(factory.problems()).toEqual([
+      'factory.yaml:25: blueprint.stages.build: needs one of these keys: prompt, start, stages',
+    ])
+  })
+
+  it('reports every mistake at once', () => {
+    const factory = copyExample('simple')
+    factory.replace('factory.yaml', 'worker: planner', 'worker: planer')
+    factory.replace('factory.yaml', 'to: build', 'to: biuld')
+    factory.replace('workers/builder/worker.md', 'implement', 'implementer')
+    expect(factory.problems()).toHaveLength(3)
+  })
+
+  it('reports a missing factory.yaml', () => {
+    const factory = copyExample('simple')
+    rmSync(factory.file('factory.yaml'))
+    expect(factory.problems()[0]).toMatch(/^factory\.yaml: is missing/)
+  })
+
+  it('checks repositories on several code forges', () => {
+    const factory = copyExample('simple')
+    factory.replace('factory.yaml', 'repositories:', 'codeForges: [github, gitlab]\nrepositories:')
+    expect(factory.problems()).toEqual([expect.stringMatching(/^factory\.yaml:6: .*needs "codeForge"/)])
+  })
+})
+
+describe('mistakes in groups and routes', () => {
+  it.each([
+    ['a misspelled Kiln key', 'maxVisits: 3', 'maxVisit: 3', /^factory\.yaml:42: .*maxVisit: isn't a known key/],
+    ['a rule on a field that is not defined', 'tests.failed', 'tests.failures', /^factory\.yaml:42: .*tests doesn't define "failures"/],
+    ['a rule on an output that is not defined', 'tests.failed', 'test.failed', /^factory\.yaml:42: .*nothing here produces "test"\. It can use: tests/],
+    ['a rule with a value that never happens', "correctness.verdict == 'changes'", "correctness.verdict == 'fail'", /^factory\.yaml:68: .*is never "fail"\. It can be "pass", "changes"/],
+    ['a rule that compares different types', 'tests.failed > 0', "tests.failed == 'none'", /^factory\.yaml:42: .*can't be compared with "none"/],
+    ['a rule it cannot read', 'tests.failed > 0', 'tests failed', /^factory\.yaml:42: .*isn't a rule/],
+    ['an answer an approval never gives', "'revise'", "'maybe'", /^factory\.yaml:94: .*is never "maybe"/],
+    ['a stage name used in two groups', '        proof:\n', '        finish:\n', /another group already has a stage with this name/],
+    ['the foreman inside a group', 'worker: delivery-lead\n          prompt', 'worker: foreman\n          prompt', /^factory\.yaml:33: .*the foreman can't work inside a group/],
+    ['a group led by a worker that already leads it', 'worker: review-lead', 'worker: delivery-lead', /^factory\.yaml:47: .*can't lead a group inside one that it already leads/],
+    ['a route out of its group', '          to: end\n      to: finish', '          to: finish\n      to: finish', /^factory\.yaml:81: .*"finish" isn't a stage in this group/],
+    ['a parallel group with conditions', '              to: security', '              to:\n                - { stage: security, when: Always. }', /can't have conditions, because the group runs all its stages/],
+    ['a Kiln key where it does nothing', 'name: Delivery', 'name: Delivery\nx-kiln: { parallel: true }', /^factory\.yaml:4: x-kiln: does nothing here/],
+    ['a fallback that is not last', "x-kiln: { if: security.verdict == 'changes', maxVisits: 3 }", 'x-kiln: { otherwise: true }', /^factory\.yaml:71: .*must be on the last route/],
+  ])('reports %s', (_, from, to, expected) => {
+    const factory = copyExample('delivery')
+    factory.replace('factory.yaml', from, to)
+    expect(factory.problems()).toContainEqual(expect.stringMatching(expected))
+  })
+
+  it('lets a start rule use why the group was entered', () => {
+    const start = (reason: string) => `start:
+        to:
+          - { stage: test, when: Only main moved., x-kiln: { if: entry.reason == '${reason}' } }
+          - { stage: build, when: Anything else., x-kiln: { otherwise: true } }`
+    const factory = copyExample('delivery')
+    factory.replace('factory.yaml', 'start: { to: build }', start('main_moved'))
+    expect(factory.problems()).toEqual([])
+    factory.replace('factory.yaml', "'main_moved'", "'moved'")
+    expect(factory.problems()).toEqual([expect.stringMatching(/entry\.reason is never "moved"/)])
+  })
+
+  it('rejects a rule after a route the foreman decides', () => {
+    const factory = copyExample('delivery')
+    factory.replace('factory.yaml', "x-kiln: { if: correctness.verdict == 'changes', maxVisits: 3 }", 'x-kiln: { maxVisits: 3 }')
+    expect(factory.problems()).toEqual([expect.stringMatching(/^factory\.yaml:71: .*must come before the routes the foreman decides/)])
+  })
+
+  it('rejects a rule that could mean the output of two stages', () => {
+    const factory = copyExample('delivery')
+    factory.replace('factory.yaml', 'security: { schema', 'correctness: { schema')
+    expect(factory.problems()).toContainEqual(expect.stringMatching(/:68: .*2 stages in this group produce "correctness"/))
+  })
+
+  it('rejects a rule on a field that may be missing', () => {
+    const factory = copyExample('delivery')
+    factory.replace('schemas/tests.json', '["failed", "output"]', '["output"]')
+    expect(factory.problems()).toEqual([expect.stringMatching(/:42: .*tests\.failed is optional/)])
+  })
+
+  it('finds a loop of workers leading each other through separate groups', () => {
+    const factory = copyExample('delivery')
+    factory.replace(
+      'factory.yaml',
+      '    finish:\n',
+      `    other:
+      worker: review-lead
+      start: { to: other_inner }
+      stages:
+        other_inner:
+          worker: delivery-lead
+          start: { to: other_work }
+          stages:
+            other_work: { worker: builder, prompt: Work., to: end }
+          to: end
+      to: end
+    finish:
+`,
+    )
+    expect(factory.problems()).toEqual([expect.stringMatching(/other_inner\.worker: "delivery-lead" can't lead a group/)])
+  })
+})
+
+describe('output schemas', () => {
+  it.each([
+    ['broken JSON', '{ "type": "object", ', /^schemas\/tests\.json:\d+: /],
+    ['a misspelled keyword', '{ "type": "object", "propertys": {} }', /^schemas\/tests\.json: isn't a usable JSON Schema: .*propertys/],
+    ['something other than an object', '{ "type": "string" }', /^schemas\/tests\.json:1: must describe an object/],
+  ])('reports %s', (_, text, expected) => {
+    const factory = copyExample('delivery')
+    factory.write('schemas/tests.json', text)
+    expect(factory.problems()).toContainEqual(expect.stringMatching(expected))
+  })
+})
+
+describe('mistakes in workers', () => {
+  it.each([
+    ['a misspelled setting', 'model: opus', 'modle: opus', /^workers\/builder\/worker\.md:3: modle: isn't a known key/],
+    ['an unknown role', 'implement', 'implementer', /^workers\/builder\/worker\.md:2: workerRole: must be one of: foreman, triage/],
+    ['a second foreman', 'implement', 'foreman', /^workers\/: only one worker can be the foreman.*builder, lead/],
+    ['no settings block', '---\nworkerRole', 'workerRole', /^workers\/builder\/worker\.md:1: must start with a block/],
+    ['a model and a harness', 'model: opus', 'model: opus\nharness: { type: claude }', /^workers\/builder\/worker\.md:\d: .*exclude each other/],
+    ['spawnableBy beside a blueprint', 'model: opus', 'spawnableBy: [lead]', /:3: spawnableBy: can't be used with a blueprint/],
+    ['a runner that is missing', 'model: opus', 'runner: big', /:3: runner: there is no runner "big"/],
+    ['a repository the factory lacks', 'model: opus', 'requiredRepos:\n  - { owner: a, name: b }', /:4: requiredRepos\[1\]: a\/b isn't in factory\.yaml/],
+    ['a Kiln key', 'model: opus', 'x-kiln: { if: a }', /:3: x-kiln: does nothing here/],
+  ])('reports %s', (_, from, to, expected) => {
+    const factory = copyExample('simple')
+    factory.replace('workers/builder/worker.md', from, to)
+    expect(factory.problems()).toEqual([expect.stringMatching(expected)])
+  })
+
+  it('needs a foreman and a prompt for each worker', () => {
+    const factory = copyExample('simple')
+    factory.write('workers/lead/worker.md', '---\n---\n')
+    expect(factory.problems()).toEqual([
+      'workers/: one worker must have "workerRole: foreman"',
+      'workers/lead/worker.md: has no prompt below its settings',
+    ])
+  })
+
+  it('reads Windows line endings', () => {
+    const factory = copyExample('simple')
+    const text = readFileSync(factory.file('workers/builder/worker.md'), 'utf8')
+    factory.write('workers/builder/worker.md', text.replaceAll('\n', '\r\n'))
+    expect(factory.load().workers[0]).toMatchObject({ name: 'builder', model: 'opus' })
+  })
+
+  it('does not follow a symbolic link', () => {
+    const factory = copyExample('simple')
+    rmSync(factory.file('stages/plan.md'))
+    symlinkSync(factory.file('stages/build.md'), factory.file('stages/plan.md'))
+    expect(factory.problems()).toEqual([expect.stringMatching(/^factory\.yaml:15: .*is a symbolic link/)])
+  })
+})
+
+describe('parts of the spec Kiln does not have yet', () => {
+  it.each([
+    ['secrets', 'secrets: [API_KEY]', /^secrets: /],
+    ['hooks', 'networkPolicy: {}', /^networkPolicy: /],
+    ['shared settings', 'extends: shared/base', /^extends: /],
+  ])('names %s in factory.yaml', (_, text, expected) => {
+    const factory = copyExample('simple')
+    factory.replace('factory.yaml', 'name: Simple', `name: Simple\n${text}`)
+    expect(factory.load().notYet).toEqual([{ file: 'factory.yaml', line: 4, message: expect.stringMatching(expected) }])
+  })
+
+  it('names folders and worker settings', () => {
+    const factory = copyExample('simple')
+    factory.write('automations/nightly/automation.md', '---\n---\nRun.')
+    factory.write('runners/big.yaml', 'platform: {}\n')
+    factory.write('workers/builder/skills/testing/SKILL.md', 'Test.')
+    factory.replace('workers/builder/worker.md', 'model: opus', 'runner: big')
+    expect(factory.load().notYet.map(({ file }) => file).sort()).toEqual([
+      'automations/',
+      'runners/',
+      'workers/builder/skills/',
+      'workers/builder/worker.md',
+    ])
+  })
+
+  it('names a missing blueprint and a shared one', () => {
+    const none = copyExample('simple')
+    const text = readFileSync(none.file('factory.yaml'), 'utf8')
+    none.write('factory.yaml', text.slice(0, text.indexOf('blueprint:')))
+    expect(none.load()).toMatchObject({ workflow: undefined, notYet: [{ message: expect.stringContaining('no blueprint') }] })
+
+    const shared = copyExample('simple')
+    shared.write('factory.yaml', `${text.slice(0, text.indexOf('blueprint:'))}blueprint:\n  extends: warp/delivery@1\n`)
+    expect(shared.load().notYet).toEqual([expect.objectContaining({ message: expect.stringContaining('shared blueprints') })])
+  })
+
+  it('ignores hidden files and folders the spec does not name', () => {
+    const factory = copyExample('simple')
+    factory.write('workers/.DS_Store', 'x')
+    factory.write('docs/notes.md', 'x')
+    mkdirSync(factory.file('.git'))
+    expect(factory.load().notYet).toEqual([])
+  })
+})
+
+it('keeps the copied spec schemas unchanged', () => {
+  const sums = ['common', 'factory', 'import', 'worker'].map((name) => {
+    const file = path.join(import.meta.dirname, '..', '..', 'src', 'factory', 'spec', `${name}.schema.json`)
+    return createHash('sha256').update(readFileSync(file)).digest('hex').slice(0, 12)
+  })
+  expect(sums).toEqual(['e5cdc4afe10b', '35a1481c3728', 'fc3f08d0489b', '22eedc037b23'])
+})
