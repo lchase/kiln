@@ -51,6 +51,7 @@ program
     'workflow input as key=value, repeatable — validated against the workflow inputSchema',
   )
   .option('--tag <string>', 'opaque correlation tag, stored on the run and echoed by yak pending/status')
+  .option('--run-id <id>', 'use this run id instead of generating one; fails if that run already exists')
   .action(
     async (
       workflow: string,
@@ -61,6 +62,7 @@ program
         from?: string
         input?: string[]
         tag?: string
+        runId?: string
       },
     ) => {
       process.exitCode = await runCommand(workflow, {
@@ -70,6 +72,7 @@ program
         from: options.from,
         input: parseInputPairs(options.input),
         tag: options.tag,
+        runId: options.runId,
       })
     },
   )
