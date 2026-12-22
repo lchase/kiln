@@ -1,9 +1,10 @@
 # Kiln
 
-Monorepo for two packages. Each keeps its own version and changelog.
+Monorepo for the packages below. Kiln and yak each keep their own version and changelog.
 
 - [`@lchase/kiln`](packages/kiln) — run a workflow on any registered repo. [README](packages/kiln/README.md).
 - [`@lchase/yak`](packages/yak) — agentic workflow engine. [README](packages/yak/README.md).
+- [`@lchase/kiln-2`](packages/kiln-2) — Kiln 2.0, in progress and unpublished. [README](packages/kiln-2/README.md).
 
 ```bash
 npm install

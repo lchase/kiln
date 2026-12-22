@@ -1,0 +1,32 @@
+{
+  "name": "@lchase/kiln-2",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Kiln 2.0: takes tasks from ticket to merged pull request.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "kiln2": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/cli.js && vite build",
+    "start": "node dist/cli.js serve",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.ui.json"
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  }
+}

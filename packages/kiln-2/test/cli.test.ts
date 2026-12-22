@@ -1,0 +1,76 @@
+import { spawn, type ChildProcess } from 'node:child_process'
+import { chmod, mkdir, mkdtemp, readdir, stat, writeFile } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { kilnHome } from '../src/settings.js'
+
+const CLI = path.join(import.meta.dirname, '..', 'src', 'cli.ts')
+const TSX = import.meta.resolve('tsx')
+
+describe('kilnHome', () => {
+  it('is ~/.kiln2 unless KILN2_HOME is set', () => {
+    expect(kilnHome({})).toBe(path.join(homedir(), '.kiln2'))
+    expect(kilnHome({ KILN2_HOME: '/data/kiln' })).toBe('/data/kiln')
+  })
+})
+
+describe('kiln2 serve', () => {
+  let home: string
+  let child: ChildProcess | undefined
+
+  beforeEach(async () => {
+    home = await mkdtemp(path.join(tmpdir(), 'kiln2-cli-'))
+  })
+  afterEach(() => {
+    child?.kill('SIGKILL')
+  })
+
+  const run = (...args: string[]) => {
+    const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, KILN_HOME: path.join(home, '.kiln') }
+    delete env.KILN2_HOME
+    const proc = spawn(process.execPath, ['--import', TSX, CLI, ...args], { env })
+    child = proc
+    let output = ''
+    proc.stdout.on('data', (chunk) => (output += chunk))
+    proc.stderr.on('data', (chunk) => (output += chunk))
+    const exited = new Promise<number | null>((resolve) => proc.once('close', resolve))
+    const running = new Promise<string>((resolve, reject) => {
+      proc.stdout.on('data', () => {
+        const url = /http:\/\/\S+/.exec(output)?.[0]
+        if (url) resolve(url)
+      })
+      void exited.then(() => reject(new Error(output)))
+    })
+    running.catch(() => {})
+    return { running, exited, output: () => output, stop: () => proc.kill('SIGTERM') }
+  }
+
+  it("keeps its data in ~/.kiln2 and leaves today's ~/.kiln alone", async () => {
+    const oldHome = path.join(home, '.kiln')
+    await mkdir(oldHome)
+    await writeFile(path.join(oldHome, 'kiln.config.json'), 'not json, so reading it would fail')
+    const before = await stat(oldHome)
+    await chmod(oldHome, 0o000)
+
+    const kiln = run('serve', '--port', '0')
+    expect((await fetch(await kiln.running)).status).not.toBe(404)
+    kiln.stop()
+    expect(await kiln.exited).toBe(0)
+
+    await chmod(oldHome, before.mode)
+    expect((await readdir(home)).sort()).toEqual(['.kiln', '.kiln2'])
+    expect(await readdir(oldHome)).toEqual(['kiln.config.json'])
+    expect((await stat(oldHome)).mtimeMs).toBe(before.mtimeMs)
+  })
+
+  it('explains a bad port and an unknown command', async () => {
+    const badPort = run('serve', '--port', '99999')
+    expect(await badPort.exited).toBe(1)
+    expect(badPort.output()).toContain('--port must be a number')
+
+    const unknown = run('tick')
+    expect(await unknown.exited).toBe(1)
+    expect(unknown.output()).toContain('Usage: kiln2 serve')
+  })
+})
