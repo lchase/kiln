@@ -15,7 +15,7 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.ui.json"
   },
   "engines": {
-    "node": ">=22.12"
+    "node": ">=22.13"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",
