@@ -9,7 +9,8 @@
     "noUncheckedIndexedAccess": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "types": ["vite/client"]
+    "types": ["vite/client"],
+    "paths": { "@/*": ["./ui/*"] }
   },
   "include": ["ui/**/*.ts", "ui/**/*.tsx", "vite.config.ts"]
 }

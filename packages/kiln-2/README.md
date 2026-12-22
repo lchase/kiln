@@ -18,3 +18,9 @@ It can run next to today's Kiln. The two share no code and no data:
 | Home folder     | `~/.kiln` or `$KILN_HOME`   | `~/.kiln2` or `$KILN2_HOME`   |
 | Port            | 4100                        | 4200                          |
 | Branch prefix   | `kiln/` or the issue key    | `kiln2/`                      |
+
+## Themes
+
+The page uses shadcn/ui and Tailwind. Each file in `ui/themes/` is one theme and shows up in the theme picker under its
+file name. To add one, copy a file, rename its `[data-theme='…']`, and change the values. Tests check that it sets every
+value and that text is readable on it. Components use the named values, such as `bg-card`, and never a fixed color.

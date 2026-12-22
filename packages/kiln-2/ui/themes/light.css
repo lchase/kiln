@@ -1,0 +1,28 @@
+[data-theme='light'] {
+  color-scheme: light;
+  --font-sans: 'Source Sans 3 Variable', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+  --radius: 0.5rem;
+  --background: #ffffff;
+  --foreground: #1f2939;
+  --card: #f4f7fd;
+  --card-foreground: #1f2939;
+  --popover: #fafbfe;
+  --popover-foreground: #1f2939;
+  --primary: #6f4cde;
+  --primary-foreground: #ffffff;
+  --secondary: #fafbfe;
+  --secondary-foreground: #1f2939;
+  --muted: #fafbfe;
+  --muted-foreground: #5d6a7d;
+  --accent: #dfe5f2;
+  --accent-foreground: #1f2939;
+  --destructive: #c43058;
+  --border: #d9dfe7;
+  --input: #bfc7d2;
+  --ring: #1f2939;
+  --live: #0075a2;
+  --pass: #007b49;
+  --changes: #a65921;
+  --human: #c2410c;
+}

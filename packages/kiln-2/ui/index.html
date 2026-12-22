@@ -4,6 +4,17 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Kiln 2.0</title>
+    <script>
+      // Sets the theme before the first paint, so the page never flashes another one. Same rule as lib/theme-choice.ts.
+      ;(() => {
+        let choice = null
+        try {
+          choice = localStorage.getItem('kiln2.theme')
+        } catch {}
+        const light = matchMedia('(prefers-color-scheme: light)').matches
+        document.documentElement.dataset.theme = choice === 'system' ? (light ? 'light' : 'dark') : (choice ?? 'dark')
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>
