@@ -7,6 +7,13 @@
   "bin": {
     "yak": "dist/index.js"
   },
+  "exports": {
+    ".": {
+      "types": "./dist/types/lib/index.d.ts",
+      "default": "./dist/lib.js"
+    },
+    "./package.json": "./package.json"
+  },
   "files": [
     "dist",
     "README.md",
@@ -24,7 +31,7 @@
     "node": ">=22.12"
   },
   "scripts": {
-    "build": "tsup src/cli/index.ts --format esm --target node22 --clean",
+    "build": "rm -rf dist && tsc -p tsconfig.lib.json && tsup --entry.index src/cli/index.ts --entry.lib src/lib/index.ts --no-splitting --format esm --target node22",
     "dev": "tsx src/cli/index.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
