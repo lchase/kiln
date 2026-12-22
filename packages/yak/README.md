@@ -27,6 +27,29 @@ and `docs-site/docs/tutorial.md` (a real run that finds and fixes an actual
 bug) for a guided walkthrough — also live at
 [lchase.github.io/yak/docs/tutorial](https://lchase.github.io/yak/docs/tutorial).
 
+## Use from another program
+
+`@lchase/yak` can be imported to start, follow, resume and cancel runs.
+Each run is its own process and keeps going if the program that started it
+exits.
+
+```ts
+import { createRunId, followRun, startRun } from '@lchase/yak'
+
+const cwd = '/path/to/repo'
+const runId = createRunId() // save it before starting: the same id never runs twice
+const run = await startRun({ cwd, runId, workflow: 'workflow.yaml', isolation: 'worktree' })
+
+for await (const { event, position } of followRun(run, { until: run.exited })) {
+  // handle the event and save `position` together
+}
+```
+
+`followRun` delivers every past event, then new ones as they are written.
+After a restart, pass the saved position as `after` to continue with the
+next event. It ends when the run finishes or suspends at a gate. To go on
+from a gate, call `writeAnswer`, then `resumeRun`, then follow again.
+
 ## Capabilities
 
 - **Step kinds:** `command` (streamed shell exec, capture stdout/stderr/

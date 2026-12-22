@@ -21,6 +21,8 @@ export interface RunCommandOptions {
   /** `yak run --isolation worktree --from <ref>`: revision the run
    * worktree is forked from. Requires worktree isolation. */
   from?: string
+  /** `yak run --run-id <id>`: use this id instead of generating one. */
+  runId?: string
 }
 
 /**
@@ -77,6 +79,7 @@ export async function runCommand(workflowPath: string, opts: RunCommandOptions =
       input: opts.input,
       tag: opts.tag,
       from: opts.from,
+      runId: opts.runId,
       // yak#23: emit the run id (and worktree branch) to stderr the moment
       // `run.started` is journalled, so an out-of-process launcher can
       // capture it without waiting for a terminal state. stdout is

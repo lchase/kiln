@@ -45,6 +45,10 @@ export interface ExecuteOptions {
    * `worktreeBase`. Requires `isolation: 'worktree'`. Omit to fork from
    * HEAD. Resume ignores this field and uses the journaled commit. */
   from?: string
+  /** `yak run --run-id <id>`: use this id instead of generating one, so a
+   * launcher can record the run before starting it. Starting the same id
+   * twice fails instead of running the workflow twice. */
+  runId?: string
   /** yak#23: invoked once, immediately after `run.started` is journalled
    * and before any step executes, so an out-of-process launcher can
    * capture the run id without waiting for a terminal state or diffing
@@ -164,7 +168,29 @@ async function materializeRunWorktree(
   await createWorktree(repoRoot, branchName, worktreeBase, worktreePath)
 }
 
-function generateRunId(): string {
+const RUN_ID = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z-[0-9a-f]{4,}$/
+
+/** A caller-chosen id becomes a directory and a branch name, and
+ * `findLatestRunId` sorts ids by their leading timestamp, so it must have
+ * the shape `generateRunId` gives. */
+function requireRunId(runId: string): string {
+  if (!RUN_ID.test(runId)) {
+    throw new Error(`run id "${runId}" is not valid: expected a form like 2026-08-08T14-03-11Z-9f2c`)
+  }
+  return runId
+}
+
+/** Creates the run's directory. `mkdir` without `recursive` fails if it
+ * exists, so of two starts with the same id exactly one runs. */
+async function claimRunDir(runDir: string, runId: string): Promise<void> {
+  await mkdir(path.dirname(runDir), { recursive: true })
+  await mkdir(runDir).catch((err: NodeJS.ErrnoException) => {
+    if (err.code === 'EEXIST') throw new Error(`run ${runId} already exists`)
+    throw err
+  })
+}
+
+export function generateRunId(): string {
   const iso = new Date().toISOString() // e.g. 2026-08-08T14:03:11.123Z
   const [datePart, timePart] = iso.split('T')
   const time = (timePart ?? '').replace(/\.\d+Z$/, '').replace(/:/g, '-')
@@ -186,6 +212,8 @@ export async function executeWorkflowFile(
     throw new Error('--from requires --isolation worktree')
   }
 
+  const runId = opts.runId !== undefined ? requireRunId(opts.runId) : generateRunId()
+
   const raw = await loadWorkflowYaml(workflowPath)
   const workflow = normalizeWorkflow(raw)
   await validateWorkflow(workflow, cwd, isolation)
@@ -199,9 +227,8 @@ export async function executeWorkflowFile(
   // change where this run started.
   const worktreeBase = opts.from !== undefined ? await resolveCommit(cwd, opts.from) : undefined
 
-  const runId = generateRunId()
   const runDir = path.join(runsDir, runId)
-  await mkdir(runDir, { recursive: true })
+  await claimRunDir(runDir, runId)
   await writeFile(path.join(runDir, 'workflow.json'), JSON.stringify(workflow, null, 2), 'utf8')
 
   // The `input` artifact file is written before `run.started` so its hash

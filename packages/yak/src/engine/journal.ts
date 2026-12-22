@@ -2,7 +2,7 @@ import { appendFile, mkdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { ArtifactName, JournalEnvelope, JournalEvent, StepId } from '../ir/types.js'
 
-function journalPath(runDir: string): string {
+export function journalPath(runDir: string): string {
   return path.join(runDir, 'journal.jsonl')
 }
 
