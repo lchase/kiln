@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Ajv2020, type JSONSchemaType } from 'ajv/dist/2020.js'
 import { ApprovalClosedError, type TaskRunner } from './run/runner.js'
+import type { Intake } from './sources/intake.js'
 import type { Answer, TaskDetails, TaskStore } from './store.js'
 
 const MAX_BODY_BYTES = 1024 * 1024
@@ -51,6 +52,8 @@ export interface TaskApi {
   store: TaskStore
   /** Missing until a factory is set up. */
   runner?: TaskRunner
+  /** Missing until a factory is set up. */
+  intake?: Intake
   /** Whoever uses this Kiln. Saved with each answer. */
   user: string
 }
@@ -58,9 +61,10 @@ export interface TaskApi {
 const error = (status: number, message: string): ApiAnswer => ({ status, body: { error: message } })
 
 /** Answers a request under `/api/`. */
-export async function handleApi(req: IncomingMessage, pathname: string, { store, runner, user }: TaskApi): Promise<ApiAnswer> {
+export async function handleApi(req: IncomingMessage, pathname: string, { store, runner, intake, user }: TaskApi): Promise<ApiAnswer> {
   const [, , collection, idText, action, ...rest] = pathname.split('/')
   if (collection === 'factory' && idText === undefined && req.method === 'GET') return readFactory(runner)
+  if (collection === 'sources' && idText === undefined && req.method === 'GET') return { status: 200, body: { sources: intake?.status() ?? [] } }
   if (collection !== 'tasks' || rest.length > 0) return error(404, 'Not found')
 
   if (req.method === 'POST') {

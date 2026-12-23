@@ -2,6 +2,16 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { Ajv2020, type JSONSchemaType } from 'ajv/dist/2020.js'
 
+/** Where work comes from, next to what you add by hand. A source that isn't here is off. */
+export interface SourcesConfig {
+  github?: {
+    /** The label that marks an issue as ready. */
+    label: string
+    /** The most tasks it may add in any 24 hours. Default 10. */
+    newTasksPerDay?: number
+  }
+}
+
 /** `config.json` in Kiln's home folder. */
 export interface Config {
   /** The factory folder. A relative path starts at Kiln's home folder. */
@@ -12,6 +22,7 @@ export interface Config {
   tasksAtOnce?: number
   /** `mock` replays prepared answers and costs nothing. Default: `claude-code`. */
   adapter?: 'claude-code' | 'mock'
+  sources?: SourcesConfig
 }
 
 const SCHEMA: JSONSchemaType<Config> = {
@@ -23,6 +34,24 @@ const SCHEMA: JSONSchemaType<Config> = {
     repos: { type: 'object', required: [], additionalProperties: { type: 'string', minLength: 1 }, nullable: true },
     tasksAtOnce: { type: 'integer', minimum: 1, nullable: true },
     adapter: { type: 'string', enum: ['claude-code', 'mock'], nullable: true },
+    sources: {
+      type: 'object',
+      required: [],
+      additionalProperties: false,
+      nullable: true,
+      properties: {
+        github: {
+          type: 'object',
+          required: ['label'],
+          additionalProperties: false,
+          nullable: true,
+          properties: {
+            label: { type: 'string', minLength: 1, pattern: '^[^,]+$' },
+            newTasksPerDay: { type: 'integer', minimum: 1, nullable: true },
+          },
+        },
+      },
+    },
   },
 }
 

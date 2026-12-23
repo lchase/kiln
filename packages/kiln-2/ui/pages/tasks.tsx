@@ -25,7 +25,7 @@ export function TasksPage({ tasks }: { tasks: TaskSummary[] }) {
         <Empty className="border">
           <EmptyHeader>
             <EmptyTitle>No tasks yet</EmptyTitle>
-            <EmptyDescription>Add the first one, and watch it go through your workflow here.</EmptyDescription>
+            <EmptyDescription>Add the first one, or let Kiln take them from one of your sources, and watch it go through your workflow here.</EmptyDescription>
           </EmptyHeader>
         </Empty>
       ) : (

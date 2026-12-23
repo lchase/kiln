@@ -57,6 +57,31 @@ You can stop and start Kiln at any time. Agents at work carry on without it, and
 starts. It also compares its tasks with what is running once a minute, in case it missed something. A stage whose
 process died, for example because the computer restarted, fails its task with that reason.
 
+## Taking in GitHub issues
+
+Kiln can take in open issues that have a label of your choice. Add this to `config.json`, then restart Kiln:
+
+```json
+"sources": { "github": { "label": "your-label", "newTasksPerDay": 10 } }
+```
+
+About once a minute it looks in every repository of the factory, and adds each issue once, oldest first. It needs to read
+the issues and who may write to the repository. For that it uses `GH_TOKEN` or `GITHUB_TOKEN`, or else the login of the
+GitHub CLI (`gh auth login`). It writes nothing to GitHub.
+
+The Sources page shows whether that works, how many issues wait because `newTasksPerDay` is reached, and which ones were
+skipped and why:
+
+- The author can't write to the repository. An issue tells an agent what to do, so it must come from someone who could
+  change the code anyway. This also skips issues that a bot wrote.
+- It is blocked by an issue that is still open, either with GitHub's own link or with "Blocked by #12" in its text. Kiln
+  looks again every few minutes.
+
+An issue gets one task, ever. Closing it, or taking the label off and putting it back, doesn't start another.
+
+To add a source, implement `Source` in [`src/sources/source.ts`](src/sources/source.ts), and turn it on in
+`src/sources/index.ts`. `test/sources/intake.test.ts` runs the same tests on every source.
+
 ## Next to today's Kiln
 
 It can run next to today's Kiln. The two share no code and no data:

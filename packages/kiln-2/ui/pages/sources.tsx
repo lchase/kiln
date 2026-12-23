@@ -1,0 +1,109 @@
+import type { SourceStatus } from '../../src/task.js'
+import { PageHeader } from '@/components/page-header'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
+import { useNow, type Loaded } from '@/lib/api'
+import { heldLabel, whenLabel } from '@/lib/task-view'
+
+export function SourcesPage({ data, error }: Loaded<{ sources: SourceStatus[] }>) {
+  return (
+    <>
+      <PageHeader title="Sources">Where Kiln finds work by itself. It looks about once a minute.</PageHeader>
+      {error && (
+        <Alert variant="destructive">
+          <AlertTitle>The sources couldn't be loaded</AlertTitle>
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      )}
+      {data?.sources.length === 0 && (
+        <Empty className="border">
+          <EmptyHeader>
+            <EmptyTitle>No source is turned on</EmptyTitle>
+            <EmptyDescription>
+              To take in GitHub issues with a label of yours, add this to config.json in the Kiln home folder, then restart Kiln:
+              <code className="mt-2 block font-mono">{'"sources": { "github": { "label": "your-label" } }'}</code>
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      )}
+      {data?.sources.map((source) => <SourceCard key={source.name} source={source} />)}
+    </>
+  )
+}
+
+function SourceCard({ source }: { source: SourceStatus }) {
+  const now = useNow(60_000)
+  const { title, ready, checkedAt, down, retryAt, problems, held, skipped, addedToday, newTasksPerDay } = source
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{title}</CardTitle>
+        <CardDescription>
+          {ready}. Added {addedToday} of at most {newTasksPerDay} in the last 24 hours.
+          {checkedAt && ` Last looked at ${whenLabel(checkedAt, now)}.`}
+        </CardDescription>
+        <CardAction>
+          <Status source={source} />
+        </CardAction>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        {down && (
+          <Alert variant="destructive">
+            <AlertTitle>Kiln can't take in work from here now</AlertTitle>
+            <AlertDescription>
+              {down} {retryAt ? `Kiln tries again at ${whenLabel(retryAt, now)}.` : 'Kiln tries again every minute.'}
+            </AlertDescription>
+          </Alert>
+        )}
+        {problems.length > 0 && (
+          <Alert variant="destructive">
+            <AlertTitle>Some of it couldn't be read</AlertTitle>
+            <AlertDescription>
+              {problems.map((problem) => (
+                <p key={problem}>{problem}</p>
+              ))}
+            </AlertDescription>
+          </Alert>
+        )}
+        {held > 0 && (
+          <Alert variant="changes">
+            <AlertTitle>{heldLabel(held)}</AlertTitle>
+            <AlertDescription>
+              Kiln adds at most {newTasksPerDay} from here in any 24 hours, and takes the oldest first. Change newTasksPerDay in config.json to allow more.
+            </AlertDescription>
+          </Alert>
+        )}
+        <section className="flex flex-col gap-3 text-sm">
+          <h2 className="font-semibold">Skipped</h2>
+          {skipped.length === 0 && <p className="text-muted-foreground">Nothing that is ready was skipped.</p>}
+          <ul className="flex flex-col gap-3">
+            {skipped.map(({ key, title, url, reason }) => (
+              <li key={key} className="flex flex-col wrap-anywhere">
+                <span>
+                  {url ? (
+                    <a href={url} target="_blank" rel="noreferrer" className="font-semibold underline underline-offset-4">
+                      {title}
+                    </a>
+                  ) : (
+                    <span className="font-semibold">{title}</span>
+                  )}{' '}
+                  <span className="text-muted-foreground">{key}</span>
+                </span>
+                <span>{reason}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      </CardContent>
+    </Card>
+  )
+}
+
+function Status({ source: { checkedAt, down, problems } }: { source: SourceStatus }) {
+  if (!checkedAt) return <Badge variant="outline">Looking for the first time</Badge>
+  if (down) return <Badge variant="destructive">Not working</Badge>
+  if (problems.length > 0) return <Badge variant="destructive">Partly working</Badge>
+  return <Badge variant="pass">Working</Badge>
+}

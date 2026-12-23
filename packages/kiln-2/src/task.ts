@@ -16,20 +16,23 @@ const FINAL_STATES: ReadonlySet<TaskState> = new Set(['done', 'rejected', 'faile
 export const isFinal = (state: TaskState): boolean => FINAL_STATES.has(state)
 
 export interface NewTask {
-  /** Where it came from: `manual`, `jira`, `markdown`. */
+  /** Where it came from: `manual`, or the name of a source such as `github`. */
   source: string
-  /** Names the item within every source, such as `jira:KILN-12`. Adding the
+  /** Names the item within every source, such as `github:owner/repo#12`. Adding the
    * same key again gives the existing task. */
   dedupeKey: string
   repo: string
   title: string
   text: string
+  /** Where it came from, to look at it there. */
+  url?: string
   workflow: string
   /** Dedupe keys of the tasks this one waits for. They may not exist yet. */
   blockedBy?: string[]
 }
 
-export interface Task extends Required<NewTask> {
+export interface Task extends NewTask {
+  blockedBy: string[]
   id: number
   state: TaskState
   /** Why it is in this state, when there is something to say. */
@@ -104,4 +107,34 @@ export interface FactorySummary {
   stages: StageSummary[]
   /** Mistakes in the folder now. Kiln uses the last version without any. */
   problems: string[]
+}
+
+/** Something ready that Kiln didn't add. */
+export interface SkippedItem {
+  key: string
+  title: string
+  url?: string
+  reason: string
+}
+
+/** How a source is doing, as of its last check. */
+export interface SourceStatus {
+  name: string
+  title: string
+  /** What makes something ready, in words. */
+  ready: string
+  newTasksPerDay: number
+  /** How many tasks it added in the last 24 hours. */
+  addedToday: number
+  /** Missing until its first check has ended. */
+  checkedAt?: string
+  /** Why the whole source can't be used now. The rest is then from the last check that worked. */
+  down?: string
+  /** When Kiln tries again, if that is later than usual. */
+  retryAt?: string
+  /** What went wrong with a part of it. */
+  problems: string[]
+  /** How many ready ones wait because the limit is reached. */
+  held: number
+  skipped: SkippedItem[]
 }

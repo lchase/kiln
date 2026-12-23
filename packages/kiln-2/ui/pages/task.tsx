@@ -36,7 +36,13 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
           {stateLabel(summary.state)}
           {stage}
         </Badge>
-        <span>{sourceLabel(summary)}</span>
+        {summary.url ? (
+          <a href={summary.url} target="_blank" rel="noreferrer" className="underline underline-offset-4">
+            {sourceLabel(summary)}
+          </a>
+        ) : (
+          <span>{sourceLabel(summary)}</span>
+        )}
         <span>{summary.repo}</span>
         <span>added {whenLabel(summary.createdAt, now)}</span>
       </PageHeader>

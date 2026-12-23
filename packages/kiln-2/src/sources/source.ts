@@ -1,0 +1,66 @@
+/** One thing in a source that you marked as ready. */
+export interface ReadyItem {
+  /** Names it within its source, always the same way, such as `owner/repo#12`. Kiln adds each key once. */
+  key: string
+  title: string
+  /** Where you can look at it. */
+  url?: string
+}
+
+/** Something that has to be done before an item can start. */
+export interface Blocker {
+  /** Named like an item of the same source. */
+  key: string
+  /** `missing` when the source can't find it. */
+  state: 'open' | 'done' | 'missing'
+}
+
+export interface SourceItem extends ReadyItem {
+  /** `owner/name`. Kiln checks that the factory has it. */
+  repo: string
+  text: string
+  /** However the source keeps them: as links, or in the text. Kiln decides what to do about them. */
+  blockedBy: Blocker[]
+  /** Why Kiln must not work on it, for a reason only this source knows. Kiln shows it, and looks again later. */
+  skip?: string
+}
+
+export interface ReadyList {
+  /** The ones to start first come first. */
+  items: ReadyItem[]
+  /** What couldn't be listed, when the rest could. */
+  problems: string[]
+}
+
+/**
+ * A place that work comes from. It turns its own data, such as labels, statuses
+ * and links, into what Kiln knows. When to ask, never
+ * adding anything twice, limits, and showing what went wrong are the same for
+ * every source, and `Intake` does them.
+ */
+export interface Source {
+  /** Short and fixed, such as `github`. It is saved with each task. */
+  readonly name: string
+  /** What the page calls it, such as `GitHub issues`. */
+  readonly title: string
+  /** What makes something ready, in words. */
+  readonly ready: string
+  /** Everything that is ready now. `repositories` are the ones in the factory, for a source that looks in each. */
+  list(repositories: string[], signal: AbortSignal): Promise<ReadyList>
+  /** One item as it is now. Undefined when it is gone or not ready any more. */
+  read(key: string, signal: AbortSignal): Promise<SourceItem | undefined>
+}
+
+/** The whole source can't be used now, for example because it is down or
+ * refuses the credentials. Any other error is about one item only. */
+export class SourceDownError extends Error {
+  override name = 'SourceDownError'
+
+  constructor(
+    message: string,
+    /** Asking again before this is no use. */
+    readonly retryAt?: Date,
+  ) {
+    super(message)
+  }
+}
