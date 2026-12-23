@@ -1,0 +1,145 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { cancelRun, followRun, runDirFor, startRun, type AdapterId, type JournalEnvelope, type RunRef } from '@lchase/yak'
+import { Ajv2020 } from 'ajv/dist/2020.js'
+import type { WorkStage } from '../factory/types.js'
+import type { Usage } from '../store.js'
+import { stopProcessTree, waitForExit } from './process-tree.js'
+
+/** The spec has no list of tools per worker, so every worker gets these. */
+const TOOLS = ['Read', 'Grep', 'Glob', 'Bash', 'Write', 'Edit']
+const STEP = 'work'
+const OUTPUT = 'output'
+
+export interface VisitOptions {
+  visit: string
+  stage: WorkStage
+  runId: string
+  prompt: string
+  model?: string
+  /** Where the agent works. */
+  worktree: string
+  /** Where the task's runs are kept, outside the worktree so an agent can't commit or delete them. */
+  taskDir: string
+  adapter: AdapterId
+  /** Starts yak. Only tests set it. */
+  command?: [string, ...string[]]
+  signal: AbortSignal
+}
+
+export type VisitResult =
+  | { status: 'finished'; output: Record<string, unknown>; usage: Usage }
+  | { status: 'failed'; reason: string; usage: Usage }
+  | { status: 'cancelled' }
+
+/**
+ * Runs one visit to a stage as its own yak run and waits for the end. When
+ * the run already exists, because Kiln restarted, it only waits for it. An
+ * abort stops the agent and everything it started.
+ */
+export async function runVisit(opts: VisitOptions): Promise<VisitResult> {
+  const ref: RunRef = { cwd: opts.worktree, runId: opts.runId, runsDir: path.join(opts.taskDir, 'runs') }
+  const { pid, exited } = existsSync(path.join(runDirFor(ref), 'journal.jsonl')) ? adopt(ref, opts.signal) : await start(ref, opts)
+
+  let stopping: Promise<void> | undefined
+  const stop = () => (stopping ??= stopProcessTree(pid, () => cancelRun(ref)))
+  opts.signal.addEventListener('abort', stop)
+  if (opts.signal.aborted) void stop()
+
+  const events: JournalEnvelope[] = []
+  try {
+    for await (const { event } of followRun(ref, { until: exited })) events.push(event)
+  } finally {
+    opts.signal.removeEventListener('abort', stop)
+    await stopping
+  }
+  if (stopping) return { status: 'cancelled' }
+  return readResult(ref, opts.stage, events)
+}
+
+async function start(ref: RunRef, opts: VisitOptions): Promise<{ pid: number; exited: Promise<unknown> }> {
+  const workflow = path.join(opts.taskDir, 'visits', `${opts.runId}.json`)
+  mkdirSync(path.dirname(workflow), { recursive: true })
+  writeFileSync(workflow, JSON.stringify(visitWorkflow(opts)))
+  return startRun({ ...ref, workflow, adapter: opts.adapter, input: { visit: opts.visit }, command: opts.command })
+}
+
+function adopt(ref: RunRef, signal: AbortSignal): { pid: number; exited: Promise<unknown> } {
+  const [first] = readFileSync(path.join(runDirFor(ref), 'journal.jsonl'), 'utf8').split('\n')
+  const pid = (JSON.parse(first || '{}') as { pid?: number }).pid
+  if (pid === undefined) throw new Error(`run ${ref.runId} has no usable journal`)
+  return { pid, exited: waitForExit(pid, signal) }
+}
+
+/** The one-step yak workflow for a visit. */
+export function visitWorkflow({ stage, prompt, model }: Pick<VisitOptions, 'stage' | 'prompt' | 'model'>): object {
+  const [artifact] = stage.artifacts
+  return {
+    name: stage.name,
+    version: '1',
+    steps: [
+      {
+        id: STEP,
+        // yak reuses a result when a step and its inputs are the same. The input holds the visit's name, so a
+        // second visit never gets the first one's result.
+        needs: ['input'],
+        produces: OUTPUT,
+        agent: {
+          prompt: { inline: escapeTemplate(prompt) },
+          tools: TOOLS,
+          ...(model !== undefined ? { model } : {}),
+          ...(artifact ? { schema: { inline: withoutDialect(artifact.schema) } } : {}),
+        },
+      },
+    ],
+  }
+}
+
+/** yak fills in `{{ name }}` in prompts. Text from a ticket or a file must reach the agent as it is. */
+function escapeTemplate(text: string): string {
+  return text.replaceAll('{{', '{{"{{"}}')
+}
+
+/** yak checks with an older version of JSON Schema and refuses to read the newer one's name. Kiln checks the
+ * output again with the right version. */
+function withoutDialect({ $schema: _, ...schema }: Record<string, unknown>): Record<string, unknown> {
+  return schema
+}
+
+function readResult(ref: RunRef, stage: WorkStage, events: JournalEnvelope[]): VisitResult {
+  const usage: Usage = { tokens: 0 }
+  let failure: string | undefined
+  for (const event of events) {
+    if (event.t === 'budget.consumed') {
+      usage.tokens += event.tokens
+      if (event.usd !== undefined) usage.usd = (usage.usd ?? 0) + event.usd
+    }
+    if (event.t === 'step.failed') failure = explainFailure(stage, event.failure.reason, event.failure.detail)
+  }
+
+  const last = events.at(-1)
+  if (last?.t !== 'run.finished') {
+    return { status: 'failed', usage, reason: `${stage.name}: its process ended before it was finished` }
+  }
+  if (last.reason === 'cancelled') return { status: 'cancelled' }
+  if (last.status !== 'ok') {
+    return { status: 'failed', usage, reason: failure ?? `${stage.name}: failed without giving a reason` }
+  }
+
+  const value: unknown = JSON.parse(readFileSync(path.join(runDirFor(ref), 'artifacts', `${OUTPUT}.json`), 'utf8'))
+  const [artifact] = stage.artifacts
+  if (!artifact) return { status: 'finished', usage, output: { text: value } }
+
+  const ajv = new Ajv2020({ allErrors: true, strict: false })
+  if (!ajv.validate(artifact.schema, value)) {
+    const detail = ajv.errorsText(ajv.errors, { dataVar: artifact.name })
+    return { status: 'failed', usage, reason: explainFailure(stage, 'schema-invalid', detail) }
+  }
+  return { status: 'finished', usage, output: { [artifact.name]: value } }
+}
+
+function explainFailure(stage: WorkStage, reason: string, detail: string): string {
+  if (reason !== 'schema-invalid') return `${stage.name}: ${detail}`
+  const [artifact] = stage.artifacts
+  return `${stage.name}: its output doesn't match ${artifact?.file ?? 'its definition'}. ${detail.replaceAll('\n', '. ')}`
+}

@@ -1,0 +1,206 @@
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { isAlive } from '../../src/run/process-tree.js'
+import { FAKE_YAK, setup, until } from './setup.js'
+
+const PLAN = { steps: ['Do it'] }
+const kilns: ReturnType<typeof setup>[] = []
+const kiln = (...args: Parameters<typeof setup>) => {
+  const made = setup(...args)
+  kilns.push(made)
+  return made
+}
+afterEach(async () => {
+  for (const { runner, store } of kilns.splice(0)) {
+    runner.close()
+    for (const { id } of store.list()) await runner.cancel(id)
+    store.close()
+  }
+})
+
+describe('TaskRunner with the mock agent', () => {
+  it('takes a task from queued to running to its approval', async () => {
+    const k = kiln({ plan: [PLAN] })
+    const id = k.add()
+    k.runner.wake()
+    await k.runner.idle()
+
+    const task = k.store.get(id)
+    expect(task).toMatchObject({ state: 'waiting', reason: 'Is this plan right?', branch: `kiln2/${id}` })
+    expect(task?.factoryVersion).toBe(k.runner.factoryFor(task!.repo).version)
+    expect(task?.baseCommit).toBe(k.git('rev-parse', 'HEAD'))
+    const history = k.store.history(id)
+    expect(history.map((entry) => (entry.type === 'state' ? entry.to : entry.type))).toEqual([
+      'added', 'running', 'visit.started', 'visit.finished', 'waiting',
+    ])
+    expect(history[3]).toMatchObject({ visit: 'plan#1', output: { plan: PLAN }, usage: { tokens: 15 } })
+  })
+
+  it('runs every stage in one worktree and keeps its own files out of it', async () => {
+    const k = kiln({ plan: [PLAN], build: ['Built it.'] })
+    k.withoutApproval()
+    const id = k.add()
+    k.runner.wake()
+    await k.runner.idle()
+
+    expect(k.store.get(id)).toMatchObject({ state: 'done' })
+    expect(k.store.history(id).findLast((e) => e.type === 'visit.finished')).toMatchObject({ output: { text: 'Built it.' } })
+    expect(readdirSync(k.worktree(id)).sort()).toEqual(['.git', 'README.md', 'test'])
+    expect(k.git('branch', '--list')).toBe('* trunk')
+
+    // The agent sees the task as it was written, and what the plan stage produced.
+    const visits = path.join(k.home, 'tasks', String(id), 'visits')
+    const prompts = readdirSync(visits).map((file) => JSON.parse(readFileSync(path.join(visits, file), 'utf8')))
+    const build = JSON.stringify(prompts.find(({ name }) => name === 'build'))
+    expect(build).toContain('Do it')
+  })
+
+  it('sends a wrong output back to the agent, then goes on', async () => {
+    const k = kiln({ plan: [{ steps: 'none' }, PLAN] })
+    const id = k.add()
+    k.runner.wake()
+    await k.runner.idle()
+    expect(k.store.get(id)?.state).toBe('waiting')
+    expect(k.store.history(id).find((e) => e.type === 'visit.finished')).toMatchObject({ usage: { tokens: 30 } })
+  })
+
+  it('fails the task with the stage and the reason when the output stays wrong', async () => {
+    const k = kiln({ plan: [{ steps: 'none' }] })
+    const id = k.add()
+    k.runner.wake()
+    await k.runner.idle()
+    const reason = expect.stringMatching(/^plan: its output doesn't match schemas\/plan\.json\. .*steps.*must be array/)
+    expect(k.store.get(id)).toMatchObject({ state: 'failed', reason })
+    expect(k.store.history(id)).toContainEqual(expect.objectContaining({ type: 'visit.failed', visit: 'plan#1', reason }))
+  })
+
+  it('finishes on the factory version it started with', async () => {
+    const k = kiln({ plan: [PLAN] })
+    const id = k.add()
+    k.runner.wake()
+    await until(() => k.store.get(id)?.factoryVersion !== undefined)
+    writeFileSync(path.join(k.factoryDir, 'factory.yaml'), 'broken')
+    await k.runner.idle()
+    expect(k.store.get(id)?.state).toBe('waiting')
+  })
+})
+
+describe('TaskRunner refusals', () => {
+  it.each([
+    ['a repository the factory lacks', (k: ReturnType<typeof setup>) => k.runner.factoryFor('a/b'), /doesn't list the repository "a\/b"/],
+    ['a factory with mistakes', (k: ReturnType<typeof setup>) => {
+      writeFileSync(path.join(k.factoryDir, 'factory.yaml'), 'name: x\n')
+      return k.runner.factoryFor('your-name/your-repo')
+    }, /the factory has mistakes:\nfactory\.yaml/],
+    ['a factory Kiln cannot run yet', (k: ReturnType<typeof setup>) => {
+      const file = path.join(k.factoryDir, 'factory.yaml')
+      writeFileSync(file, readFileSync(file, 'utf8').replace('name: Simple', 'name: Simple\nsecrets: [KEY]'))
+      return k.runner.factoryFor('your-name/your-repo')
+    }, /can't run this factory yet.*\nfactory\.yaml:4: secrets/],
+  ])('explains %s', (_, ask, expected) => {
+    expect(() => ask(kiln())).toThrow(expected)
+  })
+
+  it('fails a task whose repository cannot be fetched', async () => {
+    const k = kiln({}, { repos: { 'your-name/your-repo': '/no/such/repo' } })
+    const id = k.add()
+    k.runner.wake()
+    await k.runner.idle()
+    expect(k.store.get(id)).toMatchObject({ state: 'failed', reason: expect.stringMatching(/^git fetch failed: .*no\/such\/repo/) })
+  })
+
+  it('never uses a worktree that holds other work', async () => {
+    const k = kiln({ plan: [PLAN] })
+    const first = k.add()
+    k.runner.wake()
+    await k.runner.idle()
+    writeFileSync(path.join(k.worktree(first), 'mine.txt'), 'unsaved')
+    // As if Kiln had stopped before saving that it made the worktree.
+    const { Repositories } = await import('../../src/run/repos.js')
+    const again = new Repositories(path.join(k.home, 'repos'), { 'your-name/your-repo': k.repo })
+    await expect(again.createWorktree('your-name/your-repo', first, k.worktree(first))).rejects.toThrow(/already holds other work/)
+    expect(existsSync(path.join(k.worktree(first), 'mine.txt'))).toBe(true)
+  })
+})
+
+describe('TaskRunner while agents work', () => {
+  const release = (k: ReturnType<typeof setup>, id: number) => writeFileSync(path.join(k.worktree(id), 'release'), '')
+  const childOf = (k: ReturnType<typeof setup>, id: number) => path.join(k.worktree(id), 'child.pid')
+  const oneStage = (k: ReturnType<typeof setup>) => {
+    const file = path.join(k.factoryDir, 'factory.yaml')
+    writeFileSync(file, readFileSync(file, 'utf8').replace('start: { to: plan }', 'start: { to: build }'))
+  }
+
+  it('starts the next queued task as soon as a place is free', async () => {
+    const k = kiln({}, { command: FAKE_YAK, tasksAtOnce: 2 })
+    oneStage(k)
+    const [a, b, c] = [k.add('a'), k.add('b'), k.add('c')]
+    k.runner.wake()
+    await until(() => existsSync(childOf(k, a)) && existsSync(childOf(k, b)))
+    k.runner.wake()
+    expect(k.store.get(c)?.state).toBe('queued')
+
+    release(k, a)
+    await until(() => existsSync(childOf(k, c)))
+    expect(k.store.list().map(({ state }) => state)).toEqual(['done', 'running', 'running'])
+  })
+
+  it('stops the agent and everything it started when cancelled', async () => {
+    const k = kiln({}, { command: FAKE_YAK })
+    oneStage(k)
+    const id = k.add()
+    const queued = k.add()
+    k.runner.wake()
+    await until(() => existsSync(childOf(k, id)) && k.store.history(id).some((e) => e.type === 'visit.started'))
+    const child = Number(readFileSync(childOf(k, id), 'utf8'))
+    expect(await isAlive(child)).toBe(true)
+
+    expect(await k.runner.cancel(id)).toBe(true)
+    expect(await isAlive(child)).toBe(false)
+    expect(k.store.get(id)?.state).toBe('cancelled')
+    expect(await k.runner.cancel(id)).toBe(false)
+    expect(k.store.get(queued)?.state).toBe('running')
+  })
+
+  it('cancels a task that is still being prepared or waits in the queue', async () => {
+    const k = kiln({ plan: [PLAN] }, { tasksAtOnce: 1 })
+    const [first, second] = [k.add(), k.add()]
+    k.runner.wake()
+    expect(await k.runner.cancel(second)).toBe(true)
+    expect(await k.runner.cancel(first)).toBe(true)
+    expect(k.store.list().map(({ state }) => state)).toEqual(['cancelled', 'cancelled'])
+    expect(k.store.history(second).map(({ type }) => type)).toEqual(['added', 'state'])
+  })
+
+  it('goes on with a run that kept going while Kiln was stopped, and starts nothing twice', async () => {
+    const k = kiln({}, { command: FAKE_YAK })
+    oneStage(k)
+    const id = k.add()
+    k.runner.wake()
+    await until(() => existsSync(childOf(k, id)))
+    k.runner.close()
+
+    const next = k.newRunner()
+    next.wake()
+    release(k, id)
+    await next.idle()
+    await k.runner.idle()
+    expect(k.store.get(id)?.state).toBe('done')
+    expect(k.store.history(id).filter(({ type }) => type === 'visit.started')).toHaveLength(1)
+  })
+
+  it('fails a task whose run disappeared', async () => {
+    const k = kiln({}, { command: FAKE_YAK })
+    oneStage(k)
+    const id = k.add()
+    k.runner.wake()
+    await until(() => existsSync(childOf(k, id)))
+    const [run] = readdirSync(path.join(k.home, 'tasks', String(id), 'runs'))
+    const journal = readFileSync(path.join(k.home, 'tasks', String(id), 'runs', run!, 'journal.jsonl'), 'utf8')
+    process.kill(JSON.parse(journal).pid, 'SIGKILL')
+    process.kill(Number(readFileSync(childOf(k, id), 'utf8')), 'SIGKILL')
+    await k.runner.idle()
+    expect(k.store.get(id)).toMatchObject({ state: 'failed', reason: 'build: its process ended before it was finished' })
+  })
+})

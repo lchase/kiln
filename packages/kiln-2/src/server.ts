@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
+import { handleApi, type TaskApi } from './api.js'
 
 const HOST = '127.0.0.1'
 
@@ -17,6 +18,7 @@ export interface ServerOptions {
   port: number
   /** The built UI: `index.html` and `assets/`. */
   uiDir: string
+  api: TaskApi
 }
 
 export interface RunningServer {
@@ -38,13 +40,18 @@ function send(res: ServerResponse, status: number, type: string, body: string | 
 const sendText = (res: ServerResponse, status: number, text: string) =>
   send(res, status, 'text/plain; charset=utf-8', text)
 
-async function handle(req: IncomingMessage, res: ServerResponse, uiDir: string): Promise<void> {
+async function handle(req: IncomingMessage, res: ServerResponse, uiDir: string, api: TaskApi): Promise<void> {
   if (!isLocalHost(req)) return sendText(res, 403, 'Forbidden')
-  if (req.method !== 'GET' && req.method !== 'HEAD') return sendText(res, 405, 'Method not allowed')
 
   // URL resolves `..` segments, and an encoded slash stays encoded, so the
   // path cannot leave uiDir.
   const { pathname } = new URL(req.url ?? '/', `http://${HOST}`)
+  if (pathname.startsWith('/api/')) {
+    const { status, body } = await handleApi(req, pathname, api)
+    return send(res, status, 'application/json; charset=utf-8', JSON.stringify(body))
+  }
+  if (req.method !== 'GET' && req.method !== 'HEAD') return sendText(res, 405, 'Method not allowed')
+
   // Paths without a file extension are pages, which the UI routes itself.
   const file = path.extname(pathname) ? pathname : '/index.html'
   const body = await readFile(path.join(uiDir, file)).catch(() => undefined)
@@ -64,9 +71,9 @@ async function listen(server: Server, port: number): Promise<number> {
   return (server.address() as AddressInfo).port
 }
 
-export async function startServer({ port, uiDir }: ServerOptions): Promise<RunningServer> {
+export async function startServer({ port, uiDir, api }: ServerOptions): Promise<RunningServer> {
   const server = createServer((req, res) => {
-    handle(req, res, uiDir).catch((err: unknown) => {
+    handle(req, res, uiDir, api).catch((err: unknown) => {
       console.error(err)
       if (!res.headersSent) sendText(res, 500, 'Internal error')
       else res.destroy()

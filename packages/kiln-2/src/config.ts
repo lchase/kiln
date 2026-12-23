@@ -1,0 +1,49 @@
+import { existsSync, readFileSync } from 'node:fs'
+import path from 'node:path'
+import { Ajv2020, type JSONSchemaType } from 'ajv/dist/2020.js'
+
+/** `config.json` in Kiln's home folder. */
+export interface Config {
+  /** The factory folder. A relative path starts at Kiln's home folder. */
+  factory: string
+  /** Where to fetch a repository from, by `owner/name`: a URL or a folder. Default: GitHub. */
+  repos?: Record<string, string>
+  /** How many tasks may run at the same time. Default 3. */
+  tasksAtOnce?: number
+  /** `mock` replays prepared answers and costs nothing. Default: `claude-code`. */
+  adapter?: 'claude-code' | 'mock'
+}
+
+const SCHEMA: JSONSchemaType<Config> = {
+  type: 'object',
+  required: ['factory'],
+  additionalProperties: false,
+  properties: {
+    factory: { type: 'string', minLength: 1 },
+    repos: { type: 'object', required: [], additionalProperties: { type: 'string', minLength: 1 }, nullable: true },
+    tasksAtOnce: { type: 'integer', minimum: 1, nullable: true },
+    adapter: { type: 'string', enum: ['claude-code', 'mock'], nullable: true },
+  },
+}
+
+/** Undefined when there is no `config.json` yet. */
+export function readConfig(home: string): Config | undefined {
+  const file = path.join(home, 'config.json')
+  if (!existsSync(file)) return undefined
+  let value: unknown
+  try {
+    value = JSON.parse(readFileSync(file, 'utf8'))
+  } catch (err) {
+    throw new Error(`${file} isn't valid JSON: ${(err as Error).message}`)
+  }
+  const ajv = new Ajv2020({ allErrors: true })
+  const validate = ajv.compile(SCHEMA)
+  if (!validate(value)) {
+    const problems = (validate.errors ?? []).map(({ instancePath, message, params }) => {
+      const extra = (params as { additionalProperty?: string }).additionalProperty
+      return extra ? `"${extra}" isn't a known setting` : `${instancePath.slice(1) || 'it'} ${message}`
+    })
+    throw new Error(`${file}: ${problems.join('. ')}`)
+  }
+  return { ...value, factory: path.resolve(home, value.factory) }
+}

@@ -12,12 +12,13 @@
     "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/cli.js && vite build",
     "start": "node dist/cli.js serve",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.ui.json"
+    "typecheck": "npm run build:types -w @lchase/yak && tsc --noEmit && tsc -p tsconfig.ui.json"
   },
   "engines": {
     "node": ">=22.13"
   },
   "dependencies": {
+    "@lchase/yak": "0.12.0",
     "ajv": "^8.20.0",
     "yaml": "^2.9.1"
   },

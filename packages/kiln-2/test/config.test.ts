@@ -1,0 +1,26 @@
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { expect, it } from 'vitest'
+import { readConfig } from '../src/config.js'
+
+const home = (text?: string) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'kiln2-config-'))
+  if (text !== undefined) writeFileSync(path.join(dir, 'config.json'), text)
+  return dir
+}
+
+it('reads config.json, with the factory folder relative to the home folder', () => {
+  const dir = home('{ "factory": "factory", "tasksAtOnce": 2 }')
+  expect(readConfig(dir)).toEqual({ factory: path.join(dir, 'factory'), tasksAtOnce: 2 })
+  expect(readConfig(home())).toBeUndefined()
+})
+
+it.each([
+  ['{ "factory": ', /isn't valid JSON/],
+  ['{}', /factory/],
+  ['{ "factory": "f", "taskAtOnce": 2 }', /"taskAtOnce" isn't a known setting/],
+  ['{ "factory": "f", "tasksAtOnce": 0 }', /tasksAtOnce must be >= 1/],
+])('explains a mistake in %s', (text, expected) => {
+  expect(() => readConfig(home(text))).toThrow(expected)
+})

@@ -64,6 +64,16 @@ describe('kiln2', () => {
     expect((await stat(oldHome)).mtimeMs).toBe(before.mtimeMs)
   })
 
+  it('refuses to share its data with a second Kiln, on any port', async () => {
+    const first = run('serve', '--port', '0')
+    await first.running
+    const second = run('serve', '--port', '0')
+    expect(await second.exited).toBe(1)
+    expect(second.output()).toContain('already running with its data in')
+    first.stop()
+    expect(await first.exited).toBe(0)
+  })
+
   it('explains a bad port and an unknown command', async () => {
     const badPort = run('serve', '--port', '99999')
     expect(await badPort.exited).toBe(1)
