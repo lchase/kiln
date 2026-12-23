@@ -20,3 +20,5 @@ It can run next to today's Kiln. The two share no code and no data:
 | Home folder     | `~/.kiln` or `$KILN_HOME`   | `~/.kiln2` or `$KILN2_HOME`   |
 | Port            | 4100                        | 4200                          |
 | Branch prefix   | `kiln/` or the issue key    | `kiln2/`                      |
+
+Node.js >= 22.13, for its built-in SQLite. Node 22 prints a warning that SQLite is experimental.
