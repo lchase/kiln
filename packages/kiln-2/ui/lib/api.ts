@@ -1,0 +1,94 @@
+import { useEffect, useState } from 'react'
+import type { FactorySummary, TaskDetails, TaskSummary } from '../../src/task.js'
+
+/** Asks Kiln, and throws with its own explanation when it refuses. */
+async function call<T>(target: string, init?: RequestInit): Promise<T> {
+  let res: Response
+  try {
+    res = await fetch(`/api/${target}`, init)
+  } catch (err) {
+    if (init?.signal?.aborted) throw err
+    throw new Error("Kiln didn't answer. Check that it is still running.")
+  }
+  const body = (await res.json()) as T & { error?: string }
+  if (!res.ok) throw new Error(body.error ?? `Kiln answered with ${res.status}`)
+  return body
+}
+
+const post = <T>(target: string, body: object) =>
+  call<T>(target, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+
+export const addTask = (task: { repo: string; title: string; text: string }) => post('tasks', task)
+export const cancelTask = (id: number) => post(`tasks/${id}/cancel`, {})
+
+export interface LiveTasks {
+  /** Newest first. Undefined until Kiln has sent them. */
+  tasks?: TaskSummary[]
+  connected: boolean
+}
+
+/** Every task, kept up to date by Kiln. */
+export function useLiveTasks(): LiveTasks {
+  const [byId, setById] = useState<ReadonlyMap<number, TaskSummary>>()
+  const [connected, setConnected] = useState(true)
+
+  useEffect(() => {
+    let events: EventSource | undefined
+    // A browser allows only six open connections to one server, over all tabs. So a hidden tab lets go of its own, and
+    // gets every task again when it is shown.
+    const follow = () => {
+      events?.close()
+      if (document.hidden) return
+      events = new EventSource('/api/events')
+      events.onopen = () => setConnected(true)
+      events.onerror = () => {
+        setConnected(false)
+        // The browser tries again by itself, except after an answer that isn't a stream.
+        if (events?.readyState === EventSource.CLOSED) setTimeout(follow, 2000)
+      }
+      events.onmessage = ({ data }: MessageEvent<string>) => {
+        const changed = JSON.parse(data) as TaskSummary[]
+        setById((before) => new Map([...(before ?? []), ...changed.map((task) => [task.id, task] as const)]))
+      }
+    }
+    follow()
+    document.addEventListener('visibilitychange', follow)
+    return () => {
+      document.removeEventListener('visibilitychange', follow)
+      events?.close()
+    }
+  }, [])
+
+  return { tasks: byId && [...byId.values()].sort((a, b) => b.id - a.id), connected }
+}
+
+export type Loaded<T> = { data?: T; error?: string }
+
+function useLoaded<T>(target: string, version: number): Loaded<T> {
+  const [state, setState] = useState<Loaded<T>>({})
+  useEffect(() => {
+    const abort = new AbortController()
+    call<T>(target, { signal: abort.signal })
+      .then((data) => setState({ data }))
+      .catch((err: Error) => {
+        if (!abort.signal.aborted) setState((before) => ({ ...before, error: err.message }))
+      })
+    return () => abort.abort()
+  }, [target, version])
+  return state
+}
+
+export const useFactory = () => useLoaded<FactorySummary>('factory', 0)
+
+/** `position` is the task's latest history entry. A new one loads it again. */
+export const useTask = (id: number, position: number) => useLoaded<TaskDetails>(`tasks/${id}`, position)
+
+/** The time, for durations that are still running. */
+export function useNow(everyMs = 1000): Date {
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), everyMs)
+    return () => clearInterval(timer)
+  }, [everyMs])
+  return now
+}

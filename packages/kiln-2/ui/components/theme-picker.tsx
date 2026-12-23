@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { useEffect, useId, useState } from 'react'
+import { Field, FieldLabel } from '@/components/ui/field'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { applyChoice, savedChoice, saveChoice } from '@/lib/theme'
 import { SYSTEM } from '@/lib/theme-choice'
 import { THEMES } from '@/themes'
@@ -7,23 +8,27 @@ import { THEMES } from '@/themes'
 const label = (name: string) => name.charAt(0).toUpperCase() + name.slice(1)
 
 export function ThemePicker() {
+  const id = useId()
   const [choice, setChoice] = useState(() => savedChoice(THEMES))
   useEffect(() => applyChoice(choice), [choice])
 
-  // Pressing the selected item gives '', which would leave no theme chosen.
   const choose = (next: string) => {
-    if (next === '') return
     saveChoice(next)
     setChoice(next)
   }
 
   return (
-    <ToggleGroup type="single" variant="outline" size="sm" aria-label="Theme" value={choice} onValueChange={choose}>
-      {[SYSTEM, ...THEMES].map((name) => (
-        <ToggleGroupItem key={name} value={name}>
-          {label(name)}
-        </ToggleGroupItem>
-      ))}
-    </ToggleGroup>
+    <Field className="w-36 md:w-full">
+      <FieldLabel htmlFor={id} className="sr-only md:not-sr-only">
+        Theme
+      </FieldLabel>
+      <NativeSelect id={id} value={choice} onChange={(event) => choose(event.target.value)}>
+        {[SYSTEM, ...THEMES].map((name) => (
+          <NativeSelectOption key={name} value={name}>
+            {label(name)}
+          </NativeSelectOption>
+        ))}
+      </NativeSelect>
+    </Field>
   )
 }

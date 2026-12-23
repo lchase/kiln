@@ -31,17 +31,16 @@ A [factory folder](FACTORY.md) says which workers exist and which stages a task 
    Leave a repository out of `repos` to fetch it from GitHub. Kiln works in its own copy, never in your checkout. Set
    `"adapter": "mock"` to replay prepared answers from `test/fixtures/<stage>/work.json` in the repository, at no cost.
 
-3. Add a task and look at it. The screens for this come later:
+3. Open http://localhost:4200 and add a task. The list and the task's own page change while it runs. A script can do the
+   same over HTTP:
 
    ```bash
    curl localhost:4200/api/tasks -H 'content-type: application/json' \
      -d '{"repo": "your-name/your-repo", "title": "Add a greeting", "text": "Create hello.txt that says hello."}'
-   curl localhost:4200/api/tasks/1
-   curl -X POST localhost:4200/api/tasks/1/cancel -H 'content-type: application/json'
    ```
 
-4. The task stops at its approval, and nothing runs while it waits. Its history has an `approval.opened` entry with the
-   question, and `about` names the visit whose output to judge. Answer with its `visit`:
+4. The task stops at its approval, and nothing runs while it waits. Its page shows the question and what the stage
+   produced. There is no button to answer yet, so name the stage visit and the approval in a request:
 
    ```bash
    curl localhost:4200/api/tasks/1/answer -H 'content-type: application/json' \

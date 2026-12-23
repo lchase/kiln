@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
-import { handleApi, type TaskApi } from './api.js'
+import { handleApi, streamTasks, type TaskApi } from './api.js'
 
 const HOST = '127.0.0.1'
 
@@ -46,6 +46,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, uiDir: string, 
   // URL resolves `..` segments, and an encoded slash stays encoded, so the
   // path cannot leave uiDir.
   const { pathname } = new URL(req.url ?? '/', `http://${HOST}`)
+  if (pathname === '/api/events' && req.method === 'GET') return streamTasks(res, api.store)
   if (pathname.startsWith('/api/')) {
     const { status, body } = await handleApi(req, pathname, api)
     return send(res, status, 'application/json; charset=utf-8', JSON.stringify(body))

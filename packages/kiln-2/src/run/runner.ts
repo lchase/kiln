@@ -3,8 +3,8 @@ import { createRunId, type AdapterId } from '@lchase/yak'
 import { FactoryLibrary } from '../factory/library.js'
 import { formatProblem } from '../factory/problem.js'
 import type { Factory } from '../factory/types.js'
-import { isFinal, type Answer, type HistoryEntry, type Task, type TaskStore } from '../store.js'
-import { nextStep } from './next.js'
+import { isFinal, type Answer, type FactorySummary, type HistoryEntry, type StageSummary, type Task, type TaskStore } from '../store.js'
+import { nextStep, stagesInOrder } from './next.js'
 import { stagePrompt } from './prompt.js'
 import { Repositories } from './repos.js'
 import { runVisit } from './visit.js'
@@ -58,14 +58,32 @@ export class TaskRunner {
     this.#limit = opts.tasksAtOnce ?? 3
   }
 
-  /** The newest valid factory. Throws when it can't run a task for this repository. */
-  factoryFor(repo: string): Factory {
+  /** The newest valid factory. Throws when Kiln can't run it. */
+  #newest(): { factory: Factory; problems: string[] } {
     const { factory, problems } = this.#library.refresh(this.#opts.factoryDir)
     if (!factory) throw new Error(`the factory has mistakes:\n${problems.map(formatProblem).join('\n')}`)
     if (factory.notYet.length > 0) {
       throw new Error(`Kiln can't run this factory yet, because it uses:\n${factory.notYet.map(formatProblem).join('\n')}`)
     }
-    const names = factory.repositories.map(({ owner, name }) => `${owner}/${name}`)
+    return { factory, problems: problems.map(formatProblem) }
+  }
+
+  /** What new tasks run on. Throws when Kiln can't run it. */
+  factory(): FactorySummary {
+    const { factory, problems } = this.#newest()
+    return { name: factory.name, repositories: repositoryNames(factory), stages: summarizeStages(factory), problems }
+  }
+
+  /** The stages of the version that a task runs on. */
+  stagesOf(task: Task): StageSummary[] {
+    const factory = task.factoryVersion ? this.#library.get(task.factoryVersion) : undefined
+    return factory ? summarizeStages(factory) : []
+  }
+
+  /** The newest valid factory. Throws when it can't run a task for this repository. */
+  factoryFor(repo: string): Factory {
+    const { factory } = this.#newest()
+    const names = repositoryNames(factory)
     if (!names.includes(repo)) throw new Error(`the factory doesn't list the repository "${repo}". It has: ${names.join(', ')}`)
     return factory
   }
@@ -221,3 +239,15 @@ export class TaskRunner {
 
 const isOpened = (history: HistoryEntry[], approval: string) =>
   history.some((entry) => entry.type === 'approval.opened' && entry.visit === approval)
+
+const repositoryNames = (factory: Factory) => factory.repositories.map(({ owner, name }) => `${owner}/${name}`)
+
+function summarizeStages({ workflow }: Factory): StageSummary[] {
+  if (!workflow) return []
+  return stagesInOrder(workflow).map(({ name, displayName, worker, gates }) => ({
+    name,
+    displayName,
+    worker,
+    approvals: gates.map((gate) => ({ name: gate.name, question: gate.prompt })),
+  }))
+}

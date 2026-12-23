@@ -1,3 +1,5 @@
+import { readFileSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { startServer, type RunningServer } from '../src/server.js'
 import { REPO, setup } from './run/setup.js'
@@ -15,9 +17,9 @@ describe('/api/tasks', () => {
     kiln.store.close()
   })
 
-  const call = async (path: string, body?: unknown, type = 'application/json') => {
+  const call = async (target: string, body?: unknown, type = 'application/json') => {
     const init = body === undefined ? {} : { method: 'POST', headers: { 'content-type': type }, body: JSON.stringify(body) }
-    const res = await fetch(`${server.url}/api/tasks${path}`, init)
+    const res = await fetch(`${server.url}/api/tasks${target}`, init)
     return { status: res.status, body: (await res.json()) as Record<string, any> }
   }
 
@@ -27,7 +29,8 @@ describe('/api/tasks', () => {
     await kiln.runner.idle()
 
     expect((await call('')).body.tasks).toMatchObject([{ id: 1, state: 'waiting' }])
-    const { task, history } = (await call('/1')).body
+    const { task, history, stages } = (await call('/1')).body
+    expect(stages.map(({ name }: { name: string }) => name)).toEqual(['plan', 'build'])
     expect(task.reason).toBe('Is this plan right?')
     expect(history.at(-1)).toMatchObject({ type: 'state', to: 'waiting' })
 
@@ -50,6 +53,55 @@ describe('/api/tasks', () => {
     const { history } = (await call('/1')).body
     expect(history.filter((e: { type: string }) => e.type === 'approval.answered')).toMatchObject([{ by: 'lawrence' }])
     expect(history.filter((e: { visit?: string; type: string }) => e.type === 'visit.started' && e.visit === 'build#1')).toHaveLength(1)
+  })
+
+  it('sends every task, then each change, to an open page', async () => {
+    await call('', { repo: REPO, title: 'Before', text: '' })
+    await kiln.runner.idle()
+    const res = await fetch(`${server.url}/api/events`)
+    expect(res.headers.get('content-type')).toBe('text/event-stream')
+    const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader()
+    let text = ''
+    const tasksUntil = async (done: (task: Record<string, any>) => boolean) => {
+      for (;;) {
+        const messages = text.split('\n\n').slice(0, -1).map((message) => JSON.parse(message.replace('data: ', '')))
+        if (messages.flat().some(done)) return messages
+        text += (await reader.read()).value ?? ''
+      }
+    }
+    const [first] = await tasksUntil(() => true)
+    expect(first).toMatchObject([{ id: 1, state: 'waiting', visit: 'plan#1', usage: { tokens: 15 } }])
+    expect(first[0]).not.toHaveProperty('text')
+
+    await call('', { repo: REPO, title: 'After', text: '' })
+    const messages = await tasksUntil(({ id, state }) => id === 2 && state === 'waiting')
+    expect(messages.slice(1).flat().map(({ id }) => id)).not.toContain(1)
+    await reader.cancel()
+  })
+
+  it('tells the form which repositories and stages there are, or why there are none', async () => {
+    const ask = async () => {
+      const res = await fetch(`${server.url}/api/factory`)
+      return { status: res.status, body: (await res.json()) as Record<string, any> }
+    }
+    expect(await ask()).toEqual({
+      status: 200,
+      body: {
+        name: 'Simple',
+        repositories: [REPO],
+        stages: [
+          { name: 'plan', worker: 'planner', approvals: [{ name: 'plan_ok', question: 'Is this plan right?' }] },
+          { name: 'build', worker: 'builder', approvals: [] },
+        ],
+        problems: [],
+      },
+    })
+    const file = path.join(kiln.factoryDir, 'factory.yaml')
+    const good = readFileSync(file, 'utf8')
+    writeFileSync(file, 'name: x\n')
+    expect(await ask()).toMatchObject({ status: 200, body: { name: 'Simple', problems: [expect.stringContaining('factory.yaml')] } })
+    writeFileSync(file, good.replace('name: Simple', 'name: Simple\nsecrets: [KEY]'))
+    expect(await ask()).toMatchObject({ status: 422, body: { error: expect.stringContaining('secrets') } })
   })
 
   it('explains what is wrong and adds nothing', async () => {

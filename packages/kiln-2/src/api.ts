@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import type { IncomingMessage } from 'node:http'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Ajv2020, type JSONSchemaType } from 'ajv/dist/2020.js'
 import { ApprovalClosedError, type TaskRunner } from './run/runner.js'
-import type { Answer, TaskStore } from './store.js'
+import type { Answer, TaskDetails, TaskStore } from './store.js'
 
 const MAX_BODY_BYTES = 1024 * 1024
 
@@ -60,6 +60,7 @@ const error = (status: number, message: string): ApiAnswer => ({ status, body: {
 /** Answers a request under `/api/`. */
 export async function handleApi(req: IncomingMessage, pathname: string, { store, runner, user }: TaskApi): Promise<ApiAnswer> {
   const [, , collection, idText, action, ...rest] = pathname.split('/')
+  if (collection === 'factory' && idText === undefined && req.method === 'GET') return readFactory(runner)
   if (collection !== 'tasks' || rest.length > 0) return error(404, 'Not found')
 
   if (req.method === 'POST') {
@@ -68,12 +69,15 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
   } else if (req.method !== 'GET') return error(405, 'Method not allowed')
 
   if (idText === undefined) {
-    return req.method === 'GET' ? { status: 200, body: { tasks: store.list() } } : addTask(await readJson(req), store, runner)
+    return req.method === 'GET' ? { status: 200, body: { tasks: store.list().map((task) => store.summary(task)) } } : addTask(await readJson(req), store, runner)
   }
 
   const task = /^\d{1,15}$/.test(idText) ? store.get(Number(idText)) : undefined
   if (!task) return error(404, `There is no task ${idText}`)
-  if (action === undefined && req.method === 'GET') return { status: 200, body: { task, history: store.history(task.id) } }
+  if (action === undefined && req.method === 'GET') {
+    const details: TaskDetails = { task, history: store.history(task.id), stages: runner?.stagesOf(task) ?? [] }
+    return { status: 200, body: details }
+  }
   if (action === 'cancel' && req.method === 'POST') {
     if (!runner) return error(409, NOT_SET_UP)
     if (await runner.cancel(task.id)) return { status: 200, body: { task: store.get(task.id) } }
@@ -99,6 +103,15 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
 
 const NOT_SET_UP = 'No factory is set up. Add its folder to config.json in the Kiln home folder, then restart Kiln'
 
+function readFactory(runner: TaskRunner | undefined): ApiAnswer {
+  if (!runner) return error(409, NOT_SET_UP)
+  try {
+    return { status: 200, body: runner.factory() }
+  } catch (err) {
+    return error(422, err instanceof Error ? err.message : String(err))
+  }
+}
+
 function addTask(body: unknown, store: TaskStore, runner: TaskRunner | undefined): ApiAnswer {
   if (body instanceof BadBody) return body.answer
   if (!isNewTask(body)) return error(400, 'A task needs "repo", "title" and "text", and nothing else')
@@ -113,6 +126,23 @@ function addTask(body: unknown, store: TaskStore, runner: TaskRunner | undefined
   const { task } = store.add({ ...body, source: 'manual', dedupeKey: `manual:${randomUUID()}`, workflow })
   runner.wake()
   return { status: 201, body: { task: store.get(task.id) } }
+}
+
+/**
+ * Sends every task, then the ones that change, as server-sent events. Each
+ * message is a list of summaries. A page that lost its connection starts
+ * again with every task, so it can't miss a change.
+ */
+export function streamTasks(res: ServerResponse, store: TaskStore): void {
+  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
+  let position = 0
+  const send = () => {
+    const changed = store.changedSince(position)
+    position = changed.at(-1)?.position ?? position
+    res.write(`data: ${JSON.stringify(changed.map((task) => store.summary(task)))}\n\n`)
+  }
+  send()
+  res.on('close', store.onChange(send))
 }
 
 class BadBody {
