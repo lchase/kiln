@@ -67,7 +67,23 @@ Kiln can take in open issues that have a label of your choice. Add this to `conf
 
 About once a minute it looks in every repository of the factory, and adds each issue once, oldest first. It needs to read
 the issues and who may write to the repository. For that it uses `GH_TOKEN` or `GITHUB_TOKEN`, or else the login of the
-GitHub CLI (`gh auth login`). It writes nothing to GitHub.
+GitHub CLI (`gh auth login`).
+
+It writes nothing to GitHub unless you also name labels that show how a task is going:
+
+```json
+"sources": {
+  "github": {
+    "label": "your-label",
+    "statusLabels": { "started": "in progress", "needsYou": "needs me", "inReview": "in review", "done": "done" }
+  }
+}
+```
+
+An issue then has the label for its task's newest status, and Kiln touches no other label. Leave out the ones you don't
+want. `needsYou` also covers a task that failed or is stuck, and a cancelled or rejected task takes its label away.
+`inReview` isn't used yet, because Kiln can't open pull requests yet. This needs write access to issues. When GitHub is
+down, tasks carry on and the newest status is sent later.
 
 The Sources page shows whether that works, how many issues wait because `newTasksPerDay` is reached, and which ones were
 skipped and why:

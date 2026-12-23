@@ -1,6 +1,6 @@
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import type { Redactor } from './redact.js'
-import { isFinal, type HistoryEntry, type HistoryEvent, type NewTask, type Task, type TaskEvent, type TaskState, type TaskSummary } from './task.js'
+import { isFinal, type HistoryEntry, type HistoryEvent, type NewTask, type Progress, type Task, type TaskEvent, type TaskState, type TaskSummary } from './task.js'
 
 export * from './task.js'
 
@@ -63,7 +63,20 @@ const MIGRATIONS = [
   `
   ALTER TABLE tasks ADD COLUMN url TEXT;
   `,
+  // What the task's source was told last. NULL: Kiln tells it nothing. Empty: nothing yet, or that it was taken back.
+  `
+  ALTER TABLE tasks ADD COLUMN progress_sent TEXT;
+  `,
 ]
+
+/** What a task's source should be told. A task that ended without a result takes its last status back. */
+const PROGRESS_NOW = `
+  CASE
+    WHEN state = 'running' OR (state = 'queued' AND factory_version IS NOT NULL) THEN 'started'
+    WHEN state IN ('waiting', 'stuck', 'failed') THEN 'needs you'
+    WHEN state = 'done' THEN 'done'
+    ELSE ''
+  END`
 
 type Row = Record<string, SQLOutputValue>
 
@@ -166,6 +179,28 @@ export class TaskStore {
   /** How many tasks a source has added since then. */
   countAdded(source: string, since: Date): number {
     return Number(this.db.prepare('SELECT COUNT(*) AS n FROM tasks WHERE source = ? AND created_at > ?').get(source, since.toISOString())?.n)
+  }
+
+  /** From now on, keeps track of what this source was told about its unfinished tasks. */
+  followProgress(source: string): void {
+    this.db
+      .prepare(
+        `UPDATE tasks SET progress_sent = '' WHERE source = ? AND progress_sent IS NULL
+           AND state NOT IN ('done', 'rejected', 'failed', 'cancelled')`,
+      )
+      .run(source)
+  }
+
+  /** The tasks whose source doesn't know their newest status. No `progress` means to take the last one back. */
+  unsentProgress(source: string): { id: number; dedupeKey: string; progress?: Progress }[] {
+    return this.db
+      .prepare(`SELECT id, dedupe_key, ${PROGRESS_NOW} AS progress FROM tasks WHERE source = ? AND progress_sent <> ${PROGRESS_NOW} ORDER BY id`)
+      .all(source)
+      .map((row) => ({ id: row.id as number, dedupeKey: row.dedupe_key as string, progress: (row.progress as Progress | '') || undefined }))
+  }
+
+  progressSent(id: number, progress: Progress | undefined): void {
+    this.db.prepare('UPDATE tasks SET progress_sent = ? WHERE id = ?').run(progress ?? '', id)
   }
 
   /** Records what happened to a task and its new state, all or nothing. */

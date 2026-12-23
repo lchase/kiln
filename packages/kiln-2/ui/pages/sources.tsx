@@ -1,11 +1,11 @@
-import type { SourceStatus } from '../../src/task.js'
+import { PROGRESS, type SourceStatus, type StatusUpdatesInfo } from '../../src/task.js'
 import { PageHeader } from '@/components/page-header'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { useNow, type Loaded } from '@/lib/api'
-import { heldLabel, whenLabel } from '@/lib/task-view'
+import { hasProblem, heldLabel, listLabel, whenLabel } from '@/lib/task-view'
 
 export function SourcesPage({ data, error }: Loaded<{ sources: SourceStatus[] }>) {
   return (
@@ -35,7 +35,7 @@ export function SourcesPage({ data, error }: Loaded<{ sources: SourceStatus[] }>
 
 function SourceCard({ source }: { source: SourceStatus }) {
   const now = useNow(60_000)
-  const { title, ready, checkedAt, down, retryAt, problems, held, skipped, addedToday, newTasksPerDay } = source
+  const { title, ready, checkedAt, down, retryAt, problems, held, skipped, addedToday, newTasksPerDay, updates } = source
   return (
     <Card>
       <CardHeader>
@@ -96,14 +96,45 @@ function SourceCard({ source }: { source: SourceStatus }) {
             ))}
           </ul>
         </section>
+        <Updates updates={updates} />
       </CardContent>
     </Card>
   )
 }
 
-function Status({ source: { checkedAt, down, problems } }: { source: SourceStatus }) {
+/** What Kiln tells the source about its tasks. */
+function Updates({ updates }: { updates?: StatusUpdatesInfo }) {
+  const missing = updates ? PROGRESS.filter((progress) => !updates.supported.includes(progress)) : []
+  return (
+    <section className="flex flex-col gap-3 text-sm">
+      <h2 className="font-semibold">Status sent back</h2>
+      {!updates && <p className="text-muted-foreground">Turned off. Kiln only reads from here.</p>}
+      {updates && (
+        <p>
+          Statuses that Kiln shows on the item itself: {listLabel(updates.supported)}.
+          {missing.length > 0 && ` It doesn't show ${listLabel(missing)}.`}
+        </p>
+      )}
+      {updates && (updates.down || updates.problems.length > 0) && (
+        <Alert variant="destructive">
+          <AlertTitle>{updates.unsent === 1 ? "1 task's status isn't sent yet" : `The status of ${updates.unsent} tasks isn't sent yet`}</AlertTitle>
+          <AlertDescription>
+            {updates.down && <p>{updates.down}</p>}
+            {updates.problems.map((problem) => (
+              <p key={problem}>{problem}</p>
+            ))}
+            <p>Your tasks carry on, and Kiln keeps trying.</p>
+          </AlertDescription>
+        </Alert>
+      )}
+    </section>
+  )
+}
+
+function Status({ source }: { source: SourceStatus }) {
+  const { checkedAt, down } = source
   if (!checkedAt) return <Badge variant="outline">Looking for the first time</Badge>
   if (down) return <Badge variant="destructive">Not working</Badge>
-  if (problems.length > 0) return <Badge variant="destructive">Partly working</Badge>
+  if (hasProblem(source)) return <Badge variant="destructive">Partly working</Badge>
   return <Badge variant="pass">Working</Badge>
 }

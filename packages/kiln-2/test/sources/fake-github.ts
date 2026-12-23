@@ -1,4 +1,4 @@
-import { createServer } from 'node:http'
+import { createServer, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
 export interface FakeIssue {
@@ -22,6 +22,8 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
     /** When set, every answer is this. */
     broken: undefined as { status: number; headers?: Record<string, string>; body?: string } | undefined,
     asked: [] as string[],
+    /** Everything Kiln changed, such as `POST /repos/…`. */
+    written: [] as string[],
     url: '',
     close: () => new Promise<void>((resolve) => void server.close(() => resolve())),
   }
@@ -59,14 +61,32 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
     return find(`${repo}#${id}`)
   }
 
-  const server = createServer((req, res) => {
+  /** Adding and removing labels. */
+  const write = async (req: IncomingMessage, url: URL): Promise<unknown> => {
+    const [, , owner, name, , id, , label] = url.pathname.split('/').map(decodeURIComponent)
+    const issue = github.repos[`${owner}/${name}`]?.find(({ number }) => number === Number(id))
+    if (!issue) return undefined
+    issue.labels ??= ['ready']
+    if (req.method === 'POST') {
+      let body = ''
+      for await (const chunk of req) body += String(chunk)
+      issue.labels = [...issue.labels, ...(JSON.parse(body) as { labels: string[] }).labels]
+    } else {
+      if (!issue.labels.includes(label ?? '')) return undefined
+      issue.labels = issue.labels.filter((other) => other !== label)
+    }
+    return issue.labels.map((other) => ({ name: other }))
+  }
+
+  const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost')
     github.asked.push(url.pathname)
     const send = (status: number, body: unknown, headers: Record<string, string> = {}) =>
       res.writeHead(status, { 'content-type': 'application/json', ...headers }).end(typeof body === 'string' ? body : JSON.stringify(body))
     if (github.broken) return void send(github.broken.status, github.broken.body ?? { message: 'broken' }, github.broken.headers)
     if (req.headers.authorization !== `Bearer ${github.token}`) return void send(401, { message: 'Bad credentials' })
-    const body = answer(url)
+    if (req.method !== 'GET') github.written.push(`${req.method} ${decodeURIComponent(url.pathname)}`)
+    const body = req.method === 'GET' ? answer(url) : await write(req, url)
     if (body === undefined) send(404, { message: 'Not Found' })
     else send(200, body)
   })
