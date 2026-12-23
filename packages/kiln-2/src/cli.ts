@@ -13,6 +13,8 @@ import { createRedactor } from './redact.js'
 import { TaskRunner } from './run/runner.js'
 import { startServer } from './server.js'
 import { DEFAULT_PORT, kilnHome } from './settings.js'
+import { Intake } from './sources/intake.js'
+import { createSources } from './sources/index.js'
 import { TaskStore } from './store.js'
 
 const USAGE = `Usage: kiln2 serve [--port ${DEFAULT_PORT}]
@@ -47,17 +49,20 @@ async function serve(port: number): Promise<void> {
   const config = readConfig(home)
   const store = new TaskStore(path.join(home, 'kiln.db'), createRedactor())
   const runner = config && new TaskRunner({ ...config, store, home, factoryDir: config.factory })
+  const intake = runner && new Intake({ store, runner, sources: createSources(config.sources) })
 
   const server = await startServer({
     port,
     uiDir: fileURLToPath(new URL('./ui', import.meta.url)),
-    api: { store, runner, user: userInfo().username },
+    api: { store, runner, intake, user: userInfo().username },
   })
   console.log(`Kiln 2.0 is running at ${server.url} (data in ${home})`)
   if (!config) console.log(`No factory is set up yet. Put its folder in ${path.join(home, 'config.json')}: {"factory": "..."}`)
   runner?.start()
+  intake?.start()
 
   const stop = async () => {
+    intake?.close()
     runner?.close()
     await server.close()
     store.close()

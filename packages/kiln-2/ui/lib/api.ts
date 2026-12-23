@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { Answer, FactorySummary, TaskDetails, TaskSummary } from '../../src/task.js'
+import type { Answer, FactorySummary, SourceStatus, TaskDetails, TaskSummary } from '../../src/task.js'
 
 /** Asks Kiln, and throws with its own explanation when it refuses. */
 async function call<T>(target: string, init?: RequestInit): Promise<T> {
@@ -80,6 +80,18 @@ function useLoaded<T>(target: string, version: number): Loaded<T> {
 }
 
 export const useFactory = () => useLoaded<FactorySummary>('factory', 0)
+
+/** Asks again now and then, because sources change without a task changing. */
+export function useSources(): Loaded<{ sources: SourceStatus[] }> {
+  const [version, setVersion] = useState(0)
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (!document.hidden) setVersion((before) => before + 1)
+    }, 10_000)
+    return () => clearInterval(timer)
+  }, [])
+  return useLoaded('sources', version)
+}
 
 /** `position` is the task's latest history entry. A new one loads it again. */
 export const useTask = (id: number, position: number) => useLoaded<TaskDetails>(`tasks/${id}`, position)

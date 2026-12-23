@@ -25,7 +25,7 @@ export function visitLabel(visit: string): string {
 
 export function sourceLabel({ source, dedupeKey }: Pick<Task, 'source' | 'dedupeKey'>): string {
   if (source === 'manual') return 'Added here'
-  const name = source.charAt(0).toUpperCase() + source.slice(1)
+  const name = source === 'github' ? 'GitHub' : source.charAt(0).toUpperCase() + source.slice(1)
   return `${name} ${dedupeKey.replace(`${source}:`, '')}`
 }
 
@@ -173,3 +173,5 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
     }
   }
 }
+
+export const heldLabel = (held: number) => (held === 1 ? '1 more is ready, and waits for its turn' : `${held} more are ready, and wait for their turn`)

@@ -3,16 +3,19 @@ import { ThemePicker } from '@/components/theme-picker'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { useLiveTasks } from '@/lib/api'
+import { useLiveTasks, useSources } from '@/lib/api'
 import { Link, usePath } from '@/lib/router'
 import { InboxPage } from '@/pages/inbox'
 import { NewTaskPage } from '@/pages/new-task'
+import { SourcesPage } from '@/pages/sources'
 import { TaskPage } from '@/pages/task'
 import { TasksPage } from '@/pages/tasks'
 
 export function App() {
   const path = usePath()
   const { tasks, connected } = useLiveTasks()
+  const sources = useSources()
+  const troubled = sources.data?.sources.filter(({ down, problems }) => down || problems.length > 0).length ?? 0
   const waiting = tasks?.filter(({ state }) => state === 'waiting').length ?? 0
 
   return (
@@ -31,6 +34,14 @@ export function App() {
           <NavLink href="/" active={path === '/' || path.startsWith('/tasks')}>
             Tasks
           </NavLink>
+          <NavLink href="/sources" active={path === '/sources'}>
+            Sources
+            {troubled > 0 && (
+              <Badge variant="destructive" aria-label={`${troubled} with a problem`}>
+                {troubled}
+              </Badge>
+            )}
+          </NavLink>
         </nav>
         <ThemePicker />
       </aside>
@@ -41,7 +52,7 @@ export function App() {
             <AlertDescription>What you see may be out of date. This page keeps trying to connect again.</AlertDescription>
           </Alert>
         )}
-        <Page path={path} tasks={tasks} />
+        <Page path={path} tasks={tasks} sources={sources} />
       </main>
     </div>
   )
@@ -57,9 +68,16 @@ function NavLink({ href, active, children }: { href: string; active: boolean; ch
   )
 }
 
-function Page({ path, tasks }: { path: string; tasks: ReturnType<typeof useLiveTasks>['tasks'] }) {
+interface PageProps {
+  path: string
+  tasks: ReturnType<typeof useLiveTasks>['tasks']
+  sources: ReturnType<typeof useSources>
+}
+
+function Page({ path, tasks, sources }: PageProps) {
   if (path === '/') return tasks && <TasksPage tasks={tasks} />
   if (path === '/inbox') return tasks && <InboxPage tasks={tasks} />
+  if (path === '/sources') return <SourcesPage {...sources} />
   if (path === '/tasks/new') return <NewTaskPage />
 
   const id = Number(/^\/tasks\/(\d+)$/.exec(path)?.[1])

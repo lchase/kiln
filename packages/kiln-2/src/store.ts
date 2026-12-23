@@ -60,6 +60,9 @@ const MIGRATIONS = [
   `
   UPDATE tasks SET state = 'queued', reason = NULL WHERE state = 'waiting';
   `,
+  `
+  ALTER TABLE tasks ADD COLUMN url TEXT;
+  `,
 ]
 
 type Row = Record<string, SQLOutputValue>
@@ -72,6 +75,7 @@ function toTask(row: Row): Task {
     repo: row.repo as string,
     title: row.title as string,
     text: row.text as string,
+    ...(row.url !== null ? { url: row.url as string } : {}),
     workflow: row.workflow as string,
     blockedBy: JSON.parse(row.blocked_by as string) as string[],
     state: row.state as TaskState,
@@ -142,16 +146,26 @@ export class TaskStore {
       const at = new Date().toISOString()
       const { lastInsertRowid } = this.db
         .prepare(
-          `INSERT INTO tasks (source, dedupe_key, repo, title, text, workflow, blocked_by, state, created_at, updated_at, position)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, 0)`,
+          `INSERT INTO tasks (source, dedupe_key, repo, title, text, url, workflow, blocked_by, state, created_at, updated_at, position)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, 0)`,
         )
-        .run(task.source, task.dedupeKey, task.repo, task.title, task.text, task.workflow, JSON.stringify(task.blockedBy), at, at)
+        .run(task.source, task.dedupeKey, task.repo, task.title, task.text, task.url ?? null, task.workflow, JSON.stringify(task.blockedBy), at, at)
       const id = Number(lastInsertRowid)
       this.append(id, at, { type: 'added' })
       return { task: this.require(id), created: true }
     })
     if (added.created) this.changed()
     return added
+  }
+
+  /** Whether a task was ever added for this key. Ignores case, as repository names and issue keys do. */
+  has(dedupeKey: string): boolean {
+    return this.db.prepare('SELECT 1 FROM tasks WHERE dedupe_key = ? COLLATE NOCASE').get(this.redactor.text(dedupeKey)) !== undefined
+  }
+
+  /** How many tasks a source has added since then. */
+  countAdded(source: string, since: Date): number {
+    return Number(this.db.prepare('SELECT COUNT(*) AS n FROM tasks WHERE source = ? AND created_at > ?').get(source, since.toISOString())?.n)
   }
 
   /** Records what happened to a task and its new state, all or nothing. */

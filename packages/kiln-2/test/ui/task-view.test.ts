@@ -17,6 +17,7 @@ describe('labels', () => {
   it('names the source with its key', () => {
     expect(sourceLabel({ source: 'manual', dedupeKey: 'manual:abc' })).toBe('Added here')
     expect(sourceLabel({ source: 'jira', dedupeKey: 'jira:KILN-12' })).toBe('Jira KILN-12')
+    expect(sourceLabel({ source: 'github', dedupeKey: 'github:me/app#12' })).toBe('GitHub me/app#12')
   })
 
   it('shows the price, or the tokens when the agent gave none', () => {

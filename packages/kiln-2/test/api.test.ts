@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { startServer, type RunningServer } from '../src/server.js'
+import { Intake } from '../src/sources/intake.js'
 import { REPO, setup } from './run/setup.js'
 
 describe('/api/tasks', () => {
@@ -102,6 +103,18 @@ describe('/api/tasks', () => {
     expect(await ask()).toMatchObject({ status: 200, body: { name: 'Simple', problems: [expect.stringContaining('factory.yaml')] } })
     writeFileSync(file, good.replace('name: Simple', 'name: Simple\nsecrets: [KEY]'))
     expect(await ask()).toMatchObject({ status: 422, body: { error: expect.stringContaining('secrets') } })
+  })
+
+  it('tells the page how the sources are doing', async () => {
+    const ask = async (url: string) => (await (await fetch(`${url}/api/sources`)).json()) as { sources: unknown[] }
+    expect(await ask(server.url)).toEqual({ sources: [] })
+
+    const source = { name: 'made-up', title: 'Made up', ready: 'Everything', list: async () => ({ items: [], problems: ['One part is broken'] }), read: async () => undefined }
+    const intake = new Intake({ store: kiln.store, runner: kiln.runner, sources: [{ source, newTasksPerDay: 3 }] })
+    await intake.check()
+    const withSource = await startServer({ port: 0, uiDir: kiln.home, api: { store: kiln.store, runner: kiln.runner, intake, user: 'lawrence' } })
+    expect(await ask(withSource.url)).toMatchObject({ sources: [{ name: 'made-up', newTasksPerDay: 3, held: 0, problems: ['One part is broken'] }] })
+    await withSource.close()
   })
 
   it('explains what is wrong and adds nothing', async () => {
