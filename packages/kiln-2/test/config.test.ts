@@ -22,6 +22,7 @@ it.each([
   ['{ "factory": "f", "taskAtOnce": 2 }', /"taskAtOnce" isn't a known setting/],
   ['{ "factory": "f", "tasksAtOnce": 0 }', /tasksAtOnce must be >= 1/],
   ['{ "factory": "f", "sources": { "github": {} } }', /sources\/github must have required property 'label'/],
+  ['{ "factory": "f", "sources": { "github": { "label": "a", "statusLabels": { "stuck": "b" } } } }', /"stuck" isn't a known setting/],
   ['{ "factory": "f", "sources": { "gitlab": {} } }', /"gitlab" isn't a known setting/],
 ])('explains a mistake in %s', (text, expected) => {
   expect(() => readConfig(home(text))).toThrow(expected)

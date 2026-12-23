@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { HistoryEntry, StageSummary, Task, TaskSummary } from '../../src/task.js'
-import { costLabel, describeEntry, durationLabel, openApproval, outputsOf, pathOf, sourceLabel, totals, visitLabel, whenLabel, whyClosed } from '../../ui/lib/task-view.js'
+import { costLabel, describeEntry, durationLabel, listLabel, openApproval, outputsOf, pathOf, sourceLabel, totals, visitLabel, whenLabel, whyClosed } from '../../ui/lib/task-view.js'
 
 const NOW = new Date(2026, 11, 23, 14, 30)
 const at = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000).toISOString()
@@ -18,6 +18,11 @@ describe('labels', () => {
     expect(sourceLabel({ source: 'manual', dedupeKey: 'manual:abc' })).toBe('Added here')
     expect(sourceLabel({ source: 'jira', dedupeKey: 'jira:KILN-12' })).toBe('Jira KILN-12')
     expect(sourceLabel({ source: 'github', dedupeKey: 'github:me/app#12' })).toBe('GitHub me/app#12')
+  })
+
+  it('lists words as a sentence does', () => {
+    expect(listLabel(['started'])).toBe('started')
+    expect(listLabel(['started', 'needs you', 'done'])).toBe('started, needs you and done')
   })
 
   it('shows the price, or the tokens when the agent gave none', () => {

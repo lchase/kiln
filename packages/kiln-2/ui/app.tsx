@@ -5,6 +5,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useLiveTasks, useSources } from '@/lib/api'
 import { Link, usePath } from '@/lib/router'
+import { hasProblem } from '@/lib/task-view'
 import { InboxPage } from '@/pages/inbox'
 import { NewTaskPage } from '@/pages/new-task'
 import { SourcesPage } from '@/pages/sources'
@@ -15,12 +16,12 @@ export function App() {
   const path = usePath()
   const { tasks, connected } = useLiveTasks()
   const sources = useSources()
-  const troubled = sources.data?.sources.filter(({ down, problems }) => down || problems.length > 0).length ?? 0
+  const troubled = sources.data?.sources.filter(hasProblem).length ?? 0
   const waiting = tasks?.filter(({ state }) => state === 'waiting').length ?? 0
 
   return (
     <div className="flex min-h-svh flex-col md:flex-row">
-      <aside className="flex shrink-0 items-center gap-4 border-b bg-card p-4 md:w-58 md:flex-col md:items-stretch md:gap-6 md:border-r md:border-b-0">
+      <aside className="flex shrink-0 flex-wrap items-center gap-4 border-b bg-card p-4 md:w-58 md:flex-col md:flex-nowrap md:items-stretch md:gap-6 md:border-r md:border-b-0">
         <span className="px-2 font-semibold">Kiln 2.0</span>
         <nav aria-label="Main" className="flex flex-1 gap-1 md:flex-col">
           <NavLink href="/inbox" active={path === '/inbox'}>

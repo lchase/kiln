@@ -7,6 +7,7 @@ import { GitHubIssues } from '../../src/sources/github.js'
 import { Intake, type IntakeOptions } from '../../src/sources/intake.js'
 import { SourceDownError, type Source, type SourceItem } from '../../src/sources/source.js'
 import { TaskStore } from '../../src/store.js'
+import { PROGRESS, type Progress } from '../../src/task.js'
 import { startFakeGitHub, type FakeIssue } from './fake-github.js'
 
 const REPO = 'your-name/your-repo'
@@ -43,6 +44,8 @@ interface World {
   put(number: number, item?: { title?: string; text?: string; ready?: boolean; blockedBy?: number; blockerDone?: boolean }): void
   key(number: number): string
   setDown(down: boolean): void
+  /** The status that the source shows for the item. */
+  shown(number: number): string | undefined
   close(): Promise<void>
 }
 
@@ -53,6 +56,14 @@ class MadeUpSource implements Source {
   readonly ready = 'Whatever the test says'
   readonly items = new Map<string, SourceItem>()
   down = false
+  readonly shown = new Map<string, Progress | undefined>()
+  readonly report = {
+    supported: PROGRESS,
+    send: async (key: string, progress?: Progress) => {
+      if (this.down) throw new SourceDownError('It is down.')
+      this.shown.set(key, progress)
+    },
+  }
 
   constructor(name = 'made-up') {
     this.name = name
@@ -81,9 +92,12 @@ async function madeUpWorld(): Promise<World> {
       else source.items.delete(key)
     },
     setDown: (down) => void (source.down = down),
+    shown: (number) => source.shown.get(`item-${number}`),
     close: async () => {},
   }
 }
+
+const STATUS_LABELS = { started: 'kiln: started', 'needs you': 'kiln: needs you', 'in review': 'kiln: in review', done: 'kiln: done' }
 
 async function githubWorld(): Promise<World> {
   const issues: FakeIssue[] = []
@@ -94,13 +108,19 @@ async function githubWorld(): Promise<World> {
     else issues.push(issue)
   }
   return {
-    source: new GitHubIssues({ label: 'ready', api: github.url, token: async () => github.token }),
+    source: new GitHubIssues({ label: 'ready', statusLabels: STATUS_LABELS, api: github.url, token: async () => github.token }),
     key: (number) => `${REPO}#${number}`,
     put(number, { title, text, ready = true, blockedBy, blockerDone } = {}) {
       put({ number, title, body: text, labels: ready ? ['ready'] : [], blockedBy: blockedBy === undefined ? [] : [`${REPO}#${blockedBy}`] })
       if (blockedBy !== undefined) put({ number: blockedBy, labels: [], state: blockerDone ? 'closed' : 'open' })
     },
     setDown: (down) => void (github.broken = down ? { status: 502, body: '<html>' } : undefined),
+    shown(number) {
+      const labels = issues.find((issue) => issue.number === number)?.labels ?? []
+      const shown = labels.filter((label) => label.startsWith('kiln: ')).map((label) => label.slice(6))
+      expect(shown.length).toBeLessThan(2)
+      return shown[0]
+    },
     close: github.close,
   }
 }
@@ -204,6 +224,45 @@ describe.each([
     await vi.waitFor(() => expect(store.list()).toHaveLength(2))
     await vi.waitFor(() => expect(statusOf(intake).down).toBeUndefined())
   })
+
+  it('is told how its task is going', async () => {
+    world.put(1)
+    const intake = intakeOf([world.source])
+    intake.start()
+    await vi.waitFor(() => expect(store.list()).toHaveLength(1))
+    expect(world.shown(1)).toBeUndefined()
+    for (const [state, shown] of [['running', 'started'], ['waiting', 'needs you'], ['running', 'started'], ['stuck', 'needs you'], ['done', 'done']] as const) {
+      store.record(1, { state })
+      await vi.waitFor(() => expect(world.shown(1)).toBe(shown))
+    }
+    await vi.waitFor(() => expect(statusOf(intake).updates).toEqual({ supported: PROGRESS, unsent: 0, problems: [] }))
+  })
+
+  it('shows no status any more when the task was cancelled', async () => {
+    world.put(1)
+    intakeOf([world.source]).start()
+    await vi.waitFor(() => expect(store.list()).toHaveLength(1))
+    store.record(1, { state: 'running' })
+    await vi.waitFor(() => expect(world.shown(1)).toBe('started'))
+    store.record(1, { state: 'cancelled' })
+    await vi.waitFor(() => expect(world.shown(1)).toBeUndefined())
+  })
+
+  it('gets the newest status once it is back, also after Kiln restarted', async () => {
+    world.put(1)
+    const intake = intakeOf([world.source], { checkEveryMs: 20 })
+    intake.start()
+    await vi.waitFor(() => expect(store.list()).toHaveLength(1))
+    world.setDown(true)
+    store.record(1, { state: 'running' })
+    store.record(1, { state: 'done' })
+    await vi.waitFor(() => expect(statusOf(intake).updates).toMatchObject({ unsent: 1, down: expect.any(String) }))
+    intake.close()
+
+    world.setDown(false)
+    intakeOf([world.source]).start()
+    await vi.waitFor(() => expect(world.shown(1)).toBe('done'))
+  })
 })
 
 describe('Intake', () => {
@@ -246,6 +305,34 @@ describe('Intake', () => {
     await vi.waitFor(() => expect(statusOf(intake).retryAt).toBeDefined())
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(list).toHaveBeenCalledTimes(1)
+  })
+
+  it('sends the other statuses when one fails, and says which', async () => {
+    const source = new MadeUpSource()
+    const { send } = source.report
+    source.report.send = async (key, progress) => {
+      if (key === 'a') throw new Error('it is locked')
+      return send(key, progress)
+    }
+    const intake = intakeOf([source])
+    for (const key of ['a', 'b']) store.add({ source: 'made-up', dedupeKey: `made-up:${key}`, repo: REPO, title: key, text: '', workflow: 'Simple' })
+    intake.start()
+    for (const id of [1, 2]) store.record(id, { state: 'running' })
+    await vi.waitFor(() => expect(source.shown.get('b')).toBe('started'))
+    expect(statusOf(intake).updates).toMatchObject({ unsent: 1, problems: ['a: it is locked'] })
+    expect(statusOf(intake).updates?.down).toBeUndefined()
+  })
+
+  it('leaves alone what ended before status updates were turned on, and tasks from elsewhere', async () => {
+    const source = new MadeUpSource()
+    store.add({ source: 'made-up', dedupeKey: 'made-up:old', repo: REPO, title: 'old', text: '', workflow: 'Simple' })
+    store.record(1, { state: 'done' })
+    store.add({ source: 'manual', dedupeKey: 'manual:x', repo: REPO, title: 'x', text: '', workflow: 'Simple' })
+    store.add({ source: 'made-up', dedupeKey: 'made-up:new', repo: REPO, title: 'new', text: '', workflow: 'Simple' })
+    intakeOf([source]).start()
+    for (const id of [2, 3]) store.record(id, { state: 'running' })
+    await vi.waitFor(() => expect(source.shown.get('new')).toBe('started'))
+    expect([...source.shown.keys()]).toEqual(['new'])
   })
 
   it('adds nothing once it is closed', async () => {
