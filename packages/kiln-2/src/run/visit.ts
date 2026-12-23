@@ -85,8 +85,13 @@ const hasJournal = (ref: RunRef) => existsSync(path.join(runDirFor(ref), 'journa
 
 async function adopt(ref: RunRef, signal: AbortSignal): Promise<Followed> {
   const [first] = readFileSync(path.join(runDirFor(ref), 'journal.jsonl'), 'utf8').split('\n')
-  const pid = (JSON.parse(first || '{}') as { pid?: number }).pid
-  if (pid === undefined) throw new Error(`run ${ref.runId} has no usable journal`)
+  let pid: number | undefined
+  try {
+    pid = (JSON.parse(first ?? '') as { pid?: number }).pid
+  } catch {
+    // The computer stopped while yak wrote this.
+  }
+  if (pid === undefined) throw new Error(`run ${ref.runId} was cut off before it did anything`)
   return { pid, exited: waitForExit(pid, ref.runId, signal), wasAlive: await isAlive(pid, ref.runId) }
 }
 

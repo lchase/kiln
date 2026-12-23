@@ -1,8 +1,9 @@
-import { spawn } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawn } from 'node:child_process'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { isAlive } from '../../src/run/process-tree.js'
+import { Repositories } from '../../src/run/repos.js'
 import { FAKE_YAK, setup, until } from './setup.js'
 
 const PLAN = { steps: ['Do it'] }
@@ -233,10 +234,55 @@ describe('TaskRunner refusals', () => {
     await k.runner.idle()
     writeFileSync(path.join(k.worktree(first), 'mine.txt'), 'unsaved')
     // As if Kiln had stopped before saving that it made the worktree.
-    const { Repositories } = await import('../../src/run/repos.js')
     const again = new Repositories(path.join(k.home, 'repos'), { 'your-name/your-repo': k.repo })
     await expect(again.createWorktree('your-name/your-repo', first, k.worktree(first))).rejects.toThrow(/already holds other work/)
     expect(existsSync(path.join(k.worktree(first), 'mine.txt'))).toBe(true)
+  })
+})
+
+describe('TaskRunner after the computer stopped while git worked', () => {
+  /** Kiln up to the point where it asks git for the worktree. */
+  const cutOff = async (left: (git: (...args: string[]) => void, worktree: string, copy: string) => void) => {
+    const k = kiln({ plan: [PLAN] })
+    const id = k.add()
+    k.store.record(id, { state: 'running' })
+    const copy = path.join(k.home, 'repos', 'your-name', 'your-repo.git')
+    mkdirSync(copy, { recursive: true })
+    const git = (...args: string[]) => execFileSync('git', ['-C', copy, ...args])
+    git('init', '--quiet', '--bare')
+    git('fetch', '--quiet', k.repo, '+refs/heads/*:refs/remotes/origin/*')
+    mkdirSync(path.dirname(k.worktree(id)), { recursive: true })
+    writeFileSync(`${k.worktree(id)}.unfinished`, '')
+    left(git, k.worktree(id), copy)
+    k.runner.wake()
+    await k.runner.idle()
+    expect(k.store.get(id)).toMatchObject({ state: 'waiting' })
+    expect(readFileSync(path.join(k.worktree(id), 'README.md'), 'utf8')).toBe('A throwaway repository.\n')
+  }
+
+  it('makes the worktree again when only its branch was there', () =>
+    cutOff((git) => git('branch', 'kiln2/1', 'refs/remotes/origin/trunk')))
+
+  it('makes the worktree again when half of its files were there', () =>
+    cutOff((git, worktree) => {
+      git('worktree', 'add', '--quiet', '-b', 'kiln2/1', worktree, 'refs/remotes/origin/trunk')
+      writeFileSync(path.join(worktree, 'README.md'), 'A thr')
+    }))
+
+  it('clears the locks that git left', () =>
+    cutOff((_, __, copy) => {
+      writeFileSync(path.join(copy, 'config.lock'), '')
+      writeFileSync(path.join(copy, 'refs', 'remotes', 'origin', 'trunk.lock'), '')
+    }))
+
+  it('never takes over a branch that it did not make', async () => {
+    const k = kiln({ plan: [PLAN] })
+    const first = k.add()
+    k.runner.wake()
+    await k.runner.idle()
+    rmSync(k.worktree(first), { recursive: true })
+    const again = new Repositories(path.join(k.home, 'repos'), { 'your-name/your-repo': k.repo })
+    await expect(again.createWorktree('your-name/your-repo', first, k.worktree(first))).rejects.toThrow(/branch kiln2\/1 already exists/)
   })
 })
 

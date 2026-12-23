@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { BRANCH_PREFIX } from '../settings.js'
+import { stopProcessesWith } from './process-tree.js'
 
 export interface Worktree {
   path: string
@@ -18,6 +19,7 @@ export interface Worktree {
 export class Repositories {
   /** Work on one copy happens one step at a time, because git locks it. */
   readonly #queues = new Map<string, Promise<unknown>>()
+  readonly #cleaned = new Set<string>()
 
   constructor(
     private readonly dir: string,
@@ -40,16 +42,44 @@ export class Repositories {
     }
     const copy = path.join(this.dir, `${repo}.git`)
     const git = (...args: string[]) => runGit(copy, args, signal)
+    await this.#cleanUp(copy)
     await this.#fetch(repo, copy, git)
 
     const main = await git('rev-parse', '--verify', 'refs/remotes/origin/HEAD^{commit}')
     const branch = `${BRANCH_PREFIX}${taskId}`
+    const hasBranch = async () => (await git('branch', '--list', branch)) !== ''
+
+    // There while git makes the worktree. One left behind means it was cut off, before anyone could work there.
+    const unfinished = `${worktree}.unfinished`
+    if (existsSync(unfinished)) {
+      rmSync(worktree, { recursive: true, force: true })
+      await git('worktree', 'prune')
+      if (await hasBranch()) await git('branch', '--quiet', '-D', branch)
+      rmSync(unfinished)
+    }
+
     if (existsSync(worktree)) return { path: worktree, branch, base: await this.#unused(worktree, main, signal) }
+    if (await hasBranch()) throw new Error(`the branch ${branch} already exists in ${copy}. Rename it, then add the task again`)
 
     mkdirSync(path.dirname(worktree), { recursive: true })
+    writeFileSync(unfinished, '')
     await git('worktree', 'prune')
     await git('worktree', 'add', '--quiet', '-b', branch, worktree, main)
+    rmSync(unfinished)
     return { path: worktree, branch, base: main }
+  }
+
+  /** Once per start, clears what git left in Kiln's copy when Kiln or the computer stopped. Git itself can still be at
+   * work. Only one Kiln uses this folder, so it is never another one's. */
+  async #cleanUp(copy: string): Promise<void> {
+    if (this.#cleaned.has(copy) || !existsSync(copy)) return
+    await stopProcessesWith(` -C ${copy} `)
+    rmSync(path.join(copy, 'config.lock'), { force: true })
+    // Agents never change these, so no lock here belongs to one that is still at work.
+    const fetched = path.join(copy, 'refs', 'remotes')
+    const files = existsSync(fetched) ? readdirSync(fetched, { recursive: true, encoding: 'utf8' }) : []
+    for (const file of files) if (file.endsWith('.lock')) rmSync(path.join(fetched, file), { force: true })
+    this.#cleaned.add(copy)
   }
 
   /** Every step can be repeated, so being cut off halfway does no harm. */
@@ -83,7 +113,7 @@ async function runGit(cwd: string, args: string[], signal?: AbortSignal): Promis
   // A question from git would wait forever, since nobody is there to answer it.
   const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' }
   try {
-    const { stdout } = await promisify(execFile)('git', args, { cwd, env, signal, maxBuffer: 1 << 26 })
+    const { stdout } = await promisify(execFile)('git', ['-C', cwd, ...args], { env, signal, maxBuffer: 1 << 26 })
     return stdout.trim()
   } catch (err) {
     signal?.throwIfAborted()
