@@ -6,25 +6,28 @@ interface ProcessRow {
   pid: number
   parent: number
   group: number
+  command: string
 }
 
 /** Running processes. One that has ended but was not cleaned up by its
  * parent still has a pid, and is left out. */
 async function listProcesses(): Promise<ProcessRow[]> {
-  const { stdout } = await promisify(execFile)('ps', ['-A', '-o', 'pid=,ppid=,pgid=,stat='], { maxBuffer: 1 << 26 })
+  const { stdout } = await promisify(execFile)('ps', ['-A', '-ww', '-o', 'pid=,ppid=,pgid=,stat=,args='], { maxBuffer: 1 << 26 })
   return stdout.split('\n').flatMap((line) => {
-    const [pid, parent, group, stat] = line.trim().split(/\s+/)
-    return stat && !stat.startsWith('Z') ? [{ pid: Number(pid), parent: Number(parent), group: Number(group) }] : []
+    const [, pid, parent, group, stat, command = ''] = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s*(.*)$/.exec(line) ?? []
+    return stat && !stat.startsWith('Z') ? [{ pid: Number(pid), parent: Number(parent), group: Number(group), command }] : []
   })
 }
 
-export async function isAlive(pid: number): Promise<boolean> {
-  return (await listProcesses()).some((row) => row.pid === pid)
+/** Whether the process is there and `argument` is in its command. After a
+ * restart of the machine, another program can have the pid of an old run. */
+export async function isAlive(pid: number, argument = ''): Promise<boolean> {
+  return (await listProcesses()).some((row) => row.pid === pid && row.command.includes(argument))
 }
 
 /** Resolves once the process is gone. For one that this process did not start. */
-export async function waitForExit(pid: number, signal: AbortSignal): Promise<void> {
-  while (!signal.aborted && (await isAlive(pid))) await sleep(1000, undefined, { signal }).catch(() => {})
+export async function waitForExit(pid: number, argument: string, signal: AbortSignal): Promise<void> {
+  while (!signal.aborted && (await isAlive(pid, argument))) await sleep(1000, undefined, { signal }).catch(() => {})
 }
 
 /** Adds everything the known processes started, directly or not, including what moved to its own group. */

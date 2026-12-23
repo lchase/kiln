@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { isFinal, type HistoryEntry, type Task, type TaskDetails, type TaskSummary } from '../../src/task.js'
+import { AnswerForm } from '@/components/answer-form'
 import { PageHeader } from '@/components/page-header'
+import { StageOutput } from '@/components/stage-output'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -8,14 +10,15 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { cancelTask, useNow, useTask } from '@/lib/api'
 import { Link } from '@/lib/router'
 import {
-  costLabel, describeEntry, durationLabel, pathOf, sourceLabel, stateLabel, stateTone, tokensLabel, visitLabel, whenLabel,
-  type PathStep,
+  costLabel, describeEntry, durationLabel, openApproval, outputsOf, pathOf, sourceLabel, stateLabel, stateTone,
+  tokensLabel, visitLabel, whenLabel, type PathStep,
 } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
 
 export function TaskPage({ summary }: { summary: TaskSummary }) {
   const { data, error } = useTask(summary.id, summary.position)
   const now = useNow()
+  const approval = data && openApproval(data)
   const stage = summary.visit && !isFinal(summary.state) ? ` · ${visitLabel(summary.visit)}` : ''
 
   return (
@@ -38,6 +41,17 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
         <span>added {whenLabel(summary.createdAt, now)}</span>
       </PageHeader>
       <Outcome task={summary} />
+      {approval && (
+        <Card>
+          <CardHeader>
+            <CardTitle>{approval.question}</CardTitle>
+            <CardDescription>Waiting for your answer. Nothing runs until you give it.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <AnswerForm key={approval.visit} taskId={summary.id} approval={approval.visit} />
+          </CardContent>
+        </Card>
+      )}
       {error && (
         <Alert variant="destructive">
           <AlertTitle>The task's details couldn't be loaded</AlertTitle>
@@ -102,15 +116,15 @@ function CancelButton({ id }: { id: number }) {
 }
 
 function Outcome({ task: { state, reason } }: { task: Pick<Task, 'state' | 'reason'> }) {
-  if (!reason) return null
+  // An open question has its own form.
+  if (!reason || state === 'waiting') return null
   const titles: Partial<Record<Task['state'], string>> = {
-    waiting: 'Waiting for your answer',
     failed: 'Why it failed',
     stuck: 'Why it is stuck',
     rejected: 'Why it was rejected',
   }
   return (
-    <Alert variant={state === 'failed' || state === 'stuck' ? 'destructive' : state === 'waiting' ? 'changes' : 'default'}>
+    <Alert variant={state === 'failed' || state === 'stuck' ? 'destructive' : 'default'}>
       <AlertTitle>{titles[state] ?? stateLabel(state)}</AlertTitle>
       <AlertDescription>{reason}</AlertDescription>
     </Alert>
@@ -155,9 +169,7 @@ function Path({ steps }: { steps: PathStep[] }) {
 }
 
 function Outputs({ history }: { history: HistoryEntry[] }) {
-  const outputs = history.flatMap((entry) =>
-    entry.type === 'visit.finished' ? Object.entries(entry.output).map(([name, value]) => ({ visit: entry.visit, name, value })) : [],
-  )
+  const outputs = outputsOf(history)
   return (
     <Card className="gap-4">
       <CardHeader>
@@ -166,15 +178,8 @@ function Outputs({ history }: { history: HistoryEntry[] }) {
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {outputs.length === 0 && <p className="text-sm text-muted-foreground">Nothing yet.</p>}
-        {outputs.map(({ visit, name, value }) => (
-          <section key={`${visit}/${name}`} className="flex flex-col gap-2">
-            <h3 className="text-sm">
-              <span className="font-mono">{name}</span> <span className="text-muted-foreground">from {visitLabel(visit)}</span>
-            </h3>
-            <pre className="max-h-96 overflow-auto rounded-md bg-muted p-3 font-mono text-xs wrap-anywhere whitespace-pre-wrap" tabIndex={0}>
-              {typeof value === 'string' ? value : JSON.stringify(value, null, 2)}
-            </pre>
-          </section>
+        {outputs.map((output) => (
+          <StageOutput key={`${output.visit}/${output.name}`} {...output} />
         ))}
       </CardContent>
     </Card>
