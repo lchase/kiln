@@ -27,13 +27,9 @@ export type NextStep =
  * before it starts, through the factory's `notYet` list.
  */
 export function nextStep(workflow: Group, history: HistoryEntry[]): NextStep {
-  let name = onlyTarget(workflow.start)
-  while (name !== 'end') {
-    const stage = workflow.stages.find((candidate) => candidate.name === name)
-    if (stage?.kind !== 'work') throw new Error(`Kiln can't run the stage "${name}" yet`)
-
+  for (const stage of stagesInOrder(workflow)) {
     // Without loops, a stage is visited once.
-    const visit = `${name}#1`
+    const visit = `${stage.name}#1`
     const started = history.find((entry) => entry.type === 'visit.started' && entry.visit === visit)
     if (started?.type !== 'visit.started') return { type: 'start', visit, stage }
     if (!history.some((entry) => entry.type === 'visit.finished' && entry.visit === visit)) {
@@ -47,9 +43,20 @@ export function nextStep(workflow: Group, history: HistoryEntry[]): NextStep {
       // A rejected task has ended, so an answer here is always a yes.
       if (!has('approval.answered')) return { type: 'waiting', approval, opened: has('approval.opened') }
     }
-    name = onlyTarget(stage.to)
   }
   return { type: 'done' }
+}
+
+/** The stages of a straight workflow, first to last. Throws on any other. */
+export function stagesInOrder(workflow: Group): WorkStage[] {
+  const stages: WorkStage[] = []
+  for (let name = onlyTarget(workflow.start); name !== 'end'; ) {
+    const stage = workflow.stages.find((candidate) => candidate.name === name)
+    if (stage?.kind !== 'work') throw new Error(`Kiln can't run the stage "${name}" yet`)
+    stages.push(stage)
+    name = onlyTarget(stage.to)
+  }
+  return stages
 }
 
 function onlyTarget(routes: Group['start']): string {

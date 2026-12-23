@@ -1,0 +1,245 @@
+import { useState } from 'react'
+import { isFinal, type HistoryEntry, type Task, type TaskDetails, type TaskSummary } from '../../src/task.js'
+import { PageHeader } from '@/components/page-header'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { cancelTask, useNow, useTask } from '@/lib/api'
+import { Link } from '@/lib/router'
+import {
+  costLabel, describeEntry, durationLabel, pathOf, sourceLabel, stateLabel, stateTone, tokensLabel, visitLabel, whenLabel,
+  type PathStep,
+} from '@/lib/task-view'
+import { cn } from '@/lib/utils'
+
+export function TaskPage({ summary }: { summary: TaskSummary }) {
+  const { data, error } = useTask(summary.id, summary.position)
+  const now = useNow()
+  const stage = summary.visit && !isFinal(summary.state) ? ` · ${visitLabel(summary.visit)}` : ''
+
+  return (
+    <>
+      <PageHeader
+        title={summary.title}
+        above={
+          <Link href="/" className="text-sm hover:underline">
+            ← Tasks
+          </Link>
+        }
+        actions={!isFinal(summary.state) && <CancelButton id={summary.id} />}
+      >
+        <Badge variant={stateTone(summary.state)}>
+          {stateLabel(summary.state)}
+          {stage}
+        </Badge>
+        <span>{sourceLabel(summary)}</span>
+        <span>{summary.repo}</span>
+        <span>added {whenLabel(summary.createdAt, now)}</span>
+      </PageHeader>
+      <Outcome task={summary} />
+      {error && (
+        <Alert variant="destructive">
+          <AlertTitle>The task's details couldn't be loaded</AlertTitle>
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      )}
+      {data && (
+        <div className="grid items-start gap-5 lg:grid-cols-[15rem_1fr] xl:grid-cols-[15rem_1fr_16rem]">
+          <Path steps={pathOf(data, now)} />
+          <div className="flex min-w-0 flex-col gap-5">
+            <Outputs history={data.history} />
+            <History history={data.history} now={now} />
+            <Card>
+              <CardHeader>
+                <CardTitle>The task</CardTitle>
+              </CardHeader>
+              <CardContent className="text-sm wrap-anywhere whitespace-pre-wrap">{data.task.text || 'No description.'}</CardContent>
+            </Card>
+          </div>
+          <Facts details={data} summary={summary} now={now} />
+        </div>
+      )}
+    </>
+  )
+}
+
+/** Stopping can't be undone, so it asks once more. */
+function CancelButton({ id }: { id: number }) {
+  const [step, setStep] = useState<'idle' | 'asking' | 'stopping'>('idle')
+  const [problem, setProblem] = useState<string>()
+
+  const cancel = () => {
+    setStep('stopping')
+    setProblem(undefined)
+    cancelTask(id).catch((err: Error) => {
+      setProblem(err.message)
+      setStep('idle')
+    })
+  }
+
+  if (step === 'idle') {
+    return (
+      <>
+        {problem && <span className="text-sm text-destructive">{problem}</span>}
+        <Button variant="outline" onClick={() => setStep('asking')}>
+          Cancel task
+        </Button>
+      </>
+    )
+  }
+  return (
+    <>
+      <span className="text-sm">Stop it for good?</span>
+      <Button variant="outline" disabled={step === 'stopping'} onClick={() => setStep('idle')}>
+        Keep going
+      </Button>
+      <Button autoFocus disabled={step === 'stopping'} onClick={cancel}>
+        {step === 'stopping' ? 'Stopping' : 'Stop task'}
+      </Button>
+    </>
+  )
+}
+
+function Outcome({ task: { state, reason } }: { task: Pick<Task, 'state' | 'reason'> }) {
+  if (!reason) return null
+  const titles: Partial<Record<Task['state'], string>> = {
+    waiting: 'Waiting for your answer',
+    failed: 'Why it failed',
+    stuck: 'Why it is stuck',
+    rejected: 'Why it was rejected',
+  }
+  return (
+    <Alert variant={state === 'failed' || state === 'stuck' ? 'destructive' : state === 'waiting' ? 'changes' : 'default'}>
+      <AlertTitle>{titles[state] ?? stateLabel(state)}</AlertTitle>
+      <AlertDescription>{reason}</AlertDescription>
+    </Alert>
+  )
+}
+
+const DOTS: Record<PathStep['state'], string> = {
+  done: 'bg-pass',
+  now: 'bg-primary ring-4 ring-primary/30',
+  failed: 'bg-destructive',
+  later: 'border-2 border-input',
+}
+const STEP_NAMES: Record<PathStep['state'], string> = { done: 'done', now: 'now', failed: 'did not finish', later: 'not yet' }
+
+function Path({ steps }: { steps: PathStep[] }) {
+  return (
+    <Card className="gap-4">
+      <CardHeader>
+        <CardTitle>Path</CardTitle>
+      </CardHeader>
+      <CardContent>
+        {steps.length === 0 && <p className="text-sm text-muted-foreground">No stage has started yet.</p>}
+        <ol>
+          {steps.map((step) => (
+            <li key={step.key} className="group flex gap-3">
+              <div className="flex flex-col items-center">
+                <span className={cn('mt-1 size-3.5 shrink-0 rounded-full', DOTS[step.state])} />
+                <span className="w-0.5 flex-1 bg-border group-last:hidden" />
+              </div>
+              <div className="flex min-w-0 flex-col pb-4 text-sm group-last:pb-0">
+                <span className={cn('font-semibold wrap-anywhere', step.state === 'later' && 'text-muted-foreground')}>
+                  {step.name} <span className="sr-only">{STEP_NAMES[step.state]}</span>
+                </span>
+                <span className="text-xs text-muted-foreground">{step.detail}</span>
+              </div>
+            </li>
+          ))}
+        </ol>
+      </CardContent>
+    </Card>
+  )
+}
+
+function Outputs({ history }: { history: HistoryEntry[] }) {
+  const outputs = history.flatMap((entry) =>
+    entry.type === 'visit.finished' ? Object.entries(entry.output).map(([name, value]) => ({ visit: entry.visit, name, value })) : [],
+  )
+  return (
+    <Card className="gap-4">
+      <CardHeader>
+        <CardTitle>What each stage produced</CardTitle>
+        <CardDescription>Checked by Kiln before work moves on, where the stage defines its output</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        {outputs.length === 0 && <p className="text-sm text-muted-foreground">Nothing yet.</p>}
+        {outputs.map(({ visit, name, value }) => (
+          <section key={`${visit}/${name}`} className="flex flex-col gap-2">
+            <h3 className="text-sm">
+              <span className="font-mono">{name}</span> <span className="text-muted-foreground">from {visitLabel(visit)}</span>
+            </h3>
+            <pre className="max-h-96 overflow-auto rounded-md bg-muted p-3 font-mono text-xs wrap-anywhere whitespace-pre-wrap" tabIndex={0}>
+              {typeof value === 'string' ? value : JSON.stringify(value, null, 2)}
+            </pre>
+          </section>
+        ))}
+      </CardContent>
+    </Card>
+  )
+}
+
+function History({ history, now }: { history: HistoryEntry[]; now: Date }) {
+  return (
+    <Card className="gap-4">
+      <CardHeader>
+        <CardTitle>History</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <ol className="flex flex-col gap-3">
+          {history.map((entry) => {
+            const line = describeEntry(entry)
+            return (
+              line && (
+                <li key={entry.position} className="flex gap-3 text-sm">
+                  <time
+                    dateTime={entry.at}
+                    title={new Date(entry.at).toLocaleString()}
+                    className="w-20 shrink-0 font-mono text-xs leading-5 text-muted-foreground"
+                  >
+                    {whenLabel(entry.at, now)}
+                  </time>
+                  <div className="flex min-w-0 flex-col">
+                    <span className="text-xs font-semibold text-muted-foreground">{line.who}</span>
+                    <span className="wrap-anywhere">{line.text}</span>
+                  </div>
+                </li>
+              )
+            )
+          })}
+        </ol>
+      </CardContent>
+    </Card>
+  )
+}
+
+function Facts({ details: { task }, summary, now }: { details: TaskDetails; summary: TaskSummary; now: Date }) {
+  const end = isFinal(summary.state) ? Date.parse(summary.updatedAt) : now.getTime()
+  const facts = [
+    ['Time', durationLabel(end - Date.parse(task.createdAt))],
+    ['Tokens', tokensLabel(summary.usage.tokens)],
+    ['Cost', summary.usage.usd === undefined ? '–' : costLabel(summary.usage)],
+    ['Workflow', task.workflow],
+    ['Branch', task.branch ?? '–'],
+    ['Factory version', task.factoryVersion?.slice(0, 7) ?? '–'],
+  ]
+  return (
+    <Card className="gap-4">
+      <CardHeader>
+        <CardTitle>Run</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
+          {facts.map(([name, value]) => (
+            <div key={name} className="contents">
+              <dt className="text-muted-foreground">{name}</dt>
+              <dd className="text-right wrap-anywhere">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      </CardContent>
+    </Card>
+  )
+}

@@ -1,79 +1,8 @@
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import type { Redactor } from './redact.js'
+import { isFinal, type HistoryEntry, type HistoryEvent, type NewTask, type Task, type TaskEvent, type TaskState, type TaskSummary } from './task.js'
 
-export type TaskState =
-  | 'queued'
-  | 'running'
-  /** An approval is open. */
-  | 'waiting'
-  /** Kiln cannot go on without help, for example at a visit cap. */
-  | 'stuck'
-  | 'done'
-  | 'rejected'
-  | 'failed'
-  | 'cancelled'
-
-const FINAL_STATES: ReadonlySet<TaskState> = new Set(['done', 'rejected', 'failed', 'cancelled'])
-export const isFinal = (state: TaskState): boolean => FINAL_STATES.has(state)
-
-export interface NewTask {
-  /** Where it came from: `manual`, `jira`, `markdown`. */
-  source: string
-  /** Names the item within every source, such as `jira:KILN-12`. Adding the
-   * same key again gives the existing task. */
-  dedupeKey: string
-  repo: string
-  title: string
-  text: string
-  workflow: string
-  /** Dedupe keys of the tasks this one waits for. They may not exist yet. */
-  blockedBy?: string[]
-}
-
-export interface Task extends Required<NewTask> {
-  id: number
-  state: TaskState
-  /** Why it is in this state, when there is something to say. */
-  reason?: string
-  createdAt: string
-  updatedAt: string
-  /** The factory version it runs on from start to end. Set when it starts. */
-  factoryVersion?: string
-  /** Its git branch, and the commit that branch started from. */
-  branch?: string
-  baseCommit?: string
-  /** Position of its latest history entry. */
-  position: number
-}
-
-/** What a visit cost. `usd` is missing when the agent reported none. */
-export interface Usage {
-  tokens: number
-  usd?: number
-}
-
-export type Answer = 'approve' | 'reject'
-
-/** Something that happened to a task. `visit` names one visit to a stage,
- * such as `delivery#1/implement#2`: the second Implement in the first
- * Delivery. An approval adds its own name to the visit it is about, such as
- * `plan#1/plan_ok`. Each of these can happen once per visit. */
-export type TaskEvent =
-  | { type: 'visit.started'; visit: string; runId: string }
-  | { type: 'visit.finished'; visit: string; output: Record<string, unknown>; usage?: Usage }
-  | { type: 'visit.failed'; visit: string; reason: string; usage?: Usage }
-  /** `about` is the visit whose output is to be judged. */
-  | { type: 'approval.opened'; visit: string; about: string; question: string }
-  | { type: 'approval.answered'; visit: string; answer: Answer; by: string; note?: string }
-
-export type HistoryEvent = { type: 'added' } | { type: 'state'; from: TaskState; to: TaskState; reason?: string } | TaskEvent
-
-export type HistoryEntry = HistoryEvent & {
-  /** Rises with every entry, across all tasks. */
-  position: number
-  taskId: number
-  at: string
-}
+export * from './task.js'
 
 export interface TaskChange {
   events?: TaskEvent[]
@@ -176,6 +105,7 @@ const isUniqueViolation = (err: unknown) => (err as { errcode?: number }).errcod
  */
 export class TaskStore {
   private readonly db: DatabaseSync
+  private readonly listeners = new Set<() => void>()
 
   constructor(
     file: string,
@@ -196,10 +126,16 @@ export class TaskStore {
     this.db.close()
   }
 
+  /** Calls `listener` after every saved change, until the returned function is called. */
+  onChange(listener: () => void): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
   /** Adds a task, or gives the existing one with the same `dedupeKey`. */
   add(input: NewTask): { task: Task; created: boolean } {
     const task = this.redactor.json({ ...input, blockedBy: input.blockedBy ?? [] })
-    return this.transaction(() => {
+    const added = this.transaction(() => {
       const existing = this.db.prepare('SELECT * FROM tasks WHERE dedupe_key = ?').get(task.dedupeKey)
       if (existing) return { task: toTask(existing), created: false }
 
@@ -214,12 +150,14 @@ export class TaskStore {
       this.append(id, at, { type: 'added' })
       return { task: this.require(id), created: true }
     })
+    if (added.created) this.changed()
+    return added
   }
 
   /** Records what happened to a task and its new state, all or nothing. */
   record(id: number, change: TaskChange): Task {
     const { events = [], state, reason, factoryVersion, branch, baseCommit } = this.redactor.json(change)
-    return this.transaction(() => {
+    const task = this.transaction(() => {
       const before = this.require(id)
       const at = new Date().toISOString()
       this.db
@@ -231,12 +169,14 @@ export class TaskStore {
       for (const event of events) this.append(id, at, event)
 
       if (state !== undefined && (state !== before.state || reason !== before.reason)) {
-        if (FINAL_STATES.has(before.state)) throw new Error(`task ${id} is already ${before.state}`)
+        if (isFinal(before.state)) throw new Error(`task ${id} is already ${before.state}`)
         this.db.prepare('UPDATE tasks SET state = ?, reason = ? WHERE id = ?').run(state, reason ?? null, id)
         this.append(id, at, { type: 'state', from: before.state, to: state, ...(reason !== undefined ? { reason } : {}) })
       }
       return this.require(id)
     })
+    this.changed()
+    return task
   }
 
   get(id: number): Task | undefined {
@@ -259,8 +199,26 @@ export class TaskStore {
     return this.db.prepare('SELECT * FROM tasks WHERE position > ? ORDER BY position').all(position).map(toTask)
   }
 
+  summary({ text: _, ...task }: Task): TaskSummary {
+    const last = this.db
+      .prepare("SELECT visit FROM history WHERE task_id = ? AND type = 'visit.started' ORDER BY position DESC LIMIT 1")
+      .get(task.id)
+    const cost = this.db
+      .prepare("SELECT SUM(data ->> '$.usage.tokens') AS tokens, SUM(data ->> '$.usage.usd') AS usd FROM history WHERE task_id = ?")
+      .get(task.id)
+    return {
+      ...task,
+      ...(last ? { visit: last.visit as string } : {}),
+      usage: { tokens: Number(cost?.tokens ?? 0), ...(cost?.usd != null ? { usd: cost.usd as number } : {}) },
+    }
+  }
+
   history(id: number): HistoryEntry[] {
     return this.db.prepare('SELECT * FROM history WHERE task_id = ? ORDER BY position').all(id).map(toEntry)
+  }
+
+  private changed(): void {
+    for (const listener of this.listeners) listener()
   }
 
   private append(taskId: number, at: string, event: HistoryEvent): void {
