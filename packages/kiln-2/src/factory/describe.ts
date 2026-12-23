@@ -1,0 +1,46 @@
+import { formatProblem } from './problem.js'
+import type { Factory, Group, Route } from './types.js'
+
+/** A factory as text: its workers, its stages, and where each stage can go next. */
+export function describeFactory(factory: Factory): string {
+  const lines = [`${factory.name} (version ${factory.version})`, '', 'Workers']
+  for (const { name, role, model } of factory.workers) lines.push(`  ${name}: ${role}${model ? `, ${model}` : ''}`)
+
+  if (factory.workflow) lines.push('', 'Stages', ...describeGroup(factory.workflow, '  '))
+  if (factory.notYet.length > 0) {
+    lines.push('', "Kiln can't run this factory yet, because it uses:")
+    lines.push(...factory.notYet.map((problem) => `  ${formatProblem(problem)}`))
+  }
+  return lines.join('\n')
+}
+
+function describeGroup(group: Group, indent: string): string[] {
+  return [
+    ...describeRoutes('start', group.start, indent),
+    ...group.stages.flatMap((stage) => {
+      const details =
+        stage.kind === 'work'
+          ? [stage.worker, ...stage.artifacts.map(({ name }) => `produces ${name}`)]
+          : stage.kind === 'group'
+            ? [`led by ${stage.group.worker}`, ...(stage.group.parallel ? ['all at once'] : [])]
+            : ['shared blueprint']
+      details.push(...stage.gates.map(({ name }) => `asks for approval: ${name}`))
+      return [
+        ...describeRoutes(`${stage.name} (${details.join(', ')})`, stage.to, indent),
+        ...(stage.kind === 'group' ? describeGroup(stage.group, `${indent}  `) : []),
+      ]
+    }),
+  ]
+}
+
+function describeRoutes(from: string, routes: Route[], indent: string): string[] {
+  const [first] = routes
+  if (routes.length === 1 && first?.when === undefined) return [`${indent}${from} -> ${first?.to}`]
+  return [
+    `${indent}${from}`,
+    ...routes.map((route) => {
+      const why = route.rule ? `if ${route.rule.text}` : route.otherwise ? 'otherwise' : `foreman decides: ${route.when}`
+      return `${indent}  -> ${route.to} (${why}${route.maxVisits ? `, at most ${route.maxVisits} times` : ''})`
+    }),
+  ]
+}

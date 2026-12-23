@@ -1,0 +1,309 @@
+import { Ajv2020 } from 'ajv/dist/2020.js'
+import { UnusablePathError, type FactoryFiles } from './files.js'
+import type { Problem } from './problem.js'
+import { isSchema, parseRule, ruleMismatch, type Rule } from './rules.js'
+import { checkSchema } from './schemas.js'
+import type { Artifact, Gate, Group, JsonSchema, Route, Stage, Worker } from './types.js'
+import { YamlSource, type Path } from './yaml-source.js'
+
+const END = 'end'
+
+/** What Kiln records when an approval is answered. A reject ends the task, so no route sees it. */
+const GATE_ANSWER = objectOf('answer', ['approve', 'revise'])
+/** Why a group was entered, for the rules on its `start`. */
+const GROUP_ENTRY = objectOf('reason', ['new', 'changes_requested', 'main_moved'])
+
+// These shapes are certain once `factory.yaml` has passed the spec's schema.
+type RawEdges = string | { stage: string; when: string; 'x-kiln'?: unknown }[]
+interface RawScope {
+  worker: string
+  start: { to: RawEdges }
+  stages: Record<string, RawStage>
+}
+interface RawStage extends Partial<RawScope> {
+  to: RawEdges
+  displayName?: string | null
+  inputs?: string
+  outputs?: string
+  prompt?: string | { file: string }
+  extends?: unknown
+  gates?: Record<string, { when?: string; prompt: string; outputs: string }>
+  'x-kiln'?: unknown
+}
+
+export interface BlueprintResult {
+  workflow: Group
+  problems: Problem[]
+  notYet: Problem[]
+  /** Where an `x-kiln` key was expected and read. */
+  kilnKeys: Path[]
+}
+
+/** Reads the inline blueprint in a `factory.yaml` that already passed the spec's schema. */
+export function readBlueprint(source: YamlSource, files: FactoryFiles, workers: Worker[]): BlueprintResult {
+  const reader = new BlueprintReader(source, files, workers)
+  const workflow = reader.read(source.value.blueprint as RawScope)
+  return { workflow, problems: reader.problems, notYet: reader.notYet, kilnKeys: reader.kilnKeys }
+}
+
+class BlueprintReader {
+  readonly problems: Problem[] = []
+  readonly notYet: Problem[] = []
+  readonly kilnKeys: Path[] = []
+  readonly #stageNames = new Set<string>()
+  /** For each worker that leads a group, the workers that lead groups inside it. */
+  readonly #leads = new Map<string, Set<string>>()
+  readonly #foreman: string | undefined
+
+  constructor(
+    readonly source: YamlSource,
+    readonly files: FactoryFiles,
+    readonly workers: Worker[],
+  ) {
+    // With two of them, which is a mistake of its own, neither is the one to compare with.
+    const foremen = workers.filter(({ role }) => role === 'foreman')
+    this.#foreman = foremen.length === 1 ? foremen[0]?.name : undefined
+  }
+
+  read(blueprint: RawScope): Group {
+    const at = ['blueprint']
+    if (this.#foreman !== undefined && !isShared(blueprint.worker) && blueprint.worker !== this.#foreman) {
+      this.#problem([...at, 'worker'], `must be the foreman, "${this.#foreman}"`)
+    }
+    return this.#group(blueprint, at, true)
+  }
+
+  #problem(at: Path, message: string): void {
+    this.problems.push(this.source.problem(at, message))
+  }
+
+  #later(at: Path, message: string): void {
+    this.notYet.push(this.source.problem(at, message))
+  }
+
+  #group(raw: RawScope, at: Path, isRoot: boolean): Group {
+    this.#checkWorker(raw.worker, [...at, 'worker'], isRoot)
+    const names = Object.keys(raw.stages)
+
+    const parallel = this.#kilnKey<{ parallel?: boolean }>('group', (raw as RawStage)['x-kiln'], at)?.parallel ?? false
+    if (parallel) this.#later([...at, 'x-kiln', 'parallel'], "Kiln can't run stages at the same time yet")
+
+    const startAt = [...at, 'start', 'to']
+    const start = this.#routes(raw.start.to, startAt, names, false, new Map([['entry', [GROUP_ENTRY]]]))
+    const stages = names.map((name) => this.#stage(name, raw.stages[name]!, [...at, 'stages', name], names, raw.worker))
+
+    if (parallel) {
+      // Every stage runs, so a route with a condition would be ignored.
+      const conditional = [
+        ...(typeof raw.start.to === 'string' ? [] : [startAt]),
+        ...names.filter((name) => typeof raw.stages[name]?.to !== 'string').map((name) => [...at, 'stages', name, 'to']),
+      ]
+      for (const path of conditional) this.#problem(path, "can't have conditions, because the group runs all its stages")
+    }
+    // A misspelled stage name is already reported, and breaks the path too.
+    const spelled = [start, ...stages.map(({ to }) => to)].flat().every(({ to }) => to === END || names.includes(to))
+    if (spelled && !reachesEnd(start, stages)) this.#problem(startAt, `no path from here reaches "${END}"`)
+    return { worker: raw.worker, start, stages, parallel }
+  }
+
+  #stage(name: string, raw: RawStage, at: Path, siblings: string[], leader: string): Stage {
+    if (this.#stageNames.has(name)) this.#problem(at, 'another group already has a stage with this name')
+    this.#stageNames.add(name)
+
+    const gates = Object.entries(raw.gates ?? {}).map(([gate, value]): Gate => {
+      if (value.when) this.#later([...at, 'gates', gate, 'when'], "Kiln can't ask for an approval only sometimes yet")
+      return { name: gate, when: value.when, prompt: value.prompt, outputs: value.outputs }
+    })
+    const base = { name, displayName: raw.displayName ?? undefined, inputs: raw.inputs, outputs: raw.outputs, gates }
+    const outputs = new Map(gates.map((gate) => [gate.name, [GATE_ANSWER]]))
+    const routes = () => this.#routes(raw.to, [...at, 'to'], siblings, true, outputs)
+
+    if (raw.extends !== undefined) {
+      this.#later([...at, 'extends'], "Kiln can't use shared blueprints yet")
+      return { ...base, kind: 'shared', to: routes() }
+    }
+
+    if (raw.stages && raw.start && raw.worker !== undefined) {
+      this.#later([...at, 'stages'], "Kiln can't run a stage that holds other stages yet")
+      this.#checkContainment(leader, raw.worker, [...at, 'worker'])
+      const group = this.#group({ ...raw, worker: raw.worker, start: raw.start, stages: raw.stages }, at, false)
+      for (const artifact of artifactsIn(group)) addOutput(outputs, artifact)
+      return { ...base, kind: 'group', group, to: routes() }
+    }
+
+    const worker = raw.worker ?? ''
+    this.#checkWorker(worker, [...at, 'worker'], at.length === 3)
+    const artifacts = this.#artifacts(raw, at)
+    for (const artifact of artifacts) {
+      if (outputs.has(artifact.name)) {
+        this.#problem([...at, 'x-kiln', 'artifacts', artifact.name], 'an approval in this stage has the same name')
+      }
+      addOutput(outputs, artifact)
+    }
+    return { ...base, kind: 'work', worker, prompt: this.#prompt(raw.prompt, [...at, 'prompt']), artifacts, to: routes() }
+  }
+
+  #routes(raw: RawEdges, at: Path, siblings: string[], canEnd: boolean, outputs: Map<string, JsonSchema[]>): Route[] {
+    const target = (to: string, path: Path): string => {
+      if (to === END && !canEnd) this.#problem(path, `can't go straight to "${END}"`)
+      else if (to !== END && !siblings.includes(to)) {
+        this.#problem(path, `"${to}" isn't a stage in this group. It has: ${siblings.join(', ')}`)
+      }
+      return to
+    }
+    if (typeof raw === 'string') return [{ to: target(raw, at), otherwise: false }]
+
+    this.#later(at, "Kiln can't choose between routes yet")
+    let sawJudgment = false
+    return raw.map((edge, i): Route => {
+      const path = [...at, i]
+      const kiln = this.#kilnKey<{ if?: string; maxVisits?: number; otherwise?: true }>('route', edge['x-kiln'], path)
+      const otherwise = kiln?.otherwise ?? false
+      if (otherwise && i < raw.length - 1) {
+        this.#problem([...path, 'x-kiln', 'otherwise'], 'must be on the last route, or the ones after it are never used')
+      }
+      if (kiln?.if !== undefined && sawJudgment) {
+        this.#problem([...path, 'x-kiln', 'if'], 'must come before the routes the foreman decides, because rules are checked first')
+      }
+      if (kiln?.if === undefined && !otherwise) sawJudgment = true
+      return {
+        to: target(edge.stage, [...path, 'stage']),
+        when: edge.when,
+        rule: kiln?.if === undefined ? undefined : this.#rule(kiln.if, [...path, 'x-kiln', 'if'], outputs),
+        maxVisits: kiln?.maxVisits,
+        otherwise,
+      }
+    })
+  }
+
+  #rule(text: string, at: Path, outputs: Map<string, JsonSchema[]>): Rule | undefined {
+    let rule: Rule
+    try {
+      rule = parseRule(text)
+    } catch (err) {
+      this.#problem(at, (err as Error).message)
+      return undefined
+    }
+    const schemas = outputs.get(rule.output)
+    let problem: string | undefined
+    if (!schemas) {
+      const known = [...outputs.keys()].join(', ')
+      problem = `nothing here produces "${rule.output}". ${known ? `It can use: ${known}` : 'Define it under x-kiln.artifacts'}`
+    } else if (schemas.length > 1) {
+      problem = `${schemas.length} stages in this group produce "${rule.output}", so the rule can't tell which one is meant`
+    } else problem = ruleMismatch(rule, schemas[0]!)
+    if (problem) this.#problem(at, problem)
+    return rule
+  }
+
+  #artifacts(raw: RawStage, at: Path): Artifact[] {
+    const kiln = this.#kilnKey<{ artifacts?: Record<string, { schema: string }> }>('stage', raw['x-kiln'], at)
+    const entries = Object.entries(kiln?.artifacts ?? {})
+    if (entries.length > 1) this.#later([...at, 'x-kiln', 'artifacts'], "Kiln can't check more than one output of a stage yet")
+    return entries.flatMap(([name, { schema: file }]) => {
+      const schema = this.#artifactSchema(file, [...at, 'x-kiln', 'artifacts', name, 'schema'])
+      return schema ? [{ name, file, schema }] : []
+    })
+  }
+
+  #artifactSchema(file: string, at: Path): JsonSchema | undefined {
+    const text = this.#file(file, at)
+    if (text === undefined) return undefined
+    // JSON is also YAML, and this parser knows which line a mistake is on.
+    const source = new YamlSource(file, text)
+    if (source.problems.length > 0) {
+      this.problems.push(...source.problems)
+      return undefined
+    }
+    try {
+      new Ajv2020({ strict: true, strictTypes: false, strictRequired: false }).compile(source.value)
+    } catch (err) {
+      this.problems.push({ file, message: `isn't a usable JSON Schema: ${(err as Error).message}` })
+      return undefined
+    }
+    if (source.value.type !== 'object' || !isSchema(source.value.properties)) {
+      this.problems.push({ file, line: 1, message: 'must describe an object, with "type": "object" and "properties"' })
+      return undefined
+    }
+    return source.value
+  }
+
+  #prompt(prompt: RawStage['prompt'], at: Path): string {
+    if (typeof prompt !== 'object') return prompt ?? ''
+    const text = this.#file(prompt.file, [...at, 'file'])
+    if (text?.trim() === '') this.problems.push({ file: prompt.file, message: 'is empty' })
+    return text ?? ''
+  }
+
+  #file(file: string, at: Path): string | undefined {
+    try {
+      const text = this.files.read(file)
+      if (text === undefined) this.#problem(at, `there is no file "${file}"`)
+      return text
+    } catch (err) {
+      if (!(err instanceof UnusablePathError)) throw err
+      this.#problem(at, err.message)
+      return undefined
+    }
+  }
+
+  #checkWorker(name: string, at: Path, isRoot: boolean): void {
+    if (isShared(name)) this.#later(at, "Kiln can't use shared workers yet")
+    else if (!this.workers.some((worker) => worker.name === name)) {
+      this.#problem(at, `there is no worker "${name}". Add workers/${name}/worker.md`)
+    } else if (!isRoot && name === this.#foreman) {
+      this.#problem(at, "the foreman can't work inside a group. Give the group its own lead")
+    }
+  }
+
+  #checkContainment(outer: string, inner: string, at: Path): void {
+    const contains = (from: string, to: string, visited = new Set<string>()): boolean => {
+      if (from === to) return true
+      visited.add(from)
+      return [...(this.#leads.get(from) ?? [])].some((next) => !visited.has(next) && contains(next, to, visited))
+    }
+    if (contains(inner, outer)) {
+      if (inner !== this.#foreman) this.#problem(at, `"${inner}" can't lead a group inside one that it already leads`)
+      return
+    }
+    this.#leads.set(outer, (this.#leads.get(outer) ?? new Set()).add(inner))
+  }
+
+  #kilnKey<T>(kind: 'route' | 'stage' | 'group', value: unknown, at: Path): T | undefined {
+    if (value === undefined) return undefined
+    const path = [...at, 'x-kiln']
+    this.kilnKeys.push(path)
+    const problems = checkSchema(kind, this.source, value, path)
+    this.problems.push(...problems)
+    return problems.length === 0 ? (value as T) : undefined
+  }
+}
+
+/** A name with a slash, or a reference to another source, points outside this factory. */
+export const isShared = (name: unknown): boolean => typeof name !== 'string' || name.includes('/')
+
+function artifactsIn(group: Group): Artifact[] {
+  return group.stages.flatMap((stage) =>
+    stage.kind === 'work' ? stage.artifacts : stage.kind === 'group' ? artifactsIn(stage.group) : [],
+  )
+}
+
+function addOutput(outputs: Map<string, JsonSchema[]>, { name, schema }: Artifact): void {
+  outputs.set(name, [...(outputs.get(name) ?? []), schema])
+}
+
+function reachesEnd(start: Route[], stages: Stage[]): boolean {
+  const seen = new Set<string>()
+  const queue = start.map(({ to }) => to)
+  for (let name = queue.pop(); name !== undefined; name = queue.pop()) {
+    if (name === END) return true
+    if (seen.has(name)) continue
+    seen.add(name)
+    queue.push(...(stages.find((stage) => stage.name === name)?.to.map(({ to }) => to) ?? []))
+  }
+  return false
+}
+
+function objectOf(field: string, values: string[]): JsonSchema {
+  return { type: 'object', required: [field], properties: { [field]: { enum: values } } }
+}

@@ -1,0 +1,65 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import type { Problem } from './problem.js'
+import { readFactory } from './read.js'
+import type { Factory } from './types.js'
+
+/** Keeps a copy of every valid factory version, so a task can finish on the version it started with and a broken
+ * edit never stops work. */
+export class FactoryLibrary {
+  readonly #dir: string
+
+  constructor(home: string) {
+    this.#dir = path.join(home, 'factories')
+  }
+
+  /** Reads the factory folder. A valid one becomes the current version. After a mistake, the last good version
+   * stays current and the mistakes are returned beside it. */
+  refresh(root: string): { factory: Factory | undefined; problems: Problem[] } {
+    let result: ReturnType<typeof readFactory>
+    try {
+      result = readFactory(root)
+    } catch (err) {
+      const message = `can't be read: ${err instanceof Error ? err.message : String(err)}`
+      return { factory: this.current(), problems: [{ file: root, message }] }
+    }
+    if (!result.ok) return { factory: this.current(), problems: result.problems }
+
+    this.#save(result.factory.version, result.files)
+    return { factory: result.factory, problems: [] }
+  }
+
+  /** The last version that was valid, also after a restart. */
+  current(): Factory | undefined {
+    const pointer = path.join(this.#dir, 'current')
+    return existsSync(pointer) ? this.get(readFileSync(pointer, 'utf8').trim()) : undefined
+  }
+
+  /** A saved version. Undefined when it was never saved, or its copy was changed since. */
+  get(version: string): Factory | undefined {
+    const dir = path.join(this.#dir, version)
+    if (!/^[0-9a-f]{16}$/.test(version) || !existsSync(dir)) return undefined
+    const result = readFactory(dir)
+    return result.ok && result.factory.version === version ? result.factory : undefined
+  }
+
+  #save(version: string, files: Map<string, Buffer>): void {
+    mkdirSync(this.#dir, { recursive: true, mode: 0o700 })
+    const temp = mkdtempSync(path.join(this.#dir, '.new-'))
+    try {
+      if (!this.get(version)) {
+        const copy = path.join(temp, 'files')
+        for (const [file, content] of files) {
+          mkdirSync(path.dirname(path.join(copy, file)), { recursive: true })
+          writeFileSync(path.join(copy, file), content)
+        }
+        rmSync(path.join(this.#dir, version), { recursive: true, force: true })
+        renameSync(copy, path.join(this.#dir, version))
+      }
+      writeFileSync(path.join(temp, 'current'), `${version}\n`)
+      renameSync(path.join(temp, 'current'), path.join(this.#dir, 'current'))
+    } finally {
+      rmSync(temp, { recursive: true, force: true })
+    }
+  }
+}

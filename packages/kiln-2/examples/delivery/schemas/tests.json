@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "required": ["failed", "output"],
+  "additionalProperties": false,
+  "properties": {
+    "failed": { "type": "integer", "minimum": 0 },
+    "output": { "type": "string" }
+  }
+}

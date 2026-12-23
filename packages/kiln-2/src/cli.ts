@@ -2,10 +2,16 @@
 import { mkdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { describeFactory } from './factory/describe.js'
+import { formatProblem } from './factory/problem.js'
+import { readFactory } from './factory/read.js'
 import { startServer } from './server.js'
 import { DEFAULT_PORT, kilnHome } from './settings.js'
 
 const USAGE = `Usage: kiln2 serve [--port ${DEFAULT_PORT}]
+       kiln2 check <factory folder>
+
+check reads a factory, lists its workers, stages and paths, and reports mistakes with their file and line.
 
 Data is kept in $KILN2_HOME, or ~/.kiln2.`
 
@@ -27,6 +33,12 @@ async function serve(port: number): Promise<void> {
   }
 }
 
+function check(folder: string): void {
+  const result = readFactory(folder)
+  if (result.ok) console.log(describeFactory(result.factory))
+  else throw new Error(result.problems.map(formatProblem).join('\n'))
+}
+
 async function main(): Promise<void> {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -40,8 +52,10 @@ async function main(): Promise<void> {
     console.log(USAGE)
     return
   }
-  if (positionals.length !== 1 || positionals[0] !== 'serve') throw new Error(USAGE)
-  await serve(parsePort(values.port))
+  const [command, folder, ...rest] = positionals
+  if (command === 'serve' && folder === undefined) await serve(parsePort(values.port))
+  else if (command === 'check' && folder !== undefined && rest.length === 0) check(folder)
+  else throw new Error(USAGE)
 }
 
 main().catch((err: unknown) => {

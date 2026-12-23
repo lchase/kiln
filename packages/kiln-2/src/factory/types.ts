@@ -1,0 +1,92 @@
+import type { Problem } from './problem.js'
+import type { Rule } from './rules.js'
+
+export type JsonSchema = Record<string, unknown>
+
+/** A factory that passed every check. */
+export interface Factory {
+  /** Names the exact contents of the files it was read from. */
+  version: string
+  name: string
+  repositories: Repository[]
+  workers: Worker[]
+  /** Missing when the factory has no blueprint, or takes it from a shared one. */
+  workflow?: Group
+  /** Valid parts of the spec that this factory uses and Kiln can't run yet. A task must not start while there are any. */
+  notYet: Problem[]
+}
+
+export interface Repository {
+  owner: string
+  name: string
+  codeForge?: string
+}
+
+export interface Worker {
+  name: string
+  role: string
+  model?: string
+  prompt: string
+}
+
+/** Stages with a start and an end, led by one worker. */
+export interface Group {
+  worker: string
+  start: Route[]
+  stages: Stage[]
+  /** All stages run at the same time. */
+  parallel: boolean
+}
+
+interface StageBase {
+  name: string
+  displayName?: string
+  inputs?: string
+  outputs?: string
+  gates: Gate[]
+  to: Route[]
+}
+
+export interface WorkStage extends StageBase {
+  kind: 'work'
+  worker: string
+  prompt: string
+  artifacts: Artifact[]
+}
+
+export interface GroupStage extends StageBase {
+  kind: 'group'
+  group: Group
+}
+
+/** Its stages come from a shared blueprint, which Kiln can't fetch yet. */
+export interface SharedStage extends StageBase {
+  kind: 'shared'
+}
+
+export type Stage = WorkStage | GroupStage | SharedStage
+
+/** An approval. */
+export interface Gate {
+  name: string
+  when?: string
+  prompt: string
+  outputs: string
+}
+
+/** Something a stage must produce, with the schema it is checked against. */
+export interface Artifact {
+  name: string
+  file: string
+  schema: JsonSchema
+}
+
+/** One possible next stage. With neither `rule` nor `otherwise`, `when` is for the foreman to judge. */
+export interface Route {
+  /** A stage in the same group, or `end`. */
+  to: string
+  when?: string
+  rule?: Rule
+  maxVisits?: number
+  otherwise: boolean
+}

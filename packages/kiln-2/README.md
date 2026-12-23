@@ -10,6 +10,8 @@ npm start -w @lchase/kiln-2
 
 This serves http://127.0.0.1:4200. Pass `-- --port <number>` to use another port.
 
+A [factory folder](FACTORY.md) says which workers exist and which stages a task goes through.
+
 It can run next to today's Kiln. The two share no code and no data:
 
 |                 | Today's Kiln                | Kiln 2.0                      |
