@@ -9,6 +9,8 @@ export interface SourcesConfig {
     label: string
     /** The most tasks it may add in any 24 hours. Default 10. */
     newTasksPerDay?: number
+    /** The label that shows each status on the issue. Without this, Kiln writes nothing to GitHub. */
+    statusLabels?: { started?: string; needsYou?: string; inReview?: string; done?: string }
   }
 }
 
@@ -24,6 +26,8 @@ export interface Config {
   adapter?: 'claude-code' | 'mock'
   sources?: SourcesConfig
 }
+
+const STATUS_LABEL = { type: 'string', minLength: 1, pattern: '^[^,]+$', nullable: true } as const
 
 const SCHEMA: JSONSchemaType<Config> = {
   type: 'object',
@@ -48,6 +52,13 @@ const SCHEMA: JSONSchemaType<Config> = {
           properties: {
             label: { type: 'string', minLength: 1, pattern: '^[^,]+$' },
             newTasksPerDay: { type: 'integer', minimum: 1, nullable: true },
+            statusLabels: {
+              type: 'object',
+              required: [],
+              additionalProperties: false,
+              nullable: true,
+              properties: { started: STATUS_LABEL, needsYou: STATUS_LABEL, inReview: STATUS_LABEL, done: STATUS_LABEL },
+            },
           },
         },
       },

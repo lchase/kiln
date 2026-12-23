@@ -114,6 +114,22 @@ export interface FactorySummary {
   problems: string[]
 }
 
+/** What a source is told about its task. Everything finer stays in Kiln. */
+export const PROGRESS = ['started', 'needs you', 'in review', 'done'] as const
+export type Progress = (typeof PROGRESS)[number]
+
+/** How sending status back to a source is going. */
+export interface StatusUpdatesInfo {
+  /** The ones the source can show. */
+  supported: readonly Progress[]
+  /** How many tasks have a newer status than the source knows. */
+  unsent: number
+  /** Why nothing can be sent now. */
+  down?: string
+  /** What went wrong with single tasks. */
+  problems: string[]
+}
+
 /** Something ready that Kiln didn't add. */
 export interface SkippedItem {
   key: string
@@ -142,4 +158,6 @@ export interface SourceStatus {
   /** How many ready ones wait because the limit is reached. */
   held: number
   skipped: SkippedItem[]
+  /** Missing when Kiln sends no status back. */
+  updates?: StatusUpdatesInfo
 }

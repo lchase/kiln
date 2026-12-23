@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { blockersInText } from './blockers.js'
-import { SourceDownError, type Blocker, type ReadyItem, type ReadyList, type Source, type SourceItem } from './source.js'
+import { PROGRESS, type Progress } from '../task.js'
+import { SourceDownError, type Blocker, type ReadyItem, type ReadyList, type Source, type SourceItem, type StatusReport } from './source.js'
 
 const PAGE = 100
 const TIMEOUT_MS = 20_000
@@ -24,6 +25,8 @@ interface Issue {
 export interface GitHubOptions {
   /** The label that marks an issue as ready. */
   label: string
+  /** The label for each status. Without any, Kiln writes nothing to GitHub. */
+  statusLabels?: Partial<Record<Progress, string>>
   api?: string
   token?: () => Promise<string | undefined>
 }
@@ -43,16 +46,26 @@ export class GitHubIssues implements Source {
   readonly name = 'github'
   readonly title = 'GitHub issues'
   readonly ready: string
+  readonly report?: StatusReport
   readonly #label: string
   readonly #api: string
   readonly #findToken: () => Promise<string | undefined>
   #token: string | undefined
 
-  constructor({ label, api = 'https://api.github.com', token = findToken }: GitHubOptions) {
+  constructor({ label, statusLabels = {}, api = 'https://api.github.com', token = findToken }: GitHubOptions) {
     this.ready = `Open issues with the label "${label}"`
     this.#label = label
     this.#api = api
     this.#findToken = token
+
+    const names = [label, ...Object.values(statusLabels)].map((name) => name.toLowerCase())
+    if (new Set(names).size < names.length) throw new Error('config.json: the label for ready issues and those in statusLabels must all differ')
+    if (names.length > 1) {
+      this.report = {
+        supported: PROGRESS.filter((progress) => statusLabels[progress]),
+        send: (key, progress, signal) => this.#showStatus(key, progress && statusLabels[progress], Object.values(statusLabels), signal),
+      }
+    }
   }
 
   async list(repositories: string[], signal: AbortSignal): Promise<ReadyList> {
@@ -84,19 +97,33 @@ export class GitHubIssues implements Source {
     return skip ? { ...item, skip } : { ...item, blockedBy: await this.#blockers(repo, issue, signal) }
   }
 
+  /** Leaves every label alone that isn't one of `statusLabels`. */
+  async #showStatus(key: string, label: string | undefined, statusLabels: string[], signal: AbortSignal): Promise<void> {
+    const [repo, number] = key.split('#') as [string, string]
+    const issue = await this.#issue(repo, number, signal)
+    // Deleted, so there is nothing to show it on.
+    if (!issue) return
+    const has = new Set(labelNames(issue))
+    const labels = `/repos/${repo}/issues/${number}/labels`
+    if (label && !has.has(label.toLowerCase())) await this.#ask(labels, signal, { method: 'POST', body: { labels: [label] } })
+    for (const old of statusLabels) {
+      if (old === label || !has.has(old.toLowerCase())) continue
+      await orNone(this.#ask(`${labels}/${encodeURIComponent(old)}`, signal, { method: 'DELETE' }))
+    }
+  }
+
   async #labelled(repo: string, signal: AbortSignal): Promise<Issue[]> {
     const issues: Issue[] = []
     for (let page = 1; ; page++) {
       const query = new URLSearchParams({ labels: this.#label, state: 'open', per_page: String(PAGE), page: String(page) })
-      const more = await this.#get<Issue[]>(`/repos/${repo}/issues?${query}`, signal)
+      const more = await this.#ask<Issue[]>(`/repos/${repo}/issues?${query}`, signal)
       issues.push(...more)
       if (more.length < PAGE) return issues
     }
   }
 
-  /** GitHub ignores case in label names. */
-  #isReady({ labels }: Issue): boolean {
-    return labels.some((label) => (typeof label === 'string' ? label : label.name)?.toLowerCase() === this.#label.toLowerCase())
+  #isReady(issue: Issue): boolean {
+    return labelNames(issue).includes(this.#label.toLowerCase())
   }
 
   /** The text tells an agent what to do, so it must come from someone who could change the code anyway. */
@@ -108,7 +135,7 @@ export class GitHubIssues implements Source {
 
   /** GitHub's own links, and the ones that are only in the text. */
   async #blockers(repo: string, { number, body }: Issue, signal: AbortSignal): Promise<Blocker[]> {
-    const linked = await this.#get<Issue[]>(`/repos/${repo}/issues/${number}/dependencies/blocked_by?per_page=${PAGE}`, signal)
+    const linked = await this.#ask<Issue[]>(`/repos/${repo}/issues/${number}/dependencies/blocked_by?per_page=${PAGE}`, signal)
     const blockers = new Map(linked.map((issue) => [keyFromUrl(issue.html_url), stateOf(issue)]))
     for (const key of blockersInText(body ?? '', repo)) {
       if (blockers.has(key)) continue
@@ -123,17 +150,11 @@ export class GitHubIssues implements Source {
     return this.#getOrNone<Issue>(`/repos/${repo}/issues/${number}`, signal)
   }
 
-  async #getOrNone<T>(target: string, signal: AbortSignal): Promise<T | undefined> {
-    try {
-      return await this.#get<T>(target, signal)
-    } catch (err) {
-      // 410: the issue was deleted.
-      if (err instanceof RefusedError && (err.status === 404 || err.status === 410)) return undefined
-      throw err
-    }
+  #getOrNone<T>(target: string, signal: AbortSignal): Promise<T | undefined> {
+    return orNone(this.#ask<T>(target, signal))
   }
 
-  async #get<T>(target: string, signal: AbortSignal): Promise<T> {
+  async #ask<T>(target: string, signal: AbortSignal, { method = 'GET', body: sent }: { method?: string; body?: object } = {}): Promise<T> {
     this.#token ??= await this.#findToken()
     if (!this.#token) {
       throw new SourceDownError('Kiln has no access to GitHub. Run "gh auth login", or start Kiln with GITHUB_TOKEN set.')
@@ -142,6 +163,8 @@ export class GitHubIssues implements Source {
     let body: unknown
     try {
       res = await fetch(this.#api + target, {
+        method,
+        ...(sent ? { body: JSON.stringify(sent) } : {}),
         headers: {
           accept: 'application/vnd.github+json',
           authorization: `Bearer ${this.#token}`,
@@ -166,11 +189,24 @@ export class GitHubIssues implements Source {
     }
     if (res.status >= 500) throw new SourceDownError(`GitHub has a problem of its own (it answered ${res.status}).`)
     const retryAt = limitEnds(res)
-    if (retryAt) throw new SourceDownError('GitHub takes no more questions for now, because its hourly limit is used up.', retryAt)
+    if (retryAt) throw new SourceDownError('GitHub takes no more requests for now, because its limit is used up.', retryAt)
     const { message } = (body ?? {}) as { message?: string }
     throw new RefusedError(res.status, `GitHub answered ${res.status}${message ? `: ${message}` : ''}`)
   }
 }
+
+async function orNone<T>(answer: Promise<T>): Promise<T | undefined> {
+  try {
+    return await answer
+  } catch (err) {
+    // 410: the issue was deleted.
+    if (err instanceof RefusedError && (err.status === 404 || err.status === 410)) return undefined
+    throw err
+  }
+}
+
+/** In lower case, because GitHub ignores case in them. */
+const labelNames = ({ labels }: Issue) => labels.map((label) => (typeof label === 'string' ? label : (label.name ?? '')).toLowerCase())
 
 const toItem = (repo: string, { number, title, html_url }: Issue): ReadyItem => ({ key: `${repo}#${number}`, title, url: html_url })
 

@@ -1,5 +1,6 @@
 import type { TaskRunner } from '../run/runner.js'
 import type { SkippedItem, SourceStatus, TaskStore } from '../store.js'
+import { StatusUpdates } from './status-updates.js'
 import { SourceDownError, type ReadyItem, type Source } from './source.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -24,9 +25,10 @@ interface Watched extends SourceSetup {
   /** By key, with when Kiln looked at it. */
   skipped: Map<string, SkippedItem & { at: number }>
   timer?: NodeJS.Timeout
+  updates?: StatusUpdates
 }
 
-/** Turns what is ready in each source into tasks. Each source is checked on its own, so one that fails or hangs
+/** Turns what is ready in each source into tasks, and tells the source how they are going. Each source is checked on its own, so one that fails or hangs
  * holds up no other. */
 export class Intake {
   readonly #opts: IntakeOptions
@@ -38,22 +40,30 @@ export class Intake {
     this.#watched = opts.sources.map((setup) => {
       const { name, title, ready } = setup.source
       const status = { name, title, ready, newTasksPerDay: setup.newTasksPerDay, addedToday: 0, problems: [], held: 0, skipped: [] }
-      return { ...setup, status, skipped: new Map() }
+      const { report } = setup.source
+      const updates = report && new StatusUpdates({ store: opts.store, source: setup.source, report, checkEveryMs: opts.checkEveryMs })
+      return { ...setup, status, skipped: new Map(), updates }
     })
   }
 
   /** Checks every source now, then again about once a minute. */
   start(): void {
-    for (const watched of this.#watched) void this.#keepChecking(watched)
+    for (const watched of this.#watched) {
+      watched.updates?.start()
+      void this.#keepChecking(watched)
+    }
   }
 
   close(): void {
     this.#closed.abort()
-    for (const { timer } of this.#watched) clearTimeout(timer)
+    for (const { timer, updates } of this.#watched) {
+      clearTimeout(timer)
+      updates?.close()
+    }
   }
 
   status(): SourceStatus[] {
-    return this.#watched.map(({ source, status }) => ({ ...status, addedToday: this.#addedToday(source) }))
+    return this.#watched.map(({ source, status, updates }) => ({ ...status, addedToday: this.#addedToday(source), updates: updates?.status() }))
   }
 
   /** Checks every source once. */

@@ -1,5 +1,8 @@
 // How tasks read on the page. No React in here, so tests can call it directly.
-import { ANSWERED, type HistoryEntry, type StageSummary, type Task, type TaskDetails, type TaskState, type TaskSummary, type Usage } from '../../src/task.js'
+import {
+  ANSWERED, type HistoryEntry, type SourceStatus, type StageSummary, type Task, type TaskDetails, type TaskState, type TaskSummary,
+  type Usage,
+} from '../../src/task.js'
 
 export type Tone = 'outline' | 'live' | 'pass' | 'changes' | 'destructive'
 
@@ -207,3 +210,9 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
 }
 
 export const heldLabel = (held: number) => (held === 1 ? '1 more is ready, and waits for its turn' : `${held} more are ready, and wait for their turn`)
+
+export const hasProblem = ({ down, problems, updates }: SourceStatus) =>
+  Boolean(down || problems.length > 0 || updates?.down || updates?.problems.length)
+
+/** "started, needs you and done" */
+export const listLabel = (words: readonly string[]) => words.join(', ').replace(/, ([^,]*)$/, ' and $1')

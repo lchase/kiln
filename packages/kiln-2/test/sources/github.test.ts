@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { blockersInText } from '../../src/sources/blockers.js'
-import { GitHubIssues } from '../../src/sources/github.js'
+import { GitHubIssues, type GitHubOptions } from '../../src/sources/github.js'
 import { SourceDownError } from '../../src/sources/source.js'
 import { startFakeGitHub } from './fake-github.js'
 
@@ -94,6 +94,46 @@ describe('GitHubIssues', () => {
 
     source = new GitHubIssues({ label: 'ready', api: 'http://127.0.0.1:1', token: async () => 'x' })
     expect((await downWith()).message).toContain("can't be reached")
+  })
+})
+
+describe('status labels', () => {
+  const statusLabels = { started: 'In progress', done: 'shipped' }
+  let github: Awaited<ReturnType<typeof startFakeGitHub>>
+  const labels = () => github.repos[REPO]?.[0]?.labels
+  beforeEach(async () => {
+    github = await startFakeGitHub({ [REPO]: [{ number: 1, labels: ['ready', 'bug'] }] })
+  })
+  afterEach(() => github.close())
+  const reportOf = (options: Partial<GitHubOptions> = { statusLabels }) =>
+    new GitHubIssues({ label: 'ready', api: github.url, token: async () => github.token, ...options }).report
+
+  it('are off without names for them', () => {
+    expect(reportOf({})).toBeUndefined()
+  })
+
+  it('replace each other and leave other labels alone', async () => {
+    const report = reportOf()!
+    expect(report.supported).toEqual(['started', 'done'])
+    await report.send(`${REPO}#1`, 'started', signal)
+    expect(labels()).toEqual(['ready', 'bug', 'In progress'])
+    const { length } = github.written
+    await report.send(`${REPO}#1`, 'started', signal)
+    expect(github.written).toHaveLength(length)
+    await report.send(`${REPO}#1`, 'done', signal)
+    expect(labels()).toEqual(['ready', 'bug', 'shipped'])
+    // It has no label for this one, but "shipped" would be wrong.
+    await report.send(`${REPO}#1`, 'needs you', signal)
+    expect(labels()).toEqual(['ready', 'bug'])
+  })
+
+  it('do nothing for an issue that was deleted', async () => {
+    await reportOf()!.send(`${REPO}#7`, 'started', signal)
+    expect(github.written).toEqual([])
+  })
+
+  it('must differ from each other and from the ready label', () => {
+    expect(() => reportOf({ statusLabels: { started: 'Ready' } })).toThrow(/must all differ/)
   })
 })
 

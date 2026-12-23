@@ -1,3 +1,5 @@
+import type { Progress } from '../task.js'
+
 /** One thing in a source that you marked as ready. */
 export interface ReadyItem {
   /** Names it within its source, always the same way, such as `owner/repo#12`. Kiln adds each key once. */
@@ -32,6 +34,14 @@ export interface ReadyList {
   problems: string[]
 }
 
+/** Shows in the source how a task is going. */
+export interface StatusReport {
+  /** The ones this source can show. For any other, it only takes the last one away. */
+  readonly supported: readonly Progress[]
+  /** Shows this status and no older one. Without a status, shows none. Kiln may send the same one again. */
+  send(key: string, progress: Progress | undefined, signal: AbortSignal): Promise<void>
+}
+
 /**
  * A place that work comes from. It turns its own data, such as labels, statuses
  * and links, into what Kiln knows. When to ask, never
@@ -49,6 +59,8 @@ export interface Source {
   list(repositories: string[], signal: AbortSignal): Promise<ReadyList>
   /** One item as it is now. Undefined when it is gone or not ready any more. */
   read(key: string, signal: AbortSignal): Promise<SourceItem | undefined>
+  /** Missing when it is turned off, or the source has no way to show it. */
+  readonly report?: StatusReport
 }
 
 /** The whole source can't be used now, for example because it is down or
