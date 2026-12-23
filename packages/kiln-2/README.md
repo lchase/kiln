@@ -53,6 +53,10 @@ A [factory folder](FACTORY.md) says which workers exist and which stages a task 
 
 Each task gets a folder, `~/.kiln2/tasks/<id>`, with its git worktree and its runs.
 
+You can stop and start Kiln at any time. Agents at work carry on without it, and it picks everything up again when it
+starts. It also compares its tasks with what is running once a minute, in case it missed something. A stage whose
+process died, for example because the computer restarted, fails its task with that reason.
+
 ## Next to today's Kiln
 
 It can run next to today's Kiln. The two share no code and no data:

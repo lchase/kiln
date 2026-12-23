@@ -1,5 +1,5 @@
 // Stands in for yak where a test must decide when a run ends. It starts a child that ignores a polite stop and has its
-// own process group, then waits for a file named `release` in the worktree.
+// own process group unless told otherwise, then waits for a file named `release` in the worktree.
 import { spawn } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -13,7 +13,7 @@ const journal = (event) =>
 
 mkdirSync(path.join(runDir, 'artifacts'), { recursive: true })
 const child = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], {
-  detached: true,
+  detached: !args.includes('--same-group'),
   stdio: 'ignore',
 })
 writeFileSync('child.pid', String(child.pid))

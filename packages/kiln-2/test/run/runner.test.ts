@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -176,6 +177,31 @@ describe('TaskRunner approvals', () => {
   })
 })
 
+describe('TaskRunner backup check', () => {
+  it('picks up a change that nothing announced', async () => {
+    const k = kiln({ plan: [PLAN] }, { checkEveryMs: 50 })
+    k.runner.start()
+    const id = k.add()
+    await until(() => k.store.get(id)?.state === 'waiting')
+  })
+
+  it('changes nothing when all is well, and leaves tasks that ended alone', async () => {
+    const k = kiln({ plan: [PLAN] })
+    const [waiting, ended] = [k.add(), k.add()]
+    await k.runner.cancel(ended)
+    k.runner.wake()
+    await k.runner.idle()
+    const before = k.store.changedSince(0)
+    const history = [waiting, ended].map((id) => k.store.history(id))
+    for (const runner of [k.runner, k.newRunner()]) {
+      runner.wake()
+      await runner.idle()
+    }
+    expect(k.store.changedSince(0)).toEqual(before)
+    expect([waiting, ended].map((id) => k.store.history(id))).toEqual(history)
+  })
+})
+
 describe('TaskRunner refusals', () => {
   it.each([
     ['a repository the factory lacks', (k: ReturnType<typeof setup>) => k.runner.factoryFor('a/b'), /doesn't list the repository "a\/b"/],
@@ -289,8 +315,45 @@ describe('TaskRunner while agents work', () => {
     const [run] = readdirSync(path.join(k.home, 'tasks', String(id), 'runs'))
     const journal = readFileSync(path.join(k.home, 'tasks', String(id), 'runs', run!, 'journal.jsonl'), 'utf8')
     process.kill(JSON.parse(journal).pid, 'SIGKILL')
-    process.kill(Number(readFileSync(childOf(k, id), 'utf8')), 'SIGKILL')
     await k.runner.idle()
     expect(k.store.get(id)).toMatchObject({ state: 'failed', reason: 'build: its process ended before it was finished' })
+    process.kill(Number(readFileSync(childOf(k, id), 'utf8')), 'SIGKILL')
+  })
+
+  it('fails a task whose run died while Kiln was stopped, and leaves the program that got its pid alone', async () => {
+    const k = kiln({}, { command: FAKE_YAK })
+    oneStage(k)
+    const id = k.add()
+    k.runner.wake()
+    await until(() => existsSync(childOf(k, id)))
+    k.runner.close()
+    const [run] = readdirSync(path.join(k.home, 'tasks', String(id), 'runs'))
+    const journal = path.join(k.home, 'tasks', String(id), 'runs', run!, 'journal.jsonl')
+    const text = readFileSync(journal, 'utf8')
+    process.kill(JSON.parse(text).pid, 'SIGKILL')
+    process.kill(Number(readFileSync(childOf(k, id), 'utf8')), 'SIGKILL')
+    await k.runner.idle()
+
+    const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'])
+    writeFileSync(journal, JSON.stringify({ ...JSON.parse(text), pid: other.pid }) + '\n')
+    const next = k.newRunner()
+    next.wake()
+    await next.idle()
+    expect(k.store.get(id)).toMatchObject({ state: 'failed', reason: 'build: its process ended before it was finished' })
+    expect(await isAlive(other.pid!)).toBe(true)
+    other.kill()
+  })
+
+  it('stops an agent whose yak was killed', async () => {
+    const k = kiln({}, { command: [...FAKE_YAK, '--same-group'] })
+    oneStage(k)
+    const id = k.add()
+    k.runner.wake()
+    await until(() => existsSync(childOf(k, id)))
+    const [run] = readdirSync(path.join(k.home, 'tasks', String(id), 'runs'))
+    process.kill(JSON.parse(readFileSync(path.join(k.home, 'tasks', String(id), 'runs', run!, 'journal.jsonl'), 'utf8')).pid, 'SIGKILL')
+    await k.runner.idle()
+    expect(k.store.get(id)?.state).toBe('failed')
+    expect(await isAlive(Number(readFileSync(childOf(k, id), 'utf8')))).toBe(false)
   })
 })

@@ -1,10 +1,10 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { cancelRun, followRun, runDirFor, startRun, type AdapterId, type JournalEnvelope, type RunRef } from '@lchase/yak'
+import { cancelRun, followRun, RunLaunchError, runDirFor, startRun, type AdapterId, type JournalEnvelope, type RunRef } from '@lchase/yak'
 import { Ajv2020 } from 'ajv/dist/2020.js'
 import type { WorkStage } from '../factory/types.js'
 import type { Usage } from '../store.js'
-import { stopProcessTree, waitForExit } from './process-tree.js'
+import { isAlive, stopProcessTree, waitForExit } from './process-tree.js'
 
 /** The spec has no list of tools per worker, so every worker gets these. */
 const TOOLS = ['Read', 'Grep', 'Glob', 'Bash', 'Write', 'Edit']
@@ -35,14 +35,15 @@ export type VisitResult =
 /**
  * Runs one visit to a stage as its own yak run and waits for the end. When
  * the run already exists, because Kiln restarted, it only waits for it. An
- * abort stops the agent and everything it started.
+ * abort stops the agent and everything it started, and so does the end of a
+ * run that was cut off.
  */
 export async function runVisit(opts: VisitOptions): Promise<VisitResult> {
   const ref: RunRef = { cwd: opts.worktree, runId: opts.runId, runsDir: path.join(opts.taskDir, 'runs') }
-  const { pid, exited } = existsSync(path.join(runDirFor(ref), 'journal.jsonl')) ? adopt(ref, opts.signal) : await start(ref, opts)
+  const { pid, exited, wasAlive } = hasJournal(ref) ? await adopt(ref, opts.signal) : await start(ref, opts)
 
   let stopping: Promise<void> | undefined
-  const stop = () => (stopping ??= stopProcessTree(pid, () => cancelRun(ref)))
+  const stop = () => (stopping ??= wasAlive ? stopProcessTree(pid, () => cancelRun(ref)) : Promise.resolve())
   opts.signal.addEventListener('abort', stop)
   if (opts.signal.aborted) void stop()
 
@@ -54,21 +55,39 @@ export async function runVisit(opts: VisitOptions): Promise<VisitResult> {
     await stopping
   }
   if (stopping) return { status: 'cancelled' }
+  // yak was killed, but its agent can still be at work.
+  if (wasAlive && events.at(-1)?.t !== 'run.finished') await stopProcessTree(pid, async () => {}, 0)
   return readResult(ref, opts.stage, events)
 }
 
-async function start(ref: RunRef, opts: VisitOptions): Promise<{ pid: number; exited: Promise<unknown> }> {
+interface Followed {
+  pid: number
+  exited: Promise<unknown>
+  /** False for an old run that was gone already. Another program can have its pid now, so it must not be stopped. */
+  wasAlive: boolean
+}
+
+async function start(ref: RunRef, opts: VisitOptions): Promise<Followed> {
   const workflow = path.join(opts.taskDir, 'visits', `${opts.runId}.json`)
   mkdirSync(path.dirname(workflow), { recursive: true })
   writeFileSync(workflow, JSON.stringify(visitWorkflow(opts)))
-  return startRun({ ...ref, workflow, adapter: opts.adapter, input: { visit: opts.visit }, command: opts.command })
+  try {
+    const run = await startRun({ ...ref, workflow, adapter: opts.adapter, input: { visit: opts.visit }, command: opts.command })
+    return { ...run, wasAlive: true }
+  } catch (err) {
+    // Kiln stopped just after it started this run and came back before the run showed itself.
+    if (err instanceof RunLaunchError && hasJournal(ref)) return adopt(ref, opts.signal)
+    throw err
+  }
 }
 
-function adopt(ref: RunRef, signal: AbortSignal): { pid: number; exited: Promise<unknown> } {
+const hasJournal = (ref: RunRef) => existsSync(path.join(runDirFor(ref), 'journal.jsonl'))
+
+async function adopt(ref: RunRef, signal: AbortSignal): Promise<Followed> {
   const [first] = readFileSync(path.join(runDirFor(ref), 'journal.jsonl'), 'utf8').split('\n')
   const pid = (JSON.parse(first || '{}') as { pid?: number }).pid
   if (pid === undefined) throw new Error(`run ${ref.runId} has no usable journal`)
-  return { pid, exited: waitForExit(pid, signal) }
+  return { pid, exited: waitForExit(pid, ref.runId, signal), wasAlive: await isAlive(pid, ref.runId) }
 }
 
 /** The one-step yak workflow for a visit. */

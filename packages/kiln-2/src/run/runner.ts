@@ -19,6 +19,8 @@ export interface RunnerOptions {
   repos?: Record<string, string>
   tasksAtOnce?: number
   adapter?: AdapterId
+  /** How often the backup check runs. */
+  checkEveryMs?: number
   /** Starts yak. Only tests set it. */
   command?: [string, ...string[]]
 }
@@ -49,6 +51,7 @@ export class TaskRunner {
   readonly #limit: number
   readonly #active = new Map<number, { cancel: AbortController; ended: Promise<void> }>()
   #closed = false
+  #timer: NodeJS.Timeout | undefined
 
   constructor(opts: RunnerOptions) {
     this.#opts = opts
@@ -88,7 +91,24 @@ export class TaskRunner {
     return factory
   }
 
-  /** Starts what can start now. Call it after anything changes. */
+  /** Picks up everything that Kiln left when it stopped, then checks again now and then in case a change was missed. */
+  start(): void {
+    this.wake()
+    this.#timer = setInterval(() => {
+      try {
+        this.wake()
+      } catch (err) {
+        // The next check may work, for example once the disk has space again.
+        console.error('backup check:', err)
+      }
+    }, this.#opts.checkEveryMs ?? 60_000)
+  }
+
+  /**
+   * Compares the unfinished tasks with what is running, and starts what
+   * should run and doesn't. Call it after anything changes. It changes
+   * nothing when all is well, and never looks at tasks that have ended.
+   */
   wake(): void {
     if (this.#closed) return
     // Tasks that were running when Kiln stopped come first, and already have their place.
@@ -140,6 +160,7 @@ export class TaskRunner {
   /** Starts nothing more. Runs in progress keep going, and the next start of Kiln picks them up. */
   close(): void {
     this.#closed = true
+    clearInterval(this.#timer)
   }
 
   /** Resolves when nothing is running. */
@@ -155,12 +176,17 @@ export class TaskRunner {
         if (cancel.signal.aborted) this.#store.record(task.id, { state: 'cancelled' })
         else this.#store.record(task.id, { state: 'failed', reason: err instanceof Error ? err.message : String(err) })
       })
-      // Only a broken database gets here. The task keeps its last saved state.
-      .catch((err: unknown) => console.error(`task ${task.id}:`, err))
-      .finally(() => {
-        this.#active.delete(task.id)
-        this.wake()
-      })
+      .then(
+        () => {
+          this.#active.delete(task.id)
+          this.wake()
+        },
+        // Only a broken database gets here. The task keeps its last saved state, and the backup check tries again.
+        (err: unknown) => {
+          this.#active.delete(task.id)
+          console.error(`task ${task.id}:`, err)
+        },
+      )
     this.#active.set(task.id, { cancel, ended })
   }
 

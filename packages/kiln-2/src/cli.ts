@@ -55,7 +55,7 @@ async function serve(port: number): Promise<void> {
   })
   console.log(`Kiln 2.0 is running at ${server.url} (data in ${home})`)
   if (!config) console.log(`No factory is set up yet. Put its folder in ${path.join(home, 'config.json')}: {"factory": "..."}`)
-  runner?.wake()
+  runner?.start()
 
   const stop = async () => {
     runner?.close()
