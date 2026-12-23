@@ -7,7 +7,7 @@ describe('/api/tasks', () => {
   let server: RunningServer
   beforeEach(async () => {
     kiln = setup({ plan: [{ steps: ['Do it'] }] })
-    server = await startServer({ port: 0, uiDir: kiln.home, api: { store: kiln.store, runner: kiln.runner } })
+    server = await startServer({ port: 0, uiDir: kiln.home, api: { store: kiln.store, runner: kiln.runner, user: 'lawrence' } })
   })
   afterEach(async () => {
     await kiln.runner.idle()
@@ -35,6 +35,23 @@ describe('/api/tasks', () => {
     expect(await call('/1/cancel', {})).toMatchObject({ status: 409, body: { error: 'Task 1 is already cancelled' } })
   })
 
+  it('answers an approval once, also from two windows at the same time', async () => {
+    await call('', { repo: REPO, title: 'Fix export', text: '' })
+    await kiln.runner.idle()
+    const approve = { approval: 'plan#1/plan_ok', answer: 'approve' }
+    expect((await call('/1/answer', { approval: 'plan#1/plan_ok', answer: 'maybe' })).status).toBe(400)
+    expect(await call('/1/answer', { ...approve, answer: 'reject', note: ' ' })).toMatchObject({ status: 400, body: { error: expect.stringContaining('why') } })
+    expect((await call('/1/answer', { ...approve, approval: 'other#1/ok' })).status).toBe(409)
+
+    const both = await Promise.all([call('/1/answer', approve), call('/1/answer', approve)])
+    expect(both.map(({ status }) => status).sort()).toEqual([200, 409])
+    expect(both.find(({ status }) => status === 409)?.body.error).toBe('lawrence already approved this')
+    await kiln.runner.idle()
+    const { history } = (await call('/1')).body
+    expect(history.filter((e: { type: string }) => e.type === 'approval.answered')).toMatchObject([{ by: 'lawrence' }])
+    expect(history.filter((e: { visit?: string; type: string }) => e.type === 'visit.started' && e.visit === 'build#1')).toHaveLength(1)
+  })
+
   it('explains what is wrong and adds nothing', async () => {
     expect(await call('', { repo: 'a/b', title: 'x', text: '' })).toMatchObject({ status: 422, body: { error: expect.stringContaining('a/b') } })
     expect((await call('', { repo: REPO, title: 'x' })).status).toBe(400)
@@ -50,7 +67,7 @@ describe('/api/tasks', () => {
   })
 
   it('says how to set up a factory when there is none', async () => {
-    const bare = await startServer({ port: 0, uiDir: kiln.home, api: { store: kiln.store } })
+    const bare = await startServer({ port: 0, uiDir: kiln.home, api: { store: kiln.store, user: 'lawrence' } })
     const res = await fetch(`${bare.url}/api/tasks`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

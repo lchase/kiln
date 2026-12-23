@@ -1,11 +1,21 @@
-import type { Gate, Group, WorkStage } from '../factory/types.js'
+import type { Group, WorkStage } from '../factory/types.js'
 import type { HistoryEntry } from '../store.js'
+
+/** A question the task waits on. */
+export interface Approval {
+  /** Such as `plan#1/plan_ok`. */
+  visit: string
+  /** The visit whose output is to be judged. */
+  about: string
+  question: string
+}
 
 export type NextStep =
   | { type: 'start'; visit: string; stage: WorkStage }
   /** Started and not finished: running, or cut off when Kiln stopped. */
   | { type: 'running'; visit: string; stage: WorkStage; runId: string }
-  | { type: 'waiting'; visit: string; gate: Gate }
+  /** `opened` is false until the approval is in the history. */
+  | { type: 'waiting'; approval: Approval; opened: boolean }
   | { type: 'done' }
 
 /**
@@ -30,8 +40,13 @@ export function nextStep(workflow: Group, history: HistoryEntry[]): NextStep {
       return { type: 'running', visit, stage, runId: started.runId }
     }
 
-    const [gate] = stage.gates
-    if (gate) return { type: 'waiting', visit, gate }
+    for (const gate of stage.gates) {
+      const approval = { visit: `${visit}/${gate.name}`, about: visit, question: gate.prompt }
+      const has = (type: 'approval.opened' | 'approval.answered') =>
+        history.some((entry) => entry.type === type && entry.visit === approval.visit)
+      // A rejected task has ended, so an answer here is always a yes.
+      if (!has('approval.answered')) return { type: 'waiting', approval, opened: has('approval.opened') }
+    }
     name = onlyTarget(stage.to)
   }
   return { type: 'done' }

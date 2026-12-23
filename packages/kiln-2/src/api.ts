@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 import { Ajv2020, type JSONSchemaType } from 'ajv/dist/2020.js'
-import type { TaskRunner } from './run/runner.js'
-import type { TaskStore } from './store.js'
+import { ApprovalClosedError, type TaskRunner } from './run/runner.js'
+import type { Answer, TaskStore } from './store.js'
 
 const MAX_BODY_BYTES = 1024 * 1024
 
@@ -24,6 +24,24 @@ const NEW_TASK: JSONSchemaType<NewTaskBody> = {
 }
 const isNewTask = new Ajv2020().compile(NEW_TASK)
 
+interface AnswerBody {
+  approval: string
+  answer: Answer
+  note?: string
+}
+
+const ANSWER: JSONSchemaType<AnswerBody> = {
+  type: 'object',
+  required: ['approval', 'answer'],
+  additionalProperties: false,
+  properties: {
+    approval: { type: 'string', minLength: 1 },
+    answer: { type: 'string', enum: ['approve', 'reject'] },
+    note: { type: 'string', nullable: true },
+  },
+}
+const isAnswer = new Ajv2020().compile(ANSWER)
+
 export interface ApiAnswer {
   status: number
   body: unknown
@@ -33,12 +51,14 @@ export interface TaskApi {
   store: TaskStore
   /** Missing until a factory is set up. */
   runner?: TaskRunner
+  /** Whoever uses this Kiln. Saved with each answer. */
+  user: string
 }
 
 const error = (status: number, message: string): ApiAnswer => ({ status, body: { error: message } })
 
 /** Answers a request under `/api/`. */
-export async function handleApi(req: IncomingMessage, pathname: string, { store, runner }: TaskApi): Promise<ApiAnswer> {
+export async function handleApi(req: IncomingMessage, pathname: string, { store, runner, user }: TaskApi): Promise<ApiAnswer> {
   const [, , collection, idText, action, ...rest] = pathname.split('/')
   if (collection !== 'tasks' || rest.length > 0) return error(404, 'Not found')
 
@@ -48,7 +68,7 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
   } else if (req.method !== 'GET') return error(405, 'Method not allowed')
 
   if (idText === undefined) {
-    return req.method === 'GET' ? { status: 200, body: { tasks: store.list() } } : addTask(await readBody(req), store, runner)
+    return req.method === 'GET' ? { status: 200, body: { tasks: store.list() } } : addTask(await readJson(req), store, runner)
   }
 
   const task = /^\d{1,15}$/.test(idText) ? store.get(Number(idText)) : undefined
@@ -59,19 +79,28 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
     if (await runner.cancel(task.id)) return { status: 200, body: { task: store.get(task.id) } }
     return error(409, `Task ${task.id} is already ${store.get(task.id)?.state}`)
   }
+  if (action === 'answer' && req.method === 'POST') {
+    const body = await readJson(req)
+    if (body instanceof BadBody) return body.answer
+    if (!isAnswer(body)) return error(400, 'An answer needs "approval", "answer" ("approve" or "reject") and maybe "note"')
+    const note = body.note?.trim() || undefined
+    if (body.answer === 'reject' && !note) return error(400, 'Say why in "note" when you reject')
+    if (!runner) return error(409, NOT_SET_UP)
+    try {
+      runner.answer(task.id, { approval: body.approval, answer: body.answer, by: user, note })
+    } catch (err) {
+      if (err instanceof ApprovalClosedError) return error(409, err.message)
+      throw err
+    }
+    return { status: 200, body: { task: store.get(task.id) } }
+  }
   return error(404, 'Not found')
 }
 
 const NOT_SET_UP = 'No factory is set up. Add its folder to config.json in the Kiln home folder, then restart Kiln'
 
-function addTask(text: string | undefined, store: TaskStore, runner: TaskRunner | undefined): ApiAnswer {
-  if (text === undefined) return error(413, 'The task is too long')
-  let body: unknown
-  try {
-    body = JSON.parse(text)
-  } catch {
-    return error(400, "The task isn't valid JSON")
-  }
+function addTask(body: unknown, store: TaskStore, runner: TaskRunner | undefined): ApiAnswer {
+  if (body instanceof BadBody) return body.answer
   if (!isNewTask(body)) return error(400, 'A task needs "repo", "title" and "text", and nothing else')
   if (!runner) return error(409, NOT_SET_UP)
 
@@ -86,13 +115,21 @@ function addTask(text: string | undefined, store: TaskStore, runner: TaskRunner 
   return { status: 201, body: { task: store.get(task.id) } }
 }
 
-/** Undefined when it is too long. */
-async function readBody(req: IncomingMessage): Promise<string | undefined> {
+class BadBody {
+  constructor(readonly answer: ApiAnswer) {}
+}
+
+async function readJson(req: IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = []
   let size = 0
   for await (const chunk of req as AsyncIterable<Buffer>) {
     size += chunk.length
     if (size <= MAX_BODY_BYTES) chunks.push(chunk)
   }
-  return size > MAX_BODY_BYTES ? undefined : Buffer.concat(chunks).toString('utf8')
+  if (size > MAX_BODY_BYTES) return new BadBody(error(413, 'That is too long'))
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown
+  } catch {
+    return new BadBody(error(400, "That isn't valid JSON"))
+  }
 }

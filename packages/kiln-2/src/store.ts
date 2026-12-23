@@ -52,13 +52,19 @@ export interface Usage {
   usd?: number
 }
 
+export type Answer = 'approve' | 'reject'
+
 /** Something that happened to a task. `visit` names one visit to a stage,
  * such as `delivery#1/implement#2`: the second Implement in the first
- * Delivery. Each of these can happen once per visit. */
+ * Delivery. An approval adds its own name to the visit it is about, such as
+ * `plan#1/plan_ok`. Each of these can happen once per visit. */
 export type TaskEvent =
   | { type: 'visit.started'; visit: string; runId: string }
   | { type: 'visit.finished'; visit: string; output: Record<string, unknown>; usage?: Usage }
   | { type: 'visit.failed'; visit: string; reason: string; usage?: Usage }
+  /** `about` is the visit whose output is to be judged. */
+  | { type: 'approval.opened'; visit: string; about: string; question: string }
+  | { type: 'approval.answered'; visit: string; answer: Answer; by: string; note?: string }
 
 export type HistoryEvent = { type: 'added' } | { type: 'state'; from: TaskState; to: TaskState; reason?: string } | TaskEvent
 
@@ -120,6 +126,10 @@ const MIGRATIONS = [
   ALTER TABLE tasks ADD COLUMN branch TEXT;
   ALTER TABLE tasks ADD COLUMN base_commit TEXT;
   CREATE INDEX tasks_state ON tasks (state);
+  `,
+  // Tasks that waited before approvals were saved go back in line, to have theirs opened.
+  `
+  UPDATE tasks SET state = 'queued', reason = NULL WHERE state = 'waiting';
   `,
 ]
 

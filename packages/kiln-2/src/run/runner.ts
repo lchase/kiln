@@ -3,7 +3,7 @@ import { createRunId, type AdapterId } from '@lchase/yak'
 import { FactoryLibrary } from '../factory/library.js'
 import { formatProblem } from '../factory/problem.js'
 import type { Factory } from '../factory/types.js'
-import { isFinal, type Task, type TaskStore } from '../store.js'
+import { isFinal, type Answer, type HistoryEntry, type Task, type TaskStore } from '../store.js'
 import { nextStep } from './next.js'
 import { stagePrompt } from './prompt.js'
 import { Repositories } from './repos.js'
@@ -21,6 +21,20 @@ export interface RunnerOptions {
   adapter?: AdapterId
   /** Starts yak. Only tests set it. */
   command?: [string, ...string[]]
+}
+
+export interface ApprovalAnswer {
+  /** The approval's name, such as `plan#1/plan_ok`. */
+  approval: string
+  answer: Answer
+  /** Who gave it. */
+  by: string
+  note?: string
+}
+
+/** The approval can't be answered, or no longer. */
+export class ApprovalClosedError extends Error {
+  override name = 'ApprovalClosedError'
 }
 
 /**
@@ -61,9 +75,11 @@ export class TaskRunner {
     if (this.#closed) return
     // Tasks that were running when Kiln stopped come first, and already have their place.
     for (const task of this.#store.inState('running')) if (!this.#active.has(task.id)) this.#begin(task)
-    for (const task of this.#store.inState('queued')) {
+    // Then tasks that already did some work, such as one whose approval was just answered.
+    const queued = this.#store.inState('queued')
+    for (const task of [...queued.filter((t) => t.factoryVersion), ...queued.filter((t) => !t.factoryVersion)]) {
       if (this.#active.size >= this.#limit) return
-      this.#begin(task)
+      if (!this.#active.has(task.id)) this.#begin(task)
     }
   }
 
@@ -79,6 +95,28 @@ export class TaskRunner {
     if (!task || isFinal(task.state)) return false
     this.#store.record(id, { state: 'cancelled' })
     return true
+  }
+
+  /**
+   * Saves the answer to an open approval, then goes on with the task or ends
+   * it. Only the first answer counts: later ones throw `ApprovalClosedError`.
+   */
+  answer(id: number, { approval, answer, by, note }: ApprovalAnswer): void {
+    // Nothing here waits, so no other answer can come in between.
+    const history = this.#store.history(id)
+    const earlier = history.find((e) => e.type === 'approval.answered' && e.visit === approval)
+    if (earlier?.type === 'approval.answered') {
+      throw new ApprovalClosedError(`${earlier.by} already ${earlier.answer === 'approve' ? 'approved' : 'rejected'} this`)
+    }
+    const task = this.#store.get(id)
+    if (task?.state !== 'waiting') throw new ApprovalClosedError(`task ${id} is ${task?.state ?? 'gone'}, so it has no open approval`)
+    if (!isOpened(history, approval)) throw new ApprovalClosedError(`task ${id} has no approval "${approval}"`)
+
+    this.#store.record(id, {
+      events: [{ type: 'approval.answered', visit: approval, answer, by, note }],
+      ...(answer === 'approve' ? { state: 'queued' } : { state: 'rejected', reason: note }),
+    })
+    this.wake()
   }
 
   /** Starts nothing more. Runs in progress keep going, and the next start of Kiln picks them up. */
@@ -131,7 +169,12 @@ export class TaskRunner {
         return
       }
       if (next.type === 'waiting') {
-        this.#store.record(id, { state: 'waiting', reason: next.gate.prompt })
+        const { approval, opened } = next
+        this.#store.record(id, {
+          events: opened ? [] : [{ type: 'approval.opened', ...approval }],
+          state: 'waiting',
+          reason: approval.question,
+        })
         return
       }
 
@@ -175,3 +218,6 @@ export class TaskRunner {
     return this.#store.record(task.id, { factoryVersion: factory.version, branch, baseCommit: base })
   }
 }
+
+const isOpened = (history: HistoryEntry[], approval: string) =>
+  history.some((entry) => entry.type === 'approval.opened' && entry.visit === approval)

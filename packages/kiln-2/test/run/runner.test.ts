@@ -32,7 +32,7 @@ describe('TaskRunner with the mock agent', () => {
     expect(task?.baseCommit).toBe(k.git('rev-parse', 'HEAD'))
     const history = k.store.history(id)
     expect(history.map((entry) => (entry.type === 'state' ? entry.to : entry.type))).toEqual([
-      'added', 'running', 'visit.started', 'visit.finished', 'waiting',
+      'added', 'running', 'visit.started', 'visit.finished', 'approval.opened', 'waiting',
     ])
     expect(history[3]).toMatchObject({ visit: 'plan#1', output: { plan: PLAN }, usage: { tokens: 15 } })
   })
@@ -83,6 +83,96 @@ describe('TaskRunner with the mock agent', () => {
     writeFileSync(path.join(k.factoryDir, 'factory.yaml'), 'broken')
     await k.runner.idle()
     expect(k.store.get(id)?.state).toBe('waiting')
+  })
+})
+
+describe('TaskRunner approvals', () => {
+  const APPROVE = { approval: 'plan#1/plan_ok', answer: 'approve', by: 'lawrence' } as const
+  const waiting = async (options: Parameters<typeof setup>[1] = {}) => {
+    const k = kiln({ plan: [PLAN], build: ['Built it.'] }, options)
+    const id = k.add()
+    k.runner.wake()
+    await k.runner.idle()
+    return { k, id }
+  }
+  const visits = (k: ReturnType<typeof setup>, id: number) =>
+    k.store.history(id).flatMap((e) => (e.type === 'visit.started' ? [e.visit] : []))
+
+  it('saves the question and what it is about, and leaves nothing running', async () => {
+    const { k, id } = await waiting()
+    expect(k.store.history(id)).toContainEqual(
+      expect.objectContaining({ type: 'approval.opened', visit: 'plan#1/plan_ok', about: 'plan#1', question: 'Is this plan right?' }),
+    )
+    const runs = path.join(k.home, 'tasks', String(id), 'runs')
+    const [started] = readFileSync(path.join(runs, readdirSync(runs)[0]!, 'journal.jsonl'), 'utf8').split('\n')
+    expect(await isAlive(JSON.parse(started!).pid)).toBe(false)
+  })
+
+  it('starts the next stage within two seconds of a yes, and passes the note on', async () => {
+    const { k, id } = await waiting()
+    const asked = Date.now()
+    k.runner.answer(id, { ...APPROVE, note: 'Keep it short.' })
+    await until(() => visits(k, id).includes('build#1'))
+    expect(Date.now() - asked).toBeLessThan(2000)
+    await k.runner.idle()
+
+    expect(k.store.get(id)?.state).toBe('done')
+    expect(k.store.history(id)).toContainEqual(
+      expect.objectContaining({ type: 'approval.answered', visit: 'plan#1/plan_ok', answer: 'approve', by: 'lawrence', note: 'Keep it short.' }),
+    )
+    const folder = path.join(k.home, 'tasks', String(id), 'visits')
+    const build = readdirSync(folder).map((file) => readFileSync(path.join(folder, file), 'utf8')).find((text) => text.includes('"name":"build"'))
+    expect(build).toContain('Keep it short.')
+  })
+
+  it('takes only the first answer', async () => {
+    const { k, id } = await waiting()
+    k.runner.answer(id, APPROVE)
+    expect(() => k.runner.answer(id, APPROVE)).toThrow('lawrence already approved this')
+    expect(() => k.runner.answer(id, { ...APPROVE, answer: 'reject', note: 'no' })).toThrow('lawrence already approved this')
+    await k.runner.idle()
+    expect(() => k.runner.answer(id, APPROVE)).toThrow('lawrence already approved this')
+    expect(visits(k, id)).toEqual(['plan#1', 'build#1'])
+  })
+
+  it('ends the task on a no and keeps the reason', async () => {
+    const { k, id } = await waiting()
+    k.runner.answer(id, { ...APPROVE, answer: 'reject', note: 'Wrong screen.' })
+    await k.runner.idle()
+    expect(k.store.get(id)).toMatchObject({ state: 'rejected', reason: 'Wrong screen.' })
+    expect(visits(k, id)).toEqual(['plan#1'])
+  })
+
+  it('refuses an answer to an approval that is not open', async () => {
+    const { k, id } = await waiting()
+    expect(() => k.runner.answer(id, { ...APPROVE, approval: 'build#1/ok' })).toThrow(`task ${id} has no approval "build#1/ok"`)
+    await k.runner.cancel(id)
+    expect(() => k.runner.answer(id, APPROVE)).toThrow(`task ${id} is cancelled, so it has no open approval`)
+  })
+
+  it('goes on after a restart when the answer was saved just before Kiln stopped', async () => {
+    const { k, id } = await waiting()
+    k.runner.close()
+    k.runner.answer(id, APPROVE)
+    expect(visits(k, id)).toEqual(['plan#1'])
+
+    const next = k.newRunner()
+    next.wake()
+    await next.idle()
+    expect(k.store.get(id)?.state).toBe('done')
+    expect(visits(k, id)).toEqual(['plan#1', 'build#1'])
+  })
+
+  it('keeps to the limit, and puts an approved task before new ones', async () => {
+    const { k, id } = await waiting({ tasksAtOnce: 1 })
+    const [second, third] = [k.add(), k.add()]
+    k.runner.wake()
+    k.runner.answer(id, APPROVE)
+    expect(k.store.list().map(({ state }) => state)).toEqual(['queued', 'running', 'queued'])
+    await until(() => k.store.get(id)?.state === 'done')
+    expect(k.store.history(third).find((e) => e.type === 'state')?.position).toBeGreaterThan(k.store.get(id)!.position)
+    await k.runner.idle()
+    expect(k.store.get(second)?.state).toBe('waiting')
   })
 })
 
