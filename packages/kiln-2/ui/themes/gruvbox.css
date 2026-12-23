@@ -1,0 +1,28 @@
+[data-theme='gruvbox'] {
+  color-scheme: dark;
+  --font-sans: 'Source Sans 3 Variable', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+  --radius: 0.5rem;
+  --background: #1d2021;
+  --foreground: #ebdbb2;
+  --card: #282828;
+  --card-foreground: #ebdbb2;
+  --popover: #3c3836;
+  --popover-foreground: #ebdbb2;
+  --primary: #fe8019;
+  --primary-foreground: #1d2021;
+  --secondary: #3c3836;
+  --secondary-foreground: #ebdbb2;
+  --muted: #3c3836;
+  --muted-foreground: #bdae93;
+  --accent: #3c3836;
+  --accent-foreground: #ebdbb2;
+  --destructive: #fd7b6b;
+  --border: #504945;
+  --input: #665c54;
+  --ring: #ebdbb2;
+  --live: #8ec07c;
+  --pass: #b8bb26;
+  --changes: #fabd2f;
+  --human: #fe8019;
+}

@@ -22,3 +22,9 @@ It can run next to today's Kiln. The two share no code and no data:
 | Branch prefix   | `kiln/` or the issue key    | `kiln2/`                      |
 
 Node.js >= 22.13, for its built-in SQLite. Node 22 prints a warning that SQLite is experimental.
+
+## Themes
+
+The page uses shadcn/ui and Tailwind. Each file in `ui/themes/` is one theme and shows up in the theme picker under its
+file name. To add one, copy a file, rename its `[data-theme='…']`, and change the values. Tests check that it sets every
+value and that text is readable on it. Components use the named values, such as `bg-card`, and never a fixed color.

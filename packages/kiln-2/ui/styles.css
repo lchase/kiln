@@ -1,10 +1,50 @@
-:root {
-  color-scheme: light dark;
-  font-family: system-ui, sans-serif;
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import '@fontsource-variable/source-sans-3';
+@import '@fontsource-variable/jetbrains-mono';
+
+/* Maps the theme's values to Tailwind names, such as bg-card. The values are in themes/, one file per theme.
+   `inline` makes each class read the variable where it is used, so switching themes needs no rebuild. */
+@theme inline {
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  /* A task's state: running, passed, changes asked for, waiting on you. */
+  --color-live: var(--live);
+  --color-pass: var(--pass);
+  --color-changes: var(--changes);
+  --color-human: var(--human);
 }
 
-main {
-  max-width: 60rem;
-  margin: 0 auto;
-  padding: 2rem 1rem;
+/* shadcn/ui components use `dark:` for small adjustments. theme.ts sets the class from the theme's color-scheme. */
+@custom-variant dark (&:is(.dark *));
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background font-sans text-foreground antialiased;
+  }
 }
