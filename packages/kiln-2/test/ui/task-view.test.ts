@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { HistoryEntry, StageSummary, Task, TaskSummary } from '../../src/task.js'
-import { costLabel, describeEntry, durationLabel, pathOf, sourceLabel, totals, visitLabel, whenLabel } from '../../ui/lib/task-view.js'
+import { costLabel, describeEntry, durationLabel, openApproval, outputsOf, pathOf, sourceLabel, totals, visitLabel, whenLabel, whyClosed } from '../../ui/lib/task-view.js'
 
 const NOW = new Date(2026, 11, 23, 14, 30)
 const at = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000).toISOString()
@@ -73,6 +73,29 @@ describe('pathOf', () => {
     expect(path('cancelled', started)[0]).toBe('plan: failed, planner · stopped')
     expect(path('cancelled', started, finished, opened)[1]).toBe(LATER[0])
     expect(path('failed', started, entry({ type: 'visit.failed', visit: 'plan#1', reason: 'x' }, -9))[0]).toBe('plan: failed, planner · 1m 0s')
+  })
+})
+
+describe('an approval', () => {
+  const history = [
+    entry({ type: 'visit.finished', visit: 'plan#1', output: { plan: 1, notes: 'x' } }),
+    entry({ type: 'visit.finished', visit: 'build#1', output: { text: 'y' } }),
+    entry({ type: 'approval.opened', visit: 'build#1/ok', about: 'build#1', question: 'Right?' }),
+  ]
+  const details = (state: Task['state'], ...more: HistoryEntry[]) => ({ task: { state } as Task, history: [...history, ...more] })
+  const answered = (answer: string, note?: string) => entry({ type: 'approval.answered', visit: 'build#1/ok', answer, by: 'lawrence', note })
+
+  it('is open only while the task waits, and shows what it is about', () => {
+    expect(openApproval(details('waiting'))).toMatchObject({ visit: 'build#1/ok', question: 'Right?' })
+    expect(openApproval(details('running', answered('approve')))).toBeUndefined()
+    expect(outputsOf(history, 'build#1')).toEqual([{ visit: 'build#1', name: 'text', value: 'y' }])
+    expect(outputsOf(history)).toHaveLength(3)
+  })
+
+  it('says why it closed', () => {
+    expect(whyClosed(details('running', answered('approve')))).toBe('lawrence already approved this.')
+    expect(whyClosed(details('rejected', answered('reject', 'No.')))).toBe('lawrence already rejected this. Their note: No.')
+    expect(whyClosed(details('cancelled'))).toBe('This task is cancelled.')
   })
 })
 
