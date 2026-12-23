@@ -80,6 +80,37 @@ export function totals(tasks: TaskSummary[]): Totals {
   }
 }
 
+export interface StageResult {
+  visit: string
+  name: string
+  value: unknown
+}
+
+/** What the stages produced, or only what one visit did. */
+export function outputsOf(history: HistoryEntry[], visit?: string): StageResult[] {
+  return history.flatMap((entry) =>
+    entry.type === 'visit.finished' && (visit === undefined || entry.visit === visit)
+      ? Object.entries(entry.output).map(([name, value]) => ({ visit: entry.visit, name, value }))
+      : [],
+  )
+}
+
+type Opened = Extract<HistoryEntry, { type: 'approval.opened' }>
+type Answered = Extract<HistoryEntry, { type: 'approval.answered' }>
+
+/** The question the task waits on. */
+export function openApproval({ task, history }: Pick<TaskDetails, 'task' | 'history'>): Opened | undefined {
+  if (task.state !== 'waiting') return undefined
+  return history.findLast((entry): entry is Opened => entry.type === 'approval.opened')
+}
+
+/** Why the task no longer waits, for a page that still shows its question. */
+export function whyClosed({ task, history }: Pick<TaskDetails, 'task' | 'history'>): string {
+  const last = history.findLast((entry): entry is Answered => entry.type === 'approval.answered')
+  if (!last || task.state === 'cancelled') return `This task is ${stateLabel(task.state).toLowerCase()}.`
+  return `${last.by} already ${last.answer === 'approve' ? 'approved' : 'rejected'} this.${last.note ? ` Their note: ${last.note}` : ''}`
+}
+
 export interface PathStep {
   key: string
   name: string
