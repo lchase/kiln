@@ -25,6 +25,12 @@ export async function isAlive(pid: number, argument = ''): Promise<boolean> {
   return (await listProcesses()).some((row) => row.pid === pid && row.command.includes(argument))
 }
 
+/** Politely stops every process with `text` in its command, and what each started. */
+export async function stopProcessesWith(text: string): Promise<void> {
+  const found = (await listProcesses()).filter(({ command }) => command.includes(text))
+  await Promise.all(found.map(({ pid }) => stopProcessTree(pid, async () => void process.kill(pid, 'SIGTERM'))))
+}
+
 /** Resolves once the process is gone. For one that this process did not start. */
 export async function waitForExit(pid: number, argument: string, signal: AbortSignal): Promise<void> {
   while (!signal.aborted && (await isAlive(pid, argument))) await sleep(1000, undefined, { signal }).catch(() => {})
