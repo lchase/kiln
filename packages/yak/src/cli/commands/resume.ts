@@ -5,10 +5,10 @@ import type { AdapterId } from '../../ir/types.js'
 
 const EX_SUSPEND = 78
 
-export async function resumeCommand(runId: string, adapter?: AdapterId): Promise<number> {
+export async function resumeCommand(runId: string, adapter?: AdapterId, runsDir?: string): Promise<number> {
   let result: Awaited<ReturnType<typeof resumeRun>>
   try {
-    result = await resumeRun(runId, { adapter })
+    result = await resumeRun(runId, { adapter, runsDir })
   } catch (err) {
     console.error((err as Error).message)
     return 1

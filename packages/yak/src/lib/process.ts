@@ -12,6 +12,9 @@ import type { AdapterId, RunIsolation } from '../ir/types.js'
 export interface RunRef {
   cwd: string
   runId: string
+  /** Where runs are kept. Default: `.runs` in `cwd`. yak's cache and logs go
+   * in `.yak` beside it. Set it to keep all of that out of `cwd`. */
+  runsDir?: string
 }
 
 export interface LaunchOptions {
@@ -25,6 +28,8 @@ export interface LaunchOptions {
 
 export interface StartRunOptions extends LaunchOptions {
   cwd: string
+  /** See `RunRef`. */
+  runsDir?: string
   /** Path to the workflow YAML file. */
   workflow: string
   /** Use an id from `createRunId`, saved before this call, so a launcher
@@ -70,8 +75,12 @@ export function createRunId(): string {
   return generateRunId()
 }
 
-export function runDirFor({ cwd, runId }: RunRef): string {
-  return path.join(cwd, '.runs', runId)
+export function runDirFor(ref: RunRef): string {
+  return path.join(runsDirFor(ref), ref.runId)
+}
+
+function runsDirFor({ cwd, runsDir }: Omit<RunRef, 'runId'>): string {
+  return path.resolve(cwd, runsDir ?? '.runs')
 }
 
 function sizeOf(file: string): number {
@@ -85,16 +94,18 @@ function sizeOf(file: string): number {
  */
 async function launch(ref: RunRef, args: string[], opts: LaunchOptions): Promise<RunProcess> {
   const runDir = runDirFor(ref)
-  const logFile = path.join(ref.cwd, '.yak', 'logs', `${ref.runId}.log`)
+  const logFile = path.join(path.dirname(runsDirFor(ref)), '.yak', 'logs', `${ref.runId}.log`)
   mkdirSync(path.dirname(runDir), { recursive: true })
   mkdirSync(path.dirname(logFile), { recursive: true })
+
+  const runsDirArgs = ref.runsDir === undefined ? [] : ['--runs-dir', runsDirFor(ref)]
 
   const position = sizeOf(journalPath(runDir))
   const logStart = sizeOf(logFile)
   const [program, ...programArgs] = opts.command ?? [process.execPath, OWN_CLI]
 
   const log = openSync(logFile, 'a')
-  const child = spawn(program, [...programArgs, ...args], {
+  const child = spawn(program, [...programArgs, ...args, ...runsDirArgs], {
     cwd: ref.cwd,
     env: opts.env ?? process.env,
     detached: true,
@@ -147,7 +158,7 @@ async function sawFirstEvent(
 /** Starts a workflow in its own process. Rejects with yak's message when
  * the run could not start, for example because the workflow is invalid. */
 export async function startRun(opts: StartRunOptions): Promise<RunProcess> {
-  const ref = { cwd: path.resolve(opts.cwd), runId: opts.runId ?? createRunId() }
+  const ref = { cwd: path.resolve(opts.cwd), runId: opts.runId ?? createRunId(), runsDir: opts.runsDir }
   const args = ['run', path.resolve(ref.cwd, opts.workflow), '--run-id', ref.runId]
   if (opts.adapter !== undefined) args.push(`--adapter=${opts.adapter}`)
   if (opts.isolation !== undefined) args.push(`--isolation=${opts.isolation}`)
@@ -160,13 +171,13 @@ export async function startRun(opts: StartRunOptions): Promise<RunProcess> {
 /** Continues a suspended or interrupted run in a new process. Answer its
  * open requests first, with `writeAnswer`. */
 export async function resumeRun(opts: ResumeRunOptions): Promise<RunProcess> {
-  const ref = { cwd: path.resolve(opts.cwd), runId: opts.runId }
+  const ref = { cwd: path.resolve(opts.cwd), runId: opts.runId, runsDir: opts.runsDir }
   return launch(ref, ['resume', ref.runId], opts)
 }
 
 /** Stops a run's process and everything it started. */
-export async function cancelRun({ cwd, runId }: RunRef): Promise<CancelOutcome> {
-  return cancelRunIn(runId, { runsDir: path.join(path.resolve(cwd), '.runs') })
+export async function cancelRun(ref: RunRef): Promise<CancelOutcome> {
+  return cancelRunIn(ref.runId, { runsDir: runsDirFor(ref) })
 }
 
 /** Follows a run's events, past and new. See `followJournal`. */

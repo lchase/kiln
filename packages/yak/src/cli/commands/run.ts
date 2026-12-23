@@ -23,6 +23,8 @@ export interface RunCommandOptions {
   from?: string
   /** `yak run --run-id <id>`: use this id instead of generating one. */
   runId?: string
+  /** `yak run --runs-dir <dir>`: keep the run here instead of `.runs`. */
+  runsDir?: string
 }
 
 /**
@@ -80,6 +82,7 @@ export async function runCommand(workflowPath: string, opts: RunCommandOptions =
       tag: opts.tag,
       from: opts.from,
       runId: opts.runId,
+      runsDir: opts.runsDir,
       // yak#23: emit the run id (and worktree branch) to stderr the moment
       // `run.started` is journalled, so an out-of-process launcher can
       // capture it without waiting for a terminal state. stdout is
@@ -92,7 +95,7 @@ export async function runCommand(workflowPath: string, opts: RunCommandOptions =
 
     while (opts.interactive && result.status === 'suspended') {
       await answerOpenRequestsInteractively(result.runId, result.runDir)
-      result = await resumeRun(result.runId, { adapter: opts.adapter })
+      result = await resumeRun(result.runId, { adapter: opts.adapter, runsDir: opts.runsDir })
     }
   } catch (err) {
     console.error((err as Error).message)

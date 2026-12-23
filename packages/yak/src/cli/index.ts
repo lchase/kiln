@@ -52,6 +52,7 @@ program
   )
   .option('--tag <string>', 'opaque correlation tag, stored on the run and echoed by yak pending/status')
   .option('--run-id <id>', 'use this run id instead of generating one; fails if that run already exists')
+  .option('--runs-dir <dir>', 'keep the run in this directory instead of .runs, with .yak beside it')
   .action(
     async (
       workflow: string,
@@ -63,6 +64,7 @@ program
         input?: string[]
         tag?: string
         runId?: string
+        runsDir?: string
       },
     ) => {
       process.exitCode = await runCommand(workflow, {
@@ -73,6 +75,7 @@ program
         input: parseInputPairs(options.input),
         tag: options.tag,
         runId: options.runId,
+        runsDir: options.runsDir,
       })
     },
   )
@@ -82,8 +85,10 @@ program
   .description('Resume an interrupted run')
   .argument('<run-id>', 'id of the run to resume')
   .option('--adapter <adapter>', 'must match the adapter the run started with, if given')
-  .action(async (runId: string, options: { adapter?: string }) => {
-    process.exitCode = await resumeCommand(runId, options.adapter ? requireAdapterId(options.adapter) : undefined)
+  .option('--runs-dir <dir>', 'the directory given to yak run, if any')
+  .action(async (runId: string, options: { adapter?: string; runsDir?: string }) => {
+    const adapter = options.adapter ? requireAdapterId(options.adapter) : undefined
+    process.exitCode = await resumeCommand(runId, adapter, options.runsDir)
   })
 
 program
