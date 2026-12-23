@@ -12,6 +12,39 @@ This serves http://127.0.0.1:4200. Pass `-- --port <number>` to use another port
 
 A [factory folder](FACTORY.md) says which workers exist and which stages a task goes through.
 
+## Running a task
+
+> [!WARNING]
+> Agents run directly on your machine for now, with your permissions and no sandbox. Use a throwaway repository.
+
+1. Copy [`examples/simple`](examples/simple) somewhere and put your repository in its `factory.yaml`.
+2. Create `~/.kiln2/config.json`, then start Kiln:
+
+   ```json
+   {
+     "factory": "/path/to/factory",
+     "repos": { "your-name/your-repo": "/path/to/your-repo" },
+     "tasksAtOnce": 3
+   }
+   ```
+
+   Leave a repository out of `repos` to fetch it from GitHub. Kiln works in its own copy, never in your checkout. Set
+   `"adapter": "mock"` to replay prepared answers from `test/fixtures/<stage>/work.json` in the repository, at no cost.
+
+3. Add a task and look at it. The screens for this come later:
+
+   ```bash
+   curl localhost:4200/api/tasks -H 'content-type: application/json' \
+     -d '{"repo": "your-name/your-repo", "title": "Add a greeting", "text": "Create hello.txt that says hello."}'
+   curl localhost:4200/api/tasks/1
+   curl -X POST localhost:4200/api/tasks/1/cancel -H 'content-type: application/json'
+   ```
+
+Each task gets a folder, `~/.kiln2/tasks/<id>`, with its git worktree and its runs. A task stops at its approval. Answering
+one comes with the next ticket, so remove `gates` from the example to see it run to the end.
+
+## Next to today's Kiln
+
 It can run next to today's Kiln. The two share no code and no data:
 
 |                 | Today's Kiln                | Kiln 2.0                      |

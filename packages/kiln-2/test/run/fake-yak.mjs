@@ -1,0 +1,28 @@
+// Stands in for yak where a test must decide when a run ends. It starts a child that ignores a polite stop and has its
+// own process group, then waits for a file named `release` in the worktree.
+import { spawn } from 'node:child_process'
+import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+
+const args = process.argv.slice(2)
+const option = (name) => args[args.indexOf(name) + 1]
+const runId = option('--run-id')
+const runDir = path.join(option('--runs-dir'), runId)
+const journal = (event) =>
+  appendFileSync(path.join(runDir, 'journal.jsonl'), `${JSON.stringify({ ...event, runId, at: new Date().toISOString() })}\n`)
+
+mkdirSync(path.join(runDir, 'artifacts'), { recursive: true })
+const child = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], {
+  detached: true,
+  stdio: 'ignore',
+})
+writeFileSync('child.pid', String(child.pid))
+journal({ t: 'run.started', workflow: 'fake', inputHash: '', adapter: 'mock', isolation: 'none', pid: process.pid })
+
+setInterval(() => {
+  if (!existsSync('release')) return
+  process.kill(child.pid, 'SIGKILL')
+  writeFileSync(path.join(runDir, 'artifacts', 'output.json'), '"built"')
+  journal({ t: 'run.finished', status: 'ok' })
+  process.exit(0)
+}, 20)

@@ -1,0 +1,71 @@
+import { execFileSync } from 'node:child_process'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { createRedactor } from '../../src/redact.js'
+import { TaskRunner, type RunnerOptions } from '../../src/run/runner.js'
+import { TaskStore } from '../../src/store.js'
+import { EXAMPLES } from '../factory/helpers.js'
+
+export const FAKE_YAK: [string, ...string[]] = [process.execPath, path.join(import.meta.dirname, 'fake-yak.mjs')]
+export const REPO = 'your-name/your-repo'
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd, encoding: 'utf8' }).trim()
+
+/** Kiln with its own home, the simple example factory, and a throwaway repository. `answers` is what the mock agent
+ * gives for each stage, one after the other. */
+export function setup(answers: Record<string, unknown[]> = {}, options: Partial<RunnerOptions> = {}) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'kiln2-run-'))
+  const home = path.join(dir, 'home')
+  const factoryDir = path.join(dir, 'factory')
+  const repo = path.join(dir, 'repo')
+  mkdirSync(home)
+  cpSync(path.join(EXAMPLES, 'simple'), factoryDir, { recursive: true })
+
+  mkdirSync(repo)
+  git(repo, 'init', '--quiet', '--initial-branch=trunk')
+  writeFileSync(path.join(repo, 'README.md'), 'A throwaway repository.\n')
+  for (const [stage, outputs] of Object.entries(answers)) {
+    const fixtures = path.join(repo, 'test', 'fixtures', stage)
+    mkdirSync(fixtures, { recursive: true })
+    const responses = outputs.map((output) => ({ output, tokens: { input: 10, output: 5 } }))
+    writeFileSync(path.join(fixtures, 'work.json'), JSON.stringify(responses))
+  }
+  git(repo, 'add', '-A')
+  git(repo, 'commit', '--quiet', '-m', 'start')
+
+  const store = new TaskStore(path.join(home, 'kiln.db'), createRedactor({}))
+  const newRunner = (more: Partial<RunnerOptions> = {}) =>
+    new TaskRunner({ store, home, factoryDir, repos: { [REPO]: repo }, adapter: 'mock', ...options, ...more })
+  let count = 0
+  return {
+    home,
+    repo,
+    factoryDir,
+    store,
+    newRunner,
+    runner: newRunner(),
+    git: (...args: string[]) => git(repo, ...args),
+    add: (title = 'Fix export') => {
+      count += 1
+      return store.add({ source: 'manual', dedupeKey: `t${count}`, repo: REPO, title, text: 'Use {{ braces }}.', workflow: 'Simple' })
+        .task.id
+    },
+    worktree: (id: number) => path.join(home, 'tasks', String(id), 'worktree'),
+    /** Removes the approval, so the workflow runs to its end. */
+    withoutApproval: () => {
+      const file = path.join(factoryDir, 'factory.yaml')
+      const text = readFileSync(file, 'utf8')
+      writeFileSync(file, text.replace(/ {6}gates:\n(?: {8}.*\n)+/, ''))
+    },
+  }
+}
+
+export async function until(check: () => boolean, ms = 10_000): Promise<void> {
+  const deadline = Date.now() + ms
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error('waited too long')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+}

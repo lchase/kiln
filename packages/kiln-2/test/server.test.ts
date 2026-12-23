@@ -3,7 +3,9 @@ import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { createRedactor } from '../src/redact.js'
 import { startServer, type RunningServer } from '../src/server.js'
+import { TaskStore } from '../src/store.js'
 
 /** `fetch` normalizes paths and forbids setting Host, so send it raw. */
 function get(url: string, target: string, host?: string): Promise<{ status?: number; body: string }> {
@@ -20,6 +22,7 @@ function get(url: string, target: string, host?: string): Promise<{ status?: num
 }
 
 describe('server', () => {
+  const store = new TaskStore(':memory:', createRedactor({}))
   let dir: string
   let server: RunningServer
 
@@ -29,7 +32,7 @@ describe('server', () => {
     await writeFile(path.join(dir, 'ui', 'index.html'), '<title>Kiln 2.0</title>')
     await writeFile(path.join(dir, 'ui', 'assets', 'app.js'), 'app()')
     await writeFile(path.join(dir, 'secret.txt'), 'secret')
-    server = await startServer({ port: 0, uiDir: path.join(dir, 'ui') })
+    server = await startServer({ port: 0, uiDir: path.join(dir, 'ui'), api: { store } })
   })
   afterEach(() => server.close())
 
@@ -58,13 +61,13 @@ describe('server', () => {
   })
 
   it('says how to fix a page that is not built', async () => {
-    const unbuilt = await startServer({ port: 0, uiDir: path.join(dir, 'none') })
+    const unbuilt = await startServer({ port: 0, uiDir: path.join(dir, 'none'), api: { store } })
     expect(await get(unbuilt.url, '/')).toMatchObject({ status: 500, body: expect.stringContaining('npm run build') })
     await unbuilt.close()
   })
 
   it('names the port when it is taken', async () => {
     const port = Number(new URL(server.url).port)
-    await expect(startServer({ port, uiDir: dir })).rejects.toThrow(`port ${port} is already in use`)
+    await expect(startServer({ port, uiDir: dir, api: { store } })).rejects.toThrow(`port ${port} is already in use`)
   })
 })

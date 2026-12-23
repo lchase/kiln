@@ -50,6 +50,9 @@ After a restart, pass the saved position as `after` to continue with the
 next event. It ends when the run finishes or suspends at a gate. To go on
 from a gate, call `writeAnswer`, then `resumeRun`, then follow again.
 
+Pass `runsDir` to keep runs, logs and cache out of `cwd`, for example when
+`cwd` is a git worktree. Every call about that run needs the same value.
+
 ## Capabilities
 
 - **Step kinds:** `command` (streamed shell exec, capture stdout/stderr/

@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -97,6 +97,26 @@ describe('yak as a library', () => {
   it('rejects when the command cannot be run', async () => {
     const file = await workflow(step('a', 'true'))
     await expect(startRun({ cwd, workflow: file, command: ['/no/such/yak'] })).rejects.toThrow(/ENOENT/)
+  })
+
+  it('keeps everything out of cwd when given another runs directory', async () => {
+    const home = await mkdtemp(path.join(tmpdir(), 'yak-home-'))
+    const file = path.join(home, 'wf.yaml')
+    await writeFile(file, `name: wf\nversion: "1"\nsteps:\n${step('a', 'pwd > where.txt')}${GATE}`)
+    const runsDir = path.join(home, 'runs')
+    const run = await startRun({ cwd, runsDir, workflow: file, adapter: 'mock', command })
+    started.push(run)
+    await events(run)
+
+    await writeAnswer(run.runDir, 'approve', { ok: true })
+    const resumed = await resumeRun({ cwd, runsDir, runId: run.runId, command })
+    started.push(resumed)
+    expect((await events(resumed)).at(-1)).toBe('run.finished')
+    expect((await resumed.exited).code).toBe(0)
+    expect(await cancelRun(resumed)).toMatchObject({ status: 'already-terminal' })
+
+    expect(await readdir(cwd)).toEqual(['where.txt'])
+    expect((await readdir(home)).sort()).toEqual(['.yak', 'runs', 'wf.yaml'])
   })
 
   it('exits at a gate and resumes in a new process once answered', async () => {

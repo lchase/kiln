@@ -32,6 +32,7 @@
   },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.lib.json && tsup --entry.index src/cli/index.ts --entry.lib src/lib/index.ts --no-splitting --format esm --target node22",
+    "build:types": "tsc -p tsconfig.lib.json",
     "dev": "tsx src/cli/index.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"

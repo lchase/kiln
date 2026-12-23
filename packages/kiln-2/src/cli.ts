@@ -1,12 +1,18 @@
 #!/usr/bin/env node
 import { mkdirSync } from 'node:fs'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { readConfig } from './config.js'
 import { describeFactory } from './factory/describe.js'
 import { formatProblem } from './factory/problem.js'
 import { readFactory } from './factory/read.js'
+import { createRedactor } from './redact.js'
+import { TaskRunner } from './run/runner.js'
 import { startServer } from './server.js'
 import { DEFAULT_PORT, kilnHome } from './settings.js'
+import { TaskStore } from './store.js'
 
 const USAGE = `Usage: kiln2 serve [--port ${DEFAULT_PORT}]
        kiln2 check <factory folder>
@@ -21,16 +27,40 @@ function parsePort(value: string): number {
   return port
 }
 
+/** Two Kilns on one home would both run every task. SQLite's lock also goes away when a process is killed. */
+function lockHome(home: string): DatabaseSync {
+  const lock = new DatabaseSync(path.join(home, 'lock.db'))
+  try {
+    lock.exec('BEGIN EXCLUSIVE')
+  } catch {
+    throw new Error(`Kiln 2.0 is already running with its data in ${home}`)
+  }
+  return lock
+}
+
 async function serve(port: number): Promise<void> {
   const home = kilnHome()
   mkdirSync(home, { recursive: true, mode: 0o700 })
 
-  const server = await startServer({ port, uiDir: fileURLToPath(new URL('./ui', import.meta.url)) })
-  console.log(`Kiln 2.0 is running at ${server.url} (data in ${home})`)
+  const lock = lockHome(home)
+  const config = readConfig(home)
+  const store = new TaskStore(path.join(home, 'kiln.db'), createRedactor())
+  const runner = config && new TaskRunner({ ...config, store, home, factoryDir: config.factory })
 
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-    process.once(signal, () => void server.close())
+  const server = await startServer({ port, uiDir: fileURLToPath(new URL('./ui', import.meta.url)), api: { store, runner } })
+  console.log(`Kiln 2.0 is running at ${server.url} (data in ${home})`)
+  if (!config) console.log(`No factory is set up yet. Put its folder in ${path.join(home, 'config.json')}: {"factory": "..."}`)
+  runner?.wake()
+
+  const stop = async () => {
+    runner?.close()
+    await server.close()
+    store.close()
+    lock.close()
+    // Runs in progress would keep this process waiting. They go on without it.
+    process.exit(0)
   }
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => void stop())
 }
 
 function check(folder: string): void {

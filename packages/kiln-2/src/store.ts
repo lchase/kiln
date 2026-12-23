@@ -14,6 +14,7 @@ export type TaskState =
   | 'cancelled'
 
 const FINAL_STATES: ReadonlySet<TaskState> = new Set(['done', 'rejected', 'failed', 'cancelled'])
+export const isFinal = (state: TaskState): boolean => FINAL_STATES.has(state)
 
 export interface NewTask {
   /** Where it came from: `manual`, `jira`, `markdown`. */
@@ -36,17 +37,28 @@ export interface Task extends Required<NewTask> {
   reason?: string
   createdAt: string
   updatedAt: string
+  /** The factory version it runs on from start to end. Set when it starts. */
+  factoryVersion?: string
+  /** Its git branch, and the commit that branch started from. */
+  branch?: string
+  baseCommit?: string
   /** Position of its latest history entry. */
   position: number
+}
+
+/** What a visit cost. `usd` is missing when the agent reported none. */
+export interface Usage {
+  tokens: number
+  usd?: number
 }
 
 /** Something that happened to a task. `visit` names one visit to a stage,
  * such as `delivery#1/implement#2`: the second Implement in the first
  * Delivery. Each of these can happen once per visit. */
 export type TaskEvent =
-  | { type: 'visit.started'; visit: string; runId?: string }
-  | { type: 'visit.finished'; visit: string; output: Record<string, unknown> }
-  | { type: 'visit.failed'; visit: string; reason: string }
+  | { type: 'visit.started'; visit: string; runId: string }
+  | { type: 'visit.finished'; visit: string; output: Record<string, unknown>; usage?: Usage }
+  | { type: 'visit.failed'; visit: string; reason: string; usage?: Usage }
 
 export type HistoryEvent = { type: 'added' } | { type: 'state'; from: TaskState; to: TaskState; reason?: string } | TaskEvent
 
@@ -61,6 +73,9 @@ export interface TaskChange {
   events?: TaskEvent[]
   state?: TaskState
   reason?: string
+  factoryVersion?: string
+  branch?: string
+  baseCommit?: string
 }
 
 /** The same event was already recorded for the same visit. */
@@ -100,6 +115,12 @@ const MIGRATIONS = [
   CREATE INDEX history_task ON history (task_id, position);
   CREATE UNIQUE INDEX history_once_per_visit ON history (task_id, visit, type) WHERE visit IS NOT NULL;
   `,
+  `
+  ALTER TABLE tasks ADD COLUMN factory_version TEXT;
+  ALTER TABLE tasks ADD COLUMN branch TEXT;
+  ALTER TABLE tasks ADD COLUMN base_commit TEXT;
+  CREATE INDEX tasks_state ON tasks (state);
+  `,
 ]
 
 type Row = Record<string, SQLOutputValue>
@@ -118,6 +139,9 @@ function toTask(row: Row): Task {
     ...(row.reason !== null ? { reason: row.reason as string } : {}),
     createdAt: row.created_at as string,
     updatedAt: row.updated_at as string,
+    ...(row.factory_version !== null ? { factoryVersion: row.factory_version as string } : {}),
+    ...(row.branch !== null ? { branch: row.branch as string } : {}),
+    ...(row.base_commit !== null ? { baseCommit: row.base_commit as string } : {}),
     position: row.position as number,
   }
 }
@@ -184,10 +208,16 @@ export class TaskStore {
 
   /** Records what happened to a task and its new state, all or nothing. */
   record(id: number, change: TaskChange): Task {
-    const { events = [], state, reason } = this.redactor.json(change)
+    const { events = [], state, reason, factoryVersion, branch, baseCommit } = this.redactor.json(change)
     return this.transaction(() => {
       const before = this.require(id)
       const at = new Date().toISOString()
+      this.db
+        .prepare(
+          `UPDATE tasks SET factory_version = COALESCE(?, factory_version), branch = COALESCE(?, branch),
+             base_commit = COALESCE(?, base_commit) WHERE id = ?`,
+        )
+        .run(factoryVersion ?? null, branch ?? null, baseCommit ?? null, id)
       for (const event of events) this.append(id, at, event)
 
       if (state !== undefined && (state !== before.state || reason !== before.reason)) {
@@ -206,6 +236,11 @@ export class TaskStore {
 
   list(): Task[] {
     return this.db.prepare('SELECT * FROM tasks ORDER BY id').all().map(toTask)
+  }
+
+  /** Tasks in one state, oldest first. */
+  inState(state: TaskState): Task[] {
+    return this.db.prepare('SELECT * FROM tasks WHERE state = ? ORDER BY id').all(state).map(toTask)
   }
 
   /** The tasks that changed after `position`, oldest change first. Pass the
