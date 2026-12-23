@@ -15,7 +15,7 @@ describe('kilnHome', () => {
   })
 })
 
-describe('kiln2 serve', () => {
+describe('kiln2', () => {
   let home: string
   let child: ChildProcess | undefined
 
@@ -72,5 +72,16 @@ describe('kiln2 serve', () => {
     const unknown = run('tick')
     expect(await unknown.exited).toBe(1)
     expect(unknown.output()).toContain('Usage: kiln2 serve')
+  })
+
+  it('checks a factory folder', async () => {
+    const examples = path.join(import.meta.dirname, '..', 'examples')
+    const good = run('check', path.join(examples, 'delivery'))
+    expect(await good.exited).toBe(0)
+    expect(good.output()).toContain('reviews (led by review-lead, all at once)')
+
+    const bad = run('check', home)
+    expect(await bad.exited).toBe(1)
+    expect(bad.output()).toContain('factory.yaml: is missing')
   })
 })

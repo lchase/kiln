@@ -1,0 +1,160 @@
+import { spawn } from 'node:child_process'
+import { mkdtemp, readFile, readdir } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { createRedactor } from '../src/redact.js'
+import { DuplicateEventError, TaskStore, type NewTask } from '../src/store.js'
+
+const TASK: NewTask = {
+  source: 'jira',
+  dedupeKey: 'jira:KILN-1',
+  repo: 'web',
+  title: 'Fix export',
+  text: 'It does nothing.',
+  workflow: 'feature',
+  blockedBy: ['jira:KILN-0'],
+}
+const started = (visit: string) => ({ type: 'visit.started', visit, runId: `run-${visit}` }) as const
+
+describe('TaskStore', () => {
+  let dir: string
+  let file: string
+  let store: TaskStore
+  const open = () => new TaskStore(file, createRedactor({}))
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), 'kiln2-store-'))
+    file = path.join(dir, 'kiln.db')
+    store = open()
+  })
+  afterEach(() => store.close())
+
+  it('keeps a task and its history when reopened', () => {
+    const { task, created } = store.add(TASK)
+    expect(created).toBe(true)
+    expect(task).toMatchObject({ ...TASK, state: 'queued' })
+    store.record(task.id, { state: 'running', events: [started('implement#1')] })
+    const history = store.history(task.id)
+
+    store.close()
+    store = open()
+    expect(store.get(task.id)).toMatchObject({ ...TASK, state: 'running' })
+    expect(store.history(task.id)).toEqual(history)
+  })
+
+  it('creates one task when the same item is added twice, also from two connections', () => {
+    const second = open()
+    const first = store.add(TASK)
+    const again = second.add({ ...TASK, title: 'Changed title' })
+    second.close()
+    expect(again).toEqual({ task: first.task, created: false })
+    expect(store.list()).toHaveLength(1)
+    expect(store.history(first.task.id)).toHaveLength(1)
+  })
+
+  it('records every visit to a stage that runs more than once', () => {
+    const { id } = store.add(TASK).task
+    store.record(id, { state: 'running', events: [started('delivery#1/implement#1')] })
+    store.record(id, {
+      events: [
+        { type: 'visit.finished', visit: 'delivery#1/implement#1', output: { commit: 'abc' } },
+        started('delivery#1/implement#2'),
+      ],
+    })
+    expect(store.history(id)).toMatchObject([
+      { type: 'added' },
+      { type: 'visit.started', visit: 'delivery#1/implement#1', runId: 'run-delivery#1/implement#1' },
+      { type: 'state', from: 'queued', to: 'running' },
+      { type: 'visit.finished', visit: 'delivery#1/implement#1', output: { commit: 'abc' } },
+      { type: 'visit.started', visit: 'delivery#1/implement#2' },
+    ])
+  })
+
+  it('refuses to record the same event for a visit twice, and then changes nothing', () => {
+    const { id } = store.add(TASK).task
+    const before = store.record(id, { events: [started('a#1')] })
+    expect(() => store.record(id, { state: 'running', events: [started('b#1'), started('a#1')] })).toThrow(DuplicateEventError)
+    expect(store.get(id)).toEqual(before)
+    expect(store.history(id)).toHaveLength(2)
+  })
+
+  it('keeps the reason for a state, and never leaves a final state', () => {
+    const { id } = store.add(TASK).task
+    expect(store.record(id, { state: 'stuck', reason: 'review sent it back 3 times' }).reason).toBe('review sent it back 3 times')
+    expect(store.record(id, { state: 'running' }).reason).toBeUndefined()
+    store.record(id, { state: 'failed', reason: 'tests' })
+    expect(() => store.record(id, { state: 'running' })).toThrow(`task ${id} is already failed`)
+    // Recovery may apply the same outcome again.
+    expect(store.record(id, { state: 'failed', reason: 'tests' }).state).toBe('failed')
+  })
+
+  it('gives only the tasks that changed since a position', () => {
+    const [a, b, c] = ['a', 'b', 'c'].map((dedupeKey) => store.add({ ...TASK, dedupeKey }).task.id) as [number, number, number]
+    const seen = store.changedSince(0)
+    expect(seen.map((t) => t.id)).toEqual([a, b, c])
+    const position = seen.at(-1)?.position ?? 0
+    expect(store.changedSince(position)).toEqual([])
+
+    store.record(c, { state: 'running' })
+    store.record(a, { events: [started('x#1')] })
+    store.record(b, {})
+    expect(store.changedSince(position).map((t) => t.id)).toEqual([c, a])
+  })
+
+  it('removes secrets before anything reaches the disk', async () => {
+    const secret = `ghp_${'aB3'.repeat(12)}`
+    const { id } = store.add({ ...TASK, title: secret, text: `use ${secret}` }).task
+    store.record(id, {
+      events: [{ type: 'visit.finished', visit: 'a#1', output: { log: [secret] } }],
+      state: 'failed',
+      reason: `bad ${secret}`,
+    })
+    expect(store.get(id)).toMatchObject({ text: 'use [redacted]', reason: 'bad [redacted]' })
+    const files = await readdir(dir)
+    expect(files).toContain('kiln.db-wal')
+    for (const name of files) expect((await readFile(path.join(dir, name))).includes(secret)).toBe(false)
+  })
+
+  it('refuses a database from a newer version', () => {
+    store.close()
+    const db = new DatabaseSync(file)
+    db.exec('PRAGMA user_version = 999')
+    db.close()
+    expect(open).toThrow(/newer version of Kiln/)
+    store = new TaskStore(':memory:', createRedactor({}))
+  })
+
+  it('has no half-changed task after being killed again and again while writing', async () => {
+    const { id } = store.add(TASK).task
+    const src = (name: string) => JSON.stringify(path.join(import.meta.dirname, '..', 'src', name))
+    const script = `
+      import { TaskStore } from ${src('store.ts')}
+      import { createRedactor } from ${src('redact.ts')}
+      const store = new TaskStore(${JSON.stringify(file)}, createRedactor({}))
+      for (let n = store.history(${id}).length; ; n++) {
+        store.record(${id}, {
+          events: [{ type: 'visit.started', visit: 'a#' + n }, { type: 'visit.finished', visit: 'a#' + n, output: {} }],
+          state: store.get(${id}).state === 'running' ? 'waiting' : 'running',
+        })
+        if (n % 5 === 0) console.log(n)
+      }
+    `
+    for (let round = 0; round < 8; round++) {
+      const child = spawn(process.execPath, ['--import', import.meta.resolve('tsx'), '--input-type=module', '-e', script])
+      await new Promise((resolve) => child.stdout.once('data', resolve))
+      await new Promise((resolve) => setTimeout(resolve, round * 3))
+      const closed = new Promise((resolve) => child.once('close', resolve))
+      child.kill('SIGKILL')
+      await closed
+
+      const task = store.get(id)
+      const history = store.history(id)
+      const changes = history.slice(1)
+      expect(changes.length % 3).toBe(0)
+      expect(changes.length).toBeGreaterThan(0)
+      expect(changes.at(-1)).toMatchObject({ type: 'state', to: task?.state, position: task?.position })
+    }
+  }, 30_000)
+})

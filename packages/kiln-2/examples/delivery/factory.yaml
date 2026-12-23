@@ -1,0 +1,97 @@
+# Stages inside stages, loops back to an earlier stage, and both kinds of route.
+schemaVersion: "0.2.0"
+name: Delivery
+repositories:
+  - { owner: your-name, name: your-repo }
+workerDefaults:
+  model: sonnet
+
+blueprint:
+  worker: foreman
+  start: { to: check_ticket }
+  stages:
+    check_ticket:
+      worker: foreman
+      prompt: { file: stages/check-ticket.md }
+      to:
+        - stage: end
+          when: The ticket is unclear or contradicts itself.
+        - stage: delivery
+          when: Anything else.
+          x-kiln: { otherwise: true }
+
+    delivery:
+      worker: delivery-lead
+      start: { to: build }
+      stages:
+        build:
+          worker: builder
+          prompt: { file: stages/build.md }
+          outputs: The change, committed, with its tests.
+          to: test
+        test:
+          worker: delivery-lead
+          prompt: Run the repo's test commands.
+          outputs: How many tests failed, and their output.
+          x-kiln:
+            artifacts:
+              tests: { schema: schemas/tests.json }
+          to:
+            - stage: build
+              when: Any test fails.
+              x-kiln: { if: tests.failed > 0, maxVisits: 3 }
+            - stage: reviews
+              when: Every test passes.
+              x-kiln: { otherwise: true }
+        reviews:
+          worker: review-lead
+          x-kiln: { parallel: true }
+          start: { to: correctness }
+          stages:
+            correctness:
+              worker: reviewer
+              prompt: Look for behavior that is wrong or missing.
+              x-kiln:
+                artifacts:
+                  correctness: { schema: schemas/review.json }
+              to: security
+            security:
+              worker: reviewer
+              prompt: Look for ways this change could be abused.
+              x-kiln:
+                artifacts:
+                  security: { schema: schemas/review.json }
+              to: end
+          to:
+            - stage: build
+              when: The correctness review asks for changes.
+              x-kiln: { if: correctness.verdict == 'changes', maxVisits: 3 }
+            - stage: build
+              when: The security review asks for changes.
+              x-kiln: { if: security.verdict == 'changes', maxVisits: 3 }
+            - stage: end
+              when: Nothing changes for users, so there is nothing to show.
+            - stage: proof
+              when: Anything else.
+              x-kiln: { otherwise: true }
+        proof:
+          worker: builder
+          prompt: { file: stages/proof.md }
+          outputs: Each acceptance criterion with what shows it is met.
+          to: end
+      to: finish
+
+    finish:
+      worker: foreman
+      prompt: Write the pull request description.
+      gates:
+        work_ok:
+          prompt: Is this ready to become a pull request?
+          outputs: Approve, or say what to change.
+      to:
+        - stage: delivery
+          when: You asked for changes.
+          x-kiln: { if: work_ok.answer == 'revise', maxVisits: 5 }
+        - stage: end
+          when: You approved it.
+          x-kiln: { otherwise: true }
