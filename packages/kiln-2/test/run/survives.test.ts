@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from '
 import path from 'node:path'
 import { afterAll, expect, it } from 'vitest'
 import { stopProcessesWith } from '../../src/run/process-tree.js'
+import { copyExample, EXAMPLES } from '../factory/helpers.js'
 import { setup } from './setup.js'
 
 const KILN = path.join(import.meta.dirname, 'kiln-process.ts')
@@ -21,8 +22,63 @@ if [ "$KILL_AT" = "git:$(wc -l < "$GIT_CALLS" | tr -d ' ')" ]; then kill -9 $PPI
 exec git "$@"
 `
 
-function newKiln() {
-  const k = setup({ plan: [{ steps: ['Do it'] }], build: ['Built it.'] })
+interface Scenario {
+  make: () => ReturnType<typeof setup>
+  env?: Record<string, string>
+  /** What the history must hold at the end. */
+  finished: string[]
+  answered: string[]
+}
+
+const STRAIGHT: Scenario = {
+  make: () => setup({ plan: [{ steps: ['Do it'] }], build: ['Built it.'] }),
+  finished: ['plan#1', 'build#1'],
+  answered: ['plan#1/plan_ok'],
+}
+
+/** Tests fail once, inside a group, and then you send the group back once. */
+const LOOP: Scenario = {
+  make: () => {
+    const factory = copyExample('simple')
+    factory.write('schemas/tests.json', readFileSync(path.join(EXAMPLES, 'delivery', 'schemas', 'tests.json'), 'utf8'))
+    factory.write('factory.yaml', LOOP_FACTORY)
+    const tests = (failed: number) => ({ failed, output: '' })
+    return setup({ build: ['Built it.'], test: [tests(1)], 'test-2': [tests(0)] }, {}, factory.root)
+  },
+  env: { SEND_BACK: '1' },
+  finished: ['work#1/build#1', 'work#1/test#1', 'work#1/build#2', 'work#1/test#2', 'work#2/build#1', 'work#2/test#1'],
+  answered: ['work#1/ok', 'work#2/ok'],
+}
+
+const LOOP_FACTORY = `
+schemaVersion: "0.2.0"
+name: Loop
+workerDefaults: { model: sonnet }
+repositories:
+  - { owner: your-name, name: your-repo }
+blueprint:
+  worker: lead
+  start: { to: work }
+  stages:
+    work:
+      worker: planner
+      start: { to: build }
+      stages:
+        build: { worker: builder, prompt: Build it., to: test }
+        test:
+          worker: builder
+          prompt: Test it.
+          x-kiln: { artifacts: { tests: { schema: schemas/tests.json } } }
+          to:
+            - { stage: build, when: Any test fails., x-kiln: { if: tests.failed > 0, maxVisits: 2 } }
+            - { stage: end, when: Every test passes., x-kiln: { otherwise: true } }
+      gates:
+        ok: { prompt: Is it right?, outputs: Yes or no. }
+      to: end
+`
+
+function newKiln({ make, env: extra }: Scenario) {
+  const k = make()
   kilns.push(k)
   const dir = path.dirname(k.home)
   const bin = path.join(dir, 'bin')
@@ -35,7 +91,7 @@ function newKiln() {
     new Promise<{ killed: boolean; output: string }>((resolve) => {
       writeFileSync(calls, '')
       const PATH = `${bin}${path.delimiter}${process.env.PATH}`
-      const env = { ...process.env, PATH, REAL_PATH: process.env.PATH, GIT_CALLS: calls, KILL_AT: killAt }
+      const env = { ...process.env, PATH, REAL_PATH: process.env.PATH, GIT_CALLS: calls, KILL_AT: killAt, ...extra }
       const child = spawn(process.execPath, ['--import', TSX, KILN, k.home, k.factoryDir, k.repo], { env })
       let output = ''
       child.stdout.on('data', (chunk) => (output += chunk))
@@ -51,8 +107,8 @@ function newKiln() {
 }
 
 /** Kills Kiln at one point, and its run too if asked, starts it again, and says what is wrong with how the task ended. */
-async function stopAt(point: string, withRun: boolean): Promise<string[]> {
-  const { k, run } = newKiln()
+async function stopAt(scenario: Scenario, point: string, withRun: boolean): Promise<string[]> {
+  const { k, run } = newKiln(scenario)
   const { killed } = await run(point)
   if (!killed) return ['it was never killed']
   if (withRun) await stopProcessesWith(path.join(k.home, 'tasks'))
@@ -69,8 +125,8 @@ async function stopAt(point: string, withRun: boolean): Promise<string[]> {
   return [
     ...wrong(`it ended as ${task.state}: ${task.reason} ${output}`, lost || task.state === 'done'),
     ...wrong(`something happened twice: ${atMostOnce}`, new Set(atMostOnce).size === atMostOnce.length),
-    ...wrong(`a step is missing: ${visitsOf('visit.finished')}`, lost || visitsOf('visit.finished').join() === 'plan#1,build#1'),
-    ...wrong(`the approval is missing: ${visitsOf('approval.answered')}`, lost || visitsOf('approval.answered').join() === 'plan#1/plan_ok'),
+    ...wrong(`a step is missing: ${visitsOf('visit.finished')}`, lost || visitsOf('visit.finished').join() === scenario.finished.join()),
+    ...wrong(`the approval is missing: ${visitsOf('approval.answered')}`, lost || visitsOf('approval.answered').join() === scenario.answered.join()),
     // Every run that was made belongs to the history, so no agent did work that Kiln doesn't know of.
     ...wrong('there is a run too many', runsOf(k.home, task.id) <= visitsOf('visit.started').length),
   ]
@@ -84,8 +140,29 @@ function runsOf(home: string, id: number): number {
   }
 }
 
+interface Point {
+  at: string
+  withRun: boolean
+}
+
+/** What went wrong at each of these points. */
+async function stopAtEach(scenario: Scenario, points: Point[]): Promise<string[]> {
+  const problems: string[] = []
+  const worker = async () => {
+    for (let next = points.shift(); next; next = points.shift()) {
+      const { at, withRun } = next
+      const found = await stopAt(scenario, at, withRun)
+      problems.push(...found.map((problem) => `${at}${withRun ? ' with its run' : ''}: ${problem}`))
+    }
+  }
+  await Promise.all([worker(), worker(), worker(), worker()])
+  return problems
+}
+
+const range = (name: string, from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => `${name}:${from + index}`)
+
 it('ends right wherever Kiln, or Kiln and its run, is killed', async () => {
-  const whole = newKiln()
+  const whole = newKiln(STRAIGHT)
   const { output } = await whole.run()
   const saves = Number(/saves:(\d+)/.exec(output)?.[1])
   const gitCalls = whole.gitCalls()
@@ -93,19 +170,23 @@ it('ends right wherever Kiln, or Kiln and its run, is killed', async () => {
   expect(saves).toBeGreaterThan(8)
   expect(gitCalls).toBeGreaterThan(8)
 
-  const each = (count: number, name: string) => Array.from({ length: count }, (_, index) => `${name}:${index + 1}`)
-  const cases = [
-    ...[...each(saves, 'before'), ...each(saves - 1, 'after'), ...each(gitCalls, 'git')].map((point) => ({ point, withRun: false })),
-    ...[...each(saves, 'before'), ...each(saves - 1, 'after')].map((point) => ({ point, withRun: true })),
+  const saved = [...range('before', 1, saves), ...range('after', 1, saves - 1)]
+  const points = [
+    ...[...saved, ...range('git', 1, gitCalls)].map((at) => ({ at, withRun: false })),
+    ...saved.map((at) => ({ at, withRun: true })),
   ]
-  const problems: string[] = []
-  const worker = async () => {
-    for (let next = cases.shift(); next; next = cases.shift()) {
-      const { point, withRun } = next
-      const found = await stopAt(point, withRun)
-      problems.push(...found.map((problem) => `${point}${withRun ? ' with its run' : ''}: ${problem}`))
-    }
-  }
-  await Promise.all([worker(), worker(), worker(), worker()])
-  expect(problems).toEqual([])
+  expect(await stopAtEach(STRAIGHT, points)).toEqual([])
+}, 240_000)
+
+it('ends right wherever it is killed from round two on', async () => {
+  const { output } = await newKiln(LOOP).run()
+  const saves = Number(/saves:(\d+)/.exec(output)?.[1])
+  const roundTwo = Number(/round-two:(\d+)/.exec(output)?.[1])
+  expect(roundTwo).toBeGreaterThan(4)
+  expect(saves).toBeGreaterThan(roundTwo + 8)
+
+  const saved = [...range('before', roundTwo, saves), ...range('after', roundTwo, saves - 1)]
+  // With its run too only while round two is at work: a killed run always ends the task there.
+  const working = [...range('before', roundTwo, roundTwo + 3), ...range('after', roundTwo, roundTwo + 3)]
+  expect(await stopAtEach(LOOP, [...saved.map((at) => ({ at, withRun: false })), ...working.map((at) => ({ at, withRun: true }))])).toEqual([])
 }, 240_000)

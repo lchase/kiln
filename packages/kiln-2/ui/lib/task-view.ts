@@ -1,5 +1,5 @@
 // How tasks read on the page. No React in here, so tests can call it directly.
-import type { HistoryEntry, StageSummary, Task, TaskDetails, TaskState, TaskSummary, Usage } from '../../src/task.js'
+import { ANSWERED, type HistoryEntry, type StageSummary, type Task, type TaskDetails, type TaskState, type TaskSummary, type Usage } from '../../src/task.js'
 
 export type Tone = 'outline' | 'live' | 'pass' | 'changes' | 'destructive'
 
@@ -18,14 +18,18 @@ export const stateTone = (state: TaskState) => STATES[state].tone
 
 /** `delivery#1/build#2` reads as `delivery / build, try 2`. */
 export function visitLabel(visit: string): string {
-  const parts = visit.split('/').map((part) => part.split('#') as [string, string?])
-  const tries = Number(parts.findLast(([, count]) => count)?.[1] ?? 1)
-  return parts.map(([name]) => name).join(' / ') + (tries > 1 ? `, try ${tries}` : '')
+  return visit
+    .split('/')
+    .map((part) => {
+      const [name, count] = part.split('#')
+      return Number(count ?? 1) > 1 ? `${name}, try ${count}` : name
+    })
+    .join(' / ')
 }
 
 export function sourceLabel({ source, dedupeKey }: Pick<Task, 'source' | 'dedupeKey'>): string {
   if (source === 'manual') return 'Added here'
-  const name = source === 'github' ? 'GitHub' : source.charAt(0).toUpperCase() + source.slice(1)
+  const name = source === 'github' ? 'GitHub' : capitalize(source)
   return `${name} ${dedupeKey.replace(`${source}:`, '')}`
 }
 
@@ -108,7 +112,7 @@ export function openApproval({ task, history }: Pick<TaskDetails, 'task' | 'hist
 export function whyClosed({ task, history }: Pick<TaskDetails, 'task' | 'history'>): string {
   const last = history.findLast((entry): entry is Answered => entry.type === 'approval.answered')
   if (!last || task.state === 'cancelled') return `This task is ${stateLabel(task.state).toLowerCase()}.`
-  return `${last.by} already ${last.answer === 'approve' ? 'approved' : 'rejected'} this.${last.note ? ` Their note: ${last.note}` : ''}`
+  return `${last.by} already ${ANSWERED[last.answer]} this.${last.note ? ` Their note: ${last.note}` : ''}`
 }
 
 export interface PathStep {
@@ -118,13 +122,40 @@ export interface PathStep {
   state: 'done' | 'now' | 'failed' | 'later'
 }
 
-/** The task's stages and approvals from first to last, with how far it got. Only follows straight workflows, like the
- * server for now. */
-export function pathOf({ stages, history, task }: TaskDetails, now: Date): PathStep[] {
-  return stages.flatMap((stage) => {
-    const visit = `${stage.name}#1`
-    return [stageStep(stage, visit, history, task, now), ...stage.approvals.map((gate) => approvalStep(gate.name, `${visit}/${gate.name}`, history, task))]
+/** A place in the workflow. `path` is a visit without its counts, such as `delivery/build`. */
+type Place = { path: string } & ({ stage: StageSummary } | { approval: string })
+
+/** Every stage and approval as work moves through them. */
+function placesIn(stages: StageSummary[], prefix = ''): Place[] {
+  return stages.flatMap((stage): Place[] => {
+    const path = `${prefix}${stage.name}`
+    const inside = stage.stages ? placesIn(stage.stages, `${path}/`) : [{ path, stage }]
+    return [...inside, ...stage.approvals.map(({ name }) => ({ path: `${path}/${name}`, approval: name }))]
   })
+}
+
+/** Everywhere the task has been, in order and with every round, then what still lies ahead if nothing is sent back. */
+export function pathOf({ stages, history, task }: TaskDetails, now: Date): PathStep[] {
+  const places = placesIn(stages)
+  const placeOf = (visit: string) => places.findIndex(({ path }) => path === visit.replaceAll(/#\d+/g, ''))
+  const stepAt = (place: Place, visit: string) =>
+    'stage' in place ? stageStep(place.stage, visit, history, task, now) : approvalStep(place.approval, visit, history, task)
+
+  const been = history.flatMap((entry) => (entry.type === 'visit.started' || entry.type === 'approval.opened' ? [entry.visit] : []))
+  const last = been.at(-1)
+  const ahead = task.state === 'done' ? [] : places.slice(last === undefined ? 0 : placeOf(last) + 1)
+  const tries = new Map<Place, number>()
+  return [
+    ...been.flatMap((visit) => {
+      const place = places[placeOf(visit)]
+      if (!place) return []
+      const count = (tries.get(place) ?? 0) + 1
+      tries.set(place, count)
+      const step = stepAt(place, visit)
+      return [count > 1 ? { ...step, name: `${step.name}, try ${count}` } : step]
+    }),
+    ...ahead.map((place) => stepAt(place, `${place.path} ahead`)),
+  ]
 }
 
 function stageStep(stage: StageSummary, visit: string, history: HistoryEntry[], task: Task, now: Date): PathStep {
@@ -143,12 +174,13 @@ function approvalStep(name: string, visit: string, history: HistoryEntry[], task
   const step = { key: visit, name }
   const answered = history.find((e) => e.type === 'approval.answered' && e.visit === visit)
   if (answered?.type === 'approval.answered') {
-    const yes = answered.answer === 'approve'
-    return { ...step, detail: `${yes ? 'approved' : 'rejected'} by ${answered.by}`, state: yes ? 'done' : 'failed' }
+    return { ...step, detail: `${ANSWERED[answered.answer]} by ${answered.by}`, state: answered.answer === 'reject' ? 'failed' : 'done' }
   }
   const isOpen = task.state === 'waiting' && history.some((e) => e.type === 'approval.opened' && e.visit === visit)
   return { ...step, detail: 'waits for you', state: isOpen ? 'now' : 'later' }
 }
+
+const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
 /** One line of the task's history: who, and what happened. Undefined for what another line already says. */
 export function describeEntry(entry: HistoryEntry): { who: string; text: string } | undefined {
@@ -156,7 +188,7 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
     case 'added':
       return { who: 'Kiln', text: 'Task added.' }
     case 'visit.started':
-      return { who: visitLabel(entry.visit), text: 'Started.' }
+      return { who: visitLabel(entry.visit), text: entry.because ? `Started again. ${entry.because}` : 'Started.' }
     case 'visit.finished':
       return { who: visitLabel(entry.visit), text: `Finished. Produced ${Object.keys(entry.output).join(', ')}.` }
     case 'visit.failed':
@@ -164,7 +196,7 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
     case 'approval.opened':
       return { who: visitLabel(entry.visit), text: `Asked: ${entry.question}` }
     case 'approval.answered':
-      return { who: entry.by, text: `${entry.answer === 'approve' ? 'Approved' : 'Rejected'}.${entry.note ? ` ${entry.note}` : ''}` }
+      return { who: entry.by, text: `${capitalize(ANSWERED[entry.answer])}.${entry.note ? ` ${entry.note}` : ''}` }
     case 'state': {
       if (entry.to === 'waiting' || entry.to === 'rejected' || (entry.to === 'queued' && entry.from === 'waiting')) return undefined
       // A failed stage has its own line. A failure outside any stage has only this one.

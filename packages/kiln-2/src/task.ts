@@ -54,14 +54,17 @@ export interface Usage {
   usd?: number
 }
 
-export type Answer = 'approve' | 'reject'
+/** `revise` sends the work back. */
+export type Answer = 'approve' | 'revise' | 'reject'
+export const ANSWERED: Record<Answer, string> = { approve: 'approved', revise: 'sent back', reject: 'rejected' }
 
 /** Something that happened to a task. `visit` names one visit to a stage,
  * such as `delivery#1/implement#2`: the second Implement in the first
  * Delivery. An approval adds its own name to the visit it is about, such as
  * `plan#1/plan_ok`. Each of these can happen once per visit. */
 export type TaskEvent =
-  | { type: 'visit.started'; visit: string; runId: string }
+  /** `because` says why the work came back, when it did. */
+  | { type: 'visit.started'; visit: string; runId: string; because?: string }
   | { type: 'visit.finished'; visit: string; output: Record<string, unknown>; usage?: Usage }
   | { type: 'visit.failed'; visit: string; reason: string; usage?: Usage }
   /** `about` is the visit whose output is to be judged. */
@@ -91,6 +94,8 @@ export interface StageSummary {
   displayName?: string
   worker: string
   approvals: { name: string; question: string }[]
+  /** The stages inside, when it is a group. Its worker leads them. */
+  stages?: StageSummary[]
 }
 
 export interface TaskDetails {

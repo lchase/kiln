@@ -4,7 +4,7 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { describeFactory } from '../../src/factory/describe.js'
 import type { GroupStage, WorkStage } from '../../src/factory/types.js'
-import { copyExample } from './helpers.js'
+import { copyExample, copyRunnableDelivery } from './helpers.js'
 
 describe('the example factories', () => {
   it('loads a straight workflow that Kiln can run', () => {
@@ -42,11 +42,12 @@ describe('the example factories', () => {
     const { notYet } = copyExample('delivery').load()
     expect(notYet).toContainEqual({
       file: 'factory.yaml',
-      line: 26,
-      message: "blueprint.stages.delivery.stages: Kiln can't run a stage that holds other stages yet",
+      line: 17,
+      message: expect.stringContaining("can't let the foreman choose a route yet"),
     })
     expect(notYet.some(({ message }) => message.includes('at the same time'))).toBe(true)
-    expect(notYet.some(({ message }) => message.includes('choose between routes'))).toBe(true)
+    expect(notYet).toHaveLength(3)
+    expect(copyRunnableDelivery().load().notYet).toEqual([])
   })
 })
 
@@ -119,6 +120,8 @@ describe('mistakes in groups and routes', () => {
     ['a parallel group with conditions', '              to: security', '              to:\n                - { stage: security, when: Always. }', /can't have conditions, because the group runs all its stages/],
     ['a Kiln key where it does nothing', 'name: Delivery', 'name: Delivery\nx-kiln: { parallel: true }', /^factory\.yaml:4: x-kiln: does nothing here/],
     ['a fallback that is not last', "x-kiln: { if: security.verdict == 'changes', maxVisits: 3 }", 'x-kiln: { otherwise: true }', /^factory\.yaml:71: .*must be on the last route/],
+    ['a loop without a limit', 'if: tests.failed > 0, maxVisits: 3', 'if: tests.failed > 0', /^factory\.yaml:40: .*can go back to "build" forever/],
+    ['a loop over plain routes', '          to: end\n      to: finish', '          to: reviews\n      to: finish', /can go back to "reviews" forever/],
   ])('reports %s', (_, from, to, expected) => {
     const factory = copyExample('delivery')
     factory.replace('factory.yaml', from, to)

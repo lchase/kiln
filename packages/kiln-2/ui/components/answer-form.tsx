@@ -20,8 +20,8 @@ export function AnswerForm({ taskId, approval, onAnswered }: AnswerFormProps) {
   const [problem, setProblem] = useState<string>()
 
   const send = async (answer: Answer) => {
-    if (answer === 'reject' && note.trim() === '') {
-      setProblem('Say in the note why you reject it.')
+    if (answer !== 'approve' && note.trim() === '') {
+      setProblem(answer === 'reject' ? 'Say in the note why you reject it.' : 'Say in the note what should change.')
       return
     }
     setSending(true)
@@ -41,7 +41,7 @@ export function AnswerForm({ taskId, approval, onAnswered }: AnswerFormProps) {
         <FieldLabel htmlFor={id}>Note</FieldLabel>
         <Textarea id={id} value={note} onChange={(event) => setNote(event.target.value)} aria-describedby={`${id}-help`} />
         <FieldDescription id={`${id}-help`}>
-          The next agent reads it if you approve. If you reject, the task ends and this is kept as the reason.
+          The next agent reads it. Send back has the work done again, and Reject ends the task. Both need a note.
         </FieldDescription>
       </Field>
       {problem && (
@@ -53,6 +53,9 @@ export function AnswerForm({ taskId, approval, onAnswered }: AnswerFormProps) {
       <div className="flex flex-wrap justify-end gap-2">
         <Button variant="outline" disabled={sending} onClick={() => void send('reject')}>
           Reject
+        </Button>
+        <Button variant="outline" disabled={sending} onClick={() => void send('revise')}>
+          Send back
         </Button>
         <Button disabled={sending} onClick={() => void send('approve')}>
           Approve

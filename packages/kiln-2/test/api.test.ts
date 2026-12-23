@@ -45,6 +45,7 @@ describe('/api/tasks', () => {
     const approve = { approval: 'plan#1/plan_ok', answer: 'approve' }
     expect((await call('/1/answer', { approval: 'plan#1/plan_ok', answer: 'maybe' })).status).toBe(400)
     expect(await call('/1/answer', { ...approve, answer: 'reject', note: ' ' })).toMatchObject({ status: 400, body: { error: expect.stringContaining('why') } })
+    expect((await call('/1/answer', { ...approve, answer: 'revise' })).status).toBe(400)
     expect((await call('/1/answer', { ...approve, approval: 'other#1/ok' })).status).toBe(409)
 
     const both = await Promise.all([call('/1/answer', approve), call('/1/answer', approve)])

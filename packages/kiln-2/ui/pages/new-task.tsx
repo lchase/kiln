@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import type { FactorySummary } from '../../src/task.js'
+import type { FactorySummary, StageSummary } from '../../src/task.js'
 import { PageHeader } from '@/components/page-header'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -114,19 +114,30 @@ function NextSteps({ factory }: { factory: FactorySummary }) {
         <CardDescription>Workflow: {factory.name}</CardDescription>
       </CardHeader>
       <CardContent>
-        <ol className="flex list-decimal flex-col gap-2 pl-5 text-sm">
-          {factory.stages.flatMap(({ name, displayName, worker, approvals }) => [
-            <li key={name}>
-              {displayName ?? name} <span className="text-muted-foreground">by {worker}</span>
-            </li>,
-            ...approvals.map((approval) => (
-              <li key={`${name}/${approval.name}`} className="font-semibold">
-                Ask you: {approval.question}
-              </li>
-            )),
-          ])}
-        </ol>
+        <Stages stages={factory.stages} />
       </CardContent>
     </Card>
+  )
+}
+
+function Stages({ stages }: { stages: StageSummary[] }) {
+  return (
+    <ol className="flex list-decimal flex-col gap-2 pl-5 text-sm">
+      {stages.flatMap(({ name, displayName, worker, approvals, stages: inside }) => [
+        <li key={name}>
+          {displayName ?? name} <span className="text-muted-foreground">{inside ? 'led by' : 'by'} {worker}</span>
+          {inside && (
+            <div className="mt-2">
+              <Stages stages={inside} />
+            </div>
+          )}
+        </li>,
+        ...approvals.map((approval) => (
+          <li key={`${name}/${approval.name}`} className="font-semibold">
+            Ask you: {approval.question}
+          </li>
+        )),
+      ])}
+    </ol>
   )
 }

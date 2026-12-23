@@ -14,6 +14,8 @@ const OUTPUT = 'output'
 export interface VisitOptions {
   visit: string
   stage: WorkStage
+  /** 1 for the task's first time at this stage. */
+  round: number
   runId: string
   prompt: string
   model?: string
@@ -70,7 +72,7 @@ interface Followed {
 async function start(ref: RunRef, opts: VisitOptions): Promise<Followed> {
   const workflow = path.join(opts.taskDir, 'visits', `${opts.runId}.json`)
   mkdirSync(path.dirname(workflow), { recursive: true })
-  writeFileSync(workflow, JSON.stringify(visitWorkflow(opts)))
+  writeFileSync(workflow, JSON.stringify(visitWorkflow({ ...opts, name: workflowName(opts) })))
   try {
     const run = await startRun({ ...ref, workflow, adapter: opts.adapter, input: { visit: opts.visit }, command: opts.command })
     return { ...run, wasAlive: true }
@@ -95,11 +97,19 @@ async function adopt(ref: RunRef, signal: AbortSignal): Promise<Followed> {
   return { pid, exited: waitForExit(pid, ref.runId, signal), wasAlive: await isAlive(pid, ref.runId) }
 }
 
+/** The mock agent finds its answers by this name. From round 2 on they can be in `test-2`, and stay so until `test-3`. */
+function workflowName({ adapter, stage, round, worktree }: VisitOptions): string {
+  for (let n = adapter === 'mock' ? round : 1; n > 1; n--) {
+    if (existsSync(path.join(worktree, 'test', 'fixtures', `${stage.name}-${n}`))) return `${stage.name}-${n}`
+  }
+  return stage.name
+}
+
 /** The one-step yak workflow for a visit. */
-export function visitWorkflow({ stage, prompt, model }: Pick<VisitOptions, 'stage' | 'prompt' | 'model'>): object {
+export function visitWorkflow({ stage, prompt, model, name = stage.name }: Pick<VisitOptions, 'stage' | 'prompt' | 'model'> & { name?: string }): object {
   const [artifact] = stage.artifacts
   return {
-    name: stage.name,
+    name,
     version: '1',
     steps: [
       {
