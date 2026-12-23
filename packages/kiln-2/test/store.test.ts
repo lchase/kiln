@@ -117,6 +117,18 @@ describe('TaskStore', () => {
     for (const name of files) expect((await readFile(path.join(dir, name))).includes(secret)).toBe(false)
   })
 
+  it('puts a task that waited before approvals were saved back in line', () => {
+    const { id } = store.add(TASK).task
+    store.record(id, { state: 'waiting', reason: 'Is this right?' })
+    store.close()
+    const db = new DatabaseSync(file)
+    db.exec('PRAGMA user_version = 2')
+    db.close()
+    store = open()
+    expect(store.get(id)).toMatchObject({ state: 'queued' })
+    expect(store.get(id)?.reason).toBeUndefined()
+  })
+
   it('refuses a database from a newer version', () => {
     store.close()
     const db = new DatabaseSync(file)

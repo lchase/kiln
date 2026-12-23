@@ -3,8 +3,8 @@ import { createRunId, type AdapterId } from '@lchase/yak'
 import { FactoryLibrary } from '../factory/library.js'
 import { formatProblem } from '../factory/problem.js'
 import type { Factory } from '../factory/types.js'
-import { isFinal, type Task, type TaskStore } from '../store.js'
-import { nextStep } from './next.js'
+import { isFinal, type Answer, type FactorySummary, type HistoryEntry, type StageSummary, type Task, type TaskStore } from '../store.js'
+import { nextStep, stagesInOrder } from './next.js'
 import { stagePrompt } from './prompt.js'
 import { Repositories } from './repos.js'
 import { runVisit } from './visit.js'
@@ -21,6 +21,20 @@ export interface RunnerOptions {
   adapter?: AdapterId
   /** Starts yak. Only tests set it. */
   command?: [string, ...string[]]
+}
+
+export interface ApprovalAnswer {
+  /** The approval's name, such as `plan#1/plan_ok`. */
+  approval: string
+  answer: Answer
+  /** Who gave it. */
+  by: string
+  note?: string
+}
+
+/** The approval can't be answered, or no longer. */
+export class ApprovalClosedError extends Error {
+  override name = 'ApprovalClosedError'
 }
 
 /**
@@ -44,14 +58,32 @@ export class TaskRunner {
     this.#limit = opts.tasksAtOnce ?? 3
   }
 
-  /** The newest valid factory. Throws when it can't run a task for this repository. */
-  factoryFor(repo: string): Factory {
+  /** The newest valid factory. Throws when Kiln can't run it. */
+  #newest(): { factory: Factory; problems: string[] } {
     const { factory, problems } = this.#library.refresh(this.#opts.factoryDir)
     if (!factory) throw new Error(`the factory has mistakes:\n${problems.map(formatProblem).join('\n')}`)
     if (factory.notYet.length > 0) {
       throw new Error(`Kiln can't run this factory yet, because it uses:\n${factory.notYet.map(formatProblem).join('\n')}`)
     }
-    const names = factory.repositories.map(({ owner, name }) => `${owner}/${name}`)
+    return { factory, problems: problems.map(formatProblem) }
+  }
+
+  /** What new tasks run on. Throws when Kiln can't run it. */
+  factory(): FactorySummary {
+    const { factory, problems } = this.#newest()
+    return { name: factory.name, repositories: repositoryNames(factory), stages: summarizeStages(factory), problems }
+  }
+
+  /** The stages of the version that a task runs on. */
+  stagesOf(task: Task): StageSummary[] {
+    const factory = task.factoryVersion ? this.#library.get(task.factoryVersion) : undefined
+    return factory ? summarizeStages(factory) : []
+  }
+
+  /** The newest valid factory. Throws when it can't run a task for this repository. */
+  factoryFor(repo: string): Factory {
+    const { factory } = this.#newest()
+    const names = repositoryNames(factory)
     if (!names.includes(repo)) throw new Error(`the factory doesn't list the repository "${repo}". It has: ${names.join(', ')}`)
     return factory
   }
@@ -61,9 +93,11 @@ export class TaskRunner {
     if (this.#closed) return
     // Tasks that were running when Kiln stopped come first, and already have their place.
     for (const task of this.#store.inState('running')) if (!this.#active.has(task.id)) this.#begin(task)
-    for (const task of this.#store.inState('queued')) {
+    // Then tasks that already did some work, such as one whose approval was just answered.
+    const queued = this.#store.inState('queued')
+    for (const task of [...queued.filter((t) => t.factoryVersion), ...queued.filter((t) => !t.factoryVersion)]) {
       if (this.#active.size >= this.#limit) return
-      this.#begin(task)
+      if (!this.#active.has(task.id)) this.#begin(task)
     }
   }
 
@@ -79,6 +113,28 @@ export class TaskRunner {
     if (!task || isFinal(task.state)) return false
     this.#store.record(id, { state: 'cancelled' })
     return true
+  }
+
+  /**
+   * Saves the answer to an open approval, then goes on with the task or ends
+   * it. Only the first answer counts: later ones throw `ApprovalClosedError`.
+   */
+  answer(id: number, { approval, answer, by, note }: ApprovalAnswer): void {
+    // Nothing here waits, so no other answer can come in between.
+    const history = this.#store.history(id)
+    const earlier = history.find((e) => e.type === 'approval.answered' && e.visit === approval)
+    if (earlier?.type === 'approval.answered') {
+      throw new ApprovalClosedError(`${earlier.by} already ${earlier.answer === 'approve' ? 'approved' : 'rejected'} this`)
+    }
+    const task = this.#store.get(id)
+    if (task?.state !== 'waiting') throw new ApprovalClosedError(`task ${id} is ${task?.state ?? 'gone'}, so it has no open approval`)
+    if (!isOpened(history, approval)) throw new ApprovalClosedError(`task ${id} has no approval "${approval}"`)
+
+    this.#store.record(id, {
+      events: [{ type: 'approval.answered', visit: approval, answer, by, note }],
+      ...(answer === 'approve' ? { state: 'queued' } : { state: 'rejected', reason: note }),
+    })
+    this.wake()
   }
 
   /** Starts nothing more. Runs in progress keep going, and the next start of Kiln picks them up. */
@@ -131,7 +187,12 @@ export class TaskRunner {
         return
       }
       if (next.type === 'waiting') {
-        this.#store.record(id, { state: 'waiting', reason: next.gate.prompt })
+        const { approval, opened } = next
+        this.#store.record(id, {
+          events: opened ? [] : [{ type: 'approval.opened', ...approval }],
+          state: 'waiting',
+          reason: approval.question,
+        })
         return
       }
 
@@ -174,4 +235,19 @@ export class TaskRunner {
     const { branch, base } = await this.#repositories.createWorktree(task.repo, task.id, worktree, signal)
     return this.#store.record(task.id, { factoryVersion: factory.version, branch, baseCommit: base })
   }
+}
+
+const isOpened = (history: HistoryEntry[], approval: string) =>
+  history.some((entry) => entry.type === 'approval.opened' && entry.visit === approval)
+
+const repositoryNames = (factory: Factory) => factory.repositories.map(({ owner, name }) => `${owner}/${name}`)
+
+function summarizeStages({ workflow }: Factory): StageSummary[] {
+  if (!workflow) return []
+  return stagesInOrder(workflow).map(({ name, displayName, worker, gates }) => ({
+    name,
+    displayName,
+    worker,
+    approvals: gates.map((gate) => ({ name: gate.name, question: gate.prompt })),
+  }))
 }

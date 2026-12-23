@@ -32,7 +32,7 @@ describe('server', () => {
     await writeFile(path.join(dir, 'ui', 'index.html'), '<title>Kiln 2.0</title>')
     await writeFile(path.join(dir, 'ui', 'assets', 'app.js'), 'app()')
     await writeFile(path.join(dir, 'secret.txt'), 'secret')
-    server = await startServer({ port: 0, uiDir: path.join(dir, 'ui'), api: { store } })
+    server = await startServer({ port: 0, uiDir: path.join(dir, 'ui'), api: { store, user: 'lawrence' } })
   })
   afterEach(() => server.close())
 
@@ -61,13 +61,13 @@ describe('server', () => {
   })
 
   it('says how to fix a page that is not built', async () => {
-    const unbuilt = await startServer({ port: 0, uiDir: path.join(dir, 'none'), api: { store } })
+    const unbuilt = await startServer({ port: 0, uiDir: path.join(dir, 'none'), api: { store, user: 'lawrence' } })
     expect(await get(unbuilt.url, '/')).toMatchObject({ status: 500, body: expect.stringContaining('npm run build') })
     await unbuilt.close()
   })
 
   it('names the port when it is taken', async () => {
     const port = Number(new URL(server.url).port)
-    await expect(startServer({ port, uiDir: dir, api: { store } })).rejects.toThrow(`port ${port} is already in use`)
+    await expect(startServer({ port, uiDir: dir, api: { store, user: 'lawrence' } })).rejects.toThrow(`port ${port} is already in use`)
   })
 })

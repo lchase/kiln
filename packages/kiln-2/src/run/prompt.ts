@@ -4,9 +4,11 @@ import type { HistoryEntry, Task } from '../store.js'
 /** Everything an agent is told for one visit to a stage. It starts with no
  * memory of earlier stages, so their outputs are part of it. */
 export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, history: HistoryEntry[]): string {
-  const earlier = history.flatMap((entry) =>
-    entry.type === 'visit.finished' ? [`### ${entry.visit}\n\n${JSON.stringify(entry.output, null, 2)}`] : [],
-  )
+  const earlier = history.flatMap((entry) => {
+    if (entry.type === 'visit.finished') return [`### ${entry.visit}\n\n${JSON.stringify(entry.output, null, 2)}`]
+    if (entry.type === 'approval.answered' && entry.note) return [`### ${entry.visit}\n\nApproved, with this note: ${entry.note}`]
+    return []
+  })
   const [artifact] = stage.artifacts
   const sections = [
     worker.prompt,

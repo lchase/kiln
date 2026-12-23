@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { mkdirSync } from 'node:fs'
+import { userInfo } from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
@@ -47,7 +48,11 @@ async function serve(port: number): Promise<void> {
   const store = new TaskStore(path.join(home, 'kiln.db'), createRedactor())
   const runner = config && new TaskRunner({ ...config, store, home, factoryDir: config.factory })
 
-  const server = await startServer({ port, uiDir: fileURLToPath(new URL('./ui', import.meta.url)), api: { store, runner } })
+  const server = await startServer({
+    port,
+    uiDir: fileURLToPath(new URL('./ui', import.meta.url)),
+    api: { store, runner, user: userInfo().username },
+  })
   console.log(`Kiln 2.0 is running at ${server.url} (data in ${home})`)
   if (!config) console.log(`No factory is set up yet. Put its folder in ${path.join(home, 'config.json')}: {"factory": "..."}`)
   runner?.wake()
