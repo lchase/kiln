@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import type { TaskSummary } from '../../src/task.js'
+import { needsHelp, needsYou, type TaskSummary } from '../../src/task.js'
 import { AnswerForm } from '@/components/answer-form'
+import { HelpForm } from '@/components/help-form'
 import { PageHeader } from '@/components/page-header'
 import { StageOutput } from '@/components/stage-output'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -8,16 +9,16 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { useNow, useTask } from '@/lib/api'
 import { Link } from '@/lib/router'
-import { durationLabel, openApproval, outputsOf, sourceLabel, whyClosed } from '@/lib/task-view'
+import { durationLabel, openApproval, outputsOf, sourceLabel, stateLabel, whyClosed } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
 
-/** Everything that waits for an answer, the longest wait first, with one of them open. */
+/** Everything that waits for you, the longest wait first, with one of them open. */
 export function InboxPage({ tasks }: { tasks: TaskSummary[] }) {
   const now = useNow()
   // Where each task stood when it was answered here. Until Kiln reports it moved on, it would still look unanswered.
   const [answered, setAnswered] = useState<ReadonlyMap<number, number>>(new Map())
   const waiting = tasks
-    .filter((task) => task.state === 'waiting' && answered.get(task.id) !== task.position)
+    .filter((task) => needsYou(task.state) && answered.get(task.id) !== task.position)
     .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
 
   // The open one stays open when someone else answers it, so it can say so instead of turning into another question.
@@ -33,13 +34,13 @@ export function InboxPage({ tasks }: { tasks: TaskSummary[] }) {
   return (
     <>
       <PageHeader title="Inbox">
-        {waiting.length === 0 ? 'Nothing needs you' : `${waiting.length} ${waiting.length === 1 ? 'task needs' : 'tasks need'} your answer`}
+        {waiting.length === 0 ? 'Nothing needs you' : `${waiting.length} ${waiting.length === 1 ? 'task needs' : 'tasks need'} you`}
       </PageHeader>
       {!open && (
         <Empty className="border">
           <EmptyHeader>
             <EmptyTitle>All answered</EmptyTitle>
-            <EmptyDescription>A task shows up here as soon as it has a question for you.</EmptyDescription>
+            <EmptyDescription>A task shows up here as soon as it has a question for you, fails or gets stuck.</EmptyDescription>
           </EmptyHeader>
         </Empty>
       )}
@@ -58,7 +59,10 @@ export function InboxPage({ tasks }: { tasks: TaskSummary[] }) {
                   )}
                 >
                   <span className="flex justify-between gap-3 text-xs">
-                    <span className="font-semibold text-changes">{task.reason}</span>
+                    <span className={cn('line-clamp-2 min-w-0 font-semibold wrap-anywhere', needsHelp(task.state) ? 'text-destructive' : 'text-changes')}>
+                      {needsHelp(task.state) && `${stateLabel(task.state)}: `}
+                      {task.reason}
+                    </span>
                     <span className="shrink-0 text-muted-foreground">{waitedFor(task, now)}</span>
                   </span>
                   <span className="font-semibold wrap-anywhere">{task.title}</span>
@@ -75,6 +79,8 @@ export function InboxPage({ tasks }: { tasks: TaskSummary[] }) {
     </>
   )
 }
+
+const HELP_TITLES: Partial<Record<TaskSummary['state'], string>> = { stuck: 'This task is stuck', failed: 'This task failed' }
 
 /** Nothing changes on a task while it waits, so its last change is when it asked. */
 const waitedFor = (task: TaskSummary, now: Date) => durationLabel(now.getTime() - Date.parse(task.updatedAt))
@@ -95,12 +101,12 @@ function Question({ task, now, onAnswered }: { task: TaskSummary; now: Date; onA
   return (
     <Card className="min-w-0">
       <CardHeader>
-        <CardTitle className="text-lg leading-snug wrap-anywhere">{approval?.question ?? 'This no longer needs you'}</CardTitle>
+        <CardTitle className="text-lg leading-snug wrap-anywhere">{approval?.question ?? (data.help ? HELP_TITLES[data.task.state] : 'This no longer needs you')}</CardTitle>
         <CardDescription>
           <Link href={`/tasks/${task.id}`} className="underline underline-offset-4">
             {task.title}
           </Link>
-          {approval && ` · waiting for ${waitedFor(task, now)}`}
+          {(approval || data.help) && ` · waiting for ${waitedFor(task, now)}`}
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-5">
@@ -110,6 +116,14 @@ function Question({ task, now, onAnswered }: { task: TaskSummary; now: Date; onA
               <StageOutput key={output.name} {...output} />
             ))}
             <AnswerForm key={approval.visit} taskId={task.id} approval={approval.visit} onAnswered={onAnswered} />
+          </>
+        ) : data.help ? (
+          <>
+            <Alert variant="destructive">
+              <AlertTitle>What happened</AlertTitle>
+              <AlertDescription className="wrap-anywhere">{data.task.reason}</AlertDescription>
+            </Alert>
+            <HelpForm key={data.task.position} details={data} onHelped={onAnswered} />
           </>
         ) : (
           <p className="text-sm">{whyClosed(data)}</p>

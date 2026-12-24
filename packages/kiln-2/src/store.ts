@@ -186,7 +186,7 @@ export class TaskStore {
     this.db
       .prepare(
         `UPDATE tasks SET progress_sent = '' WHERE source = ? AND progress_sent IS NULL
-           AND state NOT IN ('done', 'rejected', 'failed', 'cancelled')`,
+           AND state NOT IN ('done', 'rejected', 'cancelled')`,
       )
       .run(source)
   }

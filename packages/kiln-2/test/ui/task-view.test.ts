@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { HistoryEntry, StageSummary, Task, TaskSummary } from '../../src/task.js'
-import { costLabel, describeEntry, durationLabel, listLabel, openApproval, outputsOf, pathOf, sourceLabel, totals, visitLabel, whenLabel, whyClosed } from '../../ui/lib/task-view.js'
+import { costLabel, describeEntry, durationLabel, listLabel, openApproval, outputsOf, pathOf, sourceLabel, totals, triesOf, visitLabel, whenLabel, whyClosed } from '../../ui/lib/task-view.js'
 
 const NOW = new Date(2026, 11, 23, 14, 30)
 const at = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000).toISOString()
@@ -117,8 +117,22 @@ describe('an approval', () => {
     expect(whyClosed(details('running', answered('approve')))).toBe('lawrence already approved this.')
     expect(whyClosed(details('rejected', answered('reject', 'No.')))).toBe('lawrence already rejected this. Their note: No.')
     expect(whyClosed(details('running', answered('revise', 'Shorter.')))).toBe('lawrence already sent back this. Their note: Shorter.')
+    expect(whyClosed(details('running', entry({ type: 'retried', visit: 'build#1', by: 'lawrence' })))).toBe('lawrence already retried this.')
     expect(whyClosed(details('cancelled'))).toBe('This task is cancelled.')
   })
+})
+
+it('gathers what was tried at a stage, also inside groups', () => {
+  const history = [
+    entry({ type: 'visit.started', visit: 'work#1/test#1' }), entry({ type: 'visit.finished', visit: 'work#1/test#1', output: { tests: 3 } }),
+    entry({ type: 'visit.started', visit: 'work#1/build#2' }), entry({ type: 'visit.finished', visit: 'work#1/build#2', output: { text: 'y' } }),
+    entry({ type: 'visit.started', visit: 'work#1/test#2' }), entry({ type: 'visit.failed', visit: 'work#1/test#2', reason: 'It broke.' }),
+  ]
+  expect(triesOf(history, 'work#1/test#2')).toEqual([
+    { visit: 'work#1/test#1', outputs: [{ visit: 'work#1/test#1', name: 'tests', value: 3 }] },
+    { visit: 'work#1/test#2', failure: 'It broke.' },
+  ])
+  expect(triesOf(history, 'work#1')).toEqual([{ visit: 'work#1', failure: 'It broke.' }])
 })
 
 it('describes the history without saying anything twice', () => {
@@ -130,6 +144,10 @@ it('describes the history without saying anything twice', () => {
     entry({ type: 'state', from: 'waiting', to: 'queued' }),
     entry({ type: 'state', from: 'running', to: 'failed', reason: 'git fetch failed' }),
     entry({ type: 'visit.started', visit: 'build#2', because: 'Any test fails.' }),
+    entry({ type: 'retried', visit: 'build#2', by: 'lawrence', note: 'Look again.' }),
+    entry({ type: 'state', from: 'failed', to: 'queued' }),
+    entry({ type: 'retried', by: 'lawrence' }),
+    entry({ type: 'rounds.added', visit: 'test#3', rounds: 2, by: 'lawrence' }),
   ].map(describeEntry)
   expect(lines).toEqual([
     { who: 'plan', text: 'Finished. Produced plan.' },
@@ -139,5 +157,9 @@ it('describes the history without saying anything twice', () => {
     undefined,
     { who: 'Kiln', text: 'Failed. git fetch failed' },
     { who: 'build, try 2', text: 'Started again. Any test fails.' },
+    { who: 'lawrence', text: 'Had build, try 2 done again. Look again.' },
+    undefined,
+    { who: 'lawrence', text: 'Tried again.' },
+    { who: 'lawrence', text: 'Allowed 2 more rounds.' },
   ])
 })

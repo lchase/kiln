@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Ajv2020, type JSONSchemaType } from 'ajv/dist/2020.js'
-import { ApprovalClosedError, type TaskRunner } from './run/runner.js'
+import { ApprovalClosedError, RetryRefusedError, type TaskRunner } from './run/runner.js'
 import type { Intake } from './sources/intake.js'
-import type { Answer, TaskDetails, TaskStore } from './store.js'
+import { MAX_ADDED_ROUNDS, type Answer, type TaskDetails, type TaskStore } from './store.js'
 
 const MAX_BODY_BYTES = 1024 * 1024
 
@@ -43,6 +43,24 @@ const ANSWER: JSONSchemaType<AnswerBody> = {
 }
 const isAnswer = new Ajv2020().compile(ANSWER)
 
+interface RetryBody {
+  position: number
+  note?: string
+  rounds?: number
+}
+
+const RETRY: JSONSchemaType<RetryBody> = {
+  type: 'object',
+  required: ['position'],
+  additionalProperties: false,
+  properties: {
+    position: { type: 'integer' },
+    note: { type: 'string', nullable: true },
+    rounds: { type: 'integer', minimum: 1, maximum: MAX_ADDED_ROUNDS, nullable: true },
+  },
+}
+const isRetry = new Ajv2020().compile(RETRY)
+
 export interface ApiAnswer {
   status: number
   body: unknown
@@ -79,7 +97,7 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
   const task = /^\d{1,15}$/.test(idText) ? store.get(Number(idText)) : undefined
   if (!task) return error(404, `There is no task ${idText}`)
   if (action === undefined && req.method === 'GET') {
-    const details: TaskDetails = { task, history: store.history(task.id), stages: runner?.stagesOf(task) ?? [] }
+    const details: TaskDetails = { task, history: store.history(task.id), stages: runner?.stagesOf(task) ?? [], help: runner?.helpFor(task) }
     return { status: 200, body: details }
   }
   if (action === 'cancel' && req.method === 'POST') {
@@ -98,6 +116,19 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
       runner.answer(task.id, { approval: body.approval, answer: body.answer, by: user, note })
     } catch (err) {
       if (err instanceof ApprovalClosedError) return error(409, err.message)
+      throw err
+    }
+    return { status: 200, body: { task: store.get(task.id) } }
+  }
+  if (action === 'retry' && req.method === 'POST') {
+    const body = await readJson(req)
+    if (body instanceof BadBody) return body.answer
+    if (!isRetry(body)) return error(400, `A retry needs the task's "position", and maybe "note" and "rounds" (1 to ${MAX_ADDED_ROUNDS})`)
+    if (!runner) return error(409, NOT_SET_UP)
+    try {
+      runner.retry(task.id, { position: body.position, by: user, note: body.note?.trim() || undefined, rounds: body.rounds ?? undefined })
+    } catch (err) {
+      if (err instanceof RetryRefusedError) return error(409, err.message)
       throw err
     }
     return { status: 200, body: { task: store.get(task.id) } }

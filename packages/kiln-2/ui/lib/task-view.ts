@@ -1,6 +1,6 @@
 // How tasks read on the page. No React in here, so tests can call it directly.
 import {
-  ANSWERED, type HistoryEntry, type SourceStatus, type StageSummary, type Task, type TaskDetails, type TaskState, type TaskSummary,
+  ANSWERED, needsYou, type HistoryEntry, type SourceStatus, type StageSummary, type Task, type TaskDetails, type TaskState, type TaskSummary,
   type Usage,
 } from '../../src/task.js'
 
@@ -79,7 +79,7 @@ export function totals(tasks: TaskSummary[]): Totals {
   return {
     running: count('running'),
     queued: count('queued'),
-    waiting: count('waiting'),
+    waiting: tasks.filter(({ state }) => needsYou(state)).length,
     usage: {
       tokens: tasks.reduce((sum, { usage }) => sum + usage.tokens, 0),
       ...(priced.length > 0 ? { usd: priced.reduce((sum, usd) => sum + usd, 0) } : {}),
@@ -104,6 +104,7 @@ export function outputsOf(history: HistoryEntry[], visit?: string): StageResult[
 
 type Opened = Extract<HistoryEntry, { type: 'approval.opened' }>
 type Answered = Extract<HistoryEntry, { type: 'approval.answered' }>
+type Helped = Extract<HistoryEntry, { type: 'retried' | 'rounds.added' }>
 
 /** The question the task waits on. */
 export function openApproval({ task, history }: Pick<TaskDetails, 'task' | 'history'>): Opened | undefined {
@@ -113,10 +114,36 @@ export function openApproval({ task, history }: Pick<TaskDetails, 'task' | 'hist
 
 /** Why the task no longer waits, for a page that still shows its question. */
 export function whyClosed({ task, history }: Pick<TaskDetails, 'task' | 'history'>): string {
-  const last = history.findLast((entry): entry is Answered => entry.type === 'approval.answered')
+  const last = history.findLast(
+    (entry): entry is Answered | Helped => entry.type === 'approval.answered' || entry.type === 'retried' || entry.type === 'rounds.added',
+  )
   if (!last || task.state === 'cancelled') return `This task is ${stateLabel(task.state).toLowerCase()}.`
-  return `${last.by} already ${ANSWERED[last.answer]} this.${last.note ? ` Their note: ${last.note}` : ''}`
+  const did = last.type === 'approval.answered' ? ANSWERED[last.answer] : last.type === 'retried' ? 'retried' : 'allowed more rounds for'
+  return `${last.by} already ${did} this.${last.note ? ` Their note: ${last.note}` : ''}`
 }
+
+export type Try = { visit: string } & ({ outputs: StageResult[] } | { failure: string })
+
+/** Every time the task was at the same stage as this visit, oldest first. */
+export function triesOf(history: HistoryEntry[], visit: string): Try[] {
+  const place = placeName(visit)
+  const visits = new Set<string>()
+  // A visit to a group has no entry of its own, only the visits inside it.
+  for (const entry of history) {
+    if (entry.type !== 'visit.started') continue
+    const here = entry.visit.split('/').slice(0, visit.split('/').length).join('/')
+    if (placeName(here) === place) visits.add(here)
+  }
+  return [...visits].flatMap((here): Try[] => {
+    const inside = history.filter((entry) => 'visit' in entry && entry.visit !== undefined && (entry.visit === here || entry.visit.startsWith(`${here}/`)))
+    const last = inside.findLast((entry) => entry.type === 'visit.finished' || entry.type === 'visit.failed')
+    if (last?.type === 'visit.failed') return [{ visit: here, failure: last.reason }]
+    return last ? [{ visit: here, outputs: outputsOf(inside) }] : []
+  })
+}
+
+/** A visit without its counts, such as `delivery/build`. */
+const placeName = (visit: string) => visit.replaceAll(/#\d+/g, '')
 
 export interface PathStep {
   key: string
@@ -140,7 +167,7 @@ function placesIn(stages: StageSummary[], prefix = ''): Place[] {
 /** Everywhere the task has been, in order and with every round, then what still lies ahead if nothing is sent back. */
 export function pathOf({ stages, history, task }: TaskDetails, now: Date): PathStep[] {
   const places = placesIn(stages)
-  const placeOf = (visit: string) => places.findIndex(({ path }) => path === visit.replaceAll(/#\d+/g, ''))
+  const placeOf = (visit: string) => places.findIndex(({ path }) => path === placeName(visit))
   const stepAt = (place: Place, visit: string) =>
     'stage' in place ? stageStep(place.stage, visit, history, task, now) : approvalStep(place.approval, visit, history, task)
 
@@ -200,14 +227,20 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
       return { who: visitLabel(entry.visit), text: `Asked: ${entry.question}` }
     case 'approval.answered':
       return { who: entry.by, text: `${capitalize(ANSWERED[entry.answer])}.${entry.note ? ` ${entry.note}` : ''}` }
+    case 'retried':
+      return { who: entry.by, text: `${entry.visit ? `Had ${visitLabel(entry.visit)} done again` : 'Tried again'}.${entry.note ? ` ${entry.note}` : ''}` }
+    case 'rounds.added':
+      return { who: entry.by, text: `Allowed ${roundsLabel(entry.rounds)}.${entry.note ? ` ${entry.note}` : ''}` }
     case 'state': {
-      if (entry.to === 'waiting' || entry.to === 'rejected' || (entry.to === 'queued' && entry.from === 'waiting')) return undefined
+      if (entry.to === 'waiting' || entry.to === 'rejected' || entry.to === 'queued') return undefined
       // A failed stage has its own line. A failure outside any stage has only this one.
       const reason = entry.reason ? ` ${entry.reason}` : ''
       return { who: 'Kiln', text: `${stateLabel(entry.to)}.${reason}` }
     }
   }
 }
+
+export const roundsLabel = (rounds: number) => (rounds === 1 ? '1 more round' : `${rounds} more rounds`)
 
 export const heldLabel = (held: number) => (held === 1 ? '1 more is ready, and waits for its turn' : `${held} more are ready, and wait for their turn`)
 

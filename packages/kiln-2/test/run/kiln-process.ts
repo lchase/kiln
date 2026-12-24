@@ -3,11 +3,14 @@
 import path from 'node:path'
 import { createRedactor } from '../../src/redact.js'
 import { TaskRunner } from '../../src/run/runner.js'
-import { isFinal, TaskStore } from '../../src/store.js'
+import { isFinal, TaskStore, type TaskState } from '../../src/store.js'
 
 const [home = '', factoryDir = '', repo = ''] = process.argv.slice(2)
 const [when, count] = (process.env.KILL_AT ?? '').split(':')
 const REPO = 'your-name/your-repo'
+
+// Nobody is here to help a failed task.
+const hasEnded = (state: TaskState) => isFinal(state) || state === 'failed'
 
 class KilledStore extends TaskStore {
   #saves = 0
@@ -17,7 +20,7 @@ class KilledStore extends TaskStore {
     if (isHere && when === 'before') process.kill(process.pid, 'SIGKILL')
     const task = super.record(...args)
     if (isHere && when === 'after') process.kill(process.pid, 'SIGKILL')
-    if (isFinal(task.state)) console.log(`saves:${this.#saves}`)
+    if (hasEnded(task.state)) console.log(`saves:${this.#saves}`)
     if (args[1].events?.some((event) => event.type === 'visit.started' && event.visit.endsWith('#2'))) console.log(`round-two:${this.#saves}`)
     return task
   }
@@ -35,7 +38,7 @@ const answer = () => {
     const answer = process.env.SEND_BACK && isFirst ? 'revise' : 'approve'
     runner.answer(task.id, { approval: asked.visit, answer, by: 'test', note: 'x' })
   }
-  if (task && isFinal(task.state)) process.exit(0)
+  if (task && hasEnded(task.state)) process.exit(0)
 }
 // After the save that announced it, like an answer from the page.
 store.onChange(() => setImmediate(answer))
