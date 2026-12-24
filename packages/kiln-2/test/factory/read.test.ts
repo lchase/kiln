@@ -104,6 +104,21 @@ describe('mistakes in factory.yaml', () => {
   })
 })
 
+describe('questions', () => {
+  it('are limited to 3 for each stage, or to its own number', () => {
+    const factory = copyExample('simple')
+    factory.replace('factory.yaml', '        artifacts:\n', '        maxQuestions: 0\n        artifacts:\n')
+    const limits = factory.load().workflow!.stages.map((stage) => stage.kind === 'work' && [stage.name, stage.maxQuestions])
+    expect(limits).toEqual([['plan', 0], ['build', 3]])
+  })
+
+  it('keep their name to themselves', () => {
+    const factory = copyExample('simple')
+    factory.replace('factory.yaml', 'plan: { schema:', 'question: { schema:')
+    expect(factory.problems()).toEqual([expect.stringContaining('needs another name')])
+  })
+})
+
 describe('mistakes in groups and routes', () => {
   it.each([
     ['a misspelled Kiln key', 'maxVisits: 3', 'maxVisit: 3', /^factory\.yaml:42: .*maxVisit: isn't a known key/],

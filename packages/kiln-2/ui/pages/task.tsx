@@ -3,6 +3,7 @@ import { AnswerForm } from '@/components/answer-form'
 import { CancelButton } from '@/components/cancel-button'
 import { HelpForm } from '@/components/help-form'
 import { PageHeader } from '@/components/page-header'
+import { ReplyForm } from '@/components/reply-form'
 import { StageOutput } from '@/components/stage-output'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -10,7 +11,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { useNow, useTask } from '@/lib/api'
 import { Link } from '@/lib/router'
 import {
-  costLabel, describeEntry, durationLabel, openApproval, outputsOf, pathOf, pullRequestLabel, sourceLabel, stateLabel, stateTone,
+  costLabel, describeEntry, durationLabel, openApproval, openQuestion, outputsOf, pathOf, pullRequestLabel, sourceLabel, stateLabel, stateTone,
   tokensLabel, visitLabel, whenLabel, type PathStep,
 } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
@@ -19,6 +20,7 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
   const { data, error } = useTask(summary.id, summary.position)
   const now = useNow()
   const approval = data && openApproval(data)
+  const asked = data && openQuestion(data)
   const stage = summary.visit && !isFinal(summary.state) ? ` · ${visitLabel(summary.visit)}` : ''
 
   return (
@@ -60,6 +62,17 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
           </CardHeader>
           <CardContent>
             <AnswerForm key={approval.visit} taskId={summary.id} approval={approval.visit} />
+          </CardContent>
+        </Card>
+      )}
+      {asked && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="wrap-anywhere">{asked.question}</CardTitle>
+            <CardDescription>{visitLabel(asked.visit)} asks you this. Nothing runs until you answer.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ReplyForm key={asked.visit} taskId={summary.id} asked={asked} />
           </CardContent>
         </Card>
       )}

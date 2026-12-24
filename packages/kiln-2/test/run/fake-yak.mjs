@@ -24,7 +24,7 @@ journal({ t: 'run.started', workflow: 'fake', inputHash: '', adapter: 'mock', is
 setInterval(() => {
   if (!existsSync('release')) return
   process.kill(child.pid, 'SIGKILL')
-  writeFileSync(path.join(runDir, 'artifacts', 'output.json'), '"built"')
+  writeFileSync(path.join(runDir, 'artifacts', 'output.json'), '{"text":"built"}')
   journal({ t: 'run.finished', status: 'ok' })
   process.exit(0)
 }, 20)

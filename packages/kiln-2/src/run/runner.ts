@@ -7,7 +7,7 @@ import { GitHubApi } from '../github.js'
 import { ANSWERED, isFinal, type Answer, needsHelp, type FactorySummary, type Help, type HistoryEntry, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskEvent, type TaskStore } from '../store.js'
 import { describePullRequest } from './description.js'
 import { nextStep, stagesInOrder, type NextStep } from './next.js'
-import { stagePrompt } from './prompt.js'
+import { questionsIn, stagePrompt } from './prompt.js'
 import { lastCommit, openPullRequest, whyNoPullRequest } from './pull-request.js'
 import { Repositories } from './repos.js'
 import { checkSandbox, type SandboxConfig } from './sandbox.js'
@@ -43,6 +43,13 @@ export interface ApprovalAnswer {
   note?: string
 }
 
+export interface Reply {
+  /** The visit that asked, such as `build#1`. */
+  question: string
+  answer: string
+  by: string
+}
+
 export interface Retry {
   /** The task's position when you decided. */
   position: number
@@ -57,7 +64,7 @@ export class RetryRefusedError extends Error {
   override name = 'RetryRefusedError'
 }
 
-/** The approval can't be answered, or no longer. */
+/** The approval or question can't be answered, or no longer. */
 export class ApprovalClosedError extends Error {
   override name = 'ApprovalClosedError'
 }
@@ -214,6 +221,20 @@ export class TaskRunner {
     this.wake()
   }
 
+  /** Saves your answer to an agent's question, then has the same stage go on. Only the first answer counts. */
+  reply(id: number, { question, answer, by }: Reply): void {
+    // Nothing here waits, so no other answer can come in between.
+    const history = this.#store.history(id)
+    const earlier = history.find((e) => e.type === 'question.answered' && e.visit === question)
+    if (earlier?.type === 'question.answered') throw new ApprovalClosedError(`${earlier.by} already answered this: ${earlier.answer}`)
+    const task = this.#store.get(id)
+    const isAsked = history.some((e) => e.type === 'question.asked' && e.visit === question)
+    if (task?.state !== 'waiting' || !isAsked) throw new ApprovalClosedError(`task ${id} has no open question from "${question}"`)
+
+    this.#store.record(id, { events: [{ type: 'question.answered', visit: question, answer, by }], state: 'queued' })
+    this.wake()
+  }
+
   /** What can be done for a stuck or failed task. */
   helpFor(task: Task): Help | undefined {
     if (!needsHelp(task.state)) return undefined
@@ -318,6 +339,11 @@ export class TaskRunner {
         return
       }
 
+      if (next.type === 'asking') {
+        this.#store.record(id, { state: 'waiting', reason: next.question })
+        return
+      }
+
       if (next.type === 'stuck') {
         this.#store.record(id, { state: 'stuck', reason: next.reason })
         return
@@ -328,7 +354,7 @@ export class TaskRunner {
         return
       }
 
-      const { visit, stage, sentBack, retryOf, note } = next
+      const { visit, stage, sentBack, retryOf, answered, note } = next
       const { repo } = task
       if (next.type === 'start') this.#repositories.restore(repo, worktree)
       const runId = next.type === 'running' ? next.runId : createRunId()
@@ -337,12 +363,14 @@ export class TaskRunner {
 
       const worker = factory.workers.find(({ name }) => name === stage.worker)
       if (!worker) throw new Error(`there is no worker "${stage.worker}"`)
+      const mayAsk = questionsIn(history).filter((asked) => placeOf(asked.visit) === placeOf(visit)).length < stage.maxQuestions
       let result = await runVisit({
         visit,
         stage,
         round: roundOf(stage.name, visit, history),
+        mayAsk,
         runId,
-        prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, note }),
+        prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, answered, note }, mayAsk),
         model: worker.model,
         worktree,
         taskDir,
@@ -370,6 +398,10 @@ export class TaskRunner {
       else if (result.status === 'failed') {
         const { reason, usage } = result
         this.#store.record(id, { events: [{ type: 'visit.failed', visit, reason, usage }], state: 'failed', reason })
+      } else if (result.status === 'asked') {
+        // What it changed so far stays in the worktree, and is committed when the stage is done.
+        const { question, options, usage } = result
+        this.#store.record(id, { events: [{ type: 'question.asked', visit, question, options, usage }], state: 'waiting', reason: question })
       } else {
         const { output, usage } = result
         const changed = commit !== lastCommit(history, task) ? commit : undefined
@@ -417,6 +449,9 @@ function summarizeGroup(group: Group): StageSummary[] {
     return [{ name, displayName, worker: stage.group.worker, approvals, stages: summarizeGroup(stage.group) }]
   })
 }
+
+/** A visit without its counts, such as `delivery/build`. */
+const placeOf = (visit: string) => visit.replaceAll(/#\d+/g, '')
 
 /** How often the task has been at this stage, with this visit, over all visits to the groups around it. */
 function roundOf(stage: string, visit: string, history: HistoryEntry[]): number {

@@ -13,6 +13,9 @@ export const REPO = 'your-name/your-repo'
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd, encoding: 'utf8' }).trim()
 
+/** What a stage's output is called, where it isn't the stage's own name. */
+const OUTPUTS: Record<string, string> = { test: 'tests' }
+
 /** Kiln with its own home, a factory (the simple example), and a throwaway repository. `answers` is what the mock agent
  * gives for each stage, one after the other when it is told that one is wrong. `test-2` is for `test` from its second round on. */
 export function setup(answers: Record<string, unknown[]> = {}, options: Partial<RunnerOptions> = {}, factory = path.join(EXAMPLES, 'simple')) {
@@ -32,7 +35,9 @@ export function setup(answers: Record<string, unknown[]> = {}, options: Partial<
   for (const [stage, outputs] of Object.entries(answers)) {
     const fixtures = path.join(repo, 'test', 'fixtures', stage)
     mkdirSync(fixtures, { recursive: true })
-    const responses = outputs.map((output) => ({ output, tokens: { input: 10, output: 5 } }))
+    const name = typeof outputs[0] === 'string' ? 'text' : (OUTPUTS[stage.replace(/-\d+$/, '')] ?? stage.replace(/-\d+$/, ''))
+    const isQuestion = (output: unknown) => typeof output === 'object' && output !== null && 'question' in output
+    const responses = outputs.map((output) => ({ output: isQuestion(output) ? output : { [name]: output }, tokens: { input: 10, output: 5 } }))
     writeFileSync(path.join(fixtures, 'work.json'), JSON.stringify(responses))
   }
   git(repo, 'add', '-A')

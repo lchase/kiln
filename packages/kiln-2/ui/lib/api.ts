@@ -20,6 +20,7 @@ const post = <T>(target: string, body: object) =>
 
 export const addTask = (task: { repo: string; title: string; text: string }) => post('tasks', task)
 export const answerApproval = (id: number, answer: { approval: string; answer: Answer; note: string }) => post(`tasks/${id}/answer`, answer)
+export const replyToQuestion = (id: number, reply: { question: string; answer: string }) => post(`tasks/${id}/reply`, reply)
 export const retryTask = (id: number, how: { position: number; note: string; rounds?: number }) => post(`tasks/${id}/retry`, how)
 export const cancelTask = (id: number) => post(`tasks/${id}/cancel`, {})
 

@@ -32,6 +32,11 @@
       "additionalProperties": false,
       "minProperties": 1,
       "properties": {
+        "maxQuestions": {
+          "description": "How many questions the stage's agents may ask you in one task. 0 for none.",
+          "type": "integer",
+          "minimum": 0
+        },
         "artifacts": {
           "description": "What the stage must produce. Kiln checks each output against its schema.",
           "type": "object",

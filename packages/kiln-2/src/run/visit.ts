@@ -12,12 +12,16 @@ import { isAlive, stopProcessTree, waitForExit } from './process-tree.js'
 const TOOLS = ['Read', 'Grep', 'Glob', 'Bash', 'Write', 'Edit']
 const STEP = 'work'
 const OUTPUT = 'output'
+/** What a stage without a defined output gives. */
+export const TEXT = 'text'
 
 export interface VisitOptions {
   visit: string
   stage: WorkStage
   /** 1 for the task's first time at this stage. */
   round: number
+  /** Whether the agent may end with a question instead of its result. */
+  mayAsk: boolean
   runId: string
   prompt: string
   model?: string
@@ -35,6 +39,7 @@ export interface VisitOptions {
 
 export type VisitResult =
   | { status: 'finished'; output: Record<string, unknown>; usage: Usage }
+  | { status: 'asked'; question: string; options: string[]; usage: Usage }
   | { status: 'failed'; reason: string; usage: Usage }
   | { status: 'cancelled' }
 
@@ -110,8 +115,7 @@ function workflowName({ adapter, stage, round, worktree }: VisitOptions): string
 }
 
 /** The one-step yak workflow for a visit. */
-export function visitWorkflow({ stage, prompt, model, sandbox, name = stage.name }: Pick<VisitOptions, 'stage' | 'prompt' | 'model' | 'sandbox'> & { name?: string }): object {
-  const [artifact] = stage.artifacts
+export function visitWorkflow({ stage, prompt, model, sandbox, mayAsk, name = stage.name }: Pick<VisitOptions, 'stage' | 'prompt' | 'model' | 'sandbox' | 'mayAsk'> & { name?: string }): object {
   return {
     name,
     version: '1',
@@ -127,7 +131,7 @@ export function visitWorkflow({ stage, prompt, model, sandbox, name = stage.name
           tools: TOOLS,
           ...(sandbox ? sandboxStep(sandbox) : {}),
           ...(model !== undefined ? { model } : {}),
-          ...(artifact ? { schema: { inline: withoutDialect(artifact.schema) } } : {}),
+          schema: { inline: answerSchema(stage, mayAsk) },
         },
       },
     ],
@@ -143,6 +147,28 @@ function escapeTemplate(text: string): string {
  * output again with the right version. */
 function withoutDialect({ $schema: _, ...schema }: Record<string, unknown>): Record<string, unknown> {
   return schema
+}
+
+const QUESTION = {
+  description: 'Only when you stop to ask.',
+  type: 'object',
+  required: ['text', 'options'],
+  additionalProperties: false,
+  properties: {
+    text: { type: 'string', minLength: 1 },
+    options: { type: 'array', minItems: 2, maxItems: 3, items: { type: 'string', minLength: 1 } },
+  },
+}
+
+/** What every agent answers with: its result under the result's own name, or a question. */
+function answerSchema({ artifacts: [artifact] }: WorkStage, mayAsk: boolean): object {
+  const schema = artifact ? withoutDialect(artifact.schema) : { type: 'string' }
+  // Its references start at its own top, which needs a name now that it is inside another schema.
+  const result = JSON.stringify(schema).includes('"$ref"') ? { $id: 'result.json', ...schema } : schema
+  const name = artifact?.name ?? TEXT
+  if (!mayAsk) return { type: 'object', additionalProperties: false, required: [name], properties: { [name]: result } }
+  // Claude takes no "one of these" at the top of a schema, but it does take a count.
+  return { type: 'object', additionalProperties: false, minProperties: 1, maxProperties: 1, properties: { [name]: result, question: QUESTION } }
 }
 
 function readResult(ref: RunRef, stage: WorkStage, events: JournalEnvelope[]): VisitResult {
@@ -165,9 +191,14 @@ function readResult(ref: RunRef, stage: WorkStage, events: JournalEnvelope[]): V
     return { status: 'failed', usage, reason: failure ?? `${stage.name}: failed without giving a reason` }
   }
 
-  const value: unknown = JSON.parse(readFileSync(path.join(runDirFor(ref), 'artifacts', `${OUTPUT}.json`), 'utf8'))
+  const answer = JSON.parse(readFileSync(path.join(runDirFor(ref), 'artifacts', `${OUTPUT}.json`), 'utf8')) as Record<string, unknown>
+  if (answer.question) {
+    const { text, options } = answer.question as { text: string; options: string[] }
+    return { status: 'asked', usage, question: text, options }
+  }
   const [artifact] = stage.artifacts
-  if (!artifact) return { status: 'finished', usage, output: { text: value } }
+  if (!artifact) return { status: 'finished', usage, output: { [TEXT]: answer[TEXT] } }
+  const value = answer[artifact.name]
 
   const ajv = new Ajv2020({ allErrors: true, strict: false })
   if (!ajv.validate(artifact.schema, value)) {

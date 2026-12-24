@@ -227,6 +227,57 @@ describe('TaskRunner with loops', () => {
   }, 20_000)
 })
 
+describe('TaskRunner with a question from an agent', () => {
+  const ASK = { question: { text: 'CSV or JSON?', options: ['CSV', 'JSON'] } }
+  const REPLY = { question: 'plan#1', answer: 'CSV', by: 'lawrence' }
+  const visits = (k: ReturnType<typeof setup>, id: number) => k.store.history(id).flatMap((e) => (e.type === 'visit.started' ? [e.visit] : []))
+
+  it('waits with nothing running, also after a restart, then goes on with the first answer', async () => {
+    const k = kiln({ plan: [ASK], 'plan-2': [PLAN] })
+    const id = k.add()
+    k.runner.wake()
+    await k.runner.idle()
+    expect(k.store.get(id)).toMatchObject({ state: 'waiting', reason: 'CSV or JSON?' })
+    expect(k.store.history(id)).toContainEqual(expect.objectContaining({ type: 'question.asked', visit: 'plan#1', options: ['CSV', 'JSON'], usage: { tokens: 15 } }))
+
+    k.runner.close()
+    const next = k.newRunner()
+    next.wake()
+    await next.idle()
+    expect(visits(k, id)).toEqual(['plan#1'])
+    expect(() => next.reply(id, { ...REPLY, question: 'build#1' })).toThrow('no open question')
+    next.reply(id, REPLY)
+    expect(() => next.reply(id, { ...REPLY, answer: 'JSON' })).toThrow('lawrence already answered this: CSV')
+    await next.idle()
+
+    expect(visits(k, id)).toEqual(['plan#1', 'plan#2'])
+    expect(k.store.get(id)).toMatchObject({ state: 'waiting', reason: 'Is this plan right?' })
+    const run = k.store.history(id).find((e) => e.type === 'visit.started' && e.visit === 'plan#2')
+    expect(readFileSync(path.join(k.home, 'tasks', String(id), 'visits', `${run?.type === 'visit.started' && run.runId}.json`), 'utf8')).toContain('The answer: CSV')
+  })
+
+  it('takes no more questions than the stage may ask', async () => {
+    const k = kiln({ plan: [ASK] })
+    const file = path.join(k.factoryDir, 'factory.yaml')
+    writeFileSync(file, readFileSync(file, 'utf8').replace('        artifacts:\n', '        maxQuestions: 1\n        artifacts:\n'))
+    const id = k.add()
+    k.runner.wake()
+    await k.runner.idle()
+    k.runner.reply(id, REPLY)
+    await k.runner.idle()
+    expect(k.store.get(id)).toMatchObject({ state: 'failed', reason: expect.stringMatching(/^plan: its output doesn't match/) })
+  })
+
+  it('can be ended instead of answered', async () => {
+    const k = kiln({ plan: [ASK] })
+    const id = k.add()
+    k.runner.wake()
+    await k.runner.idle()
+    expect(await k.runner.cancel(id)).toBe(true)
+    expect(() => k.runner.reply(id, REPLY)).toThrow('no open question')
+  })
+})
+
 describe('TaskRunner with help from you', () => {
   const visits = (k: ReturnType<typeof setup>, id: number) => k.store.history(id).flatMap((e) => (e.type === 'visit.started' ? [e.visit] : []))
   const helpOf = (k: ReturnType<typeof setup>, id: number) => k.runner.helpFor(k.store.get(id)!)

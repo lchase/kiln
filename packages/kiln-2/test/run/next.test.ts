@@ -8,7 +8,7 @@ const to = (name: string): Route[] => [{ to: name, otherwise: false }]
 const when = (target: string, rule: string, maxVisits?: number): Route => ({ to: target, when: `When ${rule}.`, rule: parseRule(rule), maxVisits, otherwise: false })
 const otherwise = (target: string): Route => ({ to: target, when: 'Anything else.', otherwise: true })
 const gate = (name: string): Gate => ({ name, prompt: `${name}?`, outputs: '' })
-const work = (name: string, routes: Route[], gates: Gate[] = []): WorkStage => ({ kind: 'work', name, worker: 'w', prompt: name, artifacts: [], gates, to: routes })
+const work = (name: string, routes: Route[], gates: Gate[] = []): WorkStage => ({ kind: 'work', name, worker: 'w', prompt: name, artifacts: [], maxQuestions: 3, gates, to: routes })
 const group = (name: string, start: string, stages: Stage[], routes: Route[], gates: Gate[] = []): GroupStage => ({
   kind: 'group', name, gates, to: routes, group: { worker: 'lead', parallel: false, start: to(start), stages },
 })
@@ -141,6 +141,22 @@ describe('help from you', () => {
       retryOf: { visit: 'work#1/build#2', reason: 'It broke.' },
       note: 'Look at main.ts.',
     })
+  })
+
+  it('goes on in the stage that asked, still knows why it was sent back, and uses up no round', () => {
+    const asked = (visit: string) => ({ type: 'question.asked', visit, question: 'Which one?', options: ['A', 'B'] })
+    const until = [
+      started('work#1/build#1'), finished('work#1/build#1'), approved('work#1/build#1'),
+      started('work#1/test#1'), finished('work#1/test#1', failed(1)),
+      started('work#1/build#2'), asked('work#1/build#2'),
+    ]
+    expect(nextStep(flow, log(...until))).toEqual({ type: 'asking', visit: 'work#1/build#2', question: 'Which one?' })
+    const reply = { type: 'question.answered', visit: 'work#1/build#2', answer: 'A', by: 'me' }
+    expect(nextStep(flow, log(...until, reply))).toMatchObject({
+      type: 'start', visit: 'work#1/build#3', answered: true, sentBack: { from: 'work#1/test#1', reason: 'When tests.failed > 0.' },
+    })
+    const passed = [started('work#1/build#3'), finished('work#1/build#3'), approved('work#1/build#3'), started('work#1/test#2'), finished('work#1/test#2', failed(0))]
+    expect(nextStep(flow, log(...until, reply, ...passed))).toEqual({ type: 'done' })
   })
 
   it('passes on a note from when the task failed between visits, once', () => {

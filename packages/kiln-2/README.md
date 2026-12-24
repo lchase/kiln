@@ -33,7 +33,9 @@ yours, with the commands to fix it. Until then, tasks stay in the queue and ever
    Kiln fetches the repository from GitHub and works in its own copy, never in your checkout. To try it without GitHub, add
    `"repos": { "your-name/your-repo": "/path/to/your-repo" }`, and there will be no pull request. Set
    `"adapter": "mock"` to replay prepared answers from `test/fixtures/<stage>/work.json` in the repository, at no cost.
-   From a stage's second round on it can use `<stage>-2`, and so on.
+   From a stage's second round on it can use `<stage>-2`, and so on. Each answer is under its output's name, such as
+   `[{"output": {"plan": {"steps": ["Do it"]}}}]`, or under `text` for a stage that defines none. A question is
+   `[{"output": {"question": {"text": "Which format?", "options": ["CSV", "JSON"]}}}]`.
 
 3. Open http://localhost:4200 and add a task. The list and the task's own page change while it runs. A script can do the
    same over HTTP:
@@ -55,7 +57,16 @@ yours, with the commands to fix it. Until then, tasks stay in the queue and ever
    given your note. `revise` sends the work back, and `reject` ends the task. Both need a note that says why. Only the first answer counts, and it is saved
    with your user name on this computer.
 
-5. A task that fails or gets stuck comes to the Inbox too, with the reason and what was tried. Have the stage done again,
+5. An agent that can't decide something stops with one question and two or three answers to pick from. Pick one or write
+   your own. Nothing runs until then, and the same stage goes on from the files it already changed. A question uses up no
+   round. A script names the stage visit that asked:
+
+   ```bash
+   curl localhost:4200/api/tasks/1/reply -H 'content-type: application/json' \
+     -d '{"question": "build#1", "answer": "Keep the old format."}'
+   ```
+
+6. A task that fails or gets stuck comes to the Inbox too, with the reason and what was tried. Have the stage done again,
    allow more rounds when it is stuck at a limit, or end the task. The next agent reads your note. A script needs the
    task's current `position`, so it can't act on something that has changed since:
 
@@ -67,7 +78,7 @@ yours, with the commands to fix it. Until then, tasks stay in the queue and ever
    Without `rounds`, the stage is done again. An agent that failed may have left changes behind, and the next one is told
    to look at them first.
 
-6. Once every stage is done, Kiln [opens a draft pull request](#the-pull-request).
+7. Once every stage is done, Kiln [opens a draft pull request](#the-pull-request).
 
 Each task gets a folder, `~/.kiln2/tasks/<id>`, with its git worktree and its runs.
 

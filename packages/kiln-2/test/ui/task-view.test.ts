@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { HistoryEntry, StageSummary, Task, TaskSummary } from '../../src/task.js'
-import { costLabel, describeEntry, durationLabel, listLabel, openApproval, outputsOf, pathOf, pullRequestLabel, sourceLabel, totals, triesOf, visitLabel, whenLabel, whyClosed } from '../../ui/lib/task-view.js'
+import { costLabel, describeEntry, durationLabel, listLabel, openApproval, openQuestion, outputsOf, pathOf, pullRequestLabel, sourceLabel, totals, triesOf, visitLabel, whenLabel, whyClosed } from '../../ui/lib/task-view.js'
 
 const NOW = new Date(2026, 11, 23, 14, 30)
 const at = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000).toISOString()
@@ -169,4 +169,20 @@ it('describes the history without saying anything twice', () => {
     { who: 'lawrence', text: 'Tried again.' },
     { who: 'lawrence', text: 'Allowed 2 more rounds.' },
   ])
+})
+
+it('tells an open question from an open approval, and shows where it was asked', () => {
+  const stages: StageSummary[] = [{ name: 'plan', worker: 'planner', approvals: [] }]
+  const started = entry({ type: 'visit.started', visit: 'plan#1' }, -2)
+  const asked = entry({ type: 'question.asked', visit: 'plan#1', question: 'CSV or JSON?', options: ['CSV', 'JSON'] }, -1)
+  const answered = entry({ type: 'question.answered', visit: 'plan#1', answer: 'CSV', by: 'ann' })
+  const waiting = { stages, history: [started, asked], task: { state: 'waiting' } as Task }
+  expect(openQuestion(waiting)).toBe(asked)
+  expect(openApproval(waiting)).toBeUndefined()
+  expect(pathOf(waiting, NOW)).toMatchObject([{ state: 'now', detail: 'waits for your answer' }])
+
+  const running = { stages, history: [started, asked, answered], task: { state: 'running' } as Task }
+  expect(openQuestion(running)).toBeUndefined()
+  expect(pathOf(running, NOW)[0]).toMatchObject({ state: 'done', detail: 'planner · asked you' })
+  expect(whyClosed(running)).toBe('ann already answered this: CSV')
 })

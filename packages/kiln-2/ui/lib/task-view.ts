@@ -105,22 +105,36 @@ export function outputsOf(history: HistoryEntry[], visit?: string): StageResult[
   )
 }
 
+type Asked = Extract<HistoryEntry, { type: 'question.asked' }>
+type Replied = Extract<HistoryEntry, { type: 'question.answered' }>
 type Opened = Extract<HistoryEntry, { type: 'approval.opened' }>
 type Answered = Extract<HistoryEntry, { type: 'approval.answered' }>
 type Helped = Extract<HistoryEntry, { type: 'retried' | 'rounds.added' }>
 
-/** The question the task waits on. */
+/** The approval the task waits on. */
 export function openApproval({ task, history }: Pick<TaskDetails, 'task' | 'history'>): Opened | undefined {
   if (task.state !== 'waiting') return undefined
-  return history.findLast((entry): entry is Opened => entry.type === 'approval.opened')
+  const last = lastQuestion(history)
+  return last?.type === 'approval.opened' ? last : undefined
 }
+
+/** What an agent asked, while the task waits for the answer. */
+export function openQuestion({ task, history }: Pick<TaskDetails, 'task' | 'history'>): Asked | undefined {
+  if (task.state !== 'waiting') return undefined
+  const last = lastQuestion(history)
+  return last?.type === 'question.asked' ? last : undefined
+}
+
+const lastQuestion = (history: HistoryEntry[]) =>
+  history.findLast((entry): entry is Opened | Asked => entry.type === 'approval.opened' || entry.type === 'question.asked')
 
 /** Why the task no longer waits, for a page that still shows its question. */
 export function whyClosed({ task, history }: Pick<TaskDetails, 'task' | 'history'>): string {
   const last = history.findLast(
-    (entry): entry is Answered | Helped => entry.type === 'approval.answered' || entry.type === 'retried' || entry.type === 'rounds.added',
+    (entry): entry is Answered | Replied | Helped => entry.type === 'approval.answered' || entry.type === 'question.answered' || entry.type === 'retried' || entry.type === 'rounds.added',
   )
   if (!last || task.state === 'cancelled') return `This task is ${stateLabel(task.state).toLowerCase()}.`
+  if (last.type === 'question.answered') return `${last.by} already answered this: ${last.answer}`
   const did = last.type === 'approval.answered' ? ANSWERED[last.answer] : last.type === 'retried' ? 'retried' : 'allowed more rounds for'
   return `${last.by} already ${did} this.${last.note ? ` Their note: ${last.note}` : ''}`
 }
@@ -198,6 +212,11 @@ function stageStep(stage: StageSummary, visit: string, history: HistoryEntry[], 
   const ended = history.find((e) => (e.type === 'visit.finished' || e.type === 'visit.failed') && e.visit === visit)
   const took = (until: number) => `${stage.worker} · ${durationLabel(until - Date.parse(started.at))}`
   if (ended) return { ...step, detail: took(Date.parse(ended.at)), state: ended.type === 'visit.finished' ? 'done' : 'failed' }
+  if (history.some((e) => e.type === 'question.asked' && e.visit === visit)) {
+    const isAnswered = history.some((e) => e.type === 'question.answered' && e.visit === visit)
+    if (isAnswered) return { ...step, detail: `${stage.worker} · asked you`, state: 'done' }
+    return { ...step, detail: 'waits for your answer', state: task.state === 'waiting' ? 'now' : 'failed' }
+  }
   // It never ended, so either it is running or the task was stopped under it.
   if (task.state === 'running') return { ...step, detail: `${took(now.getTime())}, running`, state: 'now' }
   return { ...step, detail: `${stage.worker} · stopped`, state: 'failed' }
@@ -226,6 +245,10 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
       return { who: visitLabel(entry.visit), text: `Finished. Produced ${Object.keys(entry.output).join(', ')}.${entry.commit ? ` Its changes are commit ${entry.commit.slice(0, 7)}.` : ''}` }
     case 'visit.failed':
       return { who: visitLabel(entry.visit), text: `Failed. ${entry.reason}` }
+    case 'question.asked':
+      return { who: visitLabel(entry.visit), text: `Asked: ${entry.question}` }
+    case 'question.answered':
+      return { who: entry.by, text: `Answered: ${entry.answer}` }
     case 'approval.opened':
       return { who: visitLabel(entry.visit), text: `Asked: ${entry.question}` }
     case 'approval.answered':
