@@ -37,7 +37,7 @@ const ANSWER: JSONSchemaType<AnswerBody> = {
   additionalProperties: false,
   properties: {
     approval: { type: 'string', minLength: 1 },
-    answer: { type: 'string', enum: ['approve', 'reject'] },
+    answer: { type: 'string', enum: ['approve', 'revise', 'reject'] },
     note: { type: 'string', nullable: true },
   },
 }
@@ -90,9 +90,9 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
   if (action === 'answer' && req.method === 'POST') {
     const body = await readJson(req)
     if (body instanceof BadBody) return body.answer
-    if (!isAnswer(body)) return error(400, 'An answer needs "approval", "answer" ("approve" or "reject") and maybe "note"')
+    if (!isAnswer(body)) return error(400, 'An answer needs "approval", "answer" ("approve", "revise" or "reject") and maybe "note"')
     const note = body.note?.trim() || undefined
-    if (body.answer === 'reject' && !note) return error(400, 'Say why in "note" when you reject')
+    if (body.answer !== 'approve' && !note) return error(400, 'Say why in "note" when you reject or send back')
     if (!runner) return error(409, NOT_SET_UP)
     try {
       runner.answer(task.id, { approval: body.approval, answer: body.answer, by: user, note })

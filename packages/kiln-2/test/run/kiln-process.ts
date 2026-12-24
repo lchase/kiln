@@ -1,5 +1,5 @@
 // A Kiln in its own process, for tests that kill it. It adds one task unless there is one, approves whatever it is
-// asked, and ends when the task has ended. KILL_AT, such as `before:3`, kills it around its third save.
+// asked, except for the first time when SEND_BACK is set, and ends when the task has ended. KILL_AT, such as `before:3`, kills it around its third save.
 import path from 'node:path'
 import { createRedactor } from '../../src/redact.js'
 import { TaskRunner } from '../../src/run/runner.js'
@@ -18,6 +18,7 @@ class KilledStore extends TaskStore {
     const task = super.record(...args)
     if (isHere && when === 'after') process.kill(process.pid, 'SIGKILL')
     if (isFinal(task.state)) console.log(`saves:${this.#saves}`)
+    if (args[1].events?.some((event) => event.type === 'visit.started' && event.visit.endsWith('#2'))) console.log(`round-two:${this.#saves}`)
     return task
   }
 }
@@ -29,7 +30,11 @@ store.add({ source: 'manual', dedupeKey: 'one', repo: REPO, title: 'Fix export',
 const answer = () => {
   const task = store.list()[0]
   const asked = task?.state === 'waiting' && store.history(task.id).findLast((entry) => entry.type === 'approval.opened')
-  if (task && asked && asked.type === 'approval.opened') runner.answer(task.id, { approval: asked.visit, answer: 'approve', by: 'test' })
+  if (task && asked && asked.type === 'approval.opened') {
+    const isFirst = !store.history(task.id).some((entry) => entry.type === 'approval.answered')
+    const answer = process.env.SEND_BACK && isFirst ? 'revise' : 'approve'
+    runner.answer(task.id, { approval: asked.visit, answer, by: 'test', note: 'x' })
+  }
   if (task && isFinal(task.state)) process.exit(0)
 }
 // After the save that announced it, like an answer from the page.

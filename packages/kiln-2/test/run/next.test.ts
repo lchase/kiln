@@ -1,0 +1,119 @@
+import { describe, expect, it } from 'vitest'
+import type { Gate, Group, GroupStage, Route, Stage, WorkStage } from '../../src/factory/types.js'
+import { parseRule } from '../../src/factory/rules.js'
+import { nextStep, stagesInOrder, type NextStep } from '../../src/run/next.js'
+import type { Answer, HistoryEntry } from '../../src/store.js'
+
+const to = (name: string): Route[] => [{ to: name, otherwise: false }]
+const when = (target: string, rule: string, maxVisits?: number): Route => ({ to: target, when: `When ${rule}.`, rule: parseRule(rule), maxVisits, otherwise: false })
+const otherwise = (target: string): Route => ({ to: target, when: 'Anything else.', otherwise: true })
+const gate = (name: string): Gate => ({ name, prompt: `${name}?`, outputs: '' })
+const work = (name: string, routes: Route[], gates: Gate[] = []): WorkStage => ({ kind: 'work', name, worker: 'w', prompt: name, artifacts: [], gates, to: routes })
+const group = (name: string, start: string, stages: Stage[], routes: Route[], gates: Gate[] = []): GroupStage => ({
+  kind: 'group', name, gates, to: routes, group: { worker: 'lead', parallel: false, start: to(start), stages },
+})
+const workflow = (start: string, ...stages: Stage[]): Group => ({ worker: 'lead', parallel: false, start: to(start), stages })
+
+/** Plays a workflow to where it stops. Stages give their outputs, and approvals their answers, one after the other. */
+function play(flow: Group, outputs: Record<string, object[]>, answers: Answer[] = []) {
+  const history: HistoryEntry[] = []
+  const add = (event: object) => history.push({ position: history.length + 1, taskId: 1, at: '', ...event } as HistoryEntry)
+  const steps: NextStep[] = []
+  for (;;) {
+    const step = nextStep(flow, history)
+    steps.push(step)
+    if (step.type === 'start') {
+      add({ type: 'visit.started', visit: step.visit, runId: `run-${step.visit}` })
+      expect(nextStep(flow, history)).toEqual({ ...step, type: 'running', runId: `run-${step.visit}` })
+      add({ type: 'visit.finished', visit: step.visit, output: outputs[step.stage.name]?.shift() ?? {} })
+    } else if (step.type === 'waiting' && answers.length > 0) {
+      add({ type: 'approval.opened', ...step.approval })
+      const answer = answers.shift()
+      add({ type: 'approval.answered', visit: step.approval.visit, answer, by: 'me', note: answer === 'revise' ? 'Do it better.' : undefined })
+    } else {
+      const visits = steps.flatMap((s) => (s.type === 'start' ? [s.visit] : s.type === 'waiting' ? [s.approval.visit] : []))
+      return { visits, last: step, sentBack: steps.flatMap((s) => (s.type === 'start' && s.sentBack ? [[s.visit, s.sentBack.from, s.sentBack.reason]] : [])) }
+    }
+  }
+}
+const failed = (count: number) => ({ tests: { failed: count } })
+
+describe('routes', () => {
+  const loop = workflow('build', work('build', to('test')), work('test', [when('build', 'tests.failed > 0', 2), otherwise('end')]))
+
+  it('send work back until the rule no longer holds, with the reason', () => {
+    const { visits, last, sentBack } = play(loop, { test: [failed(2), failed(0)] })
+    expect(visits).toEqual(['build#1', 'test#1', 'build#2', 'test#2'])
+    expect(sentBack).toEqual([['build#2', 'test#1', 'When tests.failed > 0.']])
+    expect(last).toEqual({ type: 'done' })
+  })
+
+  it('stop as stuck at the limit, and never take the next route', () => {
+    const { visits, last } = play(loop, { test: [failed(1), failed(1), failed(1)] })
+    expect(visits).toEqual(['build#1', 'test#1', 'build#2', 'test#2', 'build#3', 'test#3'])
+    expect(last).toEqual({
+      type: 'stuck',
+      reason: '"test" already sent the work to "build" 2 times, which is the limit, and would again: When tests.failed > 0.',
+    })
+  })
+
+  it('stop as stuck when none applies', () => {
+    const flow = workflow('test', work('test', [when('end', 'tests.failed == 0')]))
+    expect(play(flow, { test: [failed(1)] }).last).toEqual({ type: 'stuck', reason: 'None of the routes from "test" applies' })
+  })
+
+  it.each([
+    ["review.verdict == 'pass'", true], ["review.verdict != 'pass'", false], ['review.score >= 3', true], ['review.score < 3', false],
+    ['review.score <= 3', true], ['review.deep.ok == true', true], ["missing.verdict != 'pass'", false],
+  ])('decide %s', (rule, expected) => {
+    const flow = workflow('review', work('review', [when('yes', rule), otherwise('end')]), work('yes', to('end')))
+    const { visits } = play(flow, { review: [{ review: { verdict: 'pass', score: 3, deep: { ok: true } } }] })
+    expect(visits.includes('yes#1')).toBe(expected)
+  })
+})
+
+describe('groups', () => {
+  const build = work('build', to('test'))
+  const test = work('test', [when('build', 'tests.failed > 0', 1), otherwise('end')])
+
+  it('run inside each other, and their routes read what is made inside', () => {
+    const checks = group('checks', 'review', [work('review', to('end'))], [when('build', "review.verdict == 'changes'", 3), otherwise('end')])
+    const flow = workflow('delivery', group('delivery', 'build', [work('build', to('checks')), checks], to('finish')), work('finish', to('end')))
+    const { visits, sentBack } = play(flow, { review: [{ review: { verdict: 'changes' } }, { review: { verdict: 'pass' } }] })
+    expect(visits).toEqual(['delivery#1/build#1', 'delivery#1/checks#1/review#1', 'delivery#1/build#2', 'delivery#1/checks#2/review#1', 'finish#1'])
+    expect(sentBack).toEqual([['delivery#1/build#2', 'delivery#1/checks#1', "When review.verdict == 'changes'."]])
+  })
+
+  it('count their limits from zero each time the task enters them', () => {
+    const finish = work('finish', [when('delivery', "ok.answer == 'revise'", 1), otherwise('end')], [gate('ok')])
+    const flow = workflow('delivery', group('delivery', 'build', [build, test], to('finish')), finish)
+    const outputs = () => ({ test: [failed(1), failed(0), failed(1), failed(0)] })
+    const { visits, last, sentBack } = play(flow, outputs(), ['revise', 'approve'])
+    expect(visits.slice(4)).toEqual(['finish#1', 'finish#1/ok', 'delivery#2/build#1', 'delivery#2/test#1', 'delivery#2/build#2', 'delivery#2/test#2', 'finish#2', 'finish#2/ok'])
+    expect(sentBack[1]).toEqual(['delivery#2/build#1', 'finish#1', 'Do it better.'])
+    expect(last).toEqual({ type: 'done' })
+    expect(play(flow, outputs(), ['revise', 'revise']).last).toMatchObject({ type: 'stuck', reason: expect.stringContaining('"delivery" once') })
+  })
+
+  it('start where their rule says when the task comes back', () => {
+    const inner = group('delivery', 'build', [build, work('test', to('end'))], to('end'), [gate('ok')])
+    inner.group.start = [when('test', "entry.reason == 'changes_requested'"), otherwise('build')]
+    expect(play(workflow('delivery', inner), {}, ['revise', 'approve']).visits).toEqual([
+      'delivery#1/build#1', 'delivery#1/test#1', 'delivery#1/ok', 'delivery#2/test#1', 'delivery#2/ok',
+    ])
+  })
+})
+
+describe('sending back', () => {
+  it('repeats the stage when no route says where to go, and skips its other approvals', () => {
+    const flow = workflow('plan', work('plan', to('end'), [gate('one'), gate('two')]))
+    const { visits, sentBack } = play(flow, {}, ['revise', 'approve', 'approve'])
+    expect(visits).toEqual(['plan#1', 'plan#1/one', 'plan#2', 'plan#2/one', 'plan#2/two'])
+    expect(sentBack).toEqual([['plan#2', 'plan#1', 'Do it better.']])
+  })
+})
+
+it('lists stages as work moves through them, without going back', () => {
+  const flow = workflow('b', work('d', to('end')), work('c', [when('b', 'x.y == 1', 1), when('end', 'x.y == 2'), otherwise('d')]), work('b', to('c')))
+  expect(stagesInOrder(flow).map(({ name }) => name)).toEqual(['b', 'c', 'd'])
+})

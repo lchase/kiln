@@ -2,8 +2,8 @@ import path from 'node:path'
 import { createRunId, type AdapterId } from '@lchase/yak'
 import { FactoryLibrary } from '../factory/library.js'
 import { formatProblem } from '../factory/problem.js'
-import type { Factory } from '../factory/types.js'
-import { isFinal, type Answer, type FactorySummary, type HistoryEntry, type StageSummary, type Task, type TaskStore } from '../store.js'
+import type { Factory, Group } from '../factory/types.js'
+import { ANSWERED, isFinal, type Answer, type FactorySummary, type HistoryEntry, type StageSummary, type Task, type TaskStore } from '../store.js'
 import { nextStep, stagesInOrder } from './next.js'
 import { stagePrompt } from './prompt.js'
 import { Repositories } from './repos.js'
@@ -144,7 +144,7 @@ export class TaskRunner {
     const history = this.#store.history(id)
     const earlier = history.find((e) => e.type === 'approval.answered' && e.visit === approval)
     if (earlier?.type === 'approval.answered') {
-      throw new ApprovalClosedError(`${earlier.by} already ${earlier.answer === 'approve' ? 'approved' : 'rejected'} this`)
+      throw new ApprovalClosedError(`${earlier.by} already ${ANSWERED[earlier.answer]} this`)
     }
     const task = this.#store.get(id)
     if (task?.state !== 'waiting') throw new ApprovalClosedError(`task ${id} is ${task?.state ?? 'gone'}, so it has no open approval`)
@@ -152,7 +152,7 @@ export class TaskRunner {
 
     this.#store.record(id, {
       events: [{ type: 'approval.answered', visit: approval, answer, by, note }],
-      ...(answer === 'approve' ? { state: 'queued' } : { state: 'rejected', reason: note }),
+      ...(answer === 'reject' ? { state: 'rejected', reason: note } : { state: 'queued' }),
     })
     this.wake()
   }
@@ -222,18 +222,24 @@ export class TaskRunner {
         return
       }
 
-      const { visit, stage } = next
+      if (next.type === 'stuck') {
+        this.#store.record(id, { state: 'stuck', reason: next.reason })
+        return
+      }
+
+      const { visit, stage, sentBack } = next
       const runId = next.type === 'running' ? next.runId : createRunId()
       // Saved before the run exists, so a crash right here can't lose or repeat it.
-      if (next.type === 'start') this.#store.record(id, { events: [{ type: 'visit.started', visit, runId }] })
+      if (next.type === 'start') this.#store.record(id, { events: [{ type: 'visit.started', visit, runId, because: sentBack?.reason }] })
 
       const worker = factory.workers.find(({ name }) => name === stage.worker)
       if (!worker) throw new Error(`there is no worker "${stage.worker}"`)
       const result = await runVisit({
         visit,
         stage,
+        round: roundOf(stage.name, visit, history),
         runId,
-        prompt: stagePrompt(task, worker, stage, history),
+        prompt: stagePrompt(task, worker, stage, history, sentBack),
         model: worker.model,
         worktree,
         taskDir,
@@ -270,10 +276,21 @@ const repositoryNames = (factory: Factory) => factory.repositories.map(({ owner,
 
 function summarizeStages({ workflow }: Factory): StageSummary[] {
   if (!workflow) return []
-  return stagesInOrder(workflow).map(({ name, displayName, worker, gates }) => ({
-    name,
-    displayName,
-    worker,
-    approvals: gates.map((gate) => ({ name: gate.name, question: gate.prompt })),
-  }))
+  return summarizeGroup(workflow)
+}
+
+function summarizeGroup(group: Group): StageSummary[] {
+  return stagesInOrder(group).flatMap((stage) => {
+    if (stage.kind === 'shared') return []
+    const { name, displayName, gates } = stage
+    const approvals = gates.map((gate) => ({ name: gate.name, question: gate.prompt }))
+    if (stage.kind === 'work') return [{ name, displayName, worker: stage.worker, approvals }]
+    return [{ name, displayName, worker: stage.group.worker, approvals, stages: summarizeGroup(stage.group) }]
+  })
+}
+
+/** How often the task has been at this stage, with this visit, over all visits to the groups around it. */
+function roundOf(stage: string, visit: string, history: HistoryEntry[]): number {
+  const isHere = (name: string) => name.split('/').at(-1)?.split('#')[0] === stage
+  return history.filter((entry) => entry.type === 'visit.started' && entry.visit !== visit && isHere(entry.visit)).length + 1
 }

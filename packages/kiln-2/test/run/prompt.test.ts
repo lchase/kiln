@@ -25,6 +25,30 @@ describe('stagePrompt', () => {
   })
 })
 
+describe('stagePrompt in a later round', () => {
+  const text = stagePrompt(
+    { title: 'Fix export', text: '' } as Task,
+    { name: 'w', role: 'implement', prompt: 'You write code.' },
+    stage('build', 'end'),
+    [
+      entry({ type: 'visit.finished', visit: 'work#1/test#1', output: { tests: { failed: 5 } } }),
+      entry({ type: 'visit.finished', visit: 'work#1/test#2', output: { tests: { failed: 2 } } }),
+      entry({ type: 'approval.answered', visit: 'plan#1/ok', answer: 'revise', note: 'Too long.' }),
+    ],
+    { from: 'work#1/test#2', reason: 'Any test fails.' },
+  )
+
+  it('says who sent it back and why', () => {
+    expect(text).toContain('work#1/test#2 sent it back: Any test fails.')
+    expect(text).toContain('Sent back, with this note: Too long.')
+  })
+
+  it('leaves out results of earlier rounds', () => {
+    expect(text).toContain('"failed": 2')
+    expect(text).not.toContain('"failed": 5')
+  })
+})
+
 describe('visitWorkflow', () => {
   it('keeps braces in a ticket from being read as a yak placeholder', async () => {
     const wf = visitWorkflow({ stage: stage('build', 'end'), prompt: 'Render {{ name }} and {{{x}}}' }) as {

@@ -7,10 +7,10 @@ const at = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000).toISO
 const entry = (event: object, minutes = 0) => ({ position: 1, taskId: 1, at: at(minutes), ...event }) as HistoryEntry
 
 describe('labels', () => {
-  it('names a visit, and counts tries only from the second', () => {
+  it('names a visit, and counts tries from the second', () => {
     expect(visitLabel('plan#1')).toBe('plan')
     expect(visitLabel('delivery#1/build#2')).toBe('delivery / build, try 2')
-    expect(visitLabel('delivery#2/build#1')).toBe('delivery / build')
+    expect(visitLabel('delivery#2/build#1')).toBe('delivery, try 2 / build')
     expect(visitLabel('plan#1/plan_ok')).toBe('plan / plan_ok')
   })
 
@@ -74,6 +74,21 @@ describe('pathOf', () => {
     ])
   })
 
+  it('shows every round, and what still lies ahead', () => {
+    const inside: StageSummary[] = [
+      { name: 'build', worker: 'builder', approvals: [] },
+      { name: 'test', worker: 'tester', approvals: [] },
+    ]
+    const nested: StageSummary[] = [{ name: 'delivery', worker: 'lead', stages: inside, approvals: [{ name: 'ok', question: 'Right?' }] }]
+    const been = (...visits: string[]) => visits.map((visit) => entry({ type: visit.endsWith('ok') ? 'approval.opened' : 'visit.started', visit }))
+    const names = (state: Task['state'], ...visits: string[]) => pathOf({ stages: nested, history: been(...visits), task: { state } as Task }, NOW).map(({ name }) => name)
+
+    expect(names('queued')).toEqual(['build', 'test', 'ok'])
+    expect(names('running', 'delivery#1/build#1', 'delivery#1/test#1', 'delivery#1/build#2')).toEqual(['build', 'test', 'build, try 2', 'test', 'ok'])
+    expect(names('running', 'delivery#1/build#1', 'delivery#1/test#1', 'delivery#1/ok', 'delivery#2/build#1')).toEqual(['build', 'test', 'ok', 'build, try 2', 'test', 'ok'])
+    expect(names('done', 'delivery#1/build#1')).toEqual(['build'])
+  })
+
   it('shows where a task stopped', () => {
     expect(path('rejected', started, finished, opened, answered('reject'))[1]).toBe('plan_ok: failed, rejected by lawrence')
     expect(path('cancelled', started)[0]).toBe('plan: failed, planner · stopped')
@@ -101,6 +116,7 @@ describe('an approval', () => {
   it('says why it closed', () => {
     expect(whyClosed(details('running', answered('approve')))).toBe('lawrence already approved this.')
     expect(whyClosed(details('rejected', answered('reject', 'No.')))).toBe('lawrence already rejected this. Their note: No.')
+    expect(whyClosed(details('running', answered('revise', 'Shorter.')))).toBe('lawrence already sent back this. Their note: Shorter.')
     expect(whyClosed(details('cancelled'))).toBe('This task is cancelled.')
   })
 })
@@ -113,6 +129,7 @@ it('describes the history without saying anything twice', () => {
     entry({ type: 'approval.answered', visit: 'plan#1/plan_ok', answer: 'approve', by: 'lawrence', note: 'Go.' }),
     entry({ type: 'state', from: 'waiting', to: 'queued' }),
     entry({ type: 'state', from: 'running', to: 'failed', reason: 'git fetch failed' }),
+    entry({ type: 'visit.started', visit: 'build#2', because: 'Any test fails.' }),
   ].map(describeEntry)
   expect(lines).toEqual([
     { who: 'plan', text: 'Finished. Produced plan.' },
@@ -121,5 +138,6 @@ it('describes the history without saying anything twice', () => {
     { who: 'lawrence', text: 'Approved. Go.' },
     undefined,
     { who: 'Kiln', text: 'Failed. git fetch failed' },
+    { who: 'build, try 2', text: 'Started again. Any test fails.' },
   ])
 })

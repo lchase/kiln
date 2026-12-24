@@ -103,6 +103,14 @@ class BlueprintReader {
     // A misspelled stage name is already reported, and breaks the path too.
     const spelled = [start, ...stages.map(({ to }) => to)].flat().every(({ to }) => to === END || names.includes(to))
     if (spelled && !reachesEnd(start, stages)) this.#problem(startAt, `no path from here reaches "${END}"`)
+    else if (spelled) {
+      const loop = endlessLoop(stages)
+      if (loop) {
+        const to = [...at, 'stages', loop.from, 'to']
+        const isList = typeof raw.stages[loop.from]?.to !== 'string'
+        this.#problem(isList ? [...to, loop.route] : to, `can go back to "${loop.to}" forever. Give a route in this loop a "maxVisits"`)
+      }
+    }
     return { worker: raw.worker, start, stages, parallel }
   }
 
@@ -124,7 +132,6 @@ class BlueprintReader {
     }
 
     if (raw.stages && raw.start && raw.worker !== undefined) {
-      this.#later([...at, 'stages'], "Kiln can't run a stage that holds other stages yet")
       this.#checkContainment(leader, raw.worker, [...at, 'worker'])
       const group = this.#group({ ...raw, worker: raw.worker, start: raw.start, stages: raw.stages }, at, false)
       for (const artifact of artifactsIn(group)) addOutput(outputs, artifact)
@@ -153,7 +160,6 @@ class BlueprintReader {
     }
     if (typeof raw === 'string') return [{ to: target(raw, at), otherwise: false }]
 
-    this.#later(at, "Kiln can't choose between routes yet")
     let sawJudgment = false
     return raw.map((edge, i): Route => {
       const path = [...at, i]
@@ -165,7 +171,10 @@ class BlueprintReader {
       if (kiln?.if !== undefined && sawJudgment) {
         this.#problem([...path, 'x-kiln', 'if'], 'must come before the routes the foreman decides, because rules are checked first')
       }
-      if (kiln?.if === undefined && !otherwise) sawJudgment = true
+      if (kiln?.if === undefined && !otherwise) {
+        sawJudgment = true
+        this.#later(path, "Kiln can't let the foreman choose a route yet. Give it a fixed rule with \"if\"")
+      }
       return {
         to: target(edge.stage, [...path, 'stage']),
         when: edge.when,
@@ -302,6 +311,28 @@ function reachesEnd(start: Route[], stages: Stage[]): boolean {
     queue.push(...(stages.find((stage) => stage.name === name)?.to.map(({ to }) => to) ?? []))
   }
   return false
+}
+
+/** A loop where no route has a limit, by the route that closes it. */
+function endlessLoop(stages: Stage[]): { from: string; route: number; to: string } | undefined {
+  const done = new Set<string>()
+  const follow = (stage: Stage, before: string[]): ReturnType<typeof endlessLoop> => {
+    const path = [...before, stage.name]
+    for (const [route, { to, maxVisits }] of stage.to.entries()) {
+      if (maxVisits !== undefined || done.has(to)) continue
+      if (path.includes(to)) return { from: stage.name, route, to }
+      const next = stages.find(({ name }) => name === to)
+      const found = next && follow(next, path)
+      if (found) return found
+    }
+    done.add(stage.name)
+    return undefined
+  }
+  for (const stage of stages) {
+    const found = done.has(stage.name) ? undefined : follow(stage, [])
+    if (found) return found
+  }
+  return undefined
 }
 
 function objectOf(field: string, values: string[]): JsonSchema {

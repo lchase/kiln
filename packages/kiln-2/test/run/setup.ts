@@ -13,15 +13,15 @@ export const REPO = 'your-name/your-repo'
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd, encoding: 'utf8' }).trim()
 
-/** Kiln with its own home, the simple example factory, and a throwaway repository. `answers` is what the mock agent
- * gives for each stage, one after the other. */
-export function setup(answers: Record<string, unknown[]> = {}, options: Partial<RunnerOptions> = {}) {
+/** Kiln with its own home, a factory (the simple example), and a throwaway repository. `answers` is what the mock agent
+ * gives for each stage, one after the other when it is told that one is wrong. `test-2` is for `test` from its second round on. */
+export function setup(answers: Record<string, unknown[]> = {}, options: Partial<RunnerOptions> = {}, factory = path.join(EXAMPLES, 'simple')) {
   const dir = mkdtempSync(path.join(tmpdir(), 'kiln2-run-'))
   const home = path.join(dir, 'home')
   const factoryDir = path.join(dir, 'factory')
   const repo = path.join(dir, 'repo')
   mkdirSync(home)
-  cpSync(path.join(EXAMPLES, 'simple'), factoryDir, { recursive: true })
+  cpSync(factory, factoryDir, { recursive: true })
 
   mkdirSync(repo)
   git(repo, 'init', '--quiet', '--initial-branch=trunk')

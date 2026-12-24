@@ -30,6 +30,7 @@ A [factory folder](FACTORY.md) says which workers exist and which stages a task 
 
    Leave a repository out of `repos` to fetch it from GitHub. Kiln works in its own copy, never in your checkout. Set
    `"adapter": "mock"` to replay prepared answers from `test/fixtures/<stage>/work.json` in the repository, at no cost.
+   From a stage's second round on it can use `<stage>-2`, and so on.
 
 3. Open http://localhost:4200 and add a task. The list and the task's own page change while it runs. A script can do the
    same over HTTP:
@@ -48,7 +49,7 @@ A [factory folder](FACTORY.md) says which workers exist and which stages a task 
    ```
 
    The next stage starts at once, or as soon as a place is free when `tasksAtOnce` tasks are already running, and it is
-   given your note. Rejecting ends the task and needs a note that says why. Only the first answer counts, and it is saved
+   given your note. `revise` sends the work back, and `reject` ends the task. Both need a note that says why. Only the first answer counts, and it is saved
    with your user name on this computer.
 
 Each task gets a folder, `~/.kiln2/tasks/<id>`, with its git worktree and its runs.

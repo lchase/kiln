@@ -4,6 +4,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { isAlive } from '../../src/run/process-tree.js'
 import { Repositories } from '../../src/run/repos.js'
+import { copyRunnableDelivery } from '../factory/helpers.js'
 import { FAKE_YAK, setup, until } from './setup.js'
 
 const PLAN = { steps: ['Do it'] }
@@ -176,6 +177,54 @@ describe('TaskRunner approvals', () => {
     await k.runner.idle()
     expect(k.store.get(second)?.state).toBe('waiting')
   })
+})
+
+describe('TaskRunner with loops', () => {
+  const tests = (failed: number) => ({ failed, output: failed ? 'export.test.ts: expected a file' : 'ok' })
+  const REVIEW = { verdict: 'pass', findings: [] }
+  const answers = {
+    check_ticket: ['Clear.'], build: ['Built it.'], test: [tests(1)], 'test-2': [tests(0)],
+    correctness: [REVIEW], security: [REVIEW], proof: ['Shown.'], finish: ['Export works.'],
+  }
+  const promptOf = (k: ReturnType<typeof setup>, id: number, visit: string) => {
+    const started = k.store.history(id).find((e) => e.type === 'visit.started' && e.visit === visit)
+    if (started?.type !== 'visit.started') throw new Error(`no visit ${visit}`)
+    return readFileSync(path.join(k.home, 'tasks', String(id), 'visits', `${started.runId}.json`), 'utf8')
+  }
+  const visits = (k: ReturnType<typeof setup>, id: number) => k.store.history(id).flatMap((e) => (e.type === 'visit.started' ? [e.visit] : []))
+
+  it('runs the delivery example: failed tests go back to Build, and so do you', async () => {
+    const k = kiln(answers, {}, copyRunnableDelivery().root)
+    const id = k.add()
+    k.runner.wake()
+    await k.runner.idle()
+    expect(k.store.get(id)).toMatchObject({ state: 'waiting', reason: 'Is this ready to become a pull request?' })
+    expect(visits(k, id)).toEqual([
+      'check_ticket#1', 'delivery#1/build#1', 'delivery#1/test#1', 'delivery#1/build#2', 'delivery#1/test#2',
+      'delivery#1/reviews#1/correctness#1', 'delivery#1/reviews#1/security#1', 'delivery#1/proof#1', 'finish#1',
+    ])
+    expect(promptOf(k, id, 'delivery#1/build#2')).toContain('Any test fails.')
+    expect(promptOf(k, id, 'delivery#1/build#2')).toContain('export.test.ts: expected a file')
+
+    k.runner.answer(id, { approval: 'finish#1/work_ok', answer: 'revise', by: 'lawrence', note: 'Use the old file name.' })
+    await until(() => visits(k, id).includes('delivery#2/build#1'))
+    expect(promptOf(k, id, 'delivery#2/build#1')).toContain('Use the old file name.')
+  }, 20_000)
+
+  it('stops as stuck at the limit, and stays so after a restart', async () => {
+    const k = kiln({ ...answers, 'test-2': [tests(2)] }, {}, copyRunnableDelivery().root)
+    const id = k.add()
+    k.runner.wake()
+    await k.runner.idle()
+    const reason = expect.stringContaining('"test" already sent the work to "build" 3 times')
+    expect(k.store.get(id)).toMatchObject({ state: 'stuck', reason })
+    expect(visits(k, id).at(-1)).toBe('delivery#1/test#4')
+    const next = k.newRunner()
+    next.wake()
+    await next.idle()
+    expect(k.store.get(id)).toMatchObject({ state: 'stuck' })
+    expect(await next.cancel(id)).toBe(true)
+  }, 20_000)
 })
 
 describe('TaskRunner backup check', () => {
