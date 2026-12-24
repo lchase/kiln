@@ -46,6 +46,13 @@ describe('kiln2', () => {
     return { running, exited, output: () => output, stop: () => proc.kill('SIGTERM') }
   }
 
+  it('says what this computer needs before agents can run in the sandbox', async () => {
+    const setup = run('setup')
+    expect(await setup.exited).toBe(1)
+    // On a Mac it can name other things, which its own tests cover.
+    if (process.platform !== 'darwin') expect(setup.output()).toContain('needs a Mac with Apple Silicon')
+  })
+
   it("keeps its data in ~/.kiln2 and leaves today's ~/.kiln alone", async () => {
     const oldHome = path.join(home, '.kiln')
     await mkdir(oldHome)

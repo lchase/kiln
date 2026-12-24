@@ -26,7 +26,9 @@ export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, histor
         `It may have left unfinished changes in this folder. Look at them first, then do the whole stage.`,
     note && `## A note for you\n\nFrom the person this work is for:\n\n${note}`,
     earlier.length > 0 && `## What earlier stages produced\n\n${earlier.join('\n\n')}`,
-    `## Rules\n\nYou are in a git worktree on this task's own branch. Stay in this folder and on this branch. ` +
+    `## Rules\n\nYou are in a git worktree on this task's own branch. Stay in this folder. ` +
+      `Don't commit: git is read-only here, and Kiln commits your changes when you are done. ` +
+      (task.baseCommit ? `\`git diff ${task.baseCommit}\` shows everything this task has changed so far, except new files. ` : '') +
       `Never push, and never open or comment on a pull request. Nobody can answer questions while you work.`,
     stage.outputs && `## What to produce\n\n${stage.outputs}`,
     artifact && `Give your final answer as "${artifact.name}", in the JSON format you were given.`,

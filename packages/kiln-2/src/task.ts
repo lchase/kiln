@@ -68,9 +68,9 @@ export const ANSWERED: Record<Answer, string> = { approve: 'approved', revise: '
  * Delivery. An approval adds its own name to the visit it is about, such as
  * `plan#1/plan_ok`. Each of these can happen once per visit. */
 export type TaskEvent =
-  /** `because` says why the work came back, when it did. */
+  /** `commit` holds what the visit changed, when it changed something. `because` says why the work came back, when it did. */
   | { type: 'visit.started'; visit: string; runId: string; because?: string }
-  | { type: 'visit.finished'; visit: string; output: Record<string, unknown>; usage?: Usage }
+  | { type: 'visit.finished'; visit: string; output: Record<string, unknown>; usage?: Usage; commit?: string }
   | { type: 'visit.failed'; visit: string; reason: string; usage?: Usage }
   /** `about` is the visit whose output is to be judged. */
   | { type: 'approval.opened'; visit: string; about: string; question: string }
@@ -126,6 +126,13 @@ export interface TaskDetails {
   stages: StageSummary[]
   /** Only while it is stuck or failed. */
   help?: Help
+}
+
+/** Something on this computer that keeps agents from starting. */
+export interface SetupProblem {
+  problem: string
+  /** A command to run in a terminal. */
+  fix?: string
 }
 
 /** What new tasks run on. */

@@ -347,6 +347,59 @@ blueprint:
         - { stage: end, when: Every test passes., x-kiln: { otherwise: true } }
 `
 
+describe('TaskRunner and the sandbox', () => {
+  it('starts no task until agents can run in it, and says why', async () => {
+    let problems = [{ problem: "shuru isn't installed.", fix: 'brew install shuru' }]
+    const k = kiln({ plan: [PLAN] }, { checkSetup: async () => problems, checkEveryMs: 50 })
+    const id = k.add()
+    k.runner.start()
+    await until(() => k.runner.setupProblems.length > 0)
+    expect(k.runner.setupProblems).toEqual(problems)
+    expect(k.store.get(id)?.state).toBe('queued')
+    k.runner.wake()
+    expect(k.store.history(id)).toHaveLength(1)
+
+    problems = []
+    await until(() => k.store.get(id)?.state === 'waiting')
+    expect(k.runner.setupProblems).toEqual([])
+  })
+
+  it('commits what each stage changed, from outside', async () => {
+    const k = kiln({}, { command: FAKE_YAK })
+    const file = path.join(k.factoryDir, 'factory.yaml')
+    writeFileSync(file, readFileSync(file, 'utf8').replace('start: { to: plan }', 'start: { to: build }'))
+    const id = k.add()
+    k.runner.wake()
+    await until(() => existsSync(path.join(k.worktree(id), 'child.pid')))
+    writeFileSync(path.join(k.worktree(id), 'hello.txt'), 'hello')
+    writeFileSync(path.join(k.worktree(id), '.git'), 'gitdir: /somewhere/else\n')
+    writeFileSync(path.join(k.worktree(id), 'release'), '')
+    await k.runner.idle()
+
+    const done = k.store.history(id).find((e) => e.type === 'visit.finished')
+    const commit = done?.type === 'visit.finished' ? done.commit : undefined
+    expect(commit).toMatch(/^[0-9a-f]{40}$/)
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: k.worktree(id), encoding: 'utf8' }).trim()
+    expect(git('log', '-1', '--format=%H %s')).toBe(`${commit} build: Fix export`)
+    expect(git('show', 'HEAD:hello.txt')).toBe('hello')
+    expect(git('status', '--porcelain')).toBe('')
+  })
+
+  it('fails a stage that left another repository behind', async () => {
+    const k = kiln({}, { command: FAKE_YAK })
+    const file = path.join(k.factoryDir, 'factory.yaml')
+    writeFileSync(file, readFileSync(file, 'utf8').replace('start: { to: plan }', 'start: { to: build }'))
+    const id = k.add()
+    k.runner.wake()
+    await until(() => existsSync(path.join(k.worktree(id), 'child.pid')))
+    execFileSync('git', ['init', '--quiet', path.join(k.worktree(id), 'lib')])
+    execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '--quiet', '--allow-empty', '-m', 'x'], { cwd: path.join(k.worktree(id), 'lib') })
+    writeFileSync(path.join(k.worktree(id), 'release'), '')
+    await k.runner.idle()
+    expect(k.store.get(id)).toMatchObject({ state: 'failed', reason: expect.stringContaining('build: there is another git repository in lib') })
+  })
+})
+
 describe('TaskRunner backup check', () => {
   it('picks up a change that nothing announced', async () => {
     const k = kiln({ plan: [PLAN] }, { checkEveryMs: 50 })

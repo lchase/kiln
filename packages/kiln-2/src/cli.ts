@@ -10,6 +10,7 @@ import { describeFactory } from './factory/describe.js'
 import { formatProblem } from './factory/problem.js'
 import { readFactory } from './factory/read.js'
 import { createRedactor } from './redact.js'
+import { checkSandbox } from './run/sandbox.js'
 import { TaskRunner } from './run/runner.js'
 import { startServer } from './server.js'
 import { DEFAULT_PORT, kilnHome } from './settings.js'
@@ -18,7 +19,10 @@ import { createSources } from './sources/index.js'
 import { TaskStore } from './store.js'
 
 const USAGE = `Usage: kiln2 serve [--port ${DEFAULT_PORT}]
+       kiln2 setup
        kiln2 check <factory folder>
+
+setup checks that agents can run in their sandbox on this computer, and says how to fix what is missing.
 
 check reads a factory, lists its workers, stages and paths, and reports mistakes with their file and line.
 
@@ -79,6 +83,15 @@ function check(folder: string): void {
   else throw new Error(result.problems.map(formatProblem).join('\n'))
 }
 
+async function setup(): Promise<void> {
+  const problems = await checkSandbox(readConfig(kilnHome())?.sandbox)
+  if (problems.length === 0) {
+    console.log('Agents can run in the sandbox on this computer.')
+    return
+  }
+  throw new Error(problems.map(({ problem, fix }) => (fix ? `${problem}\n\n    ${fix}\n` : `${problem}\n`)).join('\n').trimEnd())
+}
+
 async function main(): Promise<void> {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -94,6 +107,7 @@ async function main(): Promise<void> {
   }
   const [command, folder, ...rest] = positionals
   if (command === 'serve' && folder === undefined) await serve(parsePort(values.port))
+  else if (command === 'setup' && folder === undefined) await setup()
   else if (command === 'check' && folder !== undefined && rest.length === 0) check(folder)
   else throw new Error(USAGE)
 }
