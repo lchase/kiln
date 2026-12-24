@@ -27,7 +27,11 @@ blueprint:
         build:
           worker: builder
           prompt: { file: stages/build.md }
-          outputs: The change, with its tests.
+          outputs: The change, with its tests. Say what you changed, how you read the ticket, and every gap you filled yourself.
+          x-kiln:
+            artifacts:
+              change: { schema: schemas/change.json }
+              reading: { schema: schemas/reading.json }
           to: test
         test:
           worker: delivery-lead
@@ -78,6 +82,7 @@ blueprint:
           worker: builder
           prompt: { file: stages/proof.md }
           outputs: Each acceptance criterion with what shows it is met.
+          x-kiln: { files: "A screenshot, or the output of a command, for each criterion." }
           to: end
       to: finish
 

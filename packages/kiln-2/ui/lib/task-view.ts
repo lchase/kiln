@@ -1,6 +1,6 @@
 // How tasks read on the page. No React in here, so tests can call it directly.
 import {
-  ANSWERED, needsYou, type HistoryEntry, type SourceStatus, type StageSummary, type Task, type TaskDetails, type TaskState, type TaskSummary,
+  ANSWERED, needsYou, type HistoryEntry, type SourceStatus, type StageFile, type StageSummary, type Task, type TaskDetails, type TaskState, type TaskSummary,
   type Usage,
 } from '../../src/task.js'
 
@@ -103,6 +103,21 @@ export function outputsOf(history: HistoryEntry[], visit?: string): StageResult[
       ? Object.entries(entry.output).map(([name, value]) => ({ visit: entry.visit, name, value }))
       : [],
   )
+}
+
+/** The files that visits handed over, or only those of one visit. */
+export function filesOf(history: HistoryEntry[], visit?: string): { visit: string; files: StageFile[] }[] {
+  return history.flatMap((entry) =>
+    entry.type === 'visit.finished' && entry.files && (visit === undefined || entry.visit === visit) ? [{ visit: entry.visit, files: entry.files }] : [],
+  )
+}
+
+/** The kinds that Kiln shows as a picture. */
+export const isPicture = (name: string) => /\.(?:gif|jpe?g|png|webp)$/i.test(name)
+
+export function sizeLabel(bytes: number): string {
+  if (bytes < 1000) return `${bytes} B`
+  return bytes < 1_000_000 ? `${Math.round(bytes / 1000)} kB` : `${(bytes / 1_000_000).toFixed(1)} MB`
 }
 
 type Asked = Extract<HistoryEntry, { type: 'question.asked' }>

@@ -4,6 +4,7 @@ import { AnswerForm } from '@/components/answer-form'
 import { HelpForm } from '@/components/help-form'
 import { PageHeader } from '@/components/page-header'
 import { ReplyForm } from '@/components/reply-form'
+import { StageFiles } from '@/components/stage-files'
 import { StageOutput } from '@/components/stage-output'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -117,6 +118,7 @@ function Question({ task, now, onAnswered }: { task: TaskSummary; now: Date; onA
             {outputsOf(data.history, approval.about).map((output) => (
               <StageOutput key={output.name} {...output} />
             ))}
+            <StageFiles taskId={task.id} history={data.history} visit={approval.about} />
             <AnswerForm key={approval.visit} taskId={task.id} approval={approval.visit} onAnswered={onAnswered} />
           </>
         ) : asked ? (

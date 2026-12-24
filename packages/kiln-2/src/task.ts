@@ -61,6 +61,13 @@ export interface Usage {
   usd?: number
 }
 
+/** Something a stage handed over, such as a screenshot. */
+export interface StageFile {
+  /** Its path in the folder that the stage filled, such as `checkout/after.png`. */
+  name: string
+  size: number
+}
+
 /** `revise` sends the work back. */
 export type Answer = 'approve' | 'revise' | 'reject'
 export const ANSWERED: Record<Answer, string> = { approve: 'approved', revise: 'sent back', reject: 'rejected' }
@@ -72,7 +79,7 @@ export const ANSWERED: Record<Answer, string> = { approve: 'approved', revise: '
 export type TaskEvent =
   /** `commit` holds what the visit changed, when it changed something. `because` says why the work came back, when it did. */
   | { type: 'visit.started'; visit: string; runId: string; because?: string }
-  | { type: 'visit.finished'; visit: string; output: Record<string, unknown>; usage?: Usage; commit?: string }
+  | { type: 'visit.finished'; visit: string; output: Record<string, unknown>; usage?: Usage; commit?: string; files?: StageFile[] }
   | { type: 'visit.failed'; visit: string; reason: string; usage?: Usage }
   /** The visit ended with this question instead of a result. The stage goes on once you answer. */
   | { type: 'question.asked'; visit: string; question: string; options: string[]; usage?: Usage }

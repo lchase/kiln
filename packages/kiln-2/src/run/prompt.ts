@@ -1,5 +1,6 @@
 import type { Worker, WorkStage } from '../factory/types.js'
 import type { HistoryEntry, Task } from '../store.js'
+import { HANDOVER } from './files.js'
 import type { Arrival } from './next.js'
 import { TEXT } from './visit.js'
 
@@ -13,7 +14,7 @@ export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, histor
     }
     return []
   })
-  const name = stage.artifacts[0]?.name ?? TEXT
+  const names = stage.artifacts.length === 0 ? [TEXT] : stage.artifacts.map(({ name }) => name)
   const answers = questionsIn(history).flatMap(({ visit, question, answer }) => (answer === undefined ? [] : [`${visit} asked: ${question}\n\nThe answer: ${answer}`]))
   const sections = [
     worker.prompt,
@@ -41,7 +42,10 @@ export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, histor
         `If a wrong guess would waste the work, stop and answer with only "question": one short question in plain words, and two or three "options" to pick from, the one you would choose first. ` +
         `Leave your changes in this folder. The same stage goes on with the answer.`,
     stage.outputs && `## What to produce\n\n${stage.outputs}`,
-    `Give your final answer as "${name}", in the JSON format you were given.`,
+    stage.files &&
+      `## Files to hand over\n\n${stage.files}\n\nPut them in \`${HANDOVER}/\` at the top of this folder, with names that say what they show. ` +
+        `Kiln takes them from there, and they don't become part of the change.`,
+    `Give your final answer as ${names.map((name) => `"${name}"`).join(' and ')}, in the JSON format you were given.`,
   ]
   return sections.filter(Boolean).join('\n\n')
 }

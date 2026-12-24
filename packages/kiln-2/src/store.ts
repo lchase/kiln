@@ -187,6 +187,11 @@ export class TaskStore {
     return Number(this.db.prepare('SELECT COUNT(*) AS n FROM tasks WHERE source = ? AND created_at > ?').get(source, since.toISOString())?.n)
   }
 
+  /** The text without secrets, for what is kept outside the database. */
+  clean(text: string): string {
+    return this.redactor.text(text)
+  }
+
   /** From now on, keeps track of what this source was told about its unfinished tasks. */
   followProgress(source: string): void {
     this.db

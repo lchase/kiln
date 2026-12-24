@@ -183,7 +183,7 @@ describe('TaskRunner with loops', () => {
   const tests = (failed: number) => ({ failed, output: failed ? 'export.test.ts: expected a file' : 'ok' })
   const REVIEW = { verdict: 'pass', findings: [] }
   const answers = {
-    check_ticket: ['Clear.'], build: ['Built it.'], test: [tests(1)], 'test-2': [tests(0)],
+    check_ticket: ['Clear.'], build: [{ change: { summary: 'Built it.' }, reading: { understood: 'Exports fail.', gaps: [] } }], test: [tests(1)], 'test-2': [tests(0)],
     correctness: [REVIEW], security: [REVIEW], proof: ['Shown.'], finish: ['Export works.'],
   }
   const promptOf = (k: ReturnType<typeof setup>, id: number, visit: string) => {
@@ -225,6 +225,52 @@ describe('TaskRunner with loops', () => {
     expect(k.store.get(id)).toMatchObject({ state: 'stuck' })
     expect(await next.cancel(id)).toBe(true)
   }, 20_000)
+})
+
+describe('TaskRunner with several outputs and files', () => {
+  const twoOutputs = () => {
+    const factory = copyRunnableDelivery()
+    factory.replace('factory.yaml', 'start: { to: check_ticket }', 'start: { to: delivery }')
+    return factory.root
+  }
+  const CHANGE = { summary: 'Built it.' }
+  const GAP = { gap: 'No file name is given.', choice: 'export.csv' }
+
+  it('saves each output by its name, for rules and later stages', async () => {
+    const k = kiln({ build: [{ change: CHANGE, reading: { understood: 'Exports fail.', gaps: [GAP] } }] }, {}, twoOutputs())
+    const id = k.add()
+    k.runner.wake()
+    await k.runner.idle()
+    expect(k.store.history(id).find((e) => e.type === 'visit.finished')).toMatchObject({ output: { change: CHANGE, reading: { gaps: [GAP] } } })
+  })
+
+  it('names the output that is wrong', async () => {
+    const k = kiln({ build: [{ change: CHANGE, reading: { understood: 'Exports fail.', gaps: 'none' } }] }, {}, twoOutputs())
+    const id = k.add()
+    k.runner.wake()
+    await k.runner.idle()
+    expect(k.store.get(id)).toMatchObject({ state: 'failed', reason: expect.stringMatching(/^build: its output doesn't match schemas\/reading\.json\. reading.*must be array/) })
+  })
+
+  it('keeps files outside the worktree and out of the change', async () => {
+    const k = kiln({}, { command: FAKE_YAK })
+    const file = path.join(k.factoryDir, 'factory.yaml')
+    writeFileSync(file, readFileSync(file, 'utf8').replace('start: { to: plan }', 'start: { to: build }'))
+    const id = k.add()
+    k.runner.wake()
+    await until(() => existsSync(path.join(k.worktree(id), 'child.pid')))
+    mkdirSync(path.join(k.worktree(id), '.kiln-files'))
+    writeFileSync(path.join(k.worktree(id), '.kiln-files', 'log.txt'), 'token: ghp_abcdefghijklmnopqrstuvwxyz')
+    writeFileSync(path.join(k.worktree(id), 'release'), '')
+    await k.runner.idle()
+
+    expect(k.store.history(id).find((e) => e.type === 'visit.finished')).toMatchObject({ files: [{ name: 'log.txt' }] })
+    expect(readdirSync(k.worktree(id))).not.toContain('.kiln-files')
+    expect(execFileSync('git', ['show', '--name-only', '--format=', 'HEAD'], { cwd: k.worktree(id), encoding: 'utf8' })).not.toContain('log.txt')
+    const task = k.store.get(id)!
+    expect(k.runner.readFile(task, 'build#1', 'log.txt')?.content.toString()).toBe('token: [redacted]')
+    for (const name of ['../log.txt', 'other.txt']) expect(k.runner.readFile(task, 'build#1', name)).toBeUndefined()
+  })
 })
 
 describe('TaskRunner with a question from an agent', () => {

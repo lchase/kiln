@@ -161,14 +161,20 @@ const QUESTION = {
 }
 
 /** What every agent answers with: its result under the result's own name, or a question. */
-function answerSchema({ artifacts: [artifact] }: WorkStage, mayAsk: boolean): object {
-  const schema = artifact ? withoutDialect(artifact.schema) : { type: 'string' }
-  // Its references start at its own top, which needs a name now that it is inside another schema.
-  const result = JSON.stringify(schema).includes('"$ref"') ? { $id: 'result.json', ...schema } : schema
-  const name = artifact?.name ?? TEXT
-  if (!mayAsk) return { type: 'object', additionalProperties: false, required: [name], properties: { [name]: result } }
-  // Claude takes no "one of these" at the top of a schema, but it does take a count.
-  return { type: 'object', additionalProperties: false, minProperties: 1, maxProperties: 1, properties: { [name]: result, question: QUESTION } }
+function answerSchema({ artifacts }: WorkStage, mayAsk: boolean): object {
+  const results: Record<string, object> = artifacts.length === 0 ? { [TEXT]: { type: 'string' } } : {}
+  for (const { name, schema } of artifacts) {
+    const own = withoutDialect(schema)
+    // Its references start at its own top, which needs a name now that it is inside another schema.
+    results[name] = JSON.stringify(own).includes('"$ref"') ? { $id: `${name}.json`, ...own } : own
+  }
+  const names = Object.keys(results)
+  const base = { type: 'object', additionalProperties: false }
+  if (!mayAsk) return { ...base, required: names, properties: results }
+  // Claude takes no "one of these" at the top of a schema. So each result needs all the others, and with all of them
+  // there is no room left for a question.
+  const together = names.length > 1 ? { dependencies: Object.fromEntries(names.map((name) => [name, names.filter((other) => other !== name)])) } : {}
+  return { ...base, minProperties: 1, maxProperties: names.length, ...together, properties: { ...results, question: QUESTION } }
 }
 
 function readResult(ref: RunRef, stage: WorkStage, events: JournalEnvelope[]): VisitResult {
@@ -196,20 +202,21 @@ function readResult(ref: RunRef, stage: WorkStage, events: JournalEnvelope[]): V
     const { text, options } = answer.question as { text: string; options: string[] }
     return { status: 'asked', usage, question: text, options }
   }
-  const [artifact] = stage.artifacts
-  if (!artifact) return { status: 'finished', usage, output: { [TEXT]: answer[TEXT] } }
-  const value = answer[artifact.name]
+  if (stage.artifacts.length === 0) return { status: 'finished', usage, output: { [TEXT]: answer[TEXT] } }
 
-  const ajv = new Ajv2020({ allErrors: true, strict: false })
-  if (!ajv.validate(artifact.schema, value)) {
-    const detail = ajv.errorsText(ajv.errors, { dataVar: artifact.name })
-    return { status: 'failed', usage, reason: explainFailure(stage, 'schema-invalid', detail) }
-  }
-  return { status: 'finished', usage, output: { [artifact.name]: value } }
+  const wrong = stage.artifacts.flatMap(({ name, schema }) => {
+    // One each, because two schemas can have the same $id.
+    const ajv = new Ajv2020({ allErrors: true, strict: false })
+    return ajv.validate(schema, answer[name]) ? [] : [ajv.errorsText(ajv.errors, { dataVar: name, separator: '\n' })]
+  })
+  if (wrong.length > 0) return { status: 'failed', usage, reason: explainFailure(stage, 'schema-invalid', wrong.join('\n')) }
+  return { status: 'finished', usage, output: Object.fromEntries(stage.artifacts.map(({ name }) => [name, answer[name]])) }
 }
 
 function explainFailure(stage: WorkStage, reason: string, detail: string): string {
   if (reason !== 'schema-invalid') return `${stage.name}: ${detail}`
-  const [artifact] = stage.artifacts
-  return `${stage.name}: its output doesn't match ${artifact?.file ?? 'its definition'}. ${detail.replaceAll('\n', '. ')}`
+  // Each line starts with the name of the output it is about.
+  const lines = detail.split('\n')
+  const files = stage.artifacts.filter(({ name }) => lines.some((line) => line.split(/[.:/ ]/)[0] === name)).map(({ file }) => file)
+  return `${stage.name}: its output doesn't match ${files.join(' and ') || 'its definition'}. ${lines.join('. ')}`
 }

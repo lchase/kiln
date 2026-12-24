@@ -121,21 +121,21 @@ describe('questions', () => {
 
 describe('mistakes in groups and routes', () => {
   it.each([
-    ['a misspelled Kiln key', 'maxVisits: 3', 'maxVisit: 3', /^factory\.yaml:42: .*maxVisit: isn't a known key/],
-    ['a rule on a field that is not defined', 'tests.failed', 'tests.failures', /^factory\.yaml:42: .*tests doesn't define "failures"/],
-    ['a rule on an output that is not defined', 'tests.failed', 'test.failed', /^factory\.yaml:42: .*nothing here produces "test"\. It can use: tests/],
-    ['a rule with a value that never happens', "correctness.verdict == 'changes'", "correctness.verdict == 'fail'", /^factory\.yaml:68: .*is never "fail"\. It can be "pass", "changes"/],
-    ['a rule that compares different types', 'tests.failed > 0', "tests.failed == 'none'", /^factory\.yaml:42: .*can't be compared with "none"/],
-    ['a rule it cannot read', 'tests.failed > 0', 'tests failed', /^factory\.yaml:42: .*isn't a rule/],
-    ['an answer an approval never gives', "'revise'", "'maybe'", /^factory\.yaml:94: .*is never "maybe"/],
+    ['a misspelled Kiln key', 'maxVisits: 3', 'maxVisit: 3', /^factory\.yaml:46: .*maxVisit: isn't a known key/],
+    ['a rule on a field that is not defined', 'tests.failed', 'tests.failures', /^factory\.yaml:46: .*tests doesn't define "failures"/],
+    ['a rule on an output that is not defined', 'tests.failed', 'test.failed', /^factory\.yaml:46: .*nothing here produces "test"\. It can use: tests/],
+    ['a rule with a value that never happens', "correctness.verdict == 'changes'", "correctness.verdict == 'fail'", /^factory\.yaml:72: .*is never "fail"\. It can be "pass", "changes"/],
+    ['a rule that compares different types', 'tests.failed > 0', "tests.failed == 'none'", /^factory\.yaml:46: .*can't be compared with "none"/],
+    ['a rule it cannot read', 'tests.failed > 0', 'tests failed', /^factory\.yaml:46: .*isn't a rule/],
+    ['an answer an approval never gives', "'revise'", "'maybe'", /^factory\.yaml:99: .*is never "maybe"/],
     ['a stage name used in two groups', '        proof:\n', '        finish:\n', /another group already has a stage with this name/],
-    ['the foreman inside a group', 'worker: delivery-lead\n          prompt', 'worker: foreman\n          prompt', /^factory\.yaml:33: .*the foreman can't work inside a group/],
-    ['a group led by a worker that already leads it', 'worker: review-lead', 'worker: delivery-lead', /^factory\.yaml:47: .*can't lead a group inside one that it already leads/],
-    ['a route out of its group', '          to: end\n      to: finish', '          to: finish\n      to: finish', /^factory\.yaml:81: .*"finish" isn't a stage in this group/],
+    ['the foreman inside a group', 'worker: delivery-lead\n          prompt', 'worker: foreman\n          prompt', /^factory\.yaml:37: .*the foreman can't work inside a group/],
+    ['a group led by a worker that already leads it', 'worker: review-lead', 'worker: delivery-lead', /^factory\.yaml:51: .*can't lead a group inside one that it already leads/],
+    ['a route out of its group', '          to: end\n      to: finish', '          to: finish\n      to: finish', /^factory\.yaml:86: .*"finish" isn't a stage in this group/],
     ['a parallel group with conditions', '              to: security', '              to:\n                - { stage: security, when: Always. }', /can't have conditions, because the group runs all its stages/],
     ['a Kiln key where it does nothing', 'name: Delivery', 'name: Delivery\nx-kiln: { parallel: true }', /^factory\.yaml:4: x-kiln: does nothing here/],
-    ['a fallback that is not last', "x-kiln: { if: security.verdict == 'changes', maxVisits: 3 }", 'x-kiln: { otherwise: true }', /^factory\.yaml:71: .*must be on the last route/],
-    ['a loop without a limit', 'if: tests.failed > 0, maxVisits: 3', 'if: tests.failed > 0', /^factory\.yaml:40: .*can go back to "build" forever/],
+    ['a fallback that is not last', "x-kiln: { if: security.verdict == 'changes', maxVisits: 3 }", 'x-kiln: { otherwise: true }', /^factory\.yaml:75: .*must be on the last route/],
+    ['a loop without a limit', 'if: tests.failed > 0, maxVisits: 3', 'if: tests.failed > 0', /^factory\.yaml:44: .*can go back to "build" forever/],
     ['a loop over plain routes', '          to: end\n      to: finish', '          to: reviews\n      to: finish', /can go back to "reviews" forever/],
   ])('reports %s', (_, from, to, expected) => {
     const factory = copyExample('delivery')
@@ -158,19 +158,19 @@ describe('mistakes in groups and routes', () => {
   it('rejects a rule after a route the foreman decides', () => {
     const factory = copyExample('delivery')
     factory.replace('factory.yaml', "x-kiln: { if: correctness.verdict == 'changes', maxVisits: 3 }", 'x-kiln: { maxVisits: 3 }')
-    expect(factory.problems()).toEqual([expect.stringMatching(/^factory\.yaml:71: .*must come before the routes the foreman decides/)])
+    expect(factory.problems()).toEqual([expect.stringMatching(/^factory\.yaml:75: .*must come before the routes the foreman decides/)])
   })
 
   it('rejects a rule that could mean the output of two stages', () => {
     const factory = copyExample('delivery')
     factory.replace('factory.yaml', 'security: { schema', 'correctness: { schema')
-    expect(factory.problems()).toContainEqual(expect.stringMatching(/:68: .*2 stages in this group produce "correctness"/))
+    expect(factory.problems()).toContainEqual(expect.stringMatching(/:72: .*2 stages in this group produce "correctness"/))
   })
 
   it('rejects a rule on a field that may be missing', () => {
     const factory = copyExample('delivery')
     factory.replace('schemas/tests.json', '["failed", "output"]', '["output"]')
-    expect(factory.problems()).toEqual([expect.stringMatching(/:42: .*tests\.failed is optional/)])
+    expect(factory.problems()).toEqual([expect.stringMatching(/:46: .*tests\.failed is optional/)])
   })
 
   it('finds a loop of workers leading each other through separate groups', () => {

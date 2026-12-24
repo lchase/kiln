@@ -52,6 +52,8 @@ export interface WorkStage extends StageBase {
   worker: string
   prompt: string
   artifacts: Artifact[]
+  /** Which files it hands over besides that, in words. Without this, none. */
+  files?: string
   /** How many questions its agents may ask in one task. */
   maxQuestions: number
 }
