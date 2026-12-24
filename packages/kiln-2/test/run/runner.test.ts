@@ -240,7 +240,7 @@ describe('TaskRunner with help from you', () => {
     k.runner.wake()
     await k.runner.idle()
     expect(k.store.get(id)?.state).toBe('failed')
-    expect(helpOf(k, id)).toEqual({ visit: 'plan#1', canRetry: true, canAddRounds: false })
+    expect(helpOf(k, id)).toEqual({ visit: 'plan#1', canRetry: true, hasNextAgent: true, canAddRounds: false })
 
     const seen = position(k, id)
     expect(() => k.runner.retry(id, { position: seen, by: 'lawrence', rounds: 1 })).toThrow(/isn't stuck at a limit/)
@@ -265,7 +265,7 @@ describe('TaskRunner with help from you', () => {
     k.runner.wake()
     await k.runner.idle()
     expect(k.store.get(id)).toMatchObject({ state: 'stuck' })
-    expect(helpOf(k, id)).toEqual({ visit: 'test#2', canRetry: true, canAddRounds: true })
+    expect(helpOf(k, id)).toEqual({ visit: 'test#2', canRetry: true, hasNextAgent: true, canAddRounds: true })
 
     k.runner.retry(id, { position: position(k, id), by: 'lawrence', rounds: 1 })
     await k.runner.idle()
@@ -283,7 +283,7 @@ describe('TaskRunner with help from you', () => {
     k.runner.wake()
     await k.runner.idle()
     expect(k.store.get(id)?.state).toBe('failed')
-    expect(helpOf(k, id)).toEqual({ visit: undefined, canRetry: true, canAddRounds: false })
+    expect(helpOf(k, id)).toEqual({ visit: undefined, canRetry: true, hasNextAgent: true, canAddRounds: false })
 
     renameSync(away, k.repo)
     k.runner.retry(id, { position: position(k, id), by: 'lawrence' })

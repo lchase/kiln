@@ -49,6 +49,8 @@ export interface Task extends NewTask {
   /** Its git branch, and the commit that branch started from. */
   branch?: string
   baseCommit?: string
+  /** The address of the pull request that Kiln opened for it. */
+  pullRequest?: string
   /** Position of its latest history entry. */
   position: number
 }
@@ -79,6 +81,8 @@ export type TaskEvent =
   | { type: 'retried'; visit?: string; by: string; note?: string }
   /** The visit's route was at its limit, and you raised it. */
   | { type: 'rounds.added'; visit: string; rounds: number; by: string; note?: string }
+  /** Not a draft where GitHub doesn't offer them. */
+  | { type: 'pull_request.opened'; url: string; draft: boolean }
 
 export type HistoryEvent = { type: 'added' } | { type: 'state'; from: TaskState; to: TaskState; reason?: string } | TaskEvent
 
@@ -112,6 +116,8 @@ export interface Help {
   /** The visit that went wrong. Missing when the task failed outside of any. */
   visit?: string
   canRetry: boolean
+  /** False when the stages are done, and only the pull request is missing. */
+  hasNextAgent: boolean
   /** Only when it is stuck at a limit. */
   canAddRounds: boolean
 }

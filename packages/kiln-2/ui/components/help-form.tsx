@@ -59,7 +59,7 @@ export function HelpForm({ details: { task, history, help }, onHelped }: HelpFor
         </section>
       )}
       <FieldGroup className="gap-4">
-        {help.canRetry && (
+        {help.canRetry && help.hasNextAgent && (
           <Field>
             <FieldLabel htmlFor={id}>Note</FieldLabel>
             <Textarea id={id} value={note} onChange={(event) => setNote(event.target.value)} aria-describedby={`${id}-help`} />
@@ -94,7 +94,7 @@ export function HelpForm({ details: { task, history, help }, onHelped }: HelpFor
           <CancelButton id={task.id} label="End task" onCancelled={onHelped} />
           {help.canRetry && (
             <Button variant={help.canAddRounds ? 'outline' : 'default'} disabled={sending} onClick={() => void send()}>
-              {stage ? `Run ${stage} again` : 'Try again'}
+              {stage ? `Run ${stage} again` : help.hasNextAgent ? 'Try again' : 'Try the pull request again'}
             </Button>
           )}
           {help.canAddRounds && (

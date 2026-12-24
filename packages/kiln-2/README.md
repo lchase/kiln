@@ -26,12 +26,12 @@ yours, with the commands to fix it. Until then, tasks stay in the queue and ever
    ```json
    {
      "factory": "/path/to/factory",
-     "repos": { "your-name/your-repo": "/path/to/your-repo" },
      "tasksAtOnce": 3
    }
    ```
 
-   Leave a repository out of `repos` to fetch it from GitHub. Kiln works in its own copy, never in your checkout. Set
+   Kiln fetches the repository from GitHub and works in its own copy, never in your checkout. To try it without GitHub, add
+   `"repos": { "your-name/your-repo": "/path/to/your-repo" }`, and there will be no pull request. Set
    `"adapter": "mock"` to replay prepared answers from `test/fixtures/<stage>/work.json` in the repository, at no cost.
    From a stage's second round on it can use `<stage>-2`, and so on.
 
@@ -67,6 +67,8 @@ yours, with the commands to fix it. Until then, tasks stay in the queue and ever
    Without `rounds`, the stage is done again. An agent that failed may have left changes behind, and the next one is told
    to look at them first.
 
+6. Once every stage is done, Kiln [opens a draft pull request](#the-pull-request).
+
 Each task gets a folder, `~/.kiln2/tasks/<id>`, with its git worktree and its runs.
 
 You can stop and start Kiln at any time. Agents at work carry on without it, and it picks everything up again when it
@@ -95,6 +97,26 @@ checkpoint of your own from `kiln-agent` and name it in `config.json`:
 
 `allow` takes exact names, so `example.com` doesn't include `www.example.com`. Restart Kiln after a change.
 
+## The pull request
+
+When a task has been through its whole workflow, Kiln pushes its branch and opens a draft pull request on GitHub. Nothing
+is pushed before you approve: an approval has to come after the last change to a file. So the last stage that changes
+files, or one after it, needs an approval, as in both examples. Without one, or when nothing was changed, the task ends
+without a pull request and says why.
+
+- Kiln uses its own access to GitHub, the same as for [issues](#taking-in-github-issues). It needs write access to
+  contents and pull requests, and also to workflows if tasks change those. Agents never get it.
+- The description starts with what the last stage wrote, so a last stage can be there to write it. What the other stages
+  produced can be opened below it.
+- A pull request for a GitHub issue closes it when it is merged. Issues and people that an agent names are not linked, so
+  that nobody is notified and no other issue is closed.
+- If GitHub refuses the branch or can't be reached, the task fails with the reason, and you can try again. However often
+  Kiln tries or stops halfway, there is only one pull request.
+- The branch is `kiln2/<id>`, or `kiln2/<id>-2` when GitHub has another one with that name. Kiln never changes a branch
+  that is already there.
+- Where GitHub offers no drafts, such as in private repositories on its free plan, it is an ordinary pull request.
+- A repository that `repos` in `config.json` takes from a folder gets no pull request.
+
 ## Taking in GitHub issues
 
 Kiln can take in open issues that have a label of your choice. Add this to `config.json`, then restart Kiln:
@@ -120,8 +142,9 @@ It writes nothing to GitHub unless you also name labels that show how a task is 
 
 An issue then has the label for its task's newest status, and Kiln touches no other label. Leave out the ones you don't
 want. `needsYou` also covers a task that failed or is stuck, and a cancelled or rejected task takes its label away.
-`inReview` isn't used yet, because Kiln can't open pull requests yet. This needs write access to issues. When GitHub is
-down, tasks carry on and the newest status is sent later.
+`inReview` is for a task with a pull request. It stays after the merge, because Kiln doesn't follow pull requests yet, and
+`done` is for a task that ended without one. This needs write access to issues. When GitHub is down, tasks carry on and
+the newest status is sent later.
 
 The Sources page shows whether that works, how many issues wait because `newTasksPerDay` is reached, and which ones were
 skipped and why:

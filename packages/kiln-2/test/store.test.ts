@@ -124,7 +124,7 @@ describe('TaskStore', () => {
     store.record(id, { state: 'waiting', reason: 'Is this right?' })
     store.close()
     const db = new DatabaseSync(file)
-    db.exec('ALTER TABLE tasks DROP COLUMN url; ALTER TABLE tasks DROP COLUMN progress_sent; PRAGMA user_version = 2')
+    db.exec('ALTER TABLE tasks DROP COLUMN url; ALTER TABLE tasks DROP COLUMN progress_sent; ALTER TABLE tasks DROP COLUMN pull_request; PRAGMA user_version = 2')
     db.close()
     store = open()
     expect(store.get(id)).toMatchObject({ state: 'queued' })

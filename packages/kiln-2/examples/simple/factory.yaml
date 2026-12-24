@@ -1,4 +1,4 @@
-# The smallest useful factory: plan, ask for approval, then build.
+# The smallest useful factory: plan, ask for approval, build, then ask again before the pull request.
 schemaVersion: "0.2.0"
 name: Simple
 repositories:
@@ -25,5 +25,9 @@ blueprint:
     build:
       worker: builder
       prompt: { file: stages/build.md }
-      outputs: The change, with its tests.
+      outputs: What changed and why, as the text of a pull request.
+      gates:
+        ship:
+          prompt: Should this become a pull request?
+          outputs: Approve, or say what to change.
       to: end

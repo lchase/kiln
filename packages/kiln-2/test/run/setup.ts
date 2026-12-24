@@ -22,6 +22,9 @@ export function setup(answers: Record<string, unknown[]> = {}, options: Partial<
   const repo = path.join(dir, 'repo')
   mkdirSync(home)
   cpSync(factory, factoryDir, { recursive: true })
+  const factoryFile = path.join(factoryDir, 'factory.yaml')
+  // Most tests are about what comes before the pull request, so the simple example asks only about the plan.
+  writeFileSync(factoryFile, readFileSync(factoryFile, 'utf8').replace(/ {6}gates:\n {8}ship:\n(?: {10}.*\n)+/, ''))
 
   mkdirSync(repo)
   git(repo, 'init', '--quiet', '--initial-branch=trunk')
@@ -55,9 +58,8 @@ export function setup(answers: Record<string, unknown[]> = {}, options: Partial<
     worktree: (id: number) => path.join(home, 'tasks', String(id), 'worktree'),
     /** Removes the approval, so the workflow runs to its end. */
     withoutApproval: () => {
-      const file = path.join(factoryDir, 'factory.yaml')
-      const text = readFileSync(file, 'utf8')
-      writeFileSync(file, text.replace(/ {6}gates:\n(?: {8}.*\n)+/, ''))
+      const text = readFileSync(factoryFile, 'utf8')
+      writeFileSync(factoryFile, text.replace(/ {6}gates:\n(?: {8}.*\n)+/, ''))
     },
   }
 }

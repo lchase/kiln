@@ -13,6 +13,11 @@ export interface Worktree {
   base: string
 }
 
+/** Git couldn't push. The message has git's own words. */
+export class PushRefusedError extends Error {
+  override name = 'PushRefusedError'
+}
+
 /**
  * Kiln's own copy of each repository, and one worktree per task made from
  * it. Your checkouts are never touched.
@@ -46,6 +51,35 @@ export class Repositories {
   /** Call it before an agent starts, in case the one before changed where the worktree belongs. */
   restore(repo: string, worktree: string): void {
     restoreGitFile(this.#copyOf(repo), worktree)
+  }
+
+  /** Where the repository comes from, when it isn't simply GitHub. */
+  sourceOf(repo: string): string | undefined {
+    return this.sources[repo]
+  }
+
+  /**
+   * Makes a new branch with this commit in the repository at `url`, or throws `PushRefusedError`. It never changes a
+   * branch that is there already. `header` gives access, and no other program's arguments or files ever hold it.
+   */
+  async push(repo: string, commit: string, branch: string, { url, header }: { url: string; header: string }, signal: AbortSignal): Promise<void> {
+    const ref = `refs/heads/${branch}`
+    const settings = [
+      // Your hooks can't stop to ask anything, and your own login must not stand in for Kiln's.
+      ['core.hooksPath', '/dev/null'], ['credential.helper', ''], ['http.lowSpeedLimit', '1000'], ['http.lowSpeedTime', '60'],
+      // The empty one clears what your settings have.
+      [`http.${url}.extraHeader`, ''], [`http.${url}.extraHeader`, header],
+    ]
+    const before = Number(process.env.GIT_CONFIG_COUNT) || 0
+    const env = Object.fromEntries(settings.flatMap(([key, value], index) => [[`GIT_CONFIG_KEY_${before + index}`, key], [`GIT_CONFIG_VALUE_${before + index}`, value]]))
+    // An empty lease means that the branch must not exist yet.
+    const args = ['push', '--quiet', '--no-signed', '--no-follow-tags', '--no-recurse-submodules', `--force-with-lease=${ref}:`, url, `${commit}:${ref}`]
+    try {
+      await runGit(this.#copyOf(repo), args, signal, { ...env, GIT_CONFIG_COUNT: String(before + settings.length), GIT_ASKPASS: '' })
+    } catch (err) {
+      if (signal.aborted) throw err
+      throw new PushRefusedError(err instanceof Error ? err.message : String(err))
+    }
   }
 
   readonly #copyOf = (repo: string) => path.join(this.dir, `${repo}.git`)
@@ -103,7 +137,7 @@ export class Repositories {
     await git('init', '--quiet', '--bare')
     await git('config', 'remote.origin.url', this.sources[repo] ?? `https://github.com/${repo}.git`)
     await git('config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*')
-    // Agents work in these worktrees and must not push. Kiln will push with its own command.
+    // Agents work in these worktrees and must not push. Kiln pushes with its own command.
     await git('config', 'remote.origin.pushurl', 'disabled://agents-do-not-push')
     await git('fetch', '--quiet', '--prune', 'origin')
     await git('remote', 'set-head', 'origin', '--auto')

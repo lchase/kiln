@@ -1,0 +1,85 @@
+import type { Group } from '../factory/types.js'
+import type { HistoryEntry, Task } from '../task.js'
+import { newest } from './prompt.js'
+import type { PullRequestText } from './pull-request.js'
+
+/** GitHub takes 65,536 characters. */
+const BODY_LENGTH = 60_000
+const OUTPUT_LENGTH = 12_000
+
+/**
+ * What the pull request says. The last stage's output is the summary, so a factory can have a stage that writes it.
+ * What the other stages produced, such as test results and proof, can be opened below.
+ */
+export function describePullRequest(task: Task, workflow: Group, history: HistoryEntry[]): PullRequestText {
+  const outputs = newest(history).flatMap((entry) => (entry.type === 'visit.finished' ? [entry] : []))
+  const summary = outputs.pop()
+  // First, so no text of an agent can swallow it.
+  let body = [linkTo(task), summary && show(summary.output)].filter(Boolean).join('\n\n')
+  for (const { visit, output } of outputs) {
+    const section = `\n\n<details>\n<summary>${stageName(workflow, visit)}</summary>\n\n${show(output)}\n\n</details>`
+    if (body.length + section.length > BODY_LENGTH) {
+      body += '\n\nThe rest is too long to show here.'
+      break
+    }
+    body += section
+  }
+  return { title: task.title, body }
+}
+
+/** GitHub shows the pull request on an issue that it closes. */
+function linkTo({ source, dedupeKey, url }: Task): string | undefined {
+  if (source === 'github') return `Closes ${dedupeKey.slice('github:'.length)}`
+  return url && `Ticket: ${url}`
+}
+
+function show(output: Record<string, unknown>): string {
+  return Object.entries(output)
+    .map(([name, value]) => {
+      const isText = typeof value === 'string'
+      const text = shorten(isText ? value : JSON.stringify(value, null, 2))
+      if (isText) return calm(text)
+      // A fence ends at the first one that is as long, so it has to be longer than any inside.
+      const fence = '`'.repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map(([ticks]) => ticks.length + 1)))
+      return `**${name}**\n\n${fence}json\n${text}\n${fence}`
+    })
+    .join('\n\n')
+}
+
+const shorten = (text: string) => (text.length > OUTPUT_LENGTH ? `${text.slice(0, OUTPUT_LENGTH)}\n\n(shortened)` : text)
+
+const CODE = /(^```[^\n]*\n[\s\S]*?^```[ \t]*$|`[^`\n]+`)/m
+/** Takes no space, and keeps GitHub from seeing what it would act on. */
+const BREAK = '\u200B'
+
+/**
+ * An agent wrote this text, and Kiln posts it as you. So it must not notify people, or close and link other issues,
+ * which GitHub does for `@name`, `#12` and an issue's address. In code, GitHub does neither.
+ */
+function calm(text: string): string {
+  return text
+    .split(CODE)
+    .map((part, index) =>
+      index % 2 === 1
+        ? part
+        : part
+            .replace(/@(?=\w)/g, `@${BREAK}`)
+            .replace(/#(?=\d)/g, `#${BREAK}`)
+            .replace(/\bGH-(?=\d)/gi, `GH${BREAK}-`)
+            .replace(/\bgithub\.com(?=\/[^\s/]+\/[^\s/]+\/(?:issues|pull|discussions)\/\d)/gi, 'redirect.github.com'),
+    )
+    .join('')
+}
+
+/** What the page calls the stage of a visit such as `delivery#1/build#2`. */
+function stageName(workflow: Group, visit: string): string {
+  let group: Group | undefined = workflow
+  let name = visit
+  for (const part of visit.split('/')) {
+    const id = part.split('#')[0]
+    const stage: Group['stages'][number] | undefined = group?.stages.find((candidate) => candidate.name === id)
+    name = stage?.displayName ?? id ?? visit
+    group = stage?.kind === 'group' ? stage.group : undefined
+  }
+  return name.replace(/[&<>]/g, (char) => `&#${char.charCodeAt(0)};`)
+}

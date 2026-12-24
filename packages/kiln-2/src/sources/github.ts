@@ -1,11 +1,9 @@
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import { blockersInText } from './blockers.js'
+import { GitHubApi, orNone, RefusedError } from '../github.js'
 import { PROGRESS, type Progress } from '../task.js'
-import { SourceDownError, type Blocker, type ReadyItem, type ReadyList, type Source, type SourceItem, type StatusReport } from './source.js'
+import type { Blocker, ReadyItem, ReadyList, Source, SourceItem, StatusReport } from './source.js'
 
 const PAGE = 100
-const TIMEOUT_MS = 20_000
 const CAN_WRITE = new Set(['admin', 'write'])
 
 /** The parts of GitHub's issue that Kiln uses. */
@@ -27,18 +25,7 @@ export interface GitHubOptions {
   label: string
   /** The label for each status. Without any, Kiln writes nothing to GitHub. */
   statusLabels?: Partial<Record<Progress, string>>
-  api?: string
-  token?: () => Promise<string | undefined>
-}
-
-/** GitHub answered, but not with what Kiln asked for. */
-class RefusedError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message)
-  }
+  github?: GitHubApi
 }
 
 /** Open issues with your label, in the factory's repositories. */
@@ -48,15 +35,12 @@ export class GitHubIssues implements Source {
   readonly ready: string
   readonly report?: StatusReport
   readonly #label: string
-  readonly #api: string
-  readonly #findToken: () => Promise<string | undefined>
-  #token: string | undefined
+  readonly #github: GitHubApi
 
-  constructor({ label, statusLabels = {}, api = 'https://api.github.com', token = findToken }: GitHubOptions) {
+  constructor({ label, statusLabels = {}, github = new GitHubApi() }: GitHubOptions) {
     this.ready = `Open issues with the label "${label}"`
     this.#label = label
-    this.#api = api
-    this.#findToken = token
+    this.#github = github
 
     const names = [label, ...Object.values(statusLabels)].map((name) => name.toLowerCase())
     if (new Set(names).size < names.length) throw new Error('config.json: the label for ready issues and those in statusLabels must all differ')
@@ -105,10 +89,10 @@ export class GitHubIssues implements Source {
     if (!issue) return
     const has = new Set(labelNames(issue))
     const labels = `/repos/${repo}/issues/${number}/labels`
-    if (label && !has.has(label.toLowerCase())) await this.#ask(labels, signal, { method: 'POST', body: { labels: [label] } })
+    if (label && !has.has(label.toLowerCase())) await this.#github.ask(labels, signal, { method: 'POST', body: { labels: [label] } })
     for (const old of statusLabels) {
       if (old === label || !has.has(old.toLowerCase())) continue
-      await orNone(this.#ask(`${labels}/${encodeURIComponent(old)}`, signal, { method: 'DELETE' }))
+      await orNone(this.#github.ask(`${labels}/${encodeURIComponent(old)}`, signal, { method: 'DELETE' }))
     }
   }
 
@@ -116,7 +100,7 @@ export class GitHubIssues implements Source {
     const issues: Issue[] = []
     for (let page = 1; ; page++) {
       const query = new URLSearchParams({ labels: this.#label, state: 'open', per_page: String(PAGE), page: String(page) })
-      const more = await this.#ask<Issue[]>(`/repos/${repo}/issues?${query}`, signal)
+      const more = await this.#github.ask<Issue[]>(`/repos/${repo}/issues?${query}`, signal)
       issues.push(...more)
       if (more.length < PAGE) return issues
     }
@@ -135,7 +119,7 @@ export class GitHubIssues implements Source {
 
   /** GitHub's own links, and the ones that are only in the text. */
   async #blockers(repo: string, { number, body }: Issue, signal: AbortSignal): Promise<Blocker[]> {
-    const linked = await this.#ask<Issue[]>(`/repos/${repo}/issues/${number}/dependencies/blocked_by?per_page=${PAGE}`, signal)
+    const linked = await this.#github.ask<Issue[]>(`/repos/${repo}/issues/${number}/dependencies/blocked_by?per_page=${PAGE}`, signal)
     const blockers = new Map(linked.map((issue) => [keyFromUrl(issue.html_url), stateOf(issue)]))
     for (const key of blockersInText(body ?? '', repo)) {
       if (blockers.has(key)) continue
@@ -151,57 +135,7 @@ export class GitHubIssues implements Source {
   }
 
   #getOrNone<T>(target: string, signal: AbortSignal): Promise<T | undefined> {
-    return orNone(this.#ask<T>(target, signal))
-  }
-
-  async #ask<T>(target: string, signal: AbortSignal, { method = 'GET', body: sent }: { method?: string; body?: object } = {}): Promise<T> {
-    this.#token ??= await this.#findToken()
-    if (!this.#token) {
-      throw new SourceDownError('Kiln has no access to GitHub. Run "gh auth login", or start Kiln with GITHUB_TOKEN set.')
-    }
-    let res: Response
-    let body: unknown
-    try {
-      res = await fetch(this.#api + target, {
-        method,
-        ...(sent ? { body: JSON.stringify(sent) } : {}),
-        headers: {
-          accept: 'application/vnd.github+json',
-          authorization: `Bearer ${this.#token}`,
-          'user-agent': 'kiln2',
-          'x-github-api-version': '2022-11-28',
-        },
-        signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
-      })
-      body = await res.json().catch((err: unknown) => {
-        // An error page isn't JSON. Its status says enough.
-        if (res.ok) throw err
-      })
-    } catch {
-      throw new SourceDownError("GitHub can't be reached. Check your connection, or https://www.githubstatus.com.")
-    }
-    if (res.ok) return body as T
-
-    if (res.status === 401) {
-      // Look for a new one next time.
-      this.#token = undefined
-      throw new SourceDownError('GitHub refused your credentials. They may have expired. Run "gh auth login", or start Kiln with a new GITHUB_TOKEN.')
-    }
-    if (res.status >= 500) throw new SourceDownError(`GitHub has a problem of its own (it answered ${res.status}).`)
-    const retryAt = limitEnds(res)
-    if (retryAt) throw new SourceDownError('GitHub takes no more requests for now, because its limit is used up.', retryAt)
-    const { message } = (body ?? {}) as { message?: string }
-    throw new RefusedError(res.status, `GitHub answered ${res.status}${message ? `: ${message}` : ''}`)
-  }
-}
-
-async function orNone<T>(answer: Promise<T>): Promise<T | undefined> {
-  try {
-    return await answer
-  } catch (err) {
-    // 410: the issue was deleted.
-    if (err instanceof RefusedError && (err.status === 404 || err.status === 410)) return undefined
-    throw err
+    return orNone(this.#github.ask<T>(target, signal))
   }
 }
 
@@ -214,26 +148,3 @@ const stateOf = ({ state }: Issue): Blocker['state'] => (state === 'open' ? 'ope
 
 /** `https://github.com/owner/repo/issues/12` is `owner/repo#12`. */
 const keyFromUrl = (url: string) => new URL(url).pathname.slice(1).replace(/\/(?:issues|pull)\//, '#')
-
-/** When GitHub will answer again, if this is its rate limit. */
-function limitEnds({ status, headers }: Response): Date | undefined {
-  if (status !== 403 && status !== 429) return undefined
-  const seconds = Number(headers.get('retry-after'))
-  if (seconds > 0) return new Date(Date.now() + seconds * 1000)
-  const reset = Number(headers.get('x-ratelimit-reset'))
-  if (headers.get('x-ratelimit-remaining') === '0' && reset > 0) return new Date(reset * 1000)
-  return status === 429 ? new Date(Date.now() + 60_000) : undefined
-}
-
-/** The same places the GitHub CLI looks, then the CLI's own login. */
-async function findToken(): Promise<string | undefined> {
-  const fromEnv = process.env.GH_TOKEN || process.env.GITHUB_TOKEN
-  if (fromEnv) return fromEnv
-  try {
-    const { stdout } = await promisify(execFile)('gh', ['auth', 'token'])
-    return stdout.trim() || undefined
-  } catch {
-    // Not installed, or not signed in.
-    return undefined
-  }
-}

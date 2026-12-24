@@ -3,9 +3,12 @@ import { createRunId, type AdapterId } from '@lchase/yak'
 import { FactoryLibrary } from '../factory/library.js'
 import { formatProblem } from '../factory/problem.js'
 import type { Factory, Group } from '../factory/types.js'
-import { ANSWERED, isFinal, type Answer, needsHelp, type FactorySummary, type Help, type HistoryEntry, type StageSummary, type SetupProblem, type Task, type TaskEvent, type TaskStore } from '../store.js'
+import { GitHubApi } from '../github.js'
+import { ANSWERED, isFinal, type Answer, needsHelp, type FactorySummary, type Help, type HistoryEntry, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskEvent, type TaskStore } from '../store.js'
+import { describePullRequest } from './description.js'
 import { nextStep, stagesInOrder, type NextStep } from './next.js'
 import { stagePrompt } from './prompt.js'
+import { lastCommit, openPullRequest, whyNoPullRequest } from './pull-request.js'
 import { Repositories } from './repos.js'
 import { checkSandbox, type SandboxConfig } from './sandbox.js'
 import { runVisit } from './visit.js'
@@ -21,6 +24,8 @@ export interface RunnerOptions {
   tasksAtOnce?: number
   adapter?: AdapterId
   sandbox?: SandboxConfig
+  /** Kiln's access to GitHub, for its pull requests. */
+  github?: GitHubApi
   /** Says what keeps agents from running. Default: `checkSandbox`, except for the mock agent. */
   checkSetup?: () => Promise<SetupProblem[]>
   /** How often the backup check runs. */
@@ -66,6 +71,7 @@ export class TaskRunner {
   readonly #store: TaskStore
   readonly #library: FactoryLibrary
   readonly #repositories: Repositories
+  readonly #github: GitHubApi
   readonly #limit: number
   readonly #active = new Map<number, { cancel: AbortController; ended: Promise<void> }>()
   readonly #checkSetup: () => Promise<SetupProblem[]>
@@ -82,6 +88,7 @@ export class TaskRunner {
     this.#store = opts.store
     this.#library = new FactoryLibrary(opts.home)
     this.#repositories = new Repositories(path.join(opts.home, 'repos'), opts.repos)
+    this.#github = opts.github ?? new GitHubApi()
     this.#limit = opts.tasksAtOnce ?? 3
     this.#checkSetup = opts.checkSetup ?? (() => checkSandbox(opts.sandbox))
     // The mock agent runs nothing, so it can go anywhere.
@@ -211,8 +218,8 @@ export class TaskRunner {
   helpFor(task: Task): Help | undefined {
     if (!needsHelp(task.state)) return undefined
     const next = this.#nextFor(task)
-    if (next?.type === 'stuck') return { visit: next.visit, canRetry: next.visit !== undefined, canAddRounds: next.atLimit && next.visit !== undefined }
-    return { visit: next?.type === 'failed' || next?.type === 'running' ? next.visit : undefined, canRetry: true, canAddRounds: false }
+    if (next?.type === 'stuck') return { visit: next.visit, canRetry: next.visit !== undefined, hasNextAgent: true, canAddRounds: next.atLimit && next.visit !== undefined }
+    return { visit: next?.type === 'failed' || next?.type === 'running' ? next.visit : undefined, canRetry: true, hasNextAgent: next?.type !== 'done', canAddRounds: false }
   }
 
   /** Goes on with a stuck or failed task: does the visit that went wrong again, or allows more rounds. */
@@ -297,7 +304,8 @@ export class TaskRunner {
       const history = this.#store.history(id)
       const next = nextStep(factory.workflow, history)
       if (next.type === 'done') {
-        this.#store.record(id, { state: 'done' })
+        const change = await this.#publish(task, factory.workflow, history, signal)
+        if (!this.#closed) this.#store.record(id, { state: 'done', ...change })
         return
       }
       if (next.type === 'waiting') {
@@ -371,6 +379,17 @@ export class TaskRunner {
     }
   }
 
+  /** Opens the pull request, or says why there is none. */
+  async #publish(task: Task, workflow: Group, history: HistoryEntry[], signal: AbortSignal): Promise<TaskChange> {
+    const { repo, branch } = task
+    const commit = lastCommit(history, task)
+    const reason = whyNoPullRequest(task, history, this.#repositories.sourceOf(repo), this.#github.web)
+    if (reason || !branch || !commit) return { reason }
+    const text = describePullRequest(task, workflow, history)
+    const { url, draft } = await openPullRequest(this.#github, this.#repositories, { repo, branch, commit, text }, signal)
+    return { pullRequest: url, events: [{ type: 'pull_request.opened', url, draft }] }
+  }
+
   async #prepare(task: Task, worktree: string, signal: AbortSignal): Promise<Task> {
     if (task.blockedBy.length > 0) throw new Error("it waits for other tasks, which Kiln can't track yet")
     const factory = this.factoryFor(task.repo)
@@ -378,10 +397,6 @@ export class TaskRunner {
     return this.#store.record(task.id, { factoryVersion: factory.version, branch, baseCommit: base })
   }
 }
-
-/** The branch's newest commit before this visit. */
-const lastCommit = (history: HistoryEntry[], { baseCommit }: Task) =>
-  history.reduce((last, entry) => (entry.type === 'visit.finished' && entry.commit ? entry.commit : last), baseCommit)
 
 const isOpened = (history: HistoryEntry[], approval: string) =>
   history.some((entry) => entry.type === 'approval.opened' && entry.visit === approval)
