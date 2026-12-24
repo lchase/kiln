@@ -19,14 +19,25 @@ export interface SentBack {
   reason: string
 }
 
+/** What led to a visit, when the work didn't simply move on to it. */
+export interface Arrival {
+  sentBack?: SentBack
+  /** You had this visit done again. `reason` says why it failed, if it did. */
+  retryOf?: { visit: string; reason?: string }
+  /** What you want the agent to know. */
+  note?: string
+}
+
 export type NextStep =
-  | { type: 'start'; visit: string; stage: WorkStage; sentBack?: SentBack }
+  | ({ type: 'start'; visit: string; stage: WorkStage } & Arrival)
   /** Started and not finished: running, or cut off when Kiln stopped. */
-  | { type: 'running'; visit: string; stage: WorkStage; sentBack?: SentBack; runId: string }
+  | ({ type: 'running'; visit: string; stage: WorkStage; runId: string } & Arrival)
+  /** Waits until you have it done again. */
+  | { type: 'failed'; visit: string; reason: string }
   /** `opened` is false until the approval is in the history. */
   | { type: 'waiting'; approval: Approval; opened: boolean }
-  /** No route may be taken. */
-  | { type: 'stuck'; reason: string }
+  /** No route may be taken from this visit. Without `visit`, from a group's start. */
+  | { type: 'stuck'; reason: string; visit?: string; atLimit: boolean }
   | { type: 'done' }
 
 /**
@@ -35,23 +46,24 @@ export type NextStep =
  * remembered, so a restart needs no recovery of its own.
  */
 export function nextStep(workflow: Group, history: HistoryEntry[]): NextStep {
-  return walk(workflow, '', 1, history, undefined) ?? { type: 'done' }
+  return walk(workflow, '', 1, history, {}) ?? { type: 'done' }
 }
 
 /** The results a rule can read, by name. */
 type Outputs = Record<string, unknown>
 
 /** Follows one visit to a group. Undefined when it has reached the group's end. */
-function walk(group: Group, prefix: string, round: number, history: HistoryEntry[], entered: SentBack | undefined): NextStep | undefined {
+function walk(group: Group, prefix: string, round: number, history: HistoryEntry[], entered: Arrival): NextStep | undefined {
   // Both start from zero on every visit to the group.
   const visits = new Map<string, number>()
-  const taken = new Map<Route, number>()
+  const taken: Taken = new Map()
   const order = stagesInOrder(group).map(({ name }) => name)
-  let sentBack = entered
+  let arrival = entered
 
   let next = choose(group.start, { entry: { reason: round === 1 ? 'new' : 'changes_requested' } }, taken, 'start')
+  let from: string | undefined
   for (;;) {
-    if ('stuck' in next) return { type: 'stuck', reason: next.stuck }
+    if ('stuck' in next) return { type: 'stuck', reason: next.stuck, visit: from, atLimit: next.atLimit }
     const { to } = next
     if (to === 'end') return undefined
     const stage = group.stages.find(({ name }) => name === to)
@@ -61,9 +73,19 @@ function walk(group: Group, prefix: string, round: number, history: HistoryEntry
     visits.set(stage.name, count)
     const visit = `${prefix}${stage.name}#${count}`
 
-    const working = visitStage(stage, visit, count, history, sentBack)
+    const working = visitStage(stage, visit, count, history, arrival)
     if (working) return working
-    sentBack = undefined
+    from = visit
+
+    const retried = history.find((entry) => entry.type === 'retried' && entry.visit === visit)
+    if (retried?.type === 'retried') {
+      const failure = failureOf(visit, history)
+      // What it was sent back for still has to be fixed.
+      arrival = { sentBack: arrival.sentBack, retryOf: { visit, reason: failure }, note: retried.note }
+      next = { to: stage.name }
+      continue
+    }
+    arrival = {}
 
     const outputs = outputsOf(visit, history)
     let note: string | undefined
@@ -85,22 +107,44 @@ function walk(group: Group, prefix: string, round: number, history: HistoryEntry
     }
 
     // Without a route for it, the same stage does it again. You decide each time, so that has no limit.
+    const added = roundsAdded(visit, history)
     const hasRoute = stage.to.some(({ rule }) => rule?.output === sentBackBy)
-    next = sentBackBy && !hasRoute ? { to: stage.name } : choose(stage.to, outputs, taken, stage.name)
+    next = sentBackBy && !hasRoute ? { to: stage.name } : choose(stage.to, outputs, taken, stage.name, added?.rounds)
+    if (added?.note) arrival.note = added.note
     // On round two the stages after this one were visited before too, but for them the work moves on.
-    if ('to' in next && visits.has(next.to) && order.indexOf(next.to) <= order.indexOf(stage.name)) sentBack = { from: visit, reason: note ?? next.when ?? '' }
+    if ('to' in next && visits.has(next.to) && order.indexOf(next.to) <= order.indexOf(stage.name)) arrival.sentBack = { from: visit, reason: note ?? next.when ?? '' }
   }
 }
 
 /** What is left to do inside this visit, before its approvals. */
-function visitStage(stage: Stage, visit: string, count: number, history: HistoryEntry[], sentBack: SentBack | undefined): NextStep | undefined {
-  if (stage.kind === 'group') return walk(stage.group, `${visit}/`, count, history, sentBack)
+function visitStage(stage: Stage, visit: string, count: number, history: HistoryEntry[], arrival: Arrival): NextStep | undefined {
+  if (stage.kind === 'group') return walk(stage.group, `${visit}/`, count, history, arrival)
   if (stage.kind !== 'work') throw new Error(`Kiln can't run the stage "${stage.name}" yet`)
 
-  const started = history.find((entry) => entry.type === 'visit.started' && entry.visit === visit)
-  if (started?.type !== 'visit.started') return { type: 'start', visit, stage, sentBack }
-  if (history.some((entry) => entry.type === 'visit.finished' && entry.visit === visit)) return undefined
-  return { type: 'running', visit, stage, sentBack, runId: started.runId }
+  const at = history.findIndex((entry) => entry.type === 'visit.started' && entry.visit === visit)
+  const started = history[at]
+  const note = [arrival.note, ...looseNotes(at === -1 ? history : history.slice(0, at))].filter(Boolean).join('\n\n') || undefined
+  if (started?.type !== 'visit.started') return { type: 'start', visit, stage, ...arrival, note }
+  if (history.some((entry) => (entry.type === 'visit.finished' || entry.type === 'retried') && entry.visit === visit)) return undefined
+  const reason = failureOf(visit, history)
+  if (reason !== undefined) return { type: 'failed', visit, reason }
+  return { type: 'running', visit, stage, ...arrival, note, runId: started.runId }
+}
+
+/** Notes you gave when the task failed between visits. They are for the next one. */
+function looseNotes(history: HistoryEntry[]): string[] {
+  const since = history.slice(history.findLastIndex((entry) => entry.type === 'visit.started') + 1)
+  return since.flatMap((entry) => (entry.type === 'retried' && !entry.visit && entry.note ? [entry.note] : []))
+}
+
+function failureOf(visit: string, history: HistoryEntry[]): string | undefined {
+  const failed = history.find((entry) => entry.type === 'visit.failed' && entry.visit === visit)
+  return failed?.type === 'visit.failed' ? failed.reason : undefined
+}
+
+function roundsAdded(visit: string, history: HistoryEntry[]) {
+  const added = history.find((entry) => entry.type === 'rounds.added' && entry.visit === visit)
+  return added?.type === 'rounds.added' ? added : undefined
 }
 
 /** What a visit produced. For a group, the newest of what the stages inside produced. */
@@ -112,20 +156,25 @@ function outputsOf(visit: string, history: HistoryEntry[]): Outputs {
   return outputs
 }
 
-type Choice = { to: string; when?: string } | { stuck: string }
+type Choice = { to: string; when?: string } | { stuck: string; atLimit: boolean }
+
+/** How often each route was taken, and the rounds you added to its limit. */
+type Taken = Map<Route, { count: number; added: number }>
 
 /** Takes the first route that applies. One that is used up never gives way to the next. */
-function choose(routes: Route[], outputs: Outputs, taken: Map<Route, number>, from: string): Choice {
+function choose(routes: Route[], outputs: Outputs, taken: Taken, from: string, addNow = 0): Choice {
   const isPlain = routes.length === 1 && routes[0]?.when === undefined
   const route = isPlain ? routes[0] : routes.find(({ rule, otherwise }) => (rule ? holds(rule, outputs) : otherwise))
-  if (!route) return { stuck: `None of the routes from "${from}" applies` }
+  if (!route) return { stuck: `None of the routes from "${from}" applies`, atLimit: false }
 
-  const count = taken.get(route) ?? 0
-  if (route.maxVisits !== undefined && count >= route.maxVisits) {
+  const { count, added: before } = taken.get(route) ?? { count: 0, added: 0 }
+  const added = before + addNow
+  if (route.maxVisits !== undefined && count >= route.maxVisits + added) {
     const times = count === 1 ? 'once' : `${count} times`
-    return { stuck: `"${from}" already sent the work to "${route.to}" ${times}, which is the limit, and would again: ${route.when}` }
+    const stuck = `"${from}" already sent the work to "${route.to}" ${times}, which is the limit, and would again: ${route.when}`
+    return { stuck, atLimit: true }
   }
-  taken.set(route, count + 1)
+  taken.set(route, { count: count + 1, added })
   return { to: route.to, when: route.when }
 }
 

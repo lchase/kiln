@@ -33,6 +33,9 @@ or `revise` for Send back. On a group's `start` it reads `entry.reason`: `new`, 
   the newest output of every stage, or your note.
 - Every loop needs a route with `maxVisits`. The count starts from zero each time the task enters the group again.
 - When no route applies, the task stops as stuck.
+- For a task that is stuck at `maxVisits`, you can allow more rounds. That raises the limit for this visit to the group by
+  the number you give, and the task stops there again.
+- Doing a failed stage again doesn't count as a round.
 - Send back on an approval follows the route with a rule on that approval's answer. Without one, the same stage, or the
   whole group, does its work again. You decide each time, so that has no limit.
 - A rule on an output that wasn't made this time doesn't apply.

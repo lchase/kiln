@@ -3,8 +3,8 @@ import { createRunId, type AdapterId } from '@lchase/yak'
 import { FactoryLibrary } from '../factory/library.js'
 import { formatProblem } from '../factory/problem.js'
 import type { Factory, Group } from '../factory/types.js'
-import { ANSWERED, isFinal, type Answer, type FactorySummary, type HistoryEntry, type StageSummary, type Task, type TaskStore } from '../store.js'
-import { nextStep, stagesInOrder } from './next.js'
+import { ANSWERED, isFinal, type Answer, needsHelp, type FactorySummary, type Help, type HistoryEntry, type StageSummary, type Task, type TaskEvent, type TaskStore } from '../store.js'
+import { nextStep, stagesInOrder, type NextStep } from './next.js'
 import { stagePrompt } from './prompt.js'
 import { Repositories } from './repos.js'
 import { runVisit } from './visit.js'
@@ -32,6 +32,20 @@ export interface ApprovalAnswer {
   /** Who gave it. */
   by: string
   note?: string
+}
+
+export interface Retry {
+  /** The task's position when you decided. */
+  position: number
+  by: string
+  note?: string
+  /** Raises the limit it is stuck at by this many, instead of doing the last visit again. */
+  rounds?: number
+}
+
+/** The task can't be helped like this, or no longer. */
+export class RetryRefusedError extends Error {
+  override name = 'RetryRefusedError'
 }
 
 /** The approval can't be answered, or no longer. */
@@ -157,6 +171,44 @@ export class TaskRunner {
     this.wake()
   }
 
+  /** What can be done for a stuck or failed task. */
+  helpFor(task: Task): Help | undefined {
+    if (!needsHelp(task.state)) return undefined
+    const next = this.#nextFor(task)
+    if (next?.type === 'stuck') return { visit: next.visit, canRetry: next.visit !== undefined, canAddRounds: next.atLimit && next.visit !== undefined }
+    return { visit: next?.type === 'failed' || next?.type === 'running' ? next.visit : undefined, canRetry: true, canAddRounds: false }
+  }
+
+  /** Goes on with a stuck or failed task: does the visit that went wrong again, or allows more rounds. */
+  retry(id: number, { position, by, note, rounds }: Retry): void {
+    // Nothing here waits, so the task can't change in between.
+    const task = this.#store.get(id)
+    if (!task || !needsHelp(task.state)) throw new RetryRefusedError(`task ${id} is ${task?.state ?? 'gone'}, so it needs no help`)
+    // It can have been helped from another window, and have failed again since.
+    if (task.position !== position) throw new RetryRefusedError(`task ${id} has changed since. Look at it again`)
+
+    const help = this.helpFor(task)
+    const visit = help?.visit
+    const events: TaskEvent[] = []
+    if (rounds !== undefined) {
+      if (!help?.canAddRounds || visit === undefined) throw new RetryRefusedError(`task ${id} isn't stuck at a limit`)
+      events.push({ type: 'rounds.added', visit, rounds, by, note })
+    } else {
+      if (!help?.canRetry) throw new RetryRefusedError(`task ${id} can't go on, because no route from the start applies`)
+      // Its run couldn't be followed to an end, so nothing says yet that it failed.
+      if (visit !== undefined && this.#nextFor(task)?.type === 'running') events.push({ type: 'visit.failed', visit, reason: task.reason ?? 'It was cut off' })
+      events.push({ type: 'retried', visit, by, note })
+    }
+    this.#store.record(id, { events, state: 'queued' })
+    this.wake()
+  }
+
+  /** Undefined when the task hasn't got a factory version yet, or its saved copy is gone. */
+  #nextFor({ id, factoryVersion }: Task): NextStep | undefined {
+    const workflow = factoryVersion ? this.#library.get(factoryVersion)?.workflow : undefined
+    return workflow && nextStep(workflow, this.#store.history(id))
+  }
+
   /** Starts nothing more. Runs in progress keep going, and the next start of Kiln picks them up. */
   close(): void {
     this.#closed = true
@@ -227,10 +279,15 @@ export class TaskRunner {
         return
       }
 
-      const { visit, stage, sentBack } = next
+      if (next.type === 'failed') {
+        this.#store.record(id, { state: 'failed', reason: next.reason })
+        return
+      }
+
+      const { visit, stage, sentBack, retryOf, note } = next
       const runId = next.type === 'running' ? next.runId : createRunId()
       // Saved before the run exists, so a crash right here can't lose or repeat it.
-      if (next.type === 'start') this.#store.record(id, { events: [{ type: 'visit.started', visit, runId, because: sentBack?.reason }] })
+      if (next.type === 'start') this.#store.record(id, { events: [{ type: 'visit.started', visit, runId, because: retryOf ? undefined : sentBack?.reason }] })
 
       const worker = factory.workers.find(({ name }) => name === stage.worker)
       if (!worker) throw new Error(`there is no worker "${stage.worker}"`)
@@ -239,7 +296,7 @@ export class TaskRunner {
         stage,
         round: roundOf(stage.name, visit, history),
         runId,
-        prompt: stagePrompt(task, worker, stage, history, sentBack),
+        prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, note }),
         model: worker.model,
         worktree,
         taskDir,

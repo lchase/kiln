@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { needsYou } from '../src/task.js'
 import { ThemePicker } from '@/components/theme-picker'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -17,7 +18,7 @@ export function App() {
   const { tasks, connected } = useLiveTasks()
   const sources = useSources()
   const troubled = sources.data?.sources.filter(hasProblem).length ?? 0
-  const waiting = tasks?.filter(({ state }) => state === 'waiting').length ?? 0
+  const waiting = tasks?.filter(({ state }) => needsYou(state)).length ?? 0
 
   return (
     <div className="flex min-h-svh flex-col md:flex-row">

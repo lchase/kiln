@@ -7,13 +7,18 @@ export type TaskState =
   | 'waiting'
   /** Kiln cannot go on without help, for example at a visit cap. */
   | 'stuck'
+  /** Something went wrong. It can be tried again. */
+  | 'failed'
   | 'done'
   | 'rejected'
-  | 'failed'
   | 'cancelled'
 
-const FINAL_STATES: ReadonlySet<TaskState> = new Set(['done', 'rejected', 'failed', 'cancelled'])
+const FINAL_STATES: ReadonlySet<TaskState> = new Set(['done', 'rejected', 'cancelled'])
 export const isFinal = (state: TaskState): boolean => FINAL_STATES.has(state)
+/** It can't go on until you say how. */
+export const needsHelp = (state: TaskState): boolean => state === 'stuck' || state === 'failed'
+/** It waits for you, with a question or because it needs help. */
+export const needsYou = (state: TaskState): boolean => state === 'waiting' || needsHelp(state)
 
 export interface NewTask {
   /** Where it came from: `manual`, or the name of a source such as `github`. */
@@ -70,6 +75,10 @@ export type TaskEvent =
   /** `about` is the visit whose output is to be judged. */
   | { type: 'approval.opened'; visit: string; about: string; question: string }
   | { type: 'approval.answered'; visit: string; answer: Answer; by: string; note?: string }
+  /** You had a visit done again. Without `visit`, the task failed outside of any. */
+  | { type: 'retried'; visit?: string; by: string; note?: string }
+  /** The visit's route was at its limit, and you raised it. */
+  | { type: 'rounds.added'; visit: string; rounds: number; by: string; note?: string }
 
 export type HistoryEvent = { type: 'added' } | { type: 'state'; from: TaskState; to: TaskState; reason?: string } | TaskEvent
 
@@ -98,11 +107,25 @@ export interface StageSummary {
   stages?: StageSummary[]
 }
 
+/** What can be done for a stuck or failed task, besides ending it. */
+export interface Help {
+  /** The visit that went wrong. Missing when the task failed outside of any. */
+  visit?: string
+  canRetry: boolean
+  /** Only when it is stuck at a limit. */
+  canAddRounds: boolean
+}
+
+/** The most rounds that can be added at once. */
+export const MAX_ADDED_ROUNDS = 10
+
 export interface TaskDetails {
   task: Task
   history: HistoryEntry[]
   /** In the order they run. Empty until the task has started. */
   stages: StageSummary[]
+  /** Only while it is stuck or failed. */
+  help?: Help
 }
 
 /** What new tasks run on. */

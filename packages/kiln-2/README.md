@@ -52,11 +52,23 @@ A [factory folder](FACTORY.md) says which workers exist and which stages a task 
    given your note. `revise` sends the work back, and `reject` ends the task. Both need a note that says why. Only the first answer counts, and it is saved
    with your user name on this computer.
 
+5. A task that fails or gets stuck comes to the Inbox too, with the reason and what was tried. Have the stage done again,
+   allow more rounds when it is stuck at a limit, or end the task. The next agent reads your note. A script needs the
+   task's current `position`, so it can't act on something that has changed since:
+
+   ```bash
+   curl localhost:4200/api/tasks/1/retry -H 'content-type: application/json' \
+     -d '{"position": 12, "note": "The tests need Node 22.", "rounds": 2}'
+   ```
+
+   Without `rounds`, the stage is done again. An agent that failed may have left changes behind, and the next one is told
+   to look at them first.
+
 Each task gets a folder, `~/.kiln2/tasks/<id>`, with its git worktree and its runs.
 
 You can stop and start Kiln at any time. Agents at work carry on without it, and it picks everything up again when it
 starts. It also compares its tasks with what is running once a minute, in case it missed something. A stage whose
-process died, for example because the computer restarted, fails its task with that reason.
+process died, for example because the computer restarted, fails its task with that reason, and you can go on from there.
 
 ## Taking in GitHub issues
 

@@ -35,12 +35,17 @@ describe('stagePrompt in a later round', () => {
       entry({ type: 'visit.finished', visit: 'work#1/test#2', output: { tests: { failed: 2 } } }),
       entry({ type: 'approval.answered', visit: 'plan#1/ok', answer: 'revise', note: 'Too long.' }),
     ],
-    { from: 'work#1/test#2', reason: 'Any test fails.' },
+    { sentBack: { from: 'work#1/test#2', reason: 'Any test fails.' }, retryOf: { visit: 'build#1', reason: 'It ran out of time.' }, note: 'Try the small fix.' },
   )
 
   it('says who sent it back and why', () => {
     expect(text).toContain('work#1/test#2 sent it back: Any test fails.')
     expect(text).toContain('Sent back, with this note: Too long.')
+  })
+
+  it('says that a try before it failed, and what you want it to know', () => {
+    expect(text).toContain('build#1 failed: It ran out of time.')
+    expect(text).toContain('Try the small fix.')
   })
 
   it('leaves out results of earlier rounds', () => {

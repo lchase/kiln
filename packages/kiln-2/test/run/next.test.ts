@@ -54,12 +54,14 @@ describe('routes', () => {
     expect(last).toEqual({
       type: 'stuck',
       reason: '"test" already sent the work to "build" 2 times, which is the limit, and would again: When tests.failed > 0.',
+      visit: 'test#3',
+      atLimit: true,
     })
   })
 
   it('stop as stuck when none applies', () => {
     const flow = workflow('test', work('test', [when('end', 'tests.failed == 0')]))
-    expect(play(flow, { test: [failed(1)] }).last).toEqual({ type: 'stuck', reason: 'None of the routes from "test" applies' })
+    expect(play(flow, { test: [failed(1)] }).last).toEqual({ type: 'stuck', reason: 'None of the routes from "test" applies', visit: 'test#1', atLimit: false })
   })
 
   it.each([
@@ -110,6 +112,62 @@ describe('sending back', () => {
     const { visits, sentBack } = play(flow, {}, ['revise', 'approve', 'approve'])
     expect(visits).toEqual(['plan#1', 'plan#1/one', 'plan#2', 'plan#2/one', 'plan#2/two'])
     expect(sentBack).toEqual([['plan#2', 'plan#1', 'Do it better.']])
+  })
+})
+
+describe('help from you', () => {
+  const log = (...events: object[]) => events.map((event, index) => ({ position: index + 1, taskId: 1, at: '', ...event }) as HistoryEntry)
+  const started = (visit: string) => ({ type: 'visit.started', visit, runId: `run-${visit}` })
+  const finished = (visit: string, output: object = {}) => ({ type: 'visit.finished', visit, output })
+  const broke = (visit: string) => ({ type: 'visit.failed', visit, reason: 'It broke.' })
+  const flow = workflow('work', group('work', 'build', [
+    work('build', to('test'), [gate('ok')]),
+    work('test', [when('build', 'tests.failed > 0', 1), otherwise('end')]),
+  ], to('end')))
+  const approved = (visit: string) => ({ type: 'approval.answered', visit: `${visit}/ok`, answer: 'approve', by: 'me' })
+
+  it('repeats only the stage that failed, with your note and what it was sent back for', () => {
+    const until = [
+      started('work#1/build#1'), finished('work#1/build#1'), approved('work#1/build#1'),
+      started('work#1/test#1'), finished('work#1/test#1', failed(1)),
+      started('work#1/build#2'), broke('work#1/build#2'),
+    ]
+    expect(nextStep(flow, log(...until))).toEqual({ type: 'failed', visit: 'work#1/build#2', reason: 'It broke.' })
+    const next = nextStep(flow, log(...until, { type: 'retried', visit: 'work#1/build#2', by: 'me', note: 'Look at main.ts.' }))
+    expect(next).toMatchObject({
+      type: 'start',
+      visit: 'work#1/build#3',
+      sentBack: { from: 'work#1/test#1', reason: 'When tests.failed > 0.' },
+      retryOf: { visit: 'work#1/build#2', reason: 'It broke.' },
+      note: 'Look at main.ts.',
+    })
+  })
+
+  it('passes on a note from when the task failed between visits, once', () => {
+    const until = [{ type: 'retried', by: 'me', note: 'The repo is back.' }]
+    expect(nextStep(flow, log(...until))).toMatchObject({ type: 'start', visit: 'work#1/build#1', note: 'The repo is back.' })
+    const later = [...until, started('work#1/build#1'), finished('work#1/build#1'), approved('work#1/build#1')]
+    expect(nextStep(flow, log(...later))).toMatchObject({ type: 'start', visit: 'work#1/test#1', note: undefined })
+  })
+
+  const round = (count: number) => [
+    started(`work#1/build#${count}`), finished(`work#1/build#${count}`), approved(`work#1/build#${count}`),
+    started(`work#1/test#${count}`), finished(`work#1/test#${count}`, failed(1)),
+  ]
+
+  it('raises a limit by the rounds you add, and stops there again', () => {
+    const added = { type: 'rounds.added', visit: 'work#1/test#2', rounds: 2, by: 'me', note: 'Nearly there.' }
+    const until = [...round(1), ...round(2)]
+    expect(nextStep(flow, log(...until))).toMatchObject({ type: 'stuck', visit: 'work#1/test#2', atLimit: true })
+    expect(nextStep(flow, log(...until, added))).toMatchObject({ type: 'start', visit: 'work#1/build#3', note: 'Nearly there.', sentBack: { from: 'work#1/test#2' } })
+    expect(nextStep(flow, log(...until, added, ...round(3)))).toMatchObject({ type: 'start', visit: 'work#1/build#4', note: undefined })
+    expect(nextStep(flow, log(...until, added, ...round(3), ...round(4)))).toMatchObject({ type: 'stuck', visit: 'work#1/test#4', reason: expect.stringContaining('3 times') })
+  })
+
+  it('can repeat the stage it is stuck after, instead of going back', () => {
+    const until = [...round(1), ...round(2), { type: 'retried', visit: 'work#1/test#2', by: 'me' }]
+    expect(nextStep(flow, log(...until))).toMatchObject({ type: 'start', visit: 'work#1/test#3', retryOf: { visit: 'work#1/test#2', reason: undefined } })
+    expect(nextStep(flow, log(...until, started('work#1/test#3'), finished('work#1/test#3', failed(0))))).toEqual({ type: 'done' })
   })
 })
 

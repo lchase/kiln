@@ -57,6 +57,27 @@ describe('/api/tasks', () => {
     expect(history.filter((e: { visit?: string; type: string }) => e.type === 'visit.started' && e.visit === 'build#1')).toHaveLength(1)
   })
 
+  it('tries a failed task again, once, and says what is wrong with a request', async () => {
+    writeFileSync(path.join(kiln.repo, 'test', 'fixtures', 'plan', 'work.json'), JSON.stringify([{ output: 'none' }]))
+    kiln.git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-am', 'a wrong plan')
+    await call('', { repo: REPO, title: 'Fix export', text: '' })
+    await kiln.runner.idle()
+    const { task, help } = (await call('/1')).body
+    expect(task.state).toBe('failed')
+    expect(help).toEqual({ visit: 'plan#1', canRetry: true, canAddRounds: false })
+
+    expect((await call('/1/retry', {})).status).toBe(400)
+    expect((await call('/1/retry', { position: task.position, rounds: 11 })).status).toBe(400)
+    expect(await call('/1/retry', { position: task.position, rounds: 2 })).toMatchObject({ status: 409, body: { error: "task 1 isn't stuck at a limit" } })
+    const retry = { position: task.position, note: ' ' }
+    const both = await Promise.all([call('/1/retry', retry), call('/1/retry', retry)])
+    expect(both.map(({ status }) => status).sort()).toEqual([200, 409])
+    await kiln.runner.idle()
+    const { history } = (await call('/1')).body
+    expect(history.filter((e: { type: string }) => e.type === 'retried')).toMatchObject([{ visit: 'plan#1', by: 'lawrence' }])
+    expect((await call('/1/cancel', {})).body.task.state).toBe('cancelled')
+  })
+
   it('sends every task, then each change, to an open page', async () => {
     await call('', { repo: REPO, title: 'Before', text: '' })
     await kiln.runner.idle()

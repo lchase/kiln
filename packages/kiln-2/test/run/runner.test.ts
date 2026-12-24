@@ -1,10 +1,10 @@
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { isAlive } from '../../src/run/process-tree.js'
 import { Repositories } from '../../src/run/repos.js'
-import { copyRunnableDelivery } from '../factory/helpers.js'
+import { copyExample, copyRunnableDelivery, EXAMPLES } from '../factory/helpers.js'
 import { FAKE_YAK, setup, until } from './setup.js'
 
 const PLAN = { steps: ['Do it'] }
@@ -226,6 +226,126 @@ describe('TaskRunner with loops', () => {
     expect(await next.cancel(id)).toBe(true)
   }, 20_000)
 })
+
+describe('TaskRunner with help from you', () => {
+  const visits = (k: ReturnType<typeof setup>, id: number) => k.store.history(id).flatMap((e) => (e.type === 'visit.started' ? [e.visit] : []))
+  const helpOf = (k: ReturnType<typeof setup>, id: number) => k.runner.helpFor(k.store.get(id)!)
+  const position = (k: ReturnType<typeof setup>, id: number) => k.store.get(id)!.position
+  const WRONG = { steps: 'none' }
+
+  it('repeats the stage that failed, gives its agent your note, and takes only the first retry', async () => {
+    const k = kiln({ plan: [WRONG], 'plan-2': [PLAN], build: ['Built it.'] })
+    k.withoutApproval()
+    const id = k.add()
+    k.runner.wake()
+    await k.runner.idle()
+    expect(k.store.get(id)?.state).toBe('failed')
+    expect(helpOf(k, id)).toEqual({ visit: 'plan#1', canRetry: true, canAddRounds: false })
+
+    const seen = position(k, id)
+    expect(() => k.runner.retry(id, { position: seen, by: 'lawrence', rounds: 1 })).toThrow(/isn't stuck at a limit/)
+    expect(() => k.runner.retry(id, { position: seen - 1, by: 'lawrence' })).toThrow(/has changed since/)
+    k.runner.retry(id, { position: seen, by: 'lawrence', note: 'Steps is a list.' })
+    expect(() => k.runner.retry(id, { position: seen, by: 'lawrence' })).toThrow(/needs no help/)
+    await k.runner.idle()
+
+    expect(k.store.get(id)?.state).toBe('done')
+    expect(visits(k, id)).toEqual(['plan#1', 'plan#2', 'build#1'])
+    const run = k.store.history(id).find((e) => e.type === 'visit.started' && e.visit === 'plan#2')
+    const file = path.join(k.home, 'tasks', String(id), 'visits', `${run?.type === 'visit.started' && run.runId}.json`)
+    expect(readFileSync(file, 'utf8')).toContain('Steps is a list.')
+  })
+
+  it('adds rounds to a limit and stops at the new one', async () => {
+    const factory = copyExample('simple')
+    factory.write('schemas/tests.json', readFileSync(path.join(EXAMPLES, 'delivery', 'schemas', 'tests.json'), 'utf8'))
+    factory.write('factory.yaml', LOOP_FACTORY)
+    const k = kiln({ build: ['Built it.'], test: [{ failed: 1, output: '' }] }, {}, factory.root)
+    const id = k.add()
+    k.runner.wake()
+    await k.runner.idle()
+    expect(k.store.get(id)).toMatchObject({ state: 'stuck' })
+    expect(helpOf(k, id)).toEqual({ visit: 'test#2', canRetry: true, canAddRounds: true })
+
+    k.runner.retry(id, { position: position(k, id), by: 'lawrence', rounds: 1 })
+    await k.runner.idle()
+    expect(k.store.get(id)).toMatchObject({ state: 'stuck', reason: expect.stringContaining('2 times') })
+    expect(visits(k, id)).toEqual(['build#1', 'test#1', 'build#2', 'test#2', 'build#3', 'test#3'])
+    expect(await k.runner.cancel(id)).toBe(true)
+    expect(k.store.get(id)?.state).toBe('cancelled')
+  })
+
+  it('tries again when the task failed before any stage', async () => {
+    const k = kiln({ plan: [PLAN] })
+    const id = k.add()
+    const away = `${k.repo}-away`
+    renameSync(k.repo, away)
+    k.runner.wake()
+    await k.runner.idle()
+    expect(k.store.get(id)?.state).toBe('failed')
+    expect(helpOf(k, id)).toEqual({ visit: undefined, canRetry: true, canAddRounds: false })
+
+    renameSync(away, k.repo)
+    k.runner.retry(id, { position: position(k, id), by: 'lawrence' })
+    await k.runner.idle()
+    expect(k.store.get(id)?.state).toBe('waiting')
+  })
+
+  it('goes on with a task whose run was cut off by a restart, also when its record is unreadable', async () => {
+    const k = kiln({ plan: [PLAN], build: ['Built it.'] })
+    const id = k.add()
+    k.runner.wake()
+    await k.runner.idle()
+    k.runner.answer(id, { approval: 'plan#1/plan_ok', answer: 'approve', by: 'lawrence' })
+    await k.runner.idle()
+    expect(k.store.get(id)?.state).toBe('done')
+
+    // As the computer leaves it when it stops in the first moment of a run.
+    const cut = k.add()
+    k.runner.close()
+    const factoryVersion = k.store.get(id)!.factoryVersion!
+    const next = k.newRunner()
+    const { path: worktree, base, branch } = await new Repositories(path.join(k.home, 'repos'), { 'your-name/your-repo': k.repo })
+      .createWorktree('your-name/your-repo', cut, k.worktree(cut))
+    k.store.record(cut, { state: 'running', factoryVersion, branch, baseCommit: base, events: [{ type: 'visit.started', visit: 'plan#1', runId: 'cut-off' }] })
+    const run = path.join(path.dirname(worktree), 'runs', 'cut-off')
+    mkdirSync(run, { recursive: true })
+    writeFileSync(path.join(run, 'journal.jsonl'), '{"t":"run.st')
+    next.wake()
+    await next.idle()
+    expect(k.store.get(cut)).toMatchObject({ state: 'failed', reason: 'run cut-off was cut off before it did anything' })
+
+    next.retry(cut, { position: position(k, cut), by: 'lawrence' })
+    // Saved before anything starts, so a stop right here loses nothing.
+    next.close()
+    const later = k.newRunner()
+    later.wake()
+    await later.idle()
+    expect(k.store.get(cut)?.state).toBe('waiting')
+    expect(visits(k, cut)).toEqual(['plan#1', 'plan#2'])
+    later.close()
+  })
+})
+
+const LOOP_FACTORY = `
+schemaVersion: "0.2.0"
+name: Loop
+workerDefaults: { model: sonnet }
+repositories:
+  - { owner: your-name, name: your-repo }
+blueprint:
+  worker: lead
+  start: { to: build }
+  stages:
+    build: { worker: builder, prompt: Build it., to: test }
+    test:
+      worker: builder
+      prompt: Test it.
+      x-kiln: { artifacts: { tests: { schema: schemas/tests.json } } }
+      to:
+        - { stage: build, when: Any test fails., x-kiln: { if: tests.failed > 0, maxVisits: 1 } }
+        - { stage: end, when: Every test passes., x-kiln: { otherwise: true } }
+`
 
 describe('TaskRunner backup check', () => {
   it('picks up a change that nothing announced', async () => {

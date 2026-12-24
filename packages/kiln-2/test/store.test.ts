@@ -85,9 +85,11 @@ describe('TaskStore', () => {
     expect(store.record(id, { state: 'stuck', reason: 'review sent it back 3 times' }).reason).toBe('review sent it back 3 times')
     expect(store.record(id, { state: 'running' }).reason).toBeUndefined()
     store.record(id, { state: 'failed', reason: 'tests' })
-    expect(() => store.record(id, { state: 'running' })).toThrow(`task ${id} is already failed`)
+    store.record(id, { state: 'queued' })
+    store.record(id, { state: 'rejected', reason: 'tests' })
+    expect(() => store.record(id, { state: 'running' })).toThrow(`task ${id} is already rejected`)
     // Recovery may apply the same outcome again.
-    expect(store.record(id, { state: 'failed', reason: 'tests' }).state).toBe('failed')
+    expect(store.record(id, { state: 'rejected', reason: 'tests' }).state).toBe('rejected')
   })
 
   it('gives only the tasks that changed since a position', () => {

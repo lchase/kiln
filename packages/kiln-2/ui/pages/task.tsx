@@ -1,13 +1,13 @@
-import { useState } from 'react'
-import { isFinal, type HistoryEntry, type Task, type TaskDetails, type TaskSummary } from '../../src/task.js'
+import { isFinal, needsHelp, type HistoryEntry, type Task, type TaskDetails, type TaskSummary } from '../../src/task.js'
 import { AnswerForm } from '@/components/answer-form'
+import { CancelButton } from '@/components/cancel-button'
+import { HelpForm } from '@/components/help-form'
 import { PageHeader } from '@/components/page-header'
 import { StageOutput } from '@/components/stage-output'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { cancelTask, useNow, useTask } from '@/lib/api'
+import { useNow, useTask } from '@/lib/api'
 import { Link } from '@/lib/router'
 import {
   costLabel, describeEntry, durationLabel, openApproval, outputsOf, pathOf, sourceLabel, stateLabel, stateTone,
@@ -30,7 +30,7 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
             ← Tasks
           </Link>
         }
-        actions={!isFinal(summary.state) && <CancelButton id={summary.id} />}
+        actions={!isFinal(summary.state) && !data?.help && <CancelButton id={summary.id} />}
       >
         <Badge variant={stateTone(summary.state)}>
           {stateLabel(summary.state)}
@@ -55,6 +55,17 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
           </CardHeader>
           <CardContent>
             <AnswerForm key={approval.visit} taskId={summary.id} approval={approval.visit} />
+          </CardContent>
+        </Card>
+      )}
+      {data?.help && (
+        <Card>
+          <CardHeader>
+            <CardTitle>How should it go on?</CardTitle>
+            <CardDescription>Nothing runs until you decide.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <HelpForm key={data.task.position} details={data} />
           </CardContent>
         </Card>
       )}
@@ -84,43 +95,6 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
   )
 }
 
-/** Stopping can't be undone, so it asks once more. */
-function CancelButton({ id }: { id: number }) {
-  const [step, setStep] = useState<'idle' | 'asking' | 'stopping'>('idle')
-  const [problem, setProblem] = useState<string>()
-
-  const cancel = () => {
-    setStep('stopping')
-    setProblem(undefined)
-    cancelTask(id).catch((err: Error) => {
-      setProblem(err.message)
-      setStep('idle')
-    })
-  }
-
-  if (step === 'idle') {
-    return (
-      <>
-        {problem && <span className="text-sm text-destructive">{problem}</span>}
-        <Button variant="outline" onClick={() => setStep('asking')}>
-          Cancel task
-        </Button>
-      </>
-    )
-  }
-  return (
-    <>
-      <span className="text-sm">Stop it for good?</span>
-      <Button variant="outline" disabled={step === 'stopping'} onClick={() => setStep('idle')}>
-        Keep going
-      </Button>
-      <Button autoFocus disabled={step === 'stopping'} onClick={cancel}>
-        {step === 'stopping' ? 'Stopping' : 'Stop task'}
-      </Button>
-    </>
-  )
-}
-
 function Outcome({ task: { state, reason } }: { task: Pick<Task, 'state' | 'reason'> }) {
   // An open question has its own form.
   if (!reason || state === 'waiting') return null
@@ -130,7 +104,7 @@ function Outcome({ task: { state, reason } }: { task: Pick<Task, 'state' | 'reas
     rejected: 'Why it was rejected',
   }
   return (
-    <Alert variant={state === 'failed' || state === 'stuck' ? 'destructive' : 'default'}>
+    <Alert variant={needsHelp(state) ? 'destructive' : 'default'}>
       <AlertTitle>{titles[state] ?? stateLabel(state)}</AlertTitle>
       <AlertDescription>{reason}</AlertDescription>
     </Alert>
