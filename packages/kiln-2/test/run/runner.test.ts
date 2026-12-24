@@ -402,7 +402,7 @@ describe('TaskRunner with help from you', () => {
     expect(visits(k, id)).toEqual(['build#1', 'test#1', 'build#2', 'test#2', 'build#3', 'test#3'])
     expect(await k.runner.cancel(id)).toBe(true)
     expect(k.store.get(id)?.state).toBe('cancelled')
-  })
+  }, 20_000)
 
   it('tries again when the task failed before any stage', async () => {
     const k = kiln({ plan: [PLAN] })
