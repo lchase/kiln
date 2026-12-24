@@ -3,6 +3,7 @@ import path from 'node:path'
 import { cancelRun, followRun, RunLaunchError, runDirFor, startRun, type AdapterId, type JournalEnvelope, type RunRef } from '@lchase/yak'
 import { Ajv2020 } from 'ajv/dist/2020.js'
 import type { WorkStage } from '../factory/types.js'
+import { withoutTokens } from '../github.js'
 import type { Usage } from '../store.js'
 import { sandboxStep, type SandboxConfig } from './sandbox.js'
 import { isAlive, stopProcessTree, waitForExit } from './process-tree.js'
@@ -77,7 +78,7 @@ async function start(ref: RunRef, opts: VisitOptions): Promise<Followed> {
   mkdirSync(path.dirname(workflow), { recursive: true })
   writeFileSync(workflow, JSON.stringify(visitWorkflow({ ...opts, sandbox: opts.adapter === 'mock' ? undefined : (opts.sandbox ?? {}), name: workflowName(opts) })))
   try {
-    const run = await startRun({ ...ref, workflow, adapter: opts.adapter, input: { visit: opts.visit }, command: opts.command })
+    const run = await startRun({ ...ref, workflow, adapter: opts.adapter, input: { visit: opts.visit }, command: opts.command, env: withoutTokens(process.env) })
     return { ...run, wasAlive: true }
   } catch (err) {
     // Kiln stopped just after it started this run and came back before the run showed itself.

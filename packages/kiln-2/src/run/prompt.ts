@@ -37,7 +37,7 @@ export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, histor
 }
 
 /** Only the last round of each stage and approval. What came before is out of date. */
-function newest(history: HistoryEntry[]): HistoryEntry[] {
+export function newest(history: HistoryEntry[]): HistoryEntry[] {
   const last = new Map<string, HistoryEntry>()
   for (const entry of history) {
     if (entry.type !== 'visit.finished' && entry.type !== 'approval.answered') continue

@@ -64,7 +64,7 @@ describe('/api/tasks', () => {
     await kiln.runner.idle()
     const { task, help } = (await call('/1')).body
     expect(task.state).toBe('failed')
-    expect(help).toEqual({ visit: 'plan#1', canRetry: true, canAddRounds: false })
+    expect(help).toEqual({ visit: 'plan#1', canRetry: true, hasNextAgent: true, canAddRounds: false })
 
     expect((await call('/1/retry', {})).status).toBe(400)
     expect((await call('/1/retry', { position: task.position, rounds: 11 })).status).toBe(400)

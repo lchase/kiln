@@ -11,6 +11,7 @@ export interface TaskChange {
   factoryVersion?: string
   branch?: string
   baseCommit?: string
+  pullRequest?: string
 }
 
 /** The same event was already recorded for the same visit. */
@@ -67,6 +68,9 @@ const MIGRATIONS = [
   `
   ALTER TABLE tasks ADD COLUMN progress_sent TEXT;
   `,
+  `
+  ALTER TABLE tasks ADD COLUMN pull_request TEXT;
+  `,
 ]
 
 /** What a task's source should be told. A task that ended without a result takes its last status back. */
@@ -74,6 +78,7 @@ const PROGRESS_NOW = `
   CASE
     WHEN state = 'running' OR (state = 'queued' AND factory_version IS NOT NULL) THEN 'started'
     WHEN state IN ('waiting', 'stuck', 'failed') THEN 'needs you'
+    WHEN state = 'done' AND pull_request IS NOT NULL THEN 'in review'
     WHEN state = 'done' THEN 'done'
     ELSE ''
   END`
@@ -98,6 +103,7 @@ function toTask(row: Row): Task {
     ...(row.factory_version !== null ? { factoryVersion: row.factory_version as string } : {}),
     ...(row.branch !== null ? { branch: row.branch as string } : {}),
     ...(row.base_commit !== null ? { baseCommit: row.base_commit as string } : {}),
+    ...(row.pull_request !== null ? { pullRequest: row.pull_request as string } : {}),
     position: row.position as number,
   }
 }
@@ -205,16 +211,16 @@ export class TaskStore {
 
   /** Records what happened to a task and its new state, all or nothing. */
   record(id: number, change: TaskChange): Task {
-    const { events = [], state, reason, factoryVersion, branch, baseCommit } = this.redactor.json(change)
+    const { events = [], state, reason, factoryVersion, branch, baseCommit, pullRequest } = this.redactor.json(change)
     const task = this.transaction(() => {
       const before = this.require(id)
       const at = new Date().toISOString()
       this.db
         .prepare(
           `UPDATE tasks SET factory_version = COALESCE(?, factory_version), branch = COALESCE(?, branch),
-             base_commit = COALESCE(?, base_commit) WHERE id = ?`,
+             base_commit = COALESCE(?, base_commit), pull_request = COALESCE(?, pull_request) WHERE id = ?`,
         )
-        .run(factoryVersion ?? null, branch ?? null, baseCommit ?? null, id)
+        .run(factoryVersion ?? null, branch ?? null, baseCommit ?? null, pullRequest ?? null, id)
       for (const event of events) this.append(id, at, event)
 
       if (state !== undefined && (state !== before.state || reason !== before.reason)) {

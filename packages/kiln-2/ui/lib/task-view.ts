@@ -36,6 +36,9 @@ export function sourceLabel({ source, dedupeKey }: Pick<Task, 'source' | 'dedupe
   return `${name} ${dedupeKey.replace(`${source}:`, '')}`
 }
 
+/** `https://github.com/me/app/pull/12` is `Pull request #12`. */
+export const pullRequestLabel = (url: string) => `Pull request #${url.split('/').at(-1)}`
+
 /** The agent doesn't always report a price, so tokens stand in for it. */
 export function costLabel({ usd, tokens }: Usage): string {
   if (usd !== undefined) return usd > 0 && usd < 0.01 ? '< $0.01' : `$${usd.toFixed(2)}`
@@ -231,6 +234,8 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
       return { who: entry.by, text: `${entry.visit ? `Had ${visitLabel(entry.visit)} done again` : 'Tried again'}.${entry.note ? ` ${entry.note}` : ''}` }
     case 'rounds.added':
       return { who: entry.by, text: `Allowed ${roundsLabel(entry.rounds)}.${entry.note ? ` ${entry.note}` : ''}` }
+    case 'pull_request.opened':
+      return { who: 'Kiln', text: `Opened ${entry.draft ? 'a draft pull request' : 'a pull request'}: ${entry.url}` }
     case 'state': {
       if (entry.to === 'waiting' || entry.to === 'rejected' || entry.to === 'queued') return undefined
       // A failed stage has its own line. A failure outside any stage has only this one.

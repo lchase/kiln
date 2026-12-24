@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { HistoryEntry, StageSummary, Task, TaskSummary } from '../../src/task.js'
-import { costLabel, describeEntry, durationLabel, listLabel, openApproval, outputsOf, pathOf, sourceLabel, totals, triesOf, visitLabel, whenLabel, whyClosed } from '../../ui/lib/task-view.js'
+import { costLabel, describeEntry, durationLabel, listLabel, openApproval, outputsOf, pathOf, pullRequestLabel, sourceLabel, totals, triesOf, visitLabel, whenLabel, whyClosed } from '../../ui/lib/task-view.js'
 
 const NOW = new Date(2026, 11, 23, 14, 30)
 const at = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000).toISOString()
@@ -18,6 +18,13 @@ describe('labels', () => {
     expect(sourceLabel({ source: 'manual', dedupeKey: 'manual:abc' })).toBe('Added here')
     expect(sourceLabel({ source: 'jira', dedupeKey: 'jira:KILN-12' })).toBe('Jira KILN-12')
     expect(sourceLabel({ source: 'github', dedupeKey: 'github:me/app#12' })).toBe('GitHub me/app#12')
+  })
+
+  it('names a pull request by its number', () => {
+    const url = 'https://github.com/me/app/pull/12'
+    expect(pullRequestLabel(url)).toBe('Pull request #12')
+    expect(describeEntry(entry({ type: 'pull_request.opened', url, draft: true }))?.text).toBe(`Opened a draft pull request: ${url}`)
+    expect(describeEntry(entry({ type: 'pull_request.opened', url, draft: false }))?.text).toBe(`Opened a pull request: ${url}`)
   })
 
   it('lists words as a sentence does', () => {

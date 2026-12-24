@@ -16,6 +16,8 @@ const child = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); s
   detached: !args.includes('--same-group'),
   stdio: 'ignore',
 })
+// The names of what an agent could see.
+writeFileSync('env.json', JSON.stringify(Object.keys(process.env)))
 writeFileSync('child.pid', String(child.pid))
 journal({ t: 'run.started', workflow: 'fake', inputHash: '', adapter: 'mock', isolation: 'none', pid: process.pid })
 

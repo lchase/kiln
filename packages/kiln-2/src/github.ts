@@ -1,0 +1,122 @@
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { SourceDownError } from './sources/source.js'
+
+const TIMEOUT_MS = 20_000
+
+/** GitHub answered, but not with what Kiln asked for. */
+export class RefusedError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+
+export interface GitHubAccess {
+  api?: string
+  /** Where its repositories are. */
+  web?: string
+  token?: () => Promise<string | undefined>
+}
+
+const TOKEN_NAMES = ['GH_TOKEN', 'GITHUB_TOKEN']
+
+/** The environment for anything that agents come near. */
+export const withoutTokens = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
+  Object.fromEntries(Object.entries(env).filter(([name]) => !TOKEN_NAMES.includes(name)))
+
+/** Kiln's own access to GitHub. Agents never get it. */
+export class GitHubApi {
+  readonly web: string
+  readonly #api: string
+  readonly #findToken: () => Promise<string | undefined>
+  #token: string | undefined
+
+  constructor({ api = 'https://api.github.com', web = 'https://github.com', token = findToken }: GitHubAccess = {}) {
+    this.web = web
+    this.#api = api
+    this.#findToken = token
+  }
+
+  async token(): Promise<string> {
+    this.#token ??= await this.#findToken()
+    if (this.#token) return this.#token
+    throw new SourceDownError('Kiln has no access to GitHub. Run "gh auth login", or start Kiln with GITHUB_TOKEN set.')
+  }
+
+  /** Throws `RefusedError` when GitHub says no, and `SourceDownError` when it can't be used at all. */
+  async ask<T>(target: string, signal: AbortSignal, { method = 'GET', body: sent }: { method?: string; body?: object } = {}): Promise<T> {
+    const token = await this.token()
+    let res: Response
+    let body: unknown
+    try {
+      res = await fetch(this.#api + target, {
+        method,
+        ...(sent ? { body: JSON.stringify(sent) } : {}),
+        headers: {
+          accept: 'application/vnd.github+json',
+          authorization: `Bearer ${token}`,
+          'user-agent': 'kiln2',
+          'x-github-api-version': '2022-11-28',
+        },
+        signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
+      })
+      body = await res.json().catch((err: unknown) => {
+        // An error page isn't JSON. Its status says enough.
+        if (res.ok) throw err
+      })
+    } catch {
+      throw new SourceDownError("GitHub can't be reached. Check your connection, or https://www.githubstatus.com.")
+    }
+    if (res.ok) return body as T
+
+    if (res.status === 401) {
+      // Look for a new one next time.
+      this.#token = undefined
+      throw new SourceDownError('GitHub refused your credentials. They may have expired. Run "gh auth login", or start Kiln with a new GITHUB_TOKEN.')
+    }
+    if (res.status >= 500) throw new SourceDownError(`GitHub has a problem of its own (it answered ${res.status}).`)
+    const retryAt = limitEnds(res)
+    if (retryAt) throw new SourceDownError('GitHub takes no more requests for now, because its limit is used up.', retryAt)
+    const { message, errors = [] } = (body ?? {}) as { message?: string; errors?: { message?: string }[] }
+    // The first is often only "Validation Failed".
+    const why = [message, ...errors.map((error) => error.message)].filter(Boolean).join('. ')
+    throw new RefusedError(res.status, `GitHub answered ${res.status}${why ? `: ${why}` : ''}`)
+  }
+}
+
+/** Undefined when GitHub doesn't have it, or no longer. */
+export async function orNone<T>(answer: Promise<T>): Promise<T | undefined> {
+  try {
+    return await answer
+  } catch (err) {
+    // 410: the issue was deleted.
+    if (err instanceof RefusedError && (err.status === 404 || err.status === 410)) return undefined
+    throw err
+  }
+}
+
+/** When GitHub will answer again, if this is its rate limit. */
+function limitEnds({ status, headers }: Response): Date | undefined {
+  if (status !== 403 && status !== 429) return undefined
+  const seconds = Number(headers.get('retry-after'))
+  if (seconds > 0) return new Date(Date.now() + seconds * 1000)
+  const reset = Number(headers.get('x-ratelimit-reset'))
+  if (headers.get('x-ratelimit-remaining') === '0' && reset > 0) return new Date(reset * 1000)
+  return status === 429 ? new Date(Date.now() + 60_000) : undefined
+}
+
+/** The same places the GitHub CLI looks, then the CLI's own login. */
+async function findToken(): Promise<string | undefined> {
+  const fromEnv = TOKEN_NAMES.map((name) => process.env[name]).find(Boolean)
+  if (fromEnv) return fromEnv
+  try {
+    const { stdout } = await promisify(execFile)('gh', ['auth', 'token'])
+    return stdout.trim() || undefined
+  } catch {
+    // Not installed, or not signed in.
+    return undefined
+  }
+}

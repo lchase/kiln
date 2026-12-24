@@ -10,7 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { useNow, useTask } from '@/lib/api'
 import { Link } from '@/lib/router'
 import {
-  costLabel, describeEntry, durationLabel, openApproval, outputsOf, pathOf, sourceLabel, stateLabel, stateTone,
+  costLabel, describeEntry, durationLabel, openApproval, outputsOf, pathOf, pullRequestLabel, sourceLabel, stateLabel, stateTone,
   tokensLabel, visitLabel, whenLabel, type PathStep,
 } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
@@ -44,6 +44,11 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
           <span>{sourceLabel(summary)}</span>
         )}
         <span>{summary.repo}</span>
+        {summary.pullRequest && (
+          <a href={summary.pullRequest} target="_blank" rel="noreferrer" className="underline underline-offset-4">
+            {pullRequestLabel(summary.pullRequest)}
+          </a>
+        )}
         <span>added {whenLabel(summary.createdAt, now)}</span>
       </PageHeader>
       <Outcome task={summary} />

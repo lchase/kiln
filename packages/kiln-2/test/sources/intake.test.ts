@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRedactor } from '../../src/redact.js'
+import { GitHubApi } from '../../src/github.js'
 import { GitHubIssues } from '../../src/sources/github.js'
 import { Intake, type IntakeOptions } from '../../src/sources/intake.js'
 import { SourceDownError, type Source, type SourceItem } from '../../src/sources/source.js'
@@ -108,7 +109,7 @@ async function githubWorld(): Promise<World> {
     else issues.push(issue)
   }
   return {
-    source: new GitHubIssues({ label: 'ready', statusLabels: STATUS_LABELS, api: github.url, token: async () => github.token }),
+    source: new GitHubIssues({ label: 'ready', statusLabels: STATUS_LABELS, github: new GitHubApi({ api: github.url, token: async () => github.token }) }),
     key: (number) => `${REPO}#${number}`,
     put(number, { title, text, ready = true, blockedBy, blockerDone } = {}) {
       put({ number, title, body: text, labels: ready ? ['ready'] : [], blockedBy: blockedBy === undefined ? [] : [`${REPO}#${blockedBy}`] })
@@ -236,6 +237,14 @@ describe.each([
       await vi.waitFor(() => expect(world.shown(1)).toBe(shown))
     }
     await vi.waitFor(() => expect(statusOf(intake).updates).toEqual({ supported: PROGRESS, unsent: 0, problems: [] }))
+  })
+
+  it('is told that a task with a pull request is in review', async () => {
+    world.put(1)
+    intakeOf([world.source]).start()
+    await vi.waitFor(() => expect(store.list()).toHaveLength(1))
+    store.record(1, { state: 'done', pullRequest: 'https://github.com/me/app/pull/2' })
+    await vi.waitFor(() => expect(world.shown(1)).toBe('in review'))
   })
 
   it('shows no status any more when the task was cancelled', async () => {

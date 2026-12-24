@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { blockersInText } from '../../src/sources/blockers.js'
+import { GitHubApi } from '../../src/github.js'
 import { GitHubIssues, type GitHubOptions } from '../../src/sources/github.js'
 import { SourceDownError } from '../../src/sources/source.js'
 import { startFakeGitHub } from './fake-github.js'
@@ -12,7 +13,7 @@ describe('GitHubIssues', () => {
   let source: GitHubIssues
   beforeEach(async () => {
     github = await startFakeGitHub({ [REPO]: [] })
-    source = new GitHubIssues({ label: 'ready', api: github.url, token: async () => github.token })
+    source = new GitHubIssues({ label: 'ready', github: new GitHubApi({ api: github.url, token: async () => github.token }) })
   })
   afterEach(() => github.close())
 
@@ -73,7 +74,7 @@ describe('GitHubIssues', () => {
     expect((await downWith()).message).toContain('gh auth login')
     expect(github.asked).toEqual([])
 
-    source = new GitHubIssues({ label: 'ready', api: github.url, token: async () => current })
+    source = new GitHubIssues({ label: 'ready', github: new GitHubApi({ api: github.url, token: async () => current }) })
     github.token = good
     let current = 'expired-token'
     const refused = await downWith()
@@ -92,7 +93,7 @@ describe('GitHubIssues', () => {
     github.broken = { status: 429, headers: { 'retry-after': '30' } }
     expect((await downWith()).retryAt).toBeInstanceOf(Date)
 
-    source = new GitHubIssues({ label: 'ready', api: 'http://127.0.0.1:1', token: async () => 'x' })
+    source = new GitHubIssues({ label: 'ready', github: new GitHubApi({ api: 'http://127.0.0.1:1', token: async () => 'x' }) })
     expect((await downWith()).message).toContain("can't be reached")
   })
 })
@@ -106,7 +107,7 @@ describe('status labels', () => {
   })
   afterEach(() => github.close())
   const reportOf = (options: Partial<GitHubOptions> = { statusLabels }) =>
-    new GitHubIssues({ label: 'ready', api: github.url, token: async () => github.token, ...options }).report
+    new GitHubIssues({ label: 'ready', github: new GitHubApi({ api: github.url, token: async () => github.token }), ...options }).report
 
   it('are off without names for them', () => {
     expect(reportOf({})).toBeUndefined()

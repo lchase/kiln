@@ -1,5 +1,10 @@
-import { createServer, type IncomingMessage } from 'node:http'
+import { execFile, execFileSync, spawn } from 'node:child_process'
+import { mkdtempSync } from 'node:fs'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { promisify } from 'node:util'
 
 export interface FakeIssue {
   number: number
@@ -13,6 +18,16 @@ export interface FakeIssue {
   blockedBy?: string[]
 }
 
+export interface FakePullRequest {
+  number: number
+  title: string
+  body: string
+  head: string
+  base: string
+  draft: boolean
+  sha: string
+}
+
 /** The few GitHub questions that Kiln asks, answered from memory in GitHub's own shapes. */
 export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
   const github = {
@@ -21,6 +36,26 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
     writers: ['lawrence'],
     /** When set, every answer is this. */
     broken: undefined as { status: number; headers?: Record<string, string>; body?: string } | undefined,
+    pulls: [] as FakePullRequest[],
+    hasDrafts: true,
+    refusesPull: false,
+    /** Opens the pull request, then loses the connection before the answer. */
+    losesAnswer: false,
+    /** Called once a pull request is there, before the answer. */
+    onOpened: () => {},
+    /** Refuses every push, with these words. */
+    refusesPush: undefined as string | undefined,
+    /** Where its repositories are, for `git`. */
+    root: mkdtempSync(path.join(tmpdir(), 'kiln2-github-')),
+    /** Puts a repository there. */
+    host(repo: string, from: string) {
+      const to = path.join(github.root, `${repo}.git`)
+      execFileSync('git', ['clone', '--quiet', '--bare', from, to])
+      execFileSync('git', ['-C', to, 'config', 'http.receivepack', 'true'])
+      github.repos[repo] ??= []
+    },
+    git: (repo: string, ...args: string[]) => execFileSync('git', ['-C', path.join(github.root, `${repo}.git`), ...args], { encoding: 'utf8' }).trim(),
+    branches: (repo: string) => github.git(repo, 'branch', '--list', '--format=%(refname:short)', 'kiln2/*').split('\n').filter(Boolean),
     asked: [] as string[],
     /** Everything Kiln changed, such as `POST /repos/…`. */
     written: [] as string[],
@@ -44,11 +79,23 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
     return issue && toJson(repo, issue)
   }
 
-  const answer = (url: URL): unknown => {
+  const pullToJson = (repo: string, { number, draft, sha }: FakePullRequest) => ({ number, html_url: `https://github.com/${repo}/pull/${number}`, draft, head: { sha } })
+  const branchesOf = async (repo: string, prefix: string) => {
+    const { stdout } = await promisify(execFile)('git', ['-C', path.join(github.root, `${repo}.git`), 'for-each-ref', '--format=%(refname) %(objectname)'])
+    return stdout.split('\n').flatMap((line) => {
+      const [ref, sha] = line.split(' ')
+      return ref?.startsWith(`refs/heads/${prefix}`) ? [{ ref, object: { sha } }] : []
+    })
+  }
+
+  const answer = async (url: URL): Promise<unknown> => {
     const [, , owner, name, kind, id, more] = url.pathname.split('/').map(decodeURIComponent)
     const repo = `${owner}/${name}`
     const issues = github.repos[repo]
     if (!issues) return undefined
+    if (kind === undefined) return { default_branch: github.git(repo, 'symbolic-ref', '--short', 'HEAD') }
+    if (kind === 'git') return branchesOf(repo, url.pathname.split('/heads/')[1] ?? '')
+    if (kind === 'pulls') return github.pulls.filter(({ head }) => `${owner}:${head}` === url.searchParams.get('head')).map((pull) => pullToJson(repo, pull))
     if (kind === 'collaborators' && more === 'permission') return { permission: github.writers.includes(id ?? '') ? 'write' : 'read' }
     if (kind !== 'issues') return undefined
     if (id === undefined) {
@@ -78,15 +125,65 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
     return issue.labels.map((other) => ({ name: other }))
   }
 
+  /** A new pull request, or the status and words of the refusal. */
+  const open = async (repo: string, req: IncomingMessage) => {
+    let text = ''
+    for await (const chunk of req) text += String(chunk)
+    const pull = JSON.parse(text) as Omit<FakePullRequest, 'number' | 'sha'>
+    const refuse = (message: string) => ({ status: 422, body: { message: 'Validation Failed', errors: [{ message }] } })
+    if (github.refusesPull) return { status: 403, body: { message: 'Resource not accessible by personal access token' } }
+    if (pull.draft && !github.hasDrafts) return { status: 422, body: { message: 'Draft pull requests are not supported in this repository.' } }
+    if (github.pulls.some(({ head }) => head === pull.head)) return refuse(`A pull request already exists for ${pull.head}.`)
+    const [branch] = (await branchesOf(repo, pull.head)).filter(({ ref }) => ref === `refs/heads/${pull.head}`)
+    if (!branch) return refuse('head is invalid')
+    const opened = { ...pull, number: github.pulls.length + 1, sha: branch.object.sha ?? '' }
+    github.pulls.push(opened)
+    return { status: 201, body: pullToJson(repo, opened) }
+  }
+
+  /** `git fetch` is open to all, and `git push` needs the token. */
+  const serveGit = (req: IncomingMessage, res: ServerResponse, url: URL) => {
+    const isPush = `${url.pathname}${url.search}`.includes('git-receive-pack')
+    if (isPush && req.headers.authorization !== `Basic ${Buffer.from(`x-access-token:${github.token}`).toString('base64')}`) {
+      return void res.writeHead(401, { 'www-authenticate': 'Basic realm="GitHub"' }).end()
+    }
+    if (isPush && github.refusesPush) return void res.writeHead(403, { 'content-type': 'text/plain' }).end(github.refusesPush)
+    const env = {
+      ...process.env,
+      GIT_PROJECT_ROOT: github.root, GIT_HTTP_EXPORT_ALL: '1', REMOTE_USER: 'kiln', REQUEST_METHOD: req.method,
+      PATH_INFO: url.pathname, QUERY_STRING: url.search.slice(1), CONTENT_TYPE: req.headers['content-type'] ?? '',
+      HTTP_CONTENT_ENCODING: req.headers['content-encoding'] ?? '', GIT_PROTOCOL: String(req.headers['git-protocol'] ?? ''),
+    }
+    const backend = spawn('git', ['http-backend'], { env, stdio: ['pipe', 'pipe', 'ignore'] })
+    backend.stdin.on('error', () => {})
+    req.pipe(backend.stdin)
+    const chunks: Buffer[] = []
+    backend.stdout.on('data', (chunk: Buffer) => chunks.push(chunk))
+    backend.on('close', () => {
+      const out = Buffer.concat(chunks)
+      const end = out.indexOf('\r\n\r\n')
+      const headers = Object.fromEntries(out.subarray(0, end).toString().split('\r\n').map((line) => line.split(': ') as [string, string]))
+      const { Status: status = '200', ...rest } = headers
+      res.writeHead(Number.parseInt(status, 10), rest).end(out.subarray(end + 4))
+    })
+  }
+
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost')
+    if (!url.pathname.startsWith('/repos/')) return serveGit(req, res, url)
     github.asked.push(url.pathname)
     const send = (status: number, body: unknown, headers: Record<string, string> = {}) =>
       res.writeHead(status, { 'content-type': 'application/json', ...headers }).end(typeof body === 'string' ? body : JSON.stringify(body))
     if (github.broken) return void send(github.broken.status, github.broken.body ?? { message: 'broken' }, github.broken.headers)
     if (req.headers.authorization !== `Bearer ${github.token}`) return void send(401, { message: 'Bad credentials' })
     if (req.method !== 'GET') github.written.push(`${req.method} ${decodeURIComponent(url.pathname)}`)
-    const body = req.method === 'GET' ? answer(url) : await write(req, url)
+    if (req.method === 'POST' && url.pathname.endsWith('/pulls')) {
+      const { status, body } = await open(url.pathname.split('/').slice(2, 4).join('/'), req)
+      github.onOpened()
+      if (github.losesAnswer) return void res.destroy()
+      return void send(status, body)
+    }
+    const body = req.method === 'GET' ? await answer(url) : await write(req, url)
     if (body === undefined) send(404, { message: 'Not Found' })
     else send(200, body)
   })
