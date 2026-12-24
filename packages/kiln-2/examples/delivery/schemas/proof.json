@@ -1,0 +1,20 @@
+{
+  "type": "object",
+  "required": ["entries"],
+  "additionalProperties": false,
+  "properties": {
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["criterion", "shows", "files"],
+        "additionalProperties": false,
+        "properties": {
+          "criterion": { "type": "string" },
+          "shows": { "description": "Why this shows that the criterion is met.", "type": "string", "minLength": 1 },
+          "files": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    }
+  }
+}

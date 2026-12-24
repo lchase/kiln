@@ -42,6 +42,25 @@
           "type": "string",
           "minLength": 1
         },
+        "checks": {
+          "description": "What Kiln finds out itself about the stage's answer. A false claim goes back to the agent.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "description": "One of: `every` with `in`, `changed`, `exists` with or without `line`, `handedOver`. Each value is a field, `<output>.<field>`.",
+            "type": "object",
+            "additionalProperties": false,
+            "minProperties": 1,
+            "properties": {
+              "every": { "description": "A field that another stage filled.", "type": "string", "minLength": 1 },
+              "in": { "description": "Must hold every value of `every`, and no others.", "type": "string", "minLength": 1 },
+              "changed": { "description": "Files that the stage says it changed.", "type": "string", "minLength": 1 },
+              "exists": { "description": "Files that must exist.", "type": "string", "minLength": 1 },
+              "line": { "description": "A line that must exist in the file beside it.", "type": "string", "minLength": 1 },
+              "handedOver": { "description": "Files that must be among those the stage handed over.", "type": "string", "minLength": 1 }
+            }
+          }
+        },
         "artifacts": {
           "description": "What the stage must produce. Kiln checks each output against its schema.",
           "type": "object",

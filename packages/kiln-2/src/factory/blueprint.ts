@@ -1,4 +1,5 @@
 import { Ajv2020 } from 'ajv/dist/2020.js'
+import { fieldMismatch, parseCheck, type Check, type Field, type RawCheck } from './checks.js'
 import { UnusablePathError, type FactoryFiles } from './files.js'
 import type { Problem } from './problem.js'
 import { isSchema, parseRule, ruleMismatch, type Rule } from './rules.js'
@@ -12,6 +13,7 @@ const MAX_QUESTIONS = 3
 /** What `x-kiln` can hold on a stage with a prompt. */
 interface StageKeys {
   artifacts?: Record<string, { schema: string }>
+  checks?: RawCheck[]
   files?: string
   maxQuestions?: number
 }
@@ -63,6 +65,10 @@ class BlueprintReader {
   readonly #stageNames = new Set<string>()
   /** For each worker that leads a group, the workers that lead groups inside it. */
   readonly #leads = new Map<string, Set<string>>()
+  /** Every output of the blueprint, by name. */
+  readonly #outputs = new Map<string, JsonSchema[]>()
+  /** Fields of other stages' outputs, which may be read later than the check that names them. */
+  readonly #sources: { field: Field; at: Path }[] = []
   readonly #foreman: string | undefined
 
   constructor(
@@ -80,7 +86,9 @@ class BlueprintReader {
     if (this.#foreman !== undefined && !isShared(blueprint.worker) && blueprint.worker !== this.#foreman) {
       this.#problem([...at, 'worker'], `must be the foreman, "${this.#foreman}"`)
     }
-    return this.#group(blueprint, at, true)
+    const workflow = this.#group(blueprint, at, true)
+    for (const { field, at } of this.#sources) this.#checkField(field, ['string', 'integer'], this.#outputs, at)
+    return workflow
   }
 
   #problem(at: Path, message: string): void {
@@ -159,9 +167,10 @@ class BlueprintReader {
         this.#problem([...at, 'x-kiln', 'artifacts', artifact.name], 'needs another name, because an agent asks you something under this one')
       }
       addOutput(outputs, artifact)
+      addOutput(this.#outputs, artifact)
     }
     const prompt = this.#prompt(raw.prompt, [...at, 'prompt'])
-    return { ...base, kind: 'work', worker, prompt, artifacts, files: kiln?.files, maxQuestions: kiln?.maxQuestions ?? MAX_QUESTIONS, to: routes() }
+    return { ...base, kind: 'work', worker, prompt, artifacts, checks: this.#checks(kiln, artifacts, at), files: kiln?.files, maxQuestions: kiln?.maxQuestions ?? MAX_QUESTIONS, to: routes() }
   }
 
   #routes(raw: RawEdges, at: Path, siblings: string[], canEnd: boolean, outputs: Map<string, JsonSchema[]>): Route[] {
@@ -217,6 +226,41 @@ class BlueprintReader {
     } else problem = ruleMismatch(rule, schemas[0]!)
     if (problem) this.#problem(at, problem)
     return rule
+  }
+
+  #checks(kiln: StageKeys | undefined, artifacts: Artifact[], at: Path): Check[] {
+    const own = new Map(artifacts.map(({ name, schema }) => [name, [schema]]))
+    return (kiln?.checks ?? []).flatMap((raw, i) => {
+      const path = [...at, 'x-kiln', 'checks', i]
+      let check: Check
+      try {
+        check = parseCheck(raw)
+      } catch (err) {
+        this.#problem(path, (err as Error).message)
+        return []
+      }
+      const isKnown = this.#checkField(check.field, check.kind === 'every' ? ['string', 'integer'] : ['string'], own, path)
+      if (check.kind === 'every' && own.has(check.source.output)) this.#problem(path, `"${check.source.output}" is from this stage itself. "every" needs what another stage produced`)
+      else if (check.kind === 'every') this.#sources.push({ field: check.source, at: path })
+      if (isKnown && check.kind === 'exists' && check.line !== undefined) {
+        const beside = [...check.field.path.slice(0, -1), check.line]
+        this.#checkField({ ...check.field, path: beside, text: [check.field.output, ...beside].join('.') }, ['integer'], own, path)
+      }
+      if (check.kind === 'handedOver' && !kiln?.files) this.#problem(path, 'needs "files", or the stage hands nothing over')
+      return [check]
+    })
+  }
+
+  #checkField(field: Field, types: string[], outputs: Map<string, JsonSchema[]>, at: Path): boolean {
+    const schemas = outputs.get(field.output) ?? []
+    const problem =
+      schemas.length === 0
+        ? `${outputs === this.#outputs ? 'no stage' : 'this stage never'} produces "${field.output}"${outputs.size > 0 ? `. It can use: ${[...outputs.keys()].join(', ')}` : ''}`
+        : schemas.length > 1
+          ? `${schemas.length} stages produce "${field.output}", so the check can't tell which one is meant`
+          : fieldMismatch(field, schemas[0]!, types)
+    if (problem) this.#problem(at, problem)
+    return !problem
   }
 
   #artifacts(kiln: StageKeys | undefined, at: Path): Artifact[] {

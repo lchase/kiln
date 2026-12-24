@@ -1,0 +1,20 @@
+{
+  "type": "object",
+  "required": ["criteria", "missing"],
+  "additionalProperties": false,
+  "properties": {
+    "criteria": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "text"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "text": { "description": "The criterion, quoted from the ticket.", "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "missing": { "description": "What is missing or contradicts itself.", "type": "array", "items": { "type": "string" } }
+  }
+}

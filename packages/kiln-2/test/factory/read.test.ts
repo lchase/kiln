@@ -42,7 +42,7 @@ describe('the example factories', () => {
     const { notYet } = copyExample('delivery').load()
     expect(notYet).toContainEqual({
       file: 'factory.yaml',
-      line: 17,
+      line: 18,
       message: expect.stringContaining("can't let the foreman choose a route yet"),
     })
     expect(notYet.some(({ message }) => message.includes('at the same time'))).toBe(true)
@@ -119,23 +119,53 @@ describe('questions', () => {
   })
 })
 
+describe('checks', () => {
+  it('are read with the stage', () => {
+    const delivery = copyExample('delivery').load().workflow!.stages[1] as GroupStage
+    const proof = delivery.group.stages.at(-1) as WorkStage
+    expect(proof.checks).toMatchObject([
+      { kind: 'every', source: { output: 'ticket', path: ['criteria', 'id'] }, field: { output: 'proof', path: ['entries', 'criterion'] } },
+      { kind: 'handedOver', field: { text: 'proof.entries.files' } },
+    ])
+  })
+
+  it.each([
+    ['of an unknown kind', '{ changed: change.files }', '{ made: change.files }', /checks\[1\].*made/],
+    ['that mix two kinds', '{ changed: change.files }', '{ changed: change.files, exists: change.files }', /must be one of: \{ every, in \}/],
+    ['with half of a pair', 'every: ticket.criteria.id, in:', 'in:', /must be one of: \{ every, in \}/],
+    ['on something that is no field', 'changed: change.files', 'changed: change', /"change" isn't a field/],
+    ['on a field that is not defined', 'changed: change.files', 'changed: change.paths', /change doesn't define "paths"/],
+    ['on a field that holds no names', 'changed: change.files', 'changed: reading.gaps', /reading\.gaps must be string in its schema/],
+    ["on another stage's answer", 'changed: change.files', 'changed: ticket.missing', /this stage never produces "ticket"\. It can use: change, reading/],
+    ['against something nobody makes', 'every: ticket.', 'every: tickets.', /no stage produces "tickets"/],
+    ['against their own stage', 'every: ticket.criteria.id', 'every: proof.entries.criterion', /"proof" is from this stage itself/],
+    ['with a line from elsewhere', 'line: correctness.findings.line', 'line: correctness.line', /must be beside correctness\.findings\.file/],
+    ['with a line that is no number', 'line: correctness.findings.line', 'line: correctness.findings.problem', /correctness\.findings\.problem must be integer/],
+    ['on files that are never handed over', '            files: A screenshot, or the output of a command, for each criterion.\n', '', /needs "files"/],
+  ])('refuse checks %s', (_, from, to, expected) => {
+    const factory = copyExample('delivery')
+    factory.replace('factory.yaml', from, to)
+    expect(factory.problems()).toEqual([expect.stringMatching(expected)])
+  })
+})
+
 describe('mistakes in groups and routes', () => {
   it.each([
-    ['a misspelled Kiln key', 'maxVisits: 3', 'maxVisit: 3', /^factory\.yaml:46: .*maxVisit: isn't a known key/],
-    ['a rule on a field that is not defined', 'tests.failed', 'tests.failures', /^factory\.yaml:46: .*tests doesn't define "failures"/],
-    ['a rule on an output that is not defined', 'tests.failed', 'test.failed', /^factory\.yaml:46: .*nothing here produces "test"\. It can use: tests/],
-    ['a rule with a value that never happens', "correctness.verdict == 'changes'", "correctness.verdict == 'fail'", /^factory\.yaml:72: .*is never "fail"\. It can be "pass", "changes"/],
-    ['a rule that compares different types', 'tests.failed > 0', "tests.failed == 'none'", /^factory\.yaml:46: .*can't be compared with "none"/],
-    ['a rule it cannot read', 'tests.failed > 0', 'tests failed', /^factory\.yaml:46: .*isn't a rule/],
-    ['an answer an approval never gives', "'revise'", "'maybe'", /^factory\.yaml:99: .*is never "maybe"/],
+    ['a misspelled Kiln key', 'maxVisits: 3', 'maxVisit: 3', /^factory\.yaml:49: .*maxVisit: isn't a known key/],
+    ['a rule on a field that is not defined', 'tests.failed', 'tests.failures', /^factory\.yaml:49: .*tests doesn't define "failures"/],
+    ['a rule on an output that is not defined', 'tests.failed', 'test.failed', /^factory\.yaml:49: .*nothing here produces "test"\. It can use: tests/],
+    ['a rule with a value that never happens', "correctness.verdict == 'changes'", "correctness.verdict == 'fail'", /^factory\.yaml:79: .*is never "fail"\. It can be "pass", "changes"/],
+    ['a rule that compares different types', 'tests.failed > 0', "tests.failed == 'none'", /^factory\.yaml:49: .*can't be compared with "none"/],
+    ['a rule it cannot read', 'tests.failed > 0', 'tests failed', /^factory\.yaml:49: .*isn't a rule/],
+    ['an answer an approval never gives', "'revise'", "'maybe'", /^factory\.yaml:112: .*is never "maybe"/],
     ['a stage name used in two groups', '        proof:\n', '        finish:\n', /another group already has a stage with this name/],
-    ['the foreman inside a group', 'worker: delivery-lead\n          prompt', 'worker: foreman\n          prompt', /^factory\.yaml:37: .*the foreman can't work inside a group/],
-    ['a group led by a worker that already leads it', 'worker: review-lead', 'worker: delivery-lead', /^factory\.yaml:51: .*can't lead a group inside one that it already leads/],
-    ['a route out of its group', '          to: end\n      to: finish', '          to: finish\n      to: finish', /^factory\.yaml:86: .*"finish" isn't a stage in this group/],
+    ['the foreman inside a group', 'worker: delivery-lead\n          prompt', 'worker: foreman\n          prompt', /^factory\.yaml:40: .*the foreman can't work inside a group/],
+    ['a group led by a worker that already leads it', 'worker: review-lead', 'worker: delivery-lead', /^factory\.yaml:54: .*can't lead a group inside one that it already leads/],
+    ['a route out of its group', '          to: end\n      to: finish', '          to: finish\n      to: finish', /^factory\.yaml:99: .*"finish" isn't a stage in this group/],
     ['a parallel group with conditions', '              to: security', '              to:\n                - { stage: security, when: Always. }', /can't have conditions, because the group runs all its stages/],
     ['a Kiln key where it does nothing', 'name: Delivery', 'name: Delivery\nx-kiln: { parallel: true }', /^factory\.yaml:4: x-kiln: does nothing here/],
-    ['a fallback that is not last', "x-kiln: { if: security.verdict == 'changes', maxVisits: 3 }", 'x-kiln: { otherwise: true }', /^factory\.yaml:75: .*must be on the last route/],
-    ['a loop without a limit', 'if: tests.failed > 0, maxVisits: 3', 'if: tests.failed > 0', /^factory\.yaml:44: .*can go back to "build" forever/],
+    ['a fallback that is not last', "x-kiln: { if: security.verdict == 'changes', maxVisits: 3 }", 'x-kiln: { otherwise: true }', /^factory\.yaml:82: .*must be on the last route/],
+    ['a loop without a limit', 'if: tests.failed > 0, maxVisits: 3', 'if: tests.failed > 0', /^factory\.yaml:47: .*can go back to "build" forever/],
     ['a loop over plain routes', '          to: end\n      to: finish', '          to: reviews\n      to: finish', /can go back to "reviews" forever/],
   ])('reports %s', (_, from, to, expected) => {
     const factory = copyExample('delivery')
@@ -158,19 +188,19 @@ describe('mistakes in groups and routes', () => {
   it('rejects a rule after a route the foreman decides', () => {
     const factory = copyExample('delivery')
     factory.replace('factory.yaml', "x-kiln: { if: correctness.verdict == 'changes', maxVisits: 3 }", 'x-kiln: { maxVisits: 3 }')
-    expect(factory.problems()).toEqual([expect.stringMatching(/^factory\.yaml:75: .*must come before the routes the foreman decides/)])
+    expect(factory.problems()).toEqual([expect.stringMatching(/^factory\.yaml:82: .*must come before the routes the foreman decides/)])
   })
 
   it('rejects a rule that could mean the output of two stages', () => {
     const factory = copyExample('delivery')
     factory.replace('factory.yaml', 'security: { schema', 'correctness: { schema')
-    expect(factory.problems()).toContainEqual(expect.stringMatching(/:72: .*2 stages in this group produce "correctness"/))
+    expect(factory.problems()).toContainEqual(expect.stringMatching(/:79: .*2 stages in this group produce "correctness"/))
   })
 
   it('rejects a rule on a field that may be missing', () => {
     const factory = copyExample('delivery')
     factory.replace('schemas/tests.json', '["failed", "output"]', '["output"]')
-    expect(factory.problems()).toEqual([expect.stringMatching(/:46: .*tests\.failed is optional/)])
+    expect(factory.problems()).toEqual([expect.stringMatching(/:49: .*tests\.failed is optional/)])
   })
 
   it('finds a loop of workers leading each other through separate groups', () => {

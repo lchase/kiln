@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { BRANCH_PREFIX } from '../settings.js'
-import { commitAll, readAuthor, restoreGitFile, SAFE_GIT, type Author } from './commit.js'
+import { changedFiles, commitAll, readAuthor, restoreGitFile, SAFE_GIT, type Author } from './commit.js'
 import { stopProcessesWith } from './process-tree.js'
 
 export interface Worktree {
@@ -46,6 +46,11 @@ export class Repositories {
   /** Commits what a stage changed, in your name. Gives the branch's newest commit. */
   async commit(repo: string, worktree: string, message: string): Promise<string> {
     return commitAll(this.#copyOf(repo), worktree, message, await (this.#author ??= readAuthor()))
+  }
+
+  /** The files in a worktree that differ from the commit `since`. */
+  async changes(repo: string, worktree: string, since: string): Promise<string[]> {
+    return changedFiles(this.#copyOf(repo), worktree, since)
   }
 
   /** Call it before an agent starts, in case the one before changed where the worktree belongs. */

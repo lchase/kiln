@@ -1,3 +1,4 @@
+import type { Check } from './checks.js'
 import type { Problem } from './problem.js'
 import type { Rule } from './rules.js'
 
@@ -52,6 +53,8 @@ export interface WorkStage extends StageBase {
   worker: string
   prompt: string
   artifacts: Artifact[]
+  /** What Kiln finds out itself about its answer. */
+  checks: Check[]
   /** Which files it hands over besides that, in words. Without this, none. */
   files?: string
   /** How many questions its agents may ask in one task. */
