@@ -25,5 +25,5 @@ blueprint:
     build:
       worker: builder
       prompt: { file: stages/build.md }
-      outputs: The change, committed, with its tests.
+      outputs: The change, with its tests.
       to: end

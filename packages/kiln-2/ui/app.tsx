@@ -1,10 +1,11 @@
 import type { ReactNode } from 'react'
 import { needsYou } from '../src/task.js'
+import { SetupAlert } from '@/components/setup-alert'
 import { ThemePicker } from '@/components/theme-picker'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { useLiveTasks, useSources } from '@/lib/api'
+import { useLiveTasks, useSetup, useSources } from '@/lib/api'
 import { Link, usePath } from '@/lib/router'
 import { hasProblem } from '@/lib/task-view'
 import { InboxPage } from '@/pages/inbox'
@@ -17,6 +18,7 @@ export function App() {
   const path = usePath()
   const { tasks, connected } = useLiveTasks()
   const sources = useSources()
+  const setup = useSetup()
   const troubled = sources.data?.sources.filter(hasProblem).length ?? 0
   const waiting = tasks?.filter(({ state }) => needsYou(state)).length ?? 0
 
@@ -54,6 +56,7 @@ export function App() {
             <AlertDescription>What you see may be out of date. This page keeps trying to connect again.</AlertDescription>
           </Alert>
         )}
+        <SetupAlert problems={setup.data?.problems ?? []} />
         <Page path={path} tasks={tasks} sources={sources} />
       </main>
     </div>

@@ -83,6 +83,7 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
   const [, , collection, idText, action, ...rest] = pathname.split('/')
   if (collection === 'factory' && idText === undefined && req.method === 'GET') return readFactory(runner)
   if (collection === 'sources' && idText === undefined && req.method === 'GET') return { status: 200, body: { sources: intake?.status() ?? [] } }
+  if (collection === 'setup' && idText === undefined && req.method === 'GET') return { status: 200, body: { problems: runner?.setupProblems ?? [] } }
   if (collection !== 'tasks' || rest.length > 0) return error(404, 'Not found')
 
   if (req.method === 'POST') {

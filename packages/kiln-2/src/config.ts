@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
+import type { SandboxConfig } from './run/sandbox.js'
 import { Ajv2020, type JSONSchemaType } from 'ajv/dist/2020.js'
 
 /** Where work comes from, next to what you add by hand. A source that isn't here is off. */
@@ -24,6 +25,7 @@ export interface Config {
   tasksAtOnce?: number
   /** `mock` replays prepared answers and costs nothing. Default: `claude-code`. */
   adapter?: 'claude-code' | 'mock'
+  sandbox?: SandboxConfig
   sources?: SourcesConfig
 }
 
@@ -38,6 +40,17 @@ const SCHEMA: JSONSchemaType<Config> = {
     repos: { type: 'object', required: [], additionalProperties: { type: 'string', minLength: 1 }, nullable: true },
     tasksAtOnce: { type: 'integer', minimum: 1, nullable: true },
     adapter: { type: 'string', enum: ['claude-code', 'mock'], nullable: true },
+    sandbox: {
+      type: 'object',
+      required: [],
+      additionalProperties: false,
+      nullable: true,
+      properties: {
+        // Only names that shuru compares as they are. A pattern such as `*.com` would open more than it says.
+        allow: { type: 'array', items: { type: 'string', pattern: '^[a-z0-9-]+(\\.[a-z0-9-]+)+$' }, nullable: true },
+        checkpoint: { type: 'string', pattern: '^[\\w][\\w.-]*$', nullable: true },
+      },
+    },
     sources: {
       type: 'object',
       required: [],

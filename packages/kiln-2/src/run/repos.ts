@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { BRANCH_PREFIX } from '../settings.js'
+import { commitAll, readAuthor, restoreGitFile, SAFE_GIT, type Author } from './commit.js'
 import { stopProcessesWith } from './process-tree.js'
 
 export interface Worktree {
@@ -20,6 +21,7 @@ export class Repositories {
   /** Work on one copy happens one step at a time, because git locks it. */
   readonly #queues = new Map<string, Promise<unknown>>()
   readonly #cleaned = new Set<string>()
+  #author: Promise<Author> | undefined
 
   constructor(
     private readonly dir: string,
@@ -36,11 +38,23 @@ export class Repositories {
     return result
   }
 
+  /** Commits what a stage changed, in your name. Gives the branch's newest commit. */
+  async commit(repo: string, worktree: string, message: string): Promise<string> {
+    return commitAll(this.#copyOf(repo), worktree, message, await (this.#author ??= readAuthor()))
+  }
+
+  /** Call it before an agent starts, in case the one before changed where the worktree belongs. */
+  restore(repo: string, worktree: string): void {
+    restoreGitFile(this.#copyOf(repo), worktree)
+  }
+
+  readonly #copyOf = (repo: string) => path.join(this.dir, `${repo}.git`)
+
   async #create(repo: string, taskId: number, worktree: string, signal?: AbortSignal): Promise<Worktree> {
     if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || repo.split('/').some((part) => /^\.+$/.test(part))) {
       throw new Error(`"${repo}" isn't a repository name like owner/name`)
     }
-    const copy = path.join(this.dir, `${repo}.git`)
+    const copy = this.#copyOf(repo)
     const git = (...args: string[]) => runGit(copy, args, signal)
     await this.#cleanUp(copy)
     await this.#fetch(repo, copy, git)
@@ -64,7 +78,8 @@ export class Repositories {
     mkdirSync(path.dirname(worktree), { recursive: true })
     writeFileSync(unfinished, '')
     await git('worktree', 'prune')
-    await git('worktree', 'add', '--quiet', '-b', branch, worktree, main)
+    // The repository's own files could start your hooks and filters here, just as they could when Kiln commits.
+    await runGit(copy, [...SAFE_GIT.args, 'worktree', 'add', '--quiet', '-b', branch, worktree, main], signal, SAFE_GIT.env)
     rmSync(unfinished)
     return { path: worktree, branch, base: main }
   }
@@ -109,9 +124,9 @@ export class Repositories {
   }
 }
 
-async function runGit(cwd: string, args: string[], signal?: AbortSignal): Promise<string> {
+async function runGit(cwd: string, args: string[], signal?: AbortSignal, more: NodeJS.ProcessEnv = {}): Promise<string> {
   // A question from git would wait forever, since nobody is there to answer it.
-  const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' }
+  const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', ...more }
   try {
     const { stdout } = await promisify(execFile)('git', ['-C', cwd, ...args], { env, signal, maxBuffer: 1 << 26 })
     return stdout.trim()

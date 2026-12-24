@@ -14,8 +14,11 @@ A [factory folder](FACTORY.md) says which workers exist and which stages a task 
 
 ## Running a task
 
+Agents work in a [sandbox](#the-sandbox), which needs a Mac with Apple Silicon. `npx kiln2 setup` says what is missing on
+yours, with the commands to fix it. Until then, tasks stay in the queue and every page says why.
+
 > [!WARNING]
-> Agents run directly on your machine for now, with your permissions and no sandbox. Use a throwaway repository.
+> This is new and hardly tried with real agents. Use a throwaway repository.
 
 1. Copy [`examples/simple`](examples/simple) somewhere and put your repository in its `factory.yaml`.
 2. Create `~/.kiln2/config.json`, then start Kiln:
@@ -69,6 +72,28 @@ Each task gets a folder, `~/.kiln2/tasks/<id>`, with its git worktree and its ru
 You can stop and start Kiln at any time. Agents at work carry on without it, and it picks everything up again when it
 starts. It also compares its tasks with what is running once a minute, in case it missed something. A stage whose
 process died, for example because the computer restarted, fails its task with that reason, and you can go on from there.
+
+## The sandbox
+
+Every stage runs in its own small virtual machine, made by [shuru](https://github.com/superhq-ai/shuru) and thrown away
+afterwards. An agent in there:
+
+- Can change the files of its own task, and nothing else on your computer. Your home folder isn't there.
+- Can read Kiln's copy of the repository, which holds its history and the branches of other tasks for it.
+- Can reach Claude, and only the websites you allow.
+- Never sees your Claude token, only a stand-in that works for Claude's own address.
+- Can't commit. Kiln does that after each stage, from outside, in your name. It leaves out your git settings, hooks and
+  filters, because files from an agent could start them. Files in Git LFS stay pointers for that reason. A stage that
+  leaves another git repository in the folder fails.
+
+The system that agents start from has git, but no Node.js, Python or other languages. To add some, make a shuru
+checkpoint of your own from `kiln-agent` and name it in `config.json`:
+
+```json
+"sandbox": { "checkpoint": "my-tools", "allow": ["registry.npmjs.org"] }
+```
+
+`allow` takes exact names, so `example.com` doesn't include `www.example.com`. Restart Kiln after a change.
 
 ## Taking in GitHub issues
 

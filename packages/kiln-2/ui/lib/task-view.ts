@@ -220,7 +220,7 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
     case 'visit.started':
       return { who: visitLabel(entry.visit), text: entry.because ? `Started again. ${entry.because}` : 'Started.' }
     case 'visit.finished':
-      return { who: visitLabel(entry.visit), text: `Finished. Produced ${Object.keys(entry.output).join(', ')}.` }
+      return { who: visitLabel(entry.visit), text: `Finished. Produced ${Object.keys(entry.output).join(', ')}.${entry.commit ? ` Its changes are commit ${entry.commit.slice(0, 7)}.` : ''}` }
     case 'visit.failed':
       return { who: visitLabel(entry.visit), text: `Failed. ${entry.reason}` }
     case 'approval.opened':

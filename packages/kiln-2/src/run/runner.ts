@@ -3,10 +3,11 @@ import { createRunId, type AdapterId } from '@lchase/yak'
 import { FactoryLibrary } from '../factory/library.js'
 import { formatProblem } from '../factory/problem.js'
 import type { Factory, Group } from '../factory/types.js'
-import { ANSWERED, isFinal, type Answer, needsHelp, type FactorySummary, type Help, type HistoryEntry, type StageSummary, type Task, type TaskEvent, type TaskStore } from '../store.js'
+import { ANSWERED, isFinal, type Answer, needsHelp, type FactorySummary, type Help, type HistoryEntry, type StageSummary, type SetupProblem, type Task, type TaskEvent, type TaskStore } from '../store.js'
 import { nextStep, stagesInOrder, type NextStep } from './next.js'
 import { stagePrompt } from './prompt.js'
 import { Repositories } from './repos.js'
+import { checkSandbox, type SandboxConfig } from './sandbox.js'
 import { runVisit } from './visit.js'
 
 export interface RunnerOptions {
@@ -19,6 +20,9 @@ export interface RunnerOptions {
   repos?: Record<string, string>
   tasksAtOnce?: number
   adapter?: AdapterId
+  sandbox?: SandboxConfig
+  /** Says what keeps agents from running. Default: `checkSandbox`, except for the mock agent. */
+  checkSetup?: () => Promise<SetupProblem[]>
   /** How often the backup check runs. */
   checkEveryMs?: number
   /** Starts yak. Only tests set it. */
@@ -64,6 +68,12 @@ export class TaskRunner {
   readonly #repositories: Repositories
   readonly #limit: number
   readonly #active = new Map<number, { cancel: AbortController; ended: Promise<void> }>()
+  readonly #checkSetup: () => Promise<SetupProblem[]>
+  /** What the last check found. Undefined when it is to be checked again. */
+  #setup: SetupProblem[] | undefined
+  /** Shown while a new check runs. */
+  #lastProblems: SetupProblem[] = []
+  #checking = false
   #closed = false
   #timer: NodeJS.Timeout | undefined
 
@@ -73,6 +83,9 @@ export class TaskRunner {
     this.#library = new FactoryLibrary(opts.home)
     this.#repositories = new Repositories(path.join(opts.home, 'repos'), opts.repos)
     this.#limit = opts.tasksAtOnce ?? 3
+    this.#checkSetup = opts.checkSetup ?? (() => checkSandbox(opts.sandbox))
+    // The mock agent runs nothing, so it can go anywhere.
+    if (!opts.checkSetup && opts.adapter === 'mock') this.#setup = []
   }
 
   /** The newest valid factory. Throws when Kiln can't run it. */
@@ -109,6 +122,8 @@ export class TaskRunner {
   start(): void {
     this.wake()
     this.#timer = setInterval(() => {
+      // Fixed in the meantime, perhaps.
+      if (this.#setup?.length) this.#setup = undefined
       try {
         this.wake()
       } catch (err) {
@@ -127,12 +142,33 @@ export class TaskRunner {
     if (this.#closed) return
     // Tasks that were running when Kiln stopped come first, and already have their place.
     for (const task of this.#store.inState('running')) if (!this.#active.has(task.id)) this.#begin(task)
+    // Nothing new starts where agents can't be kept in their sandbox.
+    if (!this.#setup) return this.#lookAtSetup()
+    if (this.#setup.length > 0) return
     // Then tasks that already did some work, such as one whose approval was just answered.
     const queued = this.#store.inState('queued')
     for (const task of [...queued.filter((t) => t.factoryVersion), ...queued.filter((t) => !t.factoryVersion)]) {
       if (this.#active.size >= this.#limit) return
       if (!this.#active.has(task.id)) this.#begin(task)
     }
+  }
+
+  /** What keeps tasks from starting on this computer, as of the last check. */
+  get setupProblems(): SetupProblem[] {
+    return this.#setup ?? this.#lastProblems
+  }
+
+  #lookAtSetup(): void {
+    if (this.#checking) return
+    this.#checking = true
+    this.#checkSetup()
+      .catch((err: unknown) => [{ problem: `The sandbox couldn't be checked: ${err instanceof Error ? err.message : String(err)}` }])
+      .then((problems) => {
+        this.#checking = false
+        this.#setup = this.#lastProblems = problems
+        this.wake()
+      })
+      .catch((err: unknown) => console.error('checking the sandbox:', err))
   }
 
   /** Stops the task and everything running for it. False when it had already ended. */
@@ -285,13 +321,15 @@ export class TaskRunner {
       }
 
       const { visit, stage, sentBack, retryOf, note } = next
+      const { repo } = task
+      if (next.type === 'start') this.#repositories.restore(repo, worktree)
       const runId = next.type === 'running' ? next.runId : createRunId()
       // Saved before the run exists, so a crash right here can't lose or repeat it.
       if (next.type === 'start') this.#store.record(id, { events: [{ type: 'visit.started', visit, runId, because: retryOf ? undefined : sentBack?.reason }] })
 
       const worker = factory.workers.find(({ name }) => name === stage.worker)
       if (!worker) throw new Error(`there is no worker "${stage.worker}"`)
-      const result = await runVisit({
+      let result = await runVisit({
         visit,
         stage,
         round: roundOf(stage.name, visit, history),
@@ -301,10 +339,24 @@ export class TaskRunner {
         worktree,
         taskDir,
         adapter: this.#opts.adapter ?? 'claude-code',
+        sandbox: this.#opts.sandbox,
         command: this.#opts.command,
         signal,
       })
       if (this.#closed) return
+
+      let commit: string | undefined
+      if (result.status === 'finished') {
+        try {
+          // Done again after a stop right here, it finds nothing left to commit.
+          commit = await this.#repositories.commit(repo, worktree, `${stage.displayName ?? stage.name}: ${task.title}`)
+        } catch (err) {
+          result = { status: 'failed', usage: result.usage, reason: `${stage.name}: ${err instanceof Error ? err.message : String(err)}` }
+        }
+        if (this.#closed) return
+      }
+      // It may have failed because the sandbox did, so look before the next task starts.
+      if (result.status === 'failed' && this.#opts.adapter !== 'mock') this.#setup = undefined
 
       if (result.status === 'cancelled') this.#store.record(id, { state: 'cancelled' })
       else if (result.status === 'failed') {
@@ -312,7 +364,8 @@ export class TaskRunner {
         this.#store.record(id, { events: [{ type: 'visit.failed', visit, reason, usage }], state: 'failed', reason })
       } else {
         const { output, usage } = result
-        this.#store.record(id, { events: [{ type: 'visit.finished', visit, output, usage }] })
+        const changed = commit !== lastCommit(history, task) ? commit : undefined
+        this.#store.record(id, { events: [{ type: 'visit.finished', visit, output, usage, commit: changed }] })
       }
       if (result.status !== 'finished') return
     }
@@ -325,6 +378,10 @@ export class TaskRunner {
     return this.#store.record(task.id, { factoryVersion: factory.version, branch, baseCommit: base })
   }
 }
+
+/** The branch's newest commit before this visit. */
+const lastCommit = (history: HistoryEntry[], { baseCommit }: Task) =>
+  history.reduce((last, entry) => (entry.type === 'visit.finished' && entry.commit ? entry.commit : last), baseCommit)
 
 const isOpened = (history: HistoryEntry[], approval: string) =>
   history.some((entry) => entry.type === 'approval.opened' && entry.visit === approval)

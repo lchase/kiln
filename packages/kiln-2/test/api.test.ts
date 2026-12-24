@@ -127,6 +127,19 @@ describe('/api/tasks', () => {
     expect(await ask()).toMatchObject({ status: 422, body: { error: expect.stringContaining('secrets') } })
   })
 
+  it('tells the page what keeps agents from starting', async () => {
+    const read = async () => (await fetch(`${server.url}/api/setup`)).json()
+    expect(await read()).toEqual({ problems: [] })
+    await server.close()
+    const problems = [{ problem: "shuru isn't installed." }]
+    const runner = kiln.newRunner({ checkSetup: async () => problems })
+    runner.wake()
+    await new Promise((resolve) => setImmediate(resolve))
+    server = await startServer({ port: 0, uiDir: kiln.home, api: { store: kiln.store, runner, user: 'lawrence' } })
+    expect(await read()).toEqual({ problems })
+    runner.close()
+  })
+
   it('tells the page how the sources are doing', async () => {
     const ask = async (url: string) => (await (await fetch(`${url}/api/sources`)).json()) as { sources: unknown[] }
     expect(await ask(server.url)).toEqual({ sources: [] })

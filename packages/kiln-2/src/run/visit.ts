@@ -4,6 +4,7 @@ import { cancelRun, followRun, RunLaunchError, runDirFor, startRun, type Adapter
 import { Ajv2020 } from 'ajv/dist/2020.js'
 import type { WorkStage } from '../factory/types.js'
 import type { Usage } from '../store.js'
+import { sandboxStep, type SandboxConfig } from './sandbox.js'
 import { isAlive, stopProcessTree, waitForExit } from './process-tree.js'
 
 /** The spec has no list of tools per worker, so every worker gets these. */
@@ -24,6 +25,8 @@ export interface VisitOptions {
   /** Where the task's runs are kept, outside the worktree so an agent can't commit or delete them. */
   taskDir: string
   adapter: AdapterId
+  /** Where Claude Code runs. The mock agent runs nothing, so it needs none. */
+  sandbox?: SandboxConfig
   /** Starts yak. Only tests set it. */
   command?: [string, ...string[]]
   signal: AbortSignal
@@ -72,7 +75,7 @@ interface Followed {
 async function start(ref: RunRef, opts: VisitOptions): Promise<Followed> {
   const workflow = path.join(opts.taskDir, 'visits', `${opts.runId}.json`)
   mkdirSync(path.dirname(workflow), { recursive: true })
-  writeFileSync(workflow, JSON.stringify(visitWorkflow({ ...opts, name: workflowName(opts) })))
+  writeFileSync(workflow, JSON.stringify(visitWorkflow({ ...opts, sandbox: opts.adapter === 'mock' ? undefined : (opts.sandbox ?? {}), name: workflowName(opts) })))
   try {
     const run = await startRun({ ...ref, workflow, adapter: opts.adapter, input: { visit: opts.visit }, command: opts.command })
     return { ...run, wasAlive: true }
@@ -106,7 +109,7 @@ function workflowName({ adapter, stage, round, worktree }: VisitOptions): string
 }
 
 /** The one-step yak workflow for a visit. */
-export function visitWorkflow({ stage, prompt, model, name = stage.name }: Pick<VisitOptions, 'stage' | 'prompt' | 'model'> & { name?: string }): object {
+export function visitWorkflow({ stage, prompt, model, sandbox, name = stage.name }: Pick<VisitOptions, 'stage' | 'prompt' | 'model' | 'sandbox'> & { name?: string }): object {
   const [artifact] = stage.artifacts
   return {
     name,
@@ -121,6 +124,7 @@ export function visitWorkflow({ stage, prompt, model, name = stage.name }: Pick<
         agent: {
           prompt: { inline: escapeTemplate(prompt) },
           tools: TOOLS,
+          ...(sandbox ? sandboxStep(sandbox) : {}),
           ...(model !== undefined ? { model } : {}),
           ...(artifact ? { schema: { inline: withoutDialect(artifact.schema) } } : {}),
         },
