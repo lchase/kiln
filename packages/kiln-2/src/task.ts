@@ -3,7 +3,7 @@
 export type TaskState =
   | 'queued'
   | 'running'
-  /** An approval is open. */
+  /** An approval or a question is open. */
   | 'waiting'
   /** Kiln cannot go on without help, for example at a visit cap. */
   | 'stuck'
@@ -74,6 +74,9 @@ export type TaskEvent =
   | { type: 'visit.started'; visit: string; runId: string; because?: string }
   | { type: 'visit.finished'; visit: string; output: Record<string, unknown>; usage?: Usage; commit?: string }
   | { type: 'visit.failed'; visit: string; reason: string; usage?: Usage }
+  /** The visit ended with this question instead of a result. The stage goes on once you answer. */
+  | { type: 'question.asked'; visit: string; question: string; options: string[]; usage?: Usage }
+  | { type: 'question.answered'; visit: string; answer: string; by: string }
   /** `about` is the visit whose output is to be judged. */
   | { type: 'approval.opened'; visit: string; about: string; question: string }
   | { type: 'approval.answered'; visit: string; answer: Answer; by: string; note?: string }

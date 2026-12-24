@@ -57,6 +57,21 @@ describe('/api/tasks', () => {
     expect(history.filter((e: { visit?: string; type: string }) => e.type === 'visit.started' && e.visit === 'build#1')).toHaveLength(1)
   })
 
+  it("answers an agent's question once, and says what is wrong with a request", async () => {
+    const ask = { question: { text: 'CSV or JSON?', options: ['CSV', 'JSON'] } }
+    writeFileSync(path.join(kiln.repo, 'test', 'fixtures', 'plan', 'work.json'), JSON.stringify([{ output: ask }]))
+    kiln.git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-am', 'a question')
+    await call('', { repo: REPO, title: 'Fix export', text: '' })
+    await kiln.runner.idle()
+    const reply = { question: 'plan#1', answer: ' TOML ' }
+    expect((await call('/1/reply', { ...reply, answer: ' ' })).status).toBe(400)
+    expect((await call('/1/reply', { ...reply, question: 'build#1' })).status).toBe(409)
+    const both = await Promise.all([call('/1/reply', reply), call('/1/reply', reply)])
+    expect(both.map(({ status }) => status).sort()).toEqual([200, 409])
+    expect((await call('/1')).body.history).toContainEqual(expect.objectContaining({ type: 'question.answered', answer: 'TOML', by: 'lawrence' }))
+    await kiln.runner.idle()
+  })
+
   it('tries a failed task again, once, and says what is wrong with a request', async () => {
     writeFileSync(path.join(kiln.repo, 'test', 'fixtures', 'plan', 'work.json'), JSON.stringify([{ output: 'none' }]))
     kiln.git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-am', 'a wrong plan')

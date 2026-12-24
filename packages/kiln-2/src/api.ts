@@ -43,6 +43,22 @@ const ANSWER: JSONSchemaType<AnswerBody> = {
 }
 const isAnswer = new Ajv2020().compile(ANSWER)
 
+interface ReplyBody {
+  question: string
+  answer: string
+}
+
+const REPLY: JSONSchemaType<ReplyBody> = {
+  type: 'object',
+  required: ['question', 'answer'],
+  additionalProperties: false,
+  properties: {
+    question: { type: 'string', minLength: 1 },
+    answer: { type: 'string', pattern: '\\S' },
+  },
+}
+const isReply = new Ajv2020().compile(REPLY)
+
 interface RetryBody {
   position: number
   note?: string
@@ -115,6 +131,19 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
     if (!runner) return error(409, NOT_SET_UP)
     try {
       runner.answer(task.id, { approval: body.approval, answer: body.answer, by: user, note })
+    } catch (err) {
+      if (err instanceof ApprovalClosedError) return error(409, err.message)
+      throw err
+    }
+    return { status: 200, body: { task: store.get(task.id) } }
+  }
+  if (action === 'reply' && req.method === 'POST') {
+    const body = await readJson(req)
+    if (body instanceof BadBody) return body.answer
+    if (!isReply(body)) return error(400, 'A reply needs the "question", named by the visit that asked, and your "answer"')
+    if (!runner) return error(409, NOT_SET_UP)
+    try {
+      runner.reply(task.id, { question: body.question, answer: body.answer.trim(), by: user })
     } catch (err) {
       if (err instanceof ApprovalClosedError) return error(409, err.message)
       throw err

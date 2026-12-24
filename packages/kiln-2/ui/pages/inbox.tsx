@@ -3,13 +3,14 @@ import { needsHelp, needsYou, type TaskSummary } from '../../src/task.js'
 import { AnswerForm } from '@/components/answer-form'
 import { HelpForm } from '@/components/help-form'
 import { PageHeader } from '@/components/page-header'
+import { ReplyForm } from '@/components/reply-form'
 import { StageOutput } from '@/components/stage-output'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { useNow, useTask } from '@/lib/api'
 import { Link } from '@/lib/router'
-import { durationLabel, openApproval, outputsOf, sourceLabel, stateLabel, whyClosed } from '@/lib/task-view'
+import { durationLabel, openApproval, openQuestion, outputsOf, sourceLabel, stateLabel, whyClosed } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
 
 /** Everything that waits for you, the longest wait first, with one of them open. */
@@ -98,15 +99,16 @@ function Question({ task, now, onAnswered }: { task: TaskSummary; now: Date; onA
   if (!data) return null
 
   const approval = openApproval(data)
+  const asked = openQuestion(data)
   return (
     <Card className="min-w-0">
       <CardHeader>
-        <CardTitle className="text-lg leading-snug wrap-anywhere">{approval?.question ?? (data.help ? HELP_TITLES[data.task.state] : 'This no longer needs you')}</CardTitle>
+        <CardTitle className="text-lg leading-snug wrap-anywhere">{(approval ?? asked)?.question ?? (data.help ? HELP_TITLES[data.task.state] : 'This no longer needs you')}</CardTitle>
         <CardDescription>
           <Link href={`/tasks/${task.id}`} className="underline underline-offset-4">
             {task.title}
           </Link>
-          {(approval || data.help) && ` · waiting for ${waitedFor(task, now)}`}
+          {(approval || asked || data.help) && ` · waiting for ${waitedFor(task, now)}`}
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-5">
@@ -117,6 +119,8 @@ function Question({ task, now, onAnswered }: { task: TaskSummary; now: Date; onA
             ))}
             <AnswerForm key={approval.visit} taskId={task.id} approval={approval.visit} onAnswered={onAnswered} />
           </>
+        ) : asked ? (
+          <ReplyForm key={asked.visit} taskId={task.id} asked={asked} canEnd onAnswered={onAnswered} />
         ) : data.help ? (
           <>
             <Alert variant="destructive">

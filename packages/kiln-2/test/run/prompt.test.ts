@@ -1,3 +1,4 @@
+import { Ajv } from 'ajv'
 import { describe, expect, it } from 'vitest'
 import type { WorkStage } from '../../src/factory/types.js'
 import { nextStep } from '../../src/run/next.js'
@@ -6,7 +7,7 @@ import { visitWorkflow } from '../../src/run/visit.js'
 import type { HistoryEntry, Task } from '../../src/store.js'
 
 const stage = (name: string, to: string, more: Partial<WorkStage> = {}): WorkStage => ({
-  kind: 'work', name, worker: 'w', prompt: `Do ${name}.`, artifacts: [], gates: [], to: [{ to, otherwise: false }], ...more,
+  kind: 'work', name, worker: 'w', prompt: `Do ${name}.`, artifacts: [], maxQuestions: 3, gates: [], to: [{ to, otherwise: false }], ...more,
 })
 const entry = (event: object) => ({ position: 1, taskId: 1, at: '', ...event }) as HistoryEntry
 const plan = entry({ type: 'visit.finished', visit: 'plan#1', output: { plan: { steps: ['one'] } } })
@@ -54,9 +55,50 @@ describe('stagePrompt in a later round', () => {
   })
 })
 
+describe('questions', () => {
+  const answered = [
+    entry({ type: 'question.asked', visit: 'build#1', question: 'CSV or JSON?', options: ['CSV', 'JSON'] }),
+    entry({ type: 'question.answered', visit: 'build#1', answer: 'CSV', by: 'lawrence' }),
+  ]
+  const promptFor = (arrival: object, mayAsk: boolean) =>
+    stagePrompt({ title: 'Fix export', text: '' } as Task, { name: 'w', role: 'implement', prompt: '' }, stage('build', 'end'), answered, arrival, mayAsk)
+
+  it('gives the answer to the stage that asked, which goes on, and to every later one', () => {
+    expect(promptFor({ answered: true }, true)).toMatch(/Don't start over[\s\S]*CSV or JSON\?\n\nThe answer: CSV/)
+    const later = promptFor({}, true)
+    expect(later).toContain('The answer: CSV')
+    expect(later).not.toContain("Don't start over")
+  })
+
+  it('offers to ask only while the stage may', () => {
+    expect(promptFor({}, true)).toContain('stop and answer with only "question"')
+    expect(promptFor({}, false)).not.toContain('"question"')
+  })
+
+  const schemaOf = (mayAsk: boolean, more: Partial<WorkStage> = {}) => {
+    const wf = visitWorkflow({ stage: stage('build', 'end', more), prompt: '', mayAsk }) as { steps: { agent: { schema: { inline: object } } }[] }
+    return new Ajv({ strict: false }).compile(wf.steps[0]!.agent.schema.inline)
+  }
+
+  it('takes a result or a question, and never both or neither', () => {
+    const isValid = schemaOf(true)
+    const question = { text: 'CSV or JSON?', options: ['CSV', 'JSON'] }
+    expect([{ text: 'Done.' }, { question }].map((answer) => isValid(answer))).toEqual([true, true])
+    expect([{}, { text: 'Done.', question }, { question: { ...question, options: ['CSV'] } }].map((answer) => isValid(answer))).toEqual([false, false, false])
+    expect(schemaOf(false)({ question })).toBe(false)
+  })
+
+  it("keeps the references inside a stage's own schema working", () => {
+    const schema = { type: 'object', properties: { steps: { type: 'array', items: { $ref: '#/$defs/step' } } }, $defs: { step: { type: 'string' } } }
+    const isValid = schemaOf(true, { artifacts: [{ name: 'plan', file: 'plan.json', schema }] })
+    expect(isValid({ plan: { steps: ['one'] } })).toBe(true)
+    expect(isValid({ plan: { steps: [1] } })).toBe(false)
+  })
+})
+
 describe('visitWorkflow', () => {
   it('keeps braces in a ticket from being read as a yak placeholder', async () => {
-    const wf = visitWorkflow({ stage: stage('build', 'end'), prompt: 'Render {{ name }} and {{{x}}}' }) as {
+    const wf = visitWorkflow({ stage: stage('build', 'end'), prompt: 'Render {{ name }} and {{{x}}}', mayAsk: true }) as {
       steps: { agent: { prompt: { inline: string } } }[]
     }
     const { inline } = wf.steps[0]!.agent.prompt

@@ -22,6 +22,7 @@ Kiln adds these keys under `x-kiln`, so the file still passes the spec's own sch
 | `otherwise` | The last route     | Taken when no other route applies                                                                 |
 | `parallel`  | A group            | Runs all of its stages at the same time                                                           |
 | `artifacts` | A stage            | What it must produce, each with a JSON Schema file                                                |
+| `maxQuestions` | A stage         | How many questions its agents may ask you in one task. 3 without it, and 0 for none               |
 
 A rule compares one required field with a number, `true`, `false`, or text in quotes. On a stage it can read that
 stage's outputs, and on a group the outputs of the stages inside it. For an approval it reads `<approval>.answer`: `approve`,

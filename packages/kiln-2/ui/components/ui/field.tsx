@@ -13,12 +13,41 @@ function FieldGroup({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-function Field({ className, ...props }: React.ComponentProps<"div">) {
+function FieldSet({ className, ...props }: React.ComponentProps<"fieldset">) {
+  return (
+    <fieldset
+      data-slot="field-set"
+      className={cn("flex min-w-0 flex-col gap-3", className)}
+      {...props}
+    />
+  )
+}
+
+function FieldLegend({ className, ...props }: React.ComponentProps<"legend">) {
+  return (
+    <legend
+      data-slot="field-legend"
+      className={cn("mb-3 text-sm font-medium", className)}
+      {...props}
+    />
+  )
+}
+
+function Field({
+  className,
+  orientation = "vertical",
+  ...props
+}: React.ComponentProps<"div"> & { orientation?: "vertical" | "horizontal" }) {
   return (
     <div
       role="group"
       data-slot="field"
-      className={cn("group/field flex w-full flex-col gap-2", className)}
+      data-orientation={orientation}
+      className={cn(
+        "group/field flex w-full gap-2",
+        orientation === "vertical" ? "flex-col" : "flex-row items-start",
+        className
+      )}
       {...props}
     />
   )
@@ -47,4 +76,11 @@ function FieldDescription({ className, ...props }: React.ComponentProps<"p">) {
   )
 }
 
-export { Field, FieldGroup, FieldLabel, FieldDescription }
+export {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+}

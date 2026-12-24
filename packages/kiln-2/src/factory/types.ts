@@ -52,6 +52,8 @@ export interface WorkStage extends StageBase {
   worker: string
   prompt: string
   artifacts: Artifact[]
+  /** How many questions its agents may ask in one task. */
+  maxQuestions: number
 }
 
 export interface GroupStage extends StageBase {

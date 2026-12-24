@@ -6,6 +6,15 @@ import { checkSchema } from './schemas.js'
 import type { Artifact, Gate, Group, JsonSchema, Route, Stage, Worker } from './types.js'
 import { YamlSource, type Path } from './yaml-source.js'
 
+/** For a stage without a number of its own. */
+const MAX_QUESTIONS = 3
+
+/** What `x-kiln` can hold on a stage with a prompt. */
+interface StageKeys {
+  artifacts?: Record<string, { schema: string }>
+  maxQuestions?: number
+}
+
 const END = 'end'
 
 /** What Kiln records when an approval is answered. A reject ends the task, so no route sees it. */
@@ -140,14 +149,17 @@ class BlueprintReader {
 
     const worker = raw.worker ?? ''
     this.#checkWorker(worker, [...at, 'worker'], at.length === 3)
-    const artifacts = this.#artifacts(raw, at)
+    const kiln = this.#kilnKey<StageKeys>('stage', raw['x-kiln'], at)
+    const artifacts = this.#artifacts(kiln, at)
     for (const artifact of artifacts) {
       if (outputs.has(artifact.name)) {
         this.#problem([...at, 'x-kiln', 'artifacts', artifact.name], 'an approval in this stage has the same name')
+      } else if (artifact.name === 'question') {
+        this.#problem([...at, 'x-kiln', 'artifacts', artifact.name], 'needs another name, because an agent asks you something under this one')
       }
       addOutput(outputs, artifact)
     }
-    return { ...base, kind: 'work', worker, prompt: this.#prompt(raw.prompt, [...at, 'prompt']), artifacts, to: routes() }
+    return { ...base, kind: 'work', worker, prompt: this.#prompt(raw.prompt, [...at, 'prompt']), artifacts, maxQuestions: kiln?.maxQuestions ?? MAX_QUESTIONS, to: routes() }
   }
 
   #routes(raw: RawEdges, at: Path, siblings: string[], canEnd: boolean, outputs: Map<string, JsonSchema[]>): Route[] {
@@ -205,8 +217,7 @@ class BlueprintReader {
     return rule
   }
 
-  #artifacts(raw: RawStage, at: Path): Artifact[] {
-    const kiln = this.#kilnKey<{ artifacts?: Record<string, { schema: string }> }>('stage', raw['x-kiln'], at)
+  #artifacts(kiln: StageKeys | undefined, at: Path): Artifact[] {
     const entries = Object.entries(kiln?.artifacts ?? {})
     if (entries.length > 1) this.#later([...at, 'x-kiln', 'artifacts'], "Kiln can't check more than one output of a stage yet")
     return entries.flatMap(([name, { schema: file }]) => {

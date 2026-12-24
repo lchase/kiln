@@ -36,8 +36,8 @@ describe('checkSandbox', () => {
 })
 
 it('puts the agent in a virtual machine that reaches only Claude and the websites you allow', () => {
-  const stage: WorkStage = { kind: 'work', name: 'build', worker: 'w', prompt: '', artifacts: [], gates: [], to: [{ to: 'end', otherwise: false }] }
-  const agent = (sandbox?: object) => (visitWorkflow({ stage, prompt: 'x', sandbox }) as { steps: { agent: object }[] }).steps[0]?.agent
+  const stage: WorkStage = { kind: 'work', name: 'build', worker: 'w', prompt: '', artifacts: [], maxQuestions: 3, gates: [], to: [{ to: 'end', otherwise: false }] }
+  const agent = (sandbox?: object) => (visitWorkflow({ stage, prompt: 'x', sandbox, mayAsk: true }) as { steps: { agent: object }[] }).steps[0]?.agent
   expect(agent({})).toMatchObject({ sandbox: 'microvm', image: 'kiln-agent', allowedDomains: ['api.anthropic.com'] })
   expect(agent({ allow: ['registry.npmjs.org'], checkpoint: 'with-node' })).toMatchObject({
     image: 'with-node', allowedDomains: ['api.anthropic.com', 'registry.npmjs.org'],
