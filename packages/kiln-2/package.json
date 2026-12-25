@@ -9,7 +9,7 @@
     "kiln2": "./dist/cli.js"
   },
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/cli.js && vite build",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/cli.js && (git describe --always --dirty --exclude='*' > dist/commit.txt || rm -f dist/commit.txt) && vite build",
     "start": "node dist/cli.js serve",
     "test": "vitest run",
     "typecheck": "npm run build:types -w @lchase/yak && tsc --noEmit && tsc -p tsconfig.ui.json"

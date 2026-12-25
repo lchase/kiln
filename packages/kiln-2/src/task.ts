@@ -61,6 +61,19 @@ export interface Usage {
   usd?: number
 }
 
+/** The tools that a visit was started with. */
+export interface ToolVersions {
+  kiln: string
+  yak: string
+}
+
+/** What really ran in a visit, as Claude Code itself says. Nothing here for the mock agent. */
+export interface AgentInfo {
+  /** More than one when it changed on the way. */
+  models?: string[]
+  claudeCode?: string
+}
+
 /** Something a stage handed over, such as a screenshot. */
 export interface StageFile {
   /** Its path in the folder that the stage filled, such as `checkout/after.png`. */
@@ -78,13 +91,13 @@ export const ANSWERED: Record<Answer, string> = { approve: 'approved', revise: '
  * `plan#1/plan_ok`. Each of these can happen once per visit. */
 export type TaskEvent =
   /** `commit` holds what the visit changed, when it changed something. `because` says why the work came back, when it did. */
-  | { type: 'visit.started'; visit: string; runId: string; because?: string }
-  | { type: 'visit.finished'; visit: string; output: Record<string, unknown>; usage?: Usage; commit?: string; files?: StageFile[] }
+  | { type: 'visit.started'; visit: string; runId: string; because?: string; versions?: ToolVersions }
+  | { type: 'visit.finished'; visit: string; output: Record<string, unknown>; usage?: Usage; agent?: AgentInfo; commit?: string; files?: StageFile[] }
   /** It ended with an answer that isn't true. The stage goes on from there, with the reason. */
-  | { type: 'visit.refused'; visit: string; reason: string; output: Record<string, unknown>; usage?: Usage }
-  | { type: 'visit.failed'; visit: string; reason: string; usage?: Usage }
+  | { type: 'visit.refused'; visit: string; reason: string; output: Record<string, unknown>; usage?: Usage; agent?: AgentInfo }
+  | { type: 'visit.failed'; visit: string; reason: string; usage?: Usage; agent?: AgentInfo }
   /** The visit ended with this question instead of a result. The stage goes on once you answer. */
-  | { type: 'question.asked'; visit: string; question: string; options: string[]; usage?: Usage }
+  | { type: 'question.asked'; visit: string; question: string; options: string[]; usage?: Usage; agent?: AgentInfo }
   | { type: 'question.answered'; visit: string; answer: string; by: string }
   /** `about` is the visit whose output is to be judged. */
   | { type: 'approval.opened'; visit: string; about: string; question: string }

@@ -12,7 +12,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { useNow, useTask } from '@/lib/api'
 import { Link } from '@/lib/router'
 import {
-  costLabel, describeEntry, durationLabel, openApproval, openQuestion, outputsOf, pathOf, pullRequestLabel, sourceLabel, stateLabel, stateTone,
+  costLabel, describeEntry, durationLabel, openApproval, openQuestion, outputsOf, pathOf, pullRequestLabel, ranWith, sourceLabel, stateLabel, stateTone,
   tokensLabel, visitLabel, whenLabel, type PathStep,
 } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
@@ -107,7 +107,10 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
               <CardContent className="text-sm wrap-anywhere whitespace-pre-wrap">{data.task.text || 'No description.'}</CardContent>
             </Card>
           </div>
-          <Facts details={data} summary={summary} now={now} />
+          <div className="flex min-w-0 flex-col gap-5">
+            <Facts details={data} summary={summary} now={now} />
+            <RanWithCard history={data.history} />
+          </div>
         </div>
       )}
     </>
@@ -244,6 +247,31 @@ function Facts({ details: { task }, summary, now }: { details: TaskDetails; summ
             </div>
           ))}
         </dl>
+      </CardContent>
+    </Card>
+  )
+}
+
+function RanWithCard({ history }: { history: HistoryEntry[] }) {
+  const groups = ranWith(history)
+  if (groups.length === 0) return null
+  return (
+    <Card className="gap-4">
+      <CardHeader>
+        <CardTitle>Ran with</CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4 text-sm">
+        {groups.map(({ tools, visits }) => (
+          <div key={visits[0]?.visit} className="flex flex-col gap-2">
+            <span className="text-xs text-muted-foreground">{tools}</span>
+            {visits.map(({ visit, models }) => (
+              <div key={visit} className="flex flex-col wrap-anywhere">
+                <span>{visitLabel(visit)}</span>
+                <span className="text-xs text-muted-foreground">{models}</span>
+              </div>
+            ))}
+          </div>
+        ))}
       </CardContent>
     </Card>
   )

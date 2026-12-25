@@ -33,6 +33,8 @@ describe('TaskRunner with the mock agent', () => {
     expect(task).toMatchObject({ state: 'waiting', reason: 'Is this plan right?', branch: `kiln2/${id}` })
     expect(task?.factoryVersion).toBe(k.runner.factoryFor(task!.repo).version)
     expect(task?.baseCommit).toBe(k.git('rev-parse', 'HEAD'))
+    const version = expect.stringMatching(/^\d+\.\d+\.\d+/)
+    expect(k.store.history(id).find((e) => e.type === 'visit.started')).toMatchObject({ versions: { kiln: version, yak: version } })
     const history = k.store.history(id)
     expect(history.map((entry) => (entry.type === 'state' ? entry.to : entry.type))).toEqual([
       'added', 'running', 'visit.started', 'visit.finished', 'approval.opened', 'waiting',
@@ -252,7 +254,7 @@ describe('TaskRunner with several outputs and files', () => {
     expect(k.store.get(id)).toMatchObject({ state: 'failed', reason: expect.stringMatching(/^build: its output doesn't match schemas\/reading\.json\. reading.*must be array/) })
   })
 
-  it('keeps files outside the worktree and out of the change', async () => {
+  it('keeps files outside the worktree and out of the change, and records what ran', async () => {
     const k = kiln({}, { command: FAKE_YAK })
     const file = path.join(k.factoryDir, 'factory.yaml')
     writeFileSync(file, readFileSync(file, 'utf8').replace('start: { to: plan }', 'start: { to: build }'))
@@ -261,10 +263,14 @@ describe('TaskRunner with several outputs and files', () => {
     await until(() => existsSync(path.join(k.worktree(id), 'child.pid')))
     mkdirSync(path.join(k.worktree(id), '.kiln-files'))
     writeFileSync(path.join(k.worktree(id), '.kiln-files', 'log.txt'), 'token: ghp_abcdefghijklmnopqrstuvwxyz')
+    const runs = path.join(k.home, 'tasks', String(id), 'runs')
+    const sessions = path.join(runs, readdirSync(runs)[0]!, 'sessions')
+    mkdirSync(sessions)
+    writeFileSync(path.join(sessions, 'work.jsonl'), '{"type":"system","subtype":"init","model":"claude-opus","claude_code_version":"2.1.0"}\n')
     writeFileSync(path.join(k.worktree(id), 'release'), '')
     await k.runner.idle()
 
-    expect(k.store.history(id).find((e) => e.type === 'visit.finished')).toMatchObject({ files: [{ name: 'log.txt' }] })
+    expect(k.store.history(id).find((e) => e.type === 'visit.finished')).toMatchObject({ files: [{ name: 'log.txt' }], agent: { models: ['claude-opus'], claudeCode: '2.1.0' } })
     expect(readdirSync(k.worktree(id))).not.toContain('.kiln-files')
     expect(execFileSync('git', ['show', '--name-only', '--format=', 'HEAD'], { cwd: k.worktree(id), encoding: 'utf8' })).not.toContain('log.txt')
     const task = k.store.get(id)!

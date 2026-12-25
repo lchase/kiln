@@ -4,7 +4,7 @@ import { cancelRun, followRun, RunLaunchError, runDirFor, startRun, type Adapter
 import { Ajv2020 } from 'ajv/dist/2020.js'
 import type { WorkStage } from '../factory/types.js'
 import { withoutTokens } from '../github.js'
-import type { Usage } from '../store.js'
+import type { AgentInfo, Usage } from '../store.js'
 import { sandboxStep, type SandboxConfig } from './sandbox.js'
 import { isAlive, stopProcessTree, waitForExit } from './process-tree.js'
 
@@ -38,9 +38,9 @@ export interface VisitOptions {
 }
 
 export type VisitResult =
-  | { status: 'finished'; output: Record<string, unknown>; usage: Usage }
-  | { status: 'asked'; question: string; options: string[]; usage: Usage }
-  | { status: 'failed'; reason: string; usage: Usage }
+  | { status: 'finished'; output: Record<string, unknown>; usage: Usage; agent?: AgentInfo }
+  | { status: 'asked'; question: string; options: string[]; usage: Usage; agent?: AgentInfo }
+  | { status: 'failed'; reason: string; usage: Usage; agent?: AgentInfo }
   | { status: 'cancelled' }
 
 /**
@@ -68,7 +68,8 @@ export async function runVisit(opts: VisitOptions): Promise<VisitResult> {
   if (stopping) return { status: 'cancelled' }
   // yak was killed, but its agent can still be at work.
   if (wasAlive && events.at(-1)?.t !== 'run.finished') await stopProcessTree(pid, async () => {}, 0)
-  return readResult(ref, opts.stage, events)
+  const result = readResult(ref, opts.stage, events)
+  return result.status === 'cancelled' ? result : { ...result, agent: readAgent(path.join(runDirFor(ref), 'sessions', `${STEP}.jsonl`)) }
 }
 
 interface Followed {
@@ -211,6 +212,41 @@ function readResult(ref: RunRef, stage: WorkStage, events: JournalEnvelope[]): V
   })
   if (wrong.length > 0) return { status: 'failed', usage, reason: explainFailure(stage, 'schema-invalid', wrong.join('\n')) }
   return { status: 'finished', usage, output: Object.fromEntries(stage.artifacts.map(({ name }) => [name, answer[name]])) }
+}
+
+/** Finds what really ran in yak's record of a session, which has one message from Claude Code per line. */
+export function readAgent(file: string): AgentInfo | undefined {
+  if (!existsSync(file)) return undefined
+  const models = new Set<string>()
+  let first: string | undefined
+  let claudeCode: string | undefined
+  for (const line of readFileSync(file, 'utf8').split('\n')) {
+    let entry: SessionMessage
+    try {
+      entry = JSON.parse(line) as SessionMessage
+    } catch {
+      // The last line of a run that was cut off.
+      continue
+    }
+    if (entry.type === 'system' && entry.subtype === 'init') {
+      first ??= entry.model
+      claudeCode = entry.claude_code_version ?? claudeCode
+    }
+    // Claude Code's own helpers can use another model, and it names a made-up one for its own messages.
+    const model = entry.type === 'assistant' && !entry.parent_tool_use_id ? entry.message?.model : undefined
+    if (model && !model.startsWith('<')) models.add(model)
+  }
+  if (models.size === 0 && first) models.add(first)
+  return models.size > 0 || claudeCode ? { models: [...models], claudeCode } : undefined
+}
+
+interface SessionMessage {
+  type?: string
+  subtype?: string
+  model?: string
+  claude_code_version?: string
+  parent_tool_use_id?: string | null
+  message?: { model?: string }
 }
 
 function explainFailure(stage: WorkStage, reason: string, detail: string): string {
