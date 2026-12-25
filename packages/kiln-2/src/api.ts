@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Ajv2020, type JSONSchemaType } from 'ajv/dist/2020.js'
 import { ApprovalClosedError, RetryRefusedError, type TaskRunner } from './run/runner.js'
+import { addIssueFile } from './sources/markdown.js'
 import type { Intake } from './sources/intake.js'
 import { MAX_ADDED_ROUNDS, type Answer, type TaskDetails, type TaskStore } from './store.js'
 
@@ -24,6 +25,27 @@ const NEW_TASK: JSONSchemaType<NewTaskBody> = {
   },
 }
 const isNewTask = new Ajv2020().compile(NEW_TASK)
+
+interface NewFileBody {
+  repo: string
+  file: { name: string; text: string }
+}
+
+const NEW_FILE: JSONSchemaType<NewFileBody> = {
+  type: 'object',
+  required: ['repo', 'file'],
+  additionalProperties: false,
+  properties: {
+    repo: { type: 'string', minLength: 1 },
+    file: {
+      type: 'object',
+      required: ['name', 'text'],
+      additionalProperties: false,
+      properties: { name: { type: 'string', minLength: 1, maxLength: 255 }, text: { type: 'string' } },
+    },
+  },
+}
+const isNewFile = new Ajv2020().compile(NEW_FILE)
 
 interface AnswerBody {
   approval: string
@@ -208,11 +230,16 @@ function readFactory(runner: TaskRunner | undefined): ApiAnswer {
 
 function addTask(body: unknown, store: TaskStore, runner: TaskRunner | undefined): ApiAnswer {
   if (body instanceof BadBody) return body.answer
-  if (!isNewTask(body)) return error(400, 'A task needs "repo", "title" and "text", and nothing else')
+  const isFile = isNewFile(body)
+  if (!isFile && !isNewTask(body)) return error(400, 'A task needs "repo", "title" and "text", or "repo" and a "file" with its "name" and "text"')
   if (!runner) return error(409, NOT_SET_UP)
 
   let workflow: string
   try {
+    if (isFile) {
+      const added = addIssueFile(body.repo, body.file, { store, runner })
+      return { status: added.result === 'added' ? 201 : 200, body: added }
+    }
     workflow = runner.factoryFor(body.repo).name
   } catch (err) {
     return error(422, err instanceof Error ? err.message : String(err))
