@@ -113,7 +113,7 @@ async function clearLocks(gitDir: string, place: string): Promise<void> {
   const locks = ['index.lock', 'HEAD.lock'].map((name) => path.join(gitDir, name))
   const head = /^ref: (.+)$/m.exec(readFileSync(path.join(gitDir, 'HEAD'), 'utf8'))?.[1]
   if (head) locks.push(path.join(gitDir, '..', '..', `${head}.lock`))
-  if (!locks.some((lock) => existsSync(lock))) return
-  await stopProcessesWith(place)
+  // One that has only just started has no lock yet. Without the space, this would also stop git in `worktree1`.
+  await stopProcessesWith(`${place} `)
   for (const lock of locks) rmSync(lock, { force: true })
 }
