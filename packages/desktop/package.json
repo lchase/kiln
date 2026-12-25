@@ -14,7 +14,7 @@
     "dist": "npm run stage && electron-builder --mac dmg zip --arm64 --x64 --publish never"
   },
   "devDependencies": {
-    "electron": "45.6.1",
+    "electron": "45.8.2",
     "electron-builder": "^26.8.1"
   },
   "author": "lchase",
