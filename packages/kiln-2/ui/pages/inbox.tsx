@@ -6,12 +6,13 @@ import { PageHeader } from '@/components/page-header'
 import { ReplyForm } from '@/components/reply-form'
 import { StageFiles } from '@/components/stage-files'
 import { StageOutput } from '@/components/stage-output'
+import { TicketForm } from '@/components/ticket-form'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { useNow, useTask } from '@/lib/api'
 import { Link } from '@/lib/router'
-import { durationLabel, openApproval, openQuestion, outputsOf, sourceLabel, stateLabel, whyClosed } from '@/lib/task-view'
+import { durationLabel, openApproval, openQuestion, openTicket, outputsOf, sourceLabel, stateLabel, whyClosed } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
 
 /** Everything that waits for you, the longest wait first, with one of them open. */
@@ -84,6 +85,8 @@ export function InboxPage({ tasks }: { tasks: TaskSummary[] }) {
 
 const HELP_TITLES: Partial<Record<TaskSummary['state'], string>> = { stuck: 'This task is stuck', failed: 'This task failed' }
 
+const UNREADY_TITLE = "This ticket isn't ready"
+
 /** Nothing changes on a task while it waits, so its last change is when it asked. */
 const waitedFor = (task: TaskSummary, now: Date) => durationLabel(now.getTime() - Date.parse(task.updatedAt))
 
@@ -101,15 +104,16 @@ function Question({ task, now, onAnswered }: { task: TaskSummary; now: Date; onA
 
   const approval = openApproval(data)
   const asked = openQuestion(data)
+  const unready = openTicket(data)
   return (
     <Card className="min-w-0">
       <CardHeader>
-        <CardTitle className="text-lg leading-snug wrap-anywhere">{(approval ?? asked)?.question ?? (data.help ? HELP_TITLES[data.task.state] : 'This no longer needs you')}</CardTitle>
+        <CardTitle className="text-lg leading-snug wrap-anywhere">{(approval ?? asked)?.question ?? (unready ? UNREADY_TITLE : data.help ? HELP_TITLES[data.task.state] : 'This no longer needs you')}</CardTitle>
         <CardDescription>
           <Link href={`/tasks/${task.id}`} className="underline underline-offset-4">
             {task.title}
           </Link>
-          {(approval || asked || data.help) && ` · waiting for ${waitedFor(task, now)}`}
+          {(approval || asked || unready || data.help) && ` · waiting for ${waitedFor(task, now)}`}
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-5">
@@ -123,6 +127,8 @@ function Question({ task, now, onAnswered }: { task: TaskSummary; now: Date; onA
           </>
         ) : asked ? (
           <ReplyForm key={asked.visit} taskId={task.id} asked={asked} canEnd onAnswered={onAnswered} />
+        ) : unready ? (
+          <TicketForm key={unready.visit} task={task} unready={unready} canEnd onAnswered={onAnswered} />
         ) : data.help ? (
           <>
             <Alert variant="destructive">

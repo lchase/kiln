@@ -148,6 +148,8 @@ export function ranWith(history: HistoryEntry[]): RanWith[] {
 
 type Asked = Extract<HistoryEntry, { type: 'question.asked' }>
 type Replied = Extract<HistoryEntry, { type: 'question.answered' }>
+type Unready = Extract<HistoryEntry, { type: 'ticket.unready' }>
+type TicketMoved = Extract<HistoryEntry, { type: 'ticket.changed' | 'ticket.accepted' }>
 type Opened = Extract<HistoryEntry, { type: 'approval.opened' }>
 type Answered = Extract<HistoryEntry, { type: 'approval.answered' }>
 type Helped = Extract<HistoryEntry, { type: 'retried' | 'rounds.added' }>
@@ -166,17 +168,26 @@ export function openQuestion({ task, history }: Pick<TaskDetails, 'task' | 'hist
   return last?.type === 'question.asked' ? last : undefined
 }
 
+/** What the ticket lacks, while the task waits for that. */
+export function openTicket({ task, history }: Pick<TaskDetails, 'task' | 'history'>): Unready | undefined {
+  if (task.state !== 'waiting') return undefined
+  const last = lastQuestion(history)
+  return last?.type === 'ticket.unready' ? last : undefined
+}
+
 const lastQuestion = (history: HistoryEntry[]) =>
-  history.findLast((entry): entry is Opened | Asked => entry.type === 'approval.opened' || entry.type === 'question.asked')
+  history.findLast((entry): entry is Opened | Asked | Unready => entry.type === 'approval.opened' || entry.type === 'question.asked' || entry.type === 'ticket.unready')
 
 /** Why the task no longer waits, for a page that still shows its question. */
 export function whyClosed({ task, history }: Pick<TaskDetails, 'task' | 'history'>): string {
   const last = history.findLast(
-    (entry): entry is Answered | Replied | Helped => entry.type === 'approval.answered' || entry.type === 'question.answered' || entry.type === 'retried' || entry.type === 'rounds.added',
+    (entry): entry is Answered | Replied | Helped | TicketMoved =>
+      ['approval.answered', 'question.answered', 'retried', 'rounds.added', 'ticket.changed', 'ticket.accepted'].includes(entry.type),
   )
   if (!last || task.state === 'cancelled') return `This task is ${stateLabel(task.state).toLowerCase()}.`
   if (last.type === 'question.answered') return `${last.by} already answered this: ${last.answer}`
-  const did = last.type === 'approval.answered' ? ANSWERED[last.answer] : last.type === 'retried' ? 'retried' : 'allowed more rounds for'
+  if (last.type === 'ticket.changed') return 'The ticket was changed, so Kiln checks it again.'
+  const did = last.type === 'ticket.accepted' ? 'sent on' : last.type === 'approval.answered' ? ANSWERED[last.answer] : last.type === 'retried' ? 'retried' : 'allowed more rounds for'
   return `${last.by} already ${did} this.${last.note ? ` Their note: ${last.note}` : ''}`
 }
 
@@ -251,6 +262,10 @@ function stageStep(stage: StageSummary, visit: string, history: HistoryEntry[], 
   const started = history.find((e) => e.type === 'visit.started' && e.visit === visit)
   if (!started) return { ...step, detail: stage.worker, state: 'later' }
   const ended = history.find((e) => (e.type === 'visit.finished' || e.type === 'visit.failed') && e.visit === visit)
+  const isUnready = history.some((e) => e.type === 'ticket.unready' && e.visit === visit)
+  if (isUnready && !history.some((e) => (e.type === 'ticket.changed' || e.type === 'ticket.accepted') && e.visit === visit)) {
+    return { ...step, detail: 'waits for a better ticket', state: task.state === 'waiting' ? 'now' : 'failed' }
+  }
   const took = (until: number) => `${stage.worker} · ${durationLabel(until - Date.parse(started.at))}`
   if (ended) return { ...step, detail: took(Date.parse(ended.at)), state: ended.type === 'visit.finished' ? 'done' : 'failed' }
   if (history.some((e) => e.type === 'question.asked' && e.visit === visit)) {
@@ -293,6 +308,12 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
       return { who: visitLabel(entry.visit), text: `Asked: ${entry.question}` }
     case 'question.answered':
       return { who: entry.by, text: `Answered: ${entry.answer}` }
+    case 'ticket.unready':
+      return { who: visitLabel(entry.visit), text: `The ticket isn't ready. ${entry.missing.join(' ')}` }
+    case 'ticket.changed':
+      return { who: 'Kiln', text: 'The ticket was changed, so it is checked again.' }
+    case 'ticket.accepted':
+      return { who: entry.by, text: `Sent the ticket on as it is.${entry.note ? ` ${entry.note}` : ''}` }
     case 'approval.opened':
       return { who: visitLabel(entry.visit), text: `Asked: ${entry.question}` }
     case 'approval.answered':

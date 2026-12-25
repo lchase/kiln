@@ -15,7 +15,7 @@ export interface SourceSetup {
 
 export interface IntakeOptions {
   store: TaskStore
-  runner: Pick<TaskRunner, 'factory' | 'factoryFor' | 'wake'>
+  runner: Pick<TaskRunner, 'factory' | 'factoryFor' | 'wake' | 'waitingForTicket' | 'changeTicket'>
   sources: SourceSetup[]
   checkEveryMs?: number
 }
@@ -24,6 +24,8 @@ interface Watched extends SourceSetup {
   status: SourceStatus
   /** By key, with when Kiln looked at it. */
   skipped: Map<string, SkippedItem & { at: number }>
+  /** Tickets that weren't ready, by key, with when they had last changed as Kiln read them. */
+  read: Map<string, string>
   timer?: NodeJS.Timeout
   updates?: StatusUpdates
 }
@@ -42,7 +44,7 @@ export class Intake {
       const status = { name, title, ready, newTasksPerDay: setup.newTasksPerDay, addedToday: 0, problems: [], held: 0, skipped: [] }
       const { report } = setup.source
       const updates = report && new StatusUpdates({ store: opts.store, source: setup.source, report, checkEveryMs: opts.checkEveryMs })
-      return { ...setup, status, skipped: new Map(), updates }
+      return { ...setup, status, skipped: new Map(), read: new Map(), updates }
     })
   }
 
@@ -94,12 +96,13 @@ export class Intake {
     status.checkedAt = new Date().toISOString()
   }
 
-  async #takeIn({ source, newTasksPerDay, skipped }: Watched): Promise<Pick<SourceStatus, 'problems' | 'held' | 'skipped'>> {
+  async #takeIn(watched: Watched): Promise<Pick<SourceStatus, 'problems' | 'held' | 'skipped'>> {
+    const { source, newTasksPerDay, skipped } = watched
     const { store, runner } = this.#opts
     const { signal } = this.#closed
     const { repositories } = runner.factory()
     const { items, problems: listProblems } = await source.list(repositories, signal)
-    const problems = [...listProblems]
+    const problems = [...listProblems, ...(await this.#lookForChanges(watched, items))]
     const fresh = signal.aborted ? [] : items.filter(({ key }) => !store.has(keyOf(source, key)))
     for (const key of skipped.keys()) if (!fresh.some((item) => item.key === key)) skipped.delete(key)
 
@@ -115,7 +118,7 @@ export class Intake {
       try {
         const reason = await this.#add(source, listed, repositories)
         if (signal.aborted) break
-        if (reason) skipped.set(key, { ...listed, reason, at: Date.now() })
+        if (reason) skipped.set(key, { key, title: listed.title, url: listed.url, reason, at: Date.now() })
         else skipped.delete(key)
       } catch (err) {
         if (err instanceof SourceDownError) throw err
@@ -123,6 +126,30 @@ export class Intake {
       }
     }
     return { problems, held, skipped: [...skipped.values()].map(({ at: _, ...item }) => item) }
+  }
+
+  /** Has tickets checked again that weren't ready and were changed since. Gives what went wrong. */
+  async #lookForChanges({ source, read }: Watched, items: ReadyItem[]): Promise<string[]> {
+    const { runner } = this.#opts
+    const { signal } = this.#closed
+    const problems: string[] = []
+    const waiting = new Map(runner.waitingForTicket(source.name).map((task) => [task.dedupeKey.toLowerCase(), task]))
+    for (const { key, changedAt } of items) {
+      const task = waiting.get(keyOf(source, key).toLowerCase())
+      if (!task || (changedAt !== undefined && read.get(key) === changedAt)) continue
+      try {
+        const item = await source.read(key, signal)
+        if (signal.aborted) break
+        if (item && !item.skip) runner.changeTicket(task.id, item)
+        // Times can be in whole seconds, so another change right after this one would look the same.
+        if (changedAt !== undefined && Date.now() - Date.parse(changedAt) > 5000) read.set(key, changedAt)
+      } catch (err) {
+        if (err instanceof SourceDownError) throw err
+        problems.push(`${key}: ${messageOf(err)}`)
+      }
+    }
+    for (const key of read.keys()) if (!waiting.has(keyOf(source, key).toLowerCase())) read.delete(key)
+    return problems
   }
 
   /** Adds the item as a task, or gives the reason why not. */

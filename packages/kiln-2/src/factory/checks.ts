@@ -16,6 +16,8 @@ export type Check =
   | { kind: 'changed'; field: Field }
   /** These files exist, and have the line that `line` names beside each. */
   | { kind: 'exists'; field: Field; line?: string }
+  /** These words are in the ticket. */
+  | { kind: 'quoted'; field: Field }
   /** The stage handed these files over. */
   | { kind: 'handedOver'; field: Field }
 
@@ -51,7 +53,7 @@ export function parseCheck(raw: RawCheck): Check {
   }
 }
 
-function parseField(text = ''): Field {
+export function parseField(text = ''): Field {
   const [, output, path] = FIELD.exec(text) ?? []
   if (!output || !path) throw new Error(`"${text}" isn't a field. Write it as output.field`)
   return { text, output, path: path.slice(1).split('.') }

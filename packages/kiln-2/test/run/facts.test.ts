@@ -16,6 +16,7 @@ symlinkSync('/etc/hosts', path.join(worktree, 'src', 'hosts'))
 
 const claims = (raw: RawCheck, output: Record<string, unknown>, more: { changed?: string[]; handedOver?: string[]; history?: object[] } = {}) =>
   falseClaims({ checks: [parseCheck(raw)] } as WorkStage, output, {
+    ticket: 'Fix the export\n- [ ] It saves a **CSV\n  file**, named `export.csv`.',
     worktree,
     changed: () => Promise.resolve(more.changed ?? []),
     handedOver: () => more.handedOver ?? [],
@@ -70,6 +71,24 @@ describe('exists', () => {
     ['/etc/hosts', 1, '"/etc/hosts" must be a path from the top of the repository.'],
   ])('%s, line %i', async (file, line, problem) => {
     expect(await claims(raw, { review: { findings: [{ file, line }] } })).toEqual(problem ? [`review.findings.file: ${problem}`] : [])
+  })
+})
+
+describe('quoted', () => {
+  const ticket = (...texts: string[]) => ({ ticket: { criteria: texts.map((text) => ({ text })) } })
+  const quoted = (output: Record<string, unknown>) =>
+    falseClaims({ checks: [{ kind: 'quoted', field: { text: 'ticket.criteria.text', output: 'ticket', path: ['criteria', 'text'] } }] } as unknown as WorkStage, output, {
+      ticket: 'Fix the export\n- [ ] It saves a **CSV\n  file**, named `export.csv`.', worktree, changed: async () => [], handedOver: () => [], history: [],
+    })
+
+  it('takes the words of the ticket, whatever their layout', async () => {
+    expect(await quoted(ticket('It saves a CSV file, named export.csv.', 'saves a **CSV file**'))).toEqual([])
+  })
+
+  it('refuses what is not in the ticket', async () => {
+    expect(await quoted(ticket('It saves a JSON file', ' '))).toEqual([
+      expect.stringContaining('"It saves a JSON file", which isn\'t in the ticket'), expect.stringContaining('" ", which'),
+    ])
   })
 })
 

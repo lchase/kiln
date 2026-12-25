@@ -72,6 +72,13 @@ describe('/api/tasks', () => {
     await kiln.runner.idle()
   })
 
+  it('says what is wrong with sending a ticket on', async () => {
+    await call('', { repo: REPO, title: 'Fix export', text: '' })
+    await kiln.runner.idle()
+    expect((await call('/1/accept-ticket', {})).status).toBe(400)
+    expect(await call('/1/accept-ticket', { visit: 'plan#1' })).toMatchObject({ status: 409, body: { error: expect.stringContaining("doesn't wait for its ticket") } })
+  })
+
   it('tries a failed task again, once, and says what is wrong with a request', async () => {
     writeFileSync(path.join(kiln.repo, 'test', 'fixtures', 'plan', 'work.json'), JSON.stringify([{ output: 'none' }]))
     kiln.git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-am', 'a wrong plan')

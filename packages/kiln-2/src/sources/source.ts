@@ -7,6 +7,8 @@ export interface ReadyItem {
   title: string
   /** Where you can look at it. */
   url?: string
+  /** When it was last changed. Without it, Kiln reads an item each time to find out. */
+  changedAt?: string
 }
 
 /** Something that has to be done before an item can start. */

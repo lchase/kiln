@@ -41,7 +41,6 @@ export function copyExample(name: 'simple' | 'delivery') {
  * decides. */
 export function copyRunnableDelivery() {
   const factory = copyExample('delivery')
-  factory.replace('factory.yaml', '        - stage: end\n          when: The ticket is unclear or contradicts itself.\n', '')
   factory.replace('factory.yaml', '          x-kiln: { parallel: true }\n', '')
   factory.replace('factory.yaml', '            - stage: end\n              when: Nothing changes for users, so there is nothing to show.\n', '')
   return factory

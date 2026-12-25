@@ -6,13 +6,14 @@ import { PageHeader } from '@/components/page-header'
 import { ReplyForm } from '@/components/reply-form'
 import { StageFiles } from '@/components/stage-files'
 import { StageOutput } from '@/components/stage-output'
+import { TicketForm } from '@/components/ticket-form'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { useNow, useTask } from '@/lib/api'
 import { Link } from '@/lib/router'
 import {
-  costLabel, describeEntry, durationLabel, openApproval, openQuestion, outputsOf, pathOf, pullRequestLabel, ranWith, sourceLabel, stateLabel, stateTone,
+  costLabel, describeEntry, durationLabel, openApproval, openQuestion, openTicket, outputsOf, pathOf, pullRequestLabel, ranWith, sourceLabel, stateLabel, stateTone,
   tokensLabel, visitLabel, whenLabel, type PathStep,
 } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
@@ -22,6 +23,7 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
   const now = useNow()
   const approval = data && openApproval(data)
   const asked = data && openQuestion(data)
+  const unready = data && openTicket(data)
   const stage = summary.visit && !isFinal(summary.state) ? ` · ${visitLabel(summary.visit)}` : ''
 
   return (
@@ -74,6 +76,17 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
           </CardHeader>
           <CardContent>
             <ReplyForm key={asked.visit} taskId={summary.id} asked={asked} />
+          </CardContent>
+        </Card>
+      )}
+      {unready && (
+        <Card>
+          <CardHeader>
+            <CardTitle>This ticket isn't ready</CardTitle>
+            <CardDescription>Nothing runs until it is changed, or you send it on.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <TicketForm key={unready.visit} task={summary} unready={unready} />
           </CardContent>
         </Card>
       )}

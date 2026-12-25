@@ -32,7 +32,7 @@ describe('GitHubIssues', () => {
     ]
     const { items, problems } = await source.list([REPO], signal)
     expect(items).toHaveLength(130)
-    expect(items[0]).toEqual({ key: `${REPO}#1`, title: 'Issue 1', url: `https://github.com/${REPO}/issues/1` })
+    expect(items[0]).toEqual({ changedAt: expect.any(String), key: `${REPO}#1`, title: 'Issue 1', url: `https://github.com/${REPO}/issues/1` })
     expect(problems).toEqual([])
   })
 

@@ -13,13 +13,10 @@ blueprint:
     check_ticket:
       worker: foreman
       prompt: { file: stages/check-ticket.md }
-      x-kiln: { artifacts: { ticket: { schema: schemas/ticket.json } } }
-      to:
-        - stage: end
-          when: The ticket is unclear or contradicts itself.
-        - stage: delivery
-          when: Anything else.
-          x-kiln: { otherwise: true }
+      x-kiln:
+        artifacts: { ticket: { schema: schemas/ticket.json } }
+        ticket: { criteria: ticket.criteria.text, missing: ticket.missing }
+      to: delivery
 
     delivery:
       worker: delivery-lead

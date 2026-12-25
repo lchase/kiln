@@ -7,14 +7,15 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["id", "text"],
+        "required": ["id", "text", "test"],
         "additionalProperties": false,
         "properties": {
           "id": { "type": "string", "minLength": 1 },
-          "text": { "description": "The criterion, quoted from the ticket.", "type": "string", "minLength": 1 }
+          "text": { "description": "The criterion, quoted from the ticket.", "type": "string", "minLength": 1 },
+          "test": { "description": "Where to test it, such as a page, a command or a function.", "type": "string" }
         }
       }
     },
-    "missing": { "description": "What is missing or contradicts itself.", "type": "array", "items": { "type": "string" } }
+    "missing": { "description": "What is missing or contradicts itself. Empty when work can start.", "type": "array", "items": { "type": "string" } }
   }
 }

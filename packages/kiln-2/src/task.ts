@@ -3,7 +3,7 @@
 export type TaskState =
   | 'queued'
   | 'running'
-  /** An approval or a question is open. */
+  /** An approval or a question is open, or the ticket isn't ready. */
   | 'waiting'
   /** Kiln cannot go on without help, for example at a visit cap. */
   | 'stuck'
@@ -99,6 +99,12 @@ export type TaskEvent =
   /** The visit ended with this question instead of a result. The stage goes on once you answer. */
   | { type: 'question.asked'; visit: string; question: string; options: string[]; usage?: Usage; agent?: AgentInfo }
   | { type: 'question.answered'; visit: string; answer: string; by: string }
+  /** The visit found that work on the ticket can't start. */
+  | { type: 'ticket.unready'; visit: string; missing: string[] }
+  /** The ticket was changed where it came from, so the stage checks it again. */
+  | { type: 'ticket.changed'; visit: string }
+  /** You sent the ticket on without a change. */
+  | { type: 'ticket.accepted'; visit: string; by: string; note?: string }
   /** `about` is the visit whose output is to be judged. */
   | { type: 'approval.opened'; visit: string; about: string; question: string }
   | { type: 'approval.answered'; visit: string; answer: Answer; by: string; note?: string }

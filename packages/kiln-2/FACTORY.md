@@ -23,6 +23,7 @@ Kiln adds these keys under `x-kiln`, so the file still passes the spec's own sch
 | `parallel`  | A group            | Runs all of its stages at the same time                                                           |
 | `artifacts` | A stage            | What it must produce, each with a JSON Schema file                                                |
 | `files`     | A stage            | Which files it hands over, such as screenshots, in words for its agent. Without it, none          |
+| `ticket`    | A stage            | Makes it check the ticket before work starts. See below                                           |
 | `checks`    | A stage            | Claims in its answer that Kiln looks into itself. See below                                       |
 | `maxQuestions` | A stage         | How many questions its agents may ask you in one task. 3 without it, and 0 for none               |
 
@@ -40,6 +41,26 @@ With `files`, a stage can also hand over files that aren't part of the change. T
 Kiln moves them out of its reach and removes secrets from text. Pictures are shown on the task page, and everything else
 opens as text or is downloaded. A stage may hand over 100 files, each up to 10 MB, and 50 MB together. With more than
 that, it fails. Later stages can't open them yet.
+
+## Checking the ticket
+
+With `ticket`, a stage reads the ticket and says whether work can start:
+
+```yaml
+check_ticket:
+  worker: planner
+  prompt: { file: stages/check-ticket.md }
+  x-kiln:
+    artifacts: { ticket: { schema: schemas/ticket.json } }
+    ticket: { criteria: ticket.criteria.text, missing: ticket.missing }
+  to: build
+```
+
+- `criteria` names the field with the acceptance criteria. Kiln checks that each one is quoted from the ticket.
+- `missing` names the field that lists what the ticket lacks. When it is empty and there are criteria, work starts at once.
+- Otherwise the task waits in the Inbox with that list. Once you change the ticket where it came from, Kiln checks it
+  again within about a minute. You can also send it on as it is, with a note that every later agent reads.
+- Such a stage asks no questions, unless `maxQuestions` says so.
 
 ## What Kiln checks itself
 
