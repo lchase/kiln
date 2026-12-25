@@ -43,6 +43,13 @@ export function collectFiles(worktree: string, target: string, clean: (text: str
   return filesIn(target).map((name) => ({ name, size: statSync(path.join(target, name)).size }))
 }
 
+/** The names of what a stage handed over, before or after Kiln moved it. */
+export function handedOver(worktree: string, target: string): string[] {
+  if (existsSync(target)) return filesIn(target)
+  const source = path.join(worktree, HANDOVER)
+  return lstatSync(source, { throwIfNoEntry: false })?.isDirectory() ? filesIn(source) : []
+}
+
 /** Every file below, by its path with `/`, in order. */
 function filesIn(folder: string, prefix = ''): string[] {
   return readdirSync(path.join(folder, prefix), { withFileTypes: true })

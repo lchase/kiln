@@ -8,7 +8,7 @@ const to = (name: string): Route[] => [{ to: name, otherwise: false }]
 const when = (target: string, rule: string, maxVisits?: number): Route => ({ to: target, when: `When ${rule}.`, rule: parseRule(rule), maxVisits, otherwise: false })
 const otherwise = (target: string): Route => ({ to: target, when: 'Anything else.', otherwise: true })
 const gate = (name: string): Gate => ({ name, prompt: `${name}?`, outputs: '' })
-const work = (name: string, routes: Route[], gates: Gate[] = []): WorkStage => ({ kind: 'work', name, worker: 'w', prompt: name, artifacts: [], maxQuestions: 3, gates, to: routes })
+const work = (name: string, routes: Route[], gates: Gate[] = []): WorkStage => ({ kind: 'work', name, worker: 'w', prompt: name, artifacts: [], checks: [], maxQuestions: 3, gates, to: routes })
 const group = (name: string, start: string, stages: Stage[], routes: Route[], gates: Gate[] = []): GroupStage => ({
   kind: 'group', name, gates, to: routes, group: { worker: 'lead', parallel: false, start: to(start), stages },
 })
@@ -157,6 +157,18 @@ describe('help from you', () => {
     })
     const passed = [started('work#1/build#3'), finished('work#1/build#3'), approved('work#1/build#3'), started('work#1/test#2'), finished('work#1/test#2', failed(0))]
     expect(nextStep(flow, log(...until, reply, ...passed))).toEqual({ type: 'done' })
+  })
+
+  it('goes on in the stage whose answer was not true, and counts how often', () => {
+    const refused = (visit: string) => ({ type: 'visit.refused', visit, reason: 'No such file.', output: {} })
+    const until = [started('work#1/build#1'), refused('work#1/build#1'), started('work#1/build#2'), refused('work#1/build#2')]
+    expect(nextStep(flow, log(...until))).toMatchObject({
+      type: 'start', visit: 'work#1/build#3', corrects: { visit: 'work#1/build#2', reason: 'No such file.', tries: 2 },
+    })
+    const retried = [started('work#1/build#3'), broke('work#1/build#3'), { type: 'retried', visit: 'work#1/build#3', by: 'me' }]
+    const next = nextStep(flow, log(...until, ...retried))
+    expect(next).toMatchObject({ visit: 'work#1/build#4' })
+    expect(next).not.toHaveProperty('corrects')
   })
 
   it('passes on a note from when the task failed between visits, once', () => {

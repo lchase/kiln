@@ -14,7 +14,7 @@ const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd, encoding: 'utf8' }).trim()
 
 /** What a stage's output is called, where it isn't the stage's own name. */
-const OUTPUTS: Record<string, string> = { test: 'tests' }
+const OUTPUTS: Record<string, string> = { test: 'tests', check_ticket: 'ticket' }
 
 /** Kiln with its own home, a factory (the simple example), and a throwaway repository. `answers` is what the mock agent
  * gives for each stage, one after the other when it is told that one is wrong. `test-2` is for `test` from its second round on. */

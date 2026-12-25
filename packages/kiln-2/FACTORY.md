@@ -23,6 +23,7 @@ Kiln adds these keys under `x-kiln`, so the file still passes the spec's own sch
 | `parallel`  | A group            | Runs all of its stages at the same time                                                           |
 | `artifacts` | A stage            | What it must produce, each with a JSON Schema file                                                |
 | `files`     | A stage            | Which files it hands over, such as screenshots, in words for its agent. Without it, none          |
+| `checks`    | A stage            | Claims in its answer that Kiln looks into itself. See below                                       |
 | `maxQuestions` | A stage         | How many questions its agents may ask you in one task. 3 without it, and 0 for none               |
 
 A rule compares one required field with a number, `true`, `false`, or text in quotes. On a stage it can read that
@@ -39,6 +40,21 @@ With `files`, a stage can also hand over files that aren't part of the change. T
 Kiln moves them out of its reach and removes secrets from text. Pictures are shown on the task page, and everything else
 opens as text or is downloaded. A stage may hand over 100 files, each up to 10 MB, and 50 MB together. With more than
 that, it fails. Later stages can't open them yet.
+
+## What Kiln checks itself
+
+An answer can have the right shape and still be wrong. Under `checks`, a stage lists the claims that Kiln looks into:
+
+| Check | What must be true |
+| ----- | ----------------- |
+| `{ every: ticket.criteria.id, in: plan.steps.criterion }` | The second field has every value of the first, which another stage gave, and nothing else |
+| `{ changed: change.files }` | This stage changed each of these files. An empty list means that it changed none |
+| `{ exists: review.findings.file, line: review.findings.line }` | Each file exists, and has that line. `line` can be left out |
+| `{ handedOver: proof.entries.files }` | Each file is among those the stage handed over |
+
+A field is written as `<output>.<field>`, and goes through lists by itself. The agent is told about the checks before it
+starts. A false claim goes back to the same stage with the reason, and its files stay as they are. After two corrections
+the stage fails. A correction doesn't count as a round.
 
 ## Going back
 

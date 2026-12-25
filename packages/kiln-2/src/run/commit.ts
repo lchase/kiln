@@ -96,6 +96,18 @@ export async function commitAll(copy: string, worktree: string, message: string,
   return (await git('rev-parse', '--verify', 'HEAD')).trim()
 }
 
+/** The files that differ from the commit `since`, new and deleted ones too. */
+export async function changedFiles(copy: string, worktree: string, since: string): Promise<string[]> {
+  const place = [`--git-dir=${gitDirOf(copy, worktree)}`, `--work-tree=${worktree}`]
+  const list = async (...args: string[]) => {
+    const env = { ...process.env, ...SAFE_GIT.env, GIT_OPTIONAL_LOCKS: '0' }
+    const { stdout } = await promisify(execFile)('git', [...place, ...SAFE_GIT.args, ...args], { cwd: worktree, env, maxBuffer: 1 << 28 })
+    return stdout.split('\0').filter(Boolean)
+  }
+  const known = await list('diff', '--name-only', '--no-renames', '--ignore-submodules=all', '-z', since, '--')
+  return [...known, ...(await list('ls-files', '-z', '--others', '--exclude-standard'))]
+}
+
 /** Kiln can have been stopped while git worked. Agents can't write there, so a lock is never one of theirs. */
 async function clearLocks(gitDir: string, place: string): Promise<void> {
   const locks = ['index.lock', 'HEAD.lock'].map((name) => path.join(gitDir, name))

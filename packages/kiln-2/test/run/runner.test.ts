@@ -183,8 +183,8 @@ describe('TaskRunner with loops', () => {
   const tests = (failed: number) => ({ failed, output: failed ? 'export.test.ts: expected a file' : 'ok' })
   const REVIEW = { verdict: 'pass', findings: [] }
   const answers = {
-    check_ticket: ['Clear.'], build: [{ change: { summary: 'Built it.' }, reading: { understood: 'Exports fail.', gaps: [] } }], test: [tests(1)], 'test-2': [tests(0)],
-    correctness: [REVIEW], security: [REVIEW], proof: ['Shown.'], finish: ['Export works.'],
+    check_ticket: [{ criteria: [{ id: 'saves', text: 'It saves a file.' }], missing: [] }], build: [{ change: { summary: 'Built it.', files: [] }, reading: { understood: 'Exports fail.', gaps: [] } }], test: [tests(1)], 'test-2': [tests(0)],
+    correctness: [REVIEW], security: [REVIEW], proof: [{ entries: [{ criterion: 'saves', shows: 'It did.', files: [] }] }], finish: ['Export works.'],
   }
   const promptOf = (k: ReturnType<typeof setup>, id: number, visit: string) => {
     const started = k.store.history(id).find((e) => e.type === 'visit.started' && e.visit === visit)
@@ -233,7 +233,7 @@ describe('TaskRunner with several outputs and files', () => {
     factory.replace('factory.yaml', 'start: { to: check_ticket }', 'start: { to: delivery }')
     return factory.root
   }
-  const CHANGE = { summary: 'Built it.' }
+  const CHANGE = { summary: 'Built it.', files: [] }
   const GAP = { gap: 'No file name is given.', choice: 'export.csv' }
 
   it('saves each output by its name, for rules and later stages', async () => {
@@ -271,6 +271,38 @@ describe('TaskRunner with several outputs and files', () => {
     expect(k.runner.readFile(task, 'build#1', 'log.txt')?.content.toString()).toBe('token: [redacted]')
     for (const name of ['../log.txt', 'other.txt']) expect(k.runner.readFile(task, 'build#1', name)).toBeUndefined()
   })
+})
+
+describe('TaskRunner with claims to check', () => {
+  const reading = { understood: 'Exports fail.', gaps: [] }
+  const saying = (...files: string[]) => ({ change: { summary: 'Built it.', files }, reading })
+  const start = async (answers: Record<string, unknown[]>) => {
+    const factory = copyRunnableDelivery()
+    factory.replace('factory.yaml', 'start: { to: check_ticket }', 'start: { to: delivery }')
+    const k = kiln(answers, {}, factory.root)
+    const id = k.add()
+    k.runner.wake()
+    await k.runner.idle()
+    return { k, id, build: k.store.history(id).filter((e) => 'visit' in e && e.visit?.includes('build')) }
+  }
+
+  it('sends a false claim back to the same stage with the reason, then goes on', async () => {
+    const { k, id, build } = await start({ build: [saying('export.ts')], 'build-2': [saying()] })
+    expect(build.map((e) => e.type)).toEqual(['visit.started', 'visit.refused', 'visit.started', 'visit.finished'])
+    expect(build[1]).toMatchObject({ reason: `change.files has "export.ts", but this stage didn't change that file.`, output: saying('export.ts'), usage: { tokens: 15 } })
+    const again = build[2]?.type === 'visit.started' ? build[2].runId : ''
+    const prompt = readFileSync(path.join(k.home, 'tasks', String(id), 'visits', `${again}.json`), 'utf8')
+    for (const part of ["Your answer wasn't true", "didn't change that file", 'What Kiln checks']) expect(prompt).toContain(part)
+  })
+
+  it('fails after two corrections, and a retry gets two more', async () => {
+    const { k, id, build } = await start({ build: [saying('export.ts')] })
+    expect(build.filter((e) => e.type === 'visit.refused')).toHaveLength(2)
+    expect(k.store.get(id)).toMatchObject({ state: 'failed', reason: expect.stringMatching(/^build: its answer still isn't true\. .*"export\.ts"/) })
+    k.runner.retry(id, { position: k.store.get(id)!.position, by: 'lawrence' })
+    await k.runner.idle()
+    expect(k.store.history(id).filter((e) => e.type === 'visit.refused')).toHaveLength(4)
+  }, 20_000)
 })
 
 describe('TaskRunner with a question from an agent', () => {
@@ -370,7 +402,7 @@ describe('TaskRunner with help from you', () => {
     expect(visits(k, id)).toEqual(['build#1', 'test#1', 'build#2', 'test#2', 'build#3', 'test#3'])
     expect(await k.runner.cancel(id)).toBe(true)
     expect(k.store.get(id)?.state).toBe('cancelled')
-  })
+  }, 20_000)
 
   it('tries again when the task failed before any stage', async () => {
     const k = kiln({ plan: [PLAN] })

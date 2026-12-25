@@ -168,8 +168,8 @@ export function triesOf(history: HistoryEntry[], visit: string): Try[] {
   }
   return [...visits].flatMap((here): Try[] => {
     const inside = history.filter((entry) => 'visit' in entry && entry.visit !== undefined && (entry.visit === here || entry.visit.startsWith(`${here}/`)))
-    const last = inside.findLast((entry) => entry.type === 'visit.finished' || entry.type === 'visit.failed')
-    if (last?.type === 'visit.failed') return [{ visit: here, failure: last.reason }]
+    const last = inside.findLast((entry) => entry.type === 'visit.finished' || entry.type === 'visit.failed' || entry.type === 'visit.refused')
+    if (last && last.type !== 'visit.finished') return [{ visit: here, failure: last.reason }]
     return last ? [{ visit: here, outputs: outputsOf(inside) }] : []
   })
 }
@@ -232,6 +232,7 @@ function stageStep(stage: StageSummary, visit: string, history: HistoryEntry[], 
     if (isAnswered) return { ...step, detail: `${stage.worker} · asked you`, state: 'done' }
     return { ...step, detail: 'waits for your answer', state: task.state === 'waiting' ? 'now' : 'failed' }
   }
+  if (history.some((e) => e.type === 'visit.refused' && e.visit === visit)) return { ...step, detail: `${stage.worker} · its answer wasn't true`, state: 'failed' }
   // It never ended, so either it is running or the task was stopped under it.
   if (task.state === 'running') return { ...step, detail: `${took(now.getTime())}, running`, state: 'now' }
   return { ...step, detail: `${stage.worker} · stopped`, state: 'failed' }
@@ -260,6 +261,8 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
       return { who: visitLabel(entry.visit), text: `Finished. Produced ${Object.keys(entry.output).join(', ')}.${entry.commit ? ` Its changes are commit ${entry.commit.slice(0, 7)}.` : ''}` }
     case 'visit.failed':
       return { who: visitLabel(entry.visit), text: `Failed. ${entry.reason}` }
+    case 'visit.refused':
+      return { who: visitLabel(entry.visit), text: `Its answer wasn't true, so it goes on. ${entry.reason}` }
     case 'question.asked':
       return { who: visitLabel(entry.visit), text: `Asked: ${entry.question}` }
     case 'question.answered':

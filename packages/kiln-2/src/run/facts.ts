@@ -1,0 +1,96 @@
+import { readFileSync, realpathSync, statSync } from 'node:fs'
+import path from 'node:path'
+import { valuesAt, type Check, type Field } from '../factory/checks.js'
+import type { WorkStage } from '../factory/types.js'
+import type { HistoryEntry } from '../store.js'
+import { HANDOVER } from './files.js'
+
+/** What Kiln found out itself about a stage's work. */
+export interface Facts {
+  worktree: string
+  /** The files that the visit changed, when a check needs them. */
+  changed: () => Promise<string[]>
+  handedOver: () => string[]
+  /** For what earlier stages produced. */
+  history: HistoryEntry[]
+}
+
+/** How many wrong things one message names. */
+const MAX_NAMED = 10
+
+/** The claims in a stage's answer that aren't true, in words for its agent. Throws when Kiln can't find out. */
+export async function falseClaims(stage: WorkStage, output: Record<string, unknown>, facts: Facts): Promise<string[]> {
+  const wrong: string[] = []
+  for (const check of stage.checks) wrong.push(...(await lookInto(check, output, facts)))
+  const rest = wrong.length - MAX_NAMED
+  return rest > 0 ? [...wrong.slice(0, MAX_NAMED), `And ${rest} more.`] : wrong
+}
+
+async function lookInto(check: Check, output: Record<string, unknown>, { worktree, changed, handedOver, history }: Facts): Promise<string[]> {
+  const { field } = check
+  const claimed = [...new Set(read(field, output).map(String))]
+  switch (check.kind) {
+    case 'every': {
+      const from = history.findLast((entry) => entry.type === 'visit.finished' && check.source.output in entry.output)
+      if (from?.type !== 'visit.finished') throw new Error(`its answer can't be checked, because no stage produced "${check.source.output}" yet`)
+      const all = new Set(read(check.source, from.output).map(String))
+      return [
+        ...[...all].filter((value) => !claimed.includes(value)).map((value) => `${field.text} leaves out ${quote(value)} from ${check.source.text}.`),
+        ...claimed.filter((value) => !all.has(value)).map((value) => `${field.text} has ${quote(value)}, which isn't in ${check.source.text}.`),
+      ]
+    }
+    case 'changed': {
+      const files = await changed()
+      if (claimed.length === 0) return files.length === 0 ? [] : [`${field.text} is empty, but this stage changed ${files.slice(0, 3).join(', ')}${files.length > 3 ? ' and more' : ''}.`]
+      return claimed.filter((name) => !files.includes(path.posix.normalize(name))).map((name) => `${field.text} has ${quote(name)}, but this stage didn't change that file.`)
+    }
+    case 'exists': {
+      const places = valuesAt(output[field.output], field.path.slice(0, -1)) as Record<string, unknown>[]
+      const problems = places.flatMap((place) => {
+        const line = check.line === undefined ? undefined : (place[check.line] as number | undefined)
+        return valuesAt(place, field.path.slice(-1)).flatMap((name) => whyMissing(worktree, String(name), line) ?? [])
+      })
+      return [...new Set(problems)].map((problem) => `${field.text}: ${problem}`)
+    }
+    case 'handedOver': {
+      const files = handedOver()
+      const nameOf = (name: string) => path.posix.normalize(name).replace(`${HANDOVER}/`, '')
+      return claimed.filter((name) => !files.includes(nameOf(name))).map((name) => `${field.text} has ${quote(name)}, but there is no such file in ${HANDOVER}/.`)
+    }
+  }
+}
+
+const read = ({ output, path }: Field, outputs: Record<string, unknown>) => valuesAt(outputs[output], path)
+const quote = (text: string) => JSON.stringify(text.length > 200 ? `${text.slice(0, 200)}…` : text)
+
+/** An agent wrote the name, and may have made links, so nothing outside the worktree is ever read. */
+function whyMissing(worktree: string, name: string, line?: number): string | undefined {
+  if (path.isAbsolute(name)) return `${quote(name)} must be a path from the top of the repository.`
+  const root = realpathSync(worktree)
+  let file: string
+  try {
+    file = realpathSync(path.join(root, name))
+  } catch {
+    return `there is no file ${quote(name)}.`
+  }
+  if (!file.startsWith(root + path.sep) || !statSync(file).isFile()) return `there is no file ${quote(name)}.`
+  if (line === undefined) return undefined
+  const text = readFileSync(file, 'utf8')
+  const lines = text.split('\n').length - (text.endsWith('\n') || text === '' ? 1 : 0)
+  return line >= 1 && line <= lines ? undefined : `${quote(name)} has no line ${line}. It has ${lines}.`
+}
+
+/** What an agent is told about a check, so that it gets it right the first time. */
+export function describeCheck(check: Check): string {
+  const { text } = check.field
+  switch (check.kind) {
+    case 'every':
+      return `\`${text}\` covers every \`${check.source.text}\`, each written exactly the same, and has no others.`
+    case 'changed':
+      return `\`${text}\` has only files that you changed, added or deleted in this stage, as paths from the top of this folder. It is empty only if you changed none.`
+    case 'exists':
+      return `\`${text}\` has only files that exist, as paths from the top of this folder${check.line === undefined ? '' : `, and \`${check.line}\` is a line in that file`}.`
+    case 'handedOver':
+      return `\`${text}\` has only names of files that you put in \`${HANDOVER}/\`.`
+  }
+}

@@ -7,7 +7,8 @@ import type { Factory, Group } from '../factory/types.js'
 import { GitHubApi } from '../github.js'
 import { ANSWERED, isFinal, type Answer, needsHelp, type FactorySummary, type Help, type HistoryEntry, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskEvent, type TaskStore } from '../store.js'
 import { describePullRequest } from './description.js'
-import { collectFiles, typeOf } from './files.js'
+import { falseClaims } from './facts.js'
+import { collectFiles, handedOver, HANDOVER, typeOf } from './files.js'
 import { nextStep, stagesInOrder, type NextStep } from './next.js'
 import { questionsIn, stagePrompt } from './prompt.js'
 import { lastCommit, openPullRequest, whyNoPullRequest } from './pull-request.js'
@@ -70,6 +71,9 @@ export class RetryRefusedError extends Error {
 export class ApprovalClosedError extends Error {
   override name = 'ApprovalClosedError'
 }
+
+/** How often a stage may correct an answer that isn't true. A wrong shape gets as many tries from yak. */
+const MAX_CORRECTIONS = 2
 
 /**
  * Takes queued tasks through their workflow. Every step is saved before it
@@ -369,12 +373,12 @@ export class TaskRunner {
         return
       }
 
-      const { visit, stage, sentBack, retryOf, answered, note } = next
+      const { visit, stage, sentBack, retryOf, corrects, answered, note } = next
       const { repo } = task
       if (next.type === 'start') this.#repositories.restore(repo, worktree)
       const runId = next.type === 'running' ? next.runId : createRunId()
       // Saved before the run exists, so a crash right here can't lose or repeat it.
-      if (next.type === 'start') this.#store.record(id, { events: [{ type: 'visit.started', visit, runId, because: retryOf ? undefined : sentBack?.reason }] })
+      if (next.type === 'start') this.#store.record(id, { events: [{ type: 'visit.started', visit, runId, because: retryOf || corrects ? undefined : sentBack?.reason }] })
 
       const worker = factory.workers.find(({ name }) => name === stage.worker)
       if (!worker) throw new Error(`there is no worker "${stage.worker}"`)
@@ -385,7 +389,7 @@ export class TaskRunner {
         round: roundOf(stage.name, visit, history),
         mayAsk,
         runId,
-        prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, answered, note }, mayAsk),
+        prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, corrects, answered, note }, mayAsk),
         model: worker.model,
         worktree,
         taskDir,
@@ -400,6 +404,24 @@ export class TaskRunner {
       let files: StageFile[] = []
       if (result.status === 'finished') {
         try {
+          // Before anything is moved or committed, so that the agent can go on from its own files.
+          const wrong = await falseClaims(stage, result.output, {
+            worktree,
+            // Compared with the commit before this visit, so it is the same after a stop during the commit.
+            changed: async () => (await this.#repositories.changes(repo, worktree, lastCommit(history, task) ?? 'HEAD')).filter((name) => !name.startsWith(`${HANDOVER}/`)),
+            handedOver: () => handedOver(worktree, filesDir(taskDir, runId)),
+            history,
+          })
+          if (this.#closed) return
+          if (wrong.length > 0) {
+            const { output, usage } = result
+            const reason = wrong.join('\n')
+            if ((corrects?.tries ?? 0) < MAX_CORRECTIONS) {
+              this.#store.record(id, { events: [{ type: 'visit.refused', visit, reason, output, usage }] })
+              continue
+            }
+            throw new Error(`its answer still isn't true. ${reason}`)
+          }
           files = collectFiles(worktree, filesDir(taskDir, runId), (text) => this.#store.clean(text))
           // Done again after a stop right here, it finds nothing left to commit.
           commit = await this.#repositories.commit(repo, worktree, `${stage.displayName ?? stage.name}: ${task.title}`)

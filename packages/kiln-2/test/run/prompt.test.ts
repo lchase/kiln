@@ -7,7 +7,7 @@ import { visitWorkflow } from '../../src/run/visit.js'
 import type { HistoryEntry, Task } from '../../src/store.js'
 
 const stage = (name: string, to: string, more: Partial<WorkStage> = {}): WorkStage => ({
-  kind: 'work', name, worker: 'w', prompt: `Do ${name}.`, artifacts: [], maxQuestions: 3, gates: [], to: [{ to, otherwise: false }], ...more,
+  kind: 'work', name, worker: 'w', prompt: `Do ${name}.`, artifacts: [], checks: [], maxQuestions: 3, gates: [], to: [{ to, otherwise: false }], ...more,
 })
 const entry = (event: object) => ({ position: 1, taskId: 1, at: '', ...event }) as HistoryEntry
 const plan = entry({ type: 'visit.finished', visit: 'plan#1', output: { plan: { steps: ['one'] } } })

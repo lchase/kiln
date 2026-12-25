@@ -65,14 +65,14 @@ export function ruleMismatch(rule: Rule, schema: JsonSchema): string | undefined
   return undefined
 }
 
-function property(schema: JsonSchema, name: string): JsonSchema | undefined {
+export function property(schema: JsonSchema, name: string): JsonSchema | undefined {
   const properties = schema.properties as Record<string, unknown> | undefined
   const found = properties && Object.hasOwn(properties, name) ? properties[name] : undefined
   return isSchema(found) ? found : undefined
 }
 
 /** Follows references to other places in the same schema. */
-function resolve(schema: JsonSchema, root: JsonSchema, depth = 0): JsonSchema {
+export function resolve(schema: JsonSchema, root: JsonSchema, depth = 0): JsonSchema {
   const ref = schema.$ref
   if (typeof ref !== 'string' || !ref.startsWith('#/') || depth > 20) return schema
   let target: unknown = root

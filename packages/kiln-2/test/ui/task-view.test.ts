@@ -100,6 +100,7 @@ describe('pathOf', () => {
     expect(path('rejected', started, finished, opened, answered('reject'))[1]).toBe('plan_ok: failed, rejected by lawrence')
     expect(path('cancelled', started)[0]).toBe('plan: failed, planner · stopped')
     expect(path('cancelled', started, finished, opened)[1]).toBe(LATER[0])
+    expect(path('running', started, entry({ type: 'visit.refused', visit: 'plan#1', reason: 'x', output: {} }, -9))[0]).toBe("plan: failed, planner · its answer wasn't true")
     expect(path('failed', started, entry({ type: 'visit.failed', visit: 'plan#1', reason: 'x' }, -9))[0]).toBe('plan: failed, planner · 1m 0s')
   })
 })
