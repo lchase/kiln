@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "required": ["understood", "gaps"],
+  "additionalProperties": false,
+  "properties": {
+    "understood": { "description": "What the ticket asks for, in your own words.", "type": "string", "minLength": 1 },
+    "gaps": {
+      "description": "Everything the ticket leaves open that you decided yourself. Empty when there was nothing.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["gap", "choice"],
+        "additionalProperties": false,
+        "properties": {
+          "gap": { "type": "string" },
+          "choice": { "type": "string" }
+        }
+      }
+    }
+  }
+}

@@ -22,11 +22,23 @@ Kiln adds these keys under `x-kiln`, so the file still passes the spec's own sch
 | `otherwise` | The last route     | Taken when no other route applies                                                                 |
 | `parallel`  | A group            | Runs all of its stages at the same time                                                           |
 | `artifacts` | A stage            | What it must produce, each with a JSON Schema file                                                |
+| `files`     | A stage            | Which files it hands over, such as screenshots, in words for its agent. Without it, none          |
 | `maxQuestions` | A stage         | How many questions its agents may ask you in one task. 3 without it, and 0 for none               |
 
 A rule compares one required field with a number, `true`, `false`, or text in quotes. On a stage it can read that
 stage's outputs, and on a group the outputs of the stages inside it. For an approval it reads `<approval>.answer`: `approve`,
 or `revise` for Send back. On a group's `start` it reads `entry.reason`: `new`, `changes_requested` or `main_moved`.
+
+## What a stage produces
+
+A stage can define several outputs. An agent has to give all of them, each is checked against its own schema, and the
+agent is told which one is wrong. In the delivery example, `build` also reports how it read the ticket and which gaps it
+filled itself.
+
+With `files`, a stage can also hand over files that aren't part of the change. The agent puts them in `.kiln-files/`, and
+Kiln moves them out of its reach and removes secrets from text. Pictures are shown on the task page, and everything else
+opens as text or is downloaded. A stage may hand over 100 files, each up to 10 MB, and 50 MB together. With more than
+that, it fails. Later stages can't open them yet.
 
 ## Going back
 

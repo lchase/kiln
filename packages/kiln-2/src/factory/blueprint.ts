@@ -12,6 +12,7 @@ const MAX_QUESTIONS = 3
 /** What `x-kiln` can hold on a stage with a prompt. */
 interface StageKeys {
   artifacts?: Record<string, { schema: string }>
+  files?: string
   maxQuestions?: number
 }
 
@@ -159,7 +160,8 @@ class BlueprintReader {
       }
       addOutput(outputs, artifact)
     }
-    return { ...base, kind: 'work', worker, prompt: this.#prompt(raw.prompt, [...at, 'prompt']), artifacts, maxQuestions: kiln?.maxQuestions ?? MAX_QUESTIONS, to: routes() }
+    const prompt = this.#prompt(raw.prompt, [...at, 'prompt'])
+    return { ...base, kind: 'work', worker, prompt, artifacts, files: kiln?.files, maxQuestions: kiln?.maxQuestions ?? MAX_QUESTIONS, to: routes() }
   }
 
   #routes(raw: RawEdges, at: Path, siblings: string[], canEnd: boolean, outputs: Map<string, JsonSchema[]>): Route[] {
@@ -219,7 +221,6 @@ class BlueprintReader {
 
   #artifacts(kiln: StageKeys | undefined, at: Path): Artifact[] {
     const entries = Object.entries(kiln?.artifacts ?? {})
-    if (entries.length > 1) this.#later([...at, 'x-kiln', 'artifacts'], "Kiln can't check more than one output of a stage yet")
     return entries.flatMap(([name, { schema: file }]) => {
       const schema = this.#artifactSchema(file, [...at, 'x-kiln', 'artifacts', name, 'schema'])
       return schema ? [{ name, file, schema }] : []

@@ -40,13 +40,25 @@ function send(res: ServerResponse, status: number, type: string, body: string | 
 const sendText = (res: ServerResponse, status: number, text: string) =>
   send(res, status, 'text/plain; charset=utf-8', text)
 
+/** An agent made this file, so it must never act as a page of Kiln's own, which could approve things. */
+function sendFile(res: ServerResponse, query: URLSearchParams, { store, runner }: TaskApi): void {
+  const [id, visit, name] = ['task', 'visit', 'name'].map((key) => query.get(key) ?? '') as [string, string, string]
+  const task = /^\d{1,15}$/.test(id) ? store.get(Number(id)) : undefined
+  const file = task && runner?.readFile(task, visit, name)
+  if (!file) return sendText(res, 404, 'There is no such file')
+  res.setHeader('content-security-policy', "default-src 'none'; sandbox")
+  if (file.type === 'application/octet-stream') res.setHeader('content-disposition', 'attachment')
+  send(res, 200, file.type, file.content)
+}
+
 async function handle(req: IncomingMessage, res: ServerResponse, uiDir: string, api: TaskApi): Promise<void> {
   if (!isLocalHost(req)) return sendText(res, 403, 'Forbidden')
 
   // URL resolves `..` segments, and an encoded slash stays encoded, so the
   // path cannot leave uiDir.
-  const { pathname } = new URL(req.url ?? '/', `http://${HOST}`)
+  const { pathname, searchParams } = new URL(req.url ?? '/', `http://${HOST}`)
   if (pathname === '/api/events' && req.method === 'GET') return streamTasks(res, api.store)
+  if (pathname === '/api/files' && req.method === 'GET') return sendFile(res, searchParams, api)
   if (pathname.startsWith('/api/')) {
     const { status, body } = await handleApi(req, pathname, api)
     return send(res, status, 'application/json; charset=utf-8', JSON.stringify(body))

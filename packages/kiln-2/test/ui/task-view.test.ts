@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { HistoryEntry, StageSummary, Task, TaskSummary } from '../../src/task.js'
-import { costLabel, describeEntry, durationLabel, listLabel, openApproval, openQuestion, outputsOf, pathOf, pullRequestLabel, sourceLabel, totals, triesOf, visitLabel, whenLabel, whyClosed } from '../../ui/lib/task-view.js'
+import { costLabel, describeEntry, durationLabel, filesOf, isPicture, listLabel, openApproval, openQuestion, outputsOf, pathOf, pullRequestLabel, sizeLabel, sourceLabel, totals, triesOf, visitLabel, whenLabel, whyClosed } from '../../ui/lib/task-view.js'
 
 const NOW = new Date(2026, 11, 23, 14, 30)
 const at = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000).toISOString()
@@ -185,4 +185,13 @@ it('tells an open question from an open approval, and shows where it was asked',
   expect(openQuestion(running)).toBeUndefined()
   expect(pathOf(running, NOW)[0]).toMatchObject({ state: 'done', detail: 'planner · asked you' })
   expect(whyClosed(running)).toBe('ann already answered this: CSV')
+})
+
+it('lists the files of each visit, and tells pictures from the rest', () => {
+  const files = [{ name: 'after.PNG', size: 1200 }]
+  const history = [entry({ type: 'visit.finished', visit: 'a#1', output: {}, files }), entry({ type: 'visit.finished', visit: 'b#1', output: {} })]
+  expect(filesOf(history)).toEqual([{ visit: 'a#1', files }])
+  expect(filesOf(history, 'b#1')).toEqual([])
+  expect(['after.PNG', 'page.svg', 'log.txt'].map(isPicture)).toEqual([true, false, false])
+  expect([12, 1200, 2_500_000].map(sizeLabel)).toEqual(['12 B', '1 kB', '2.5 MB'])
 })

@@ -1,11 +1,13 @@
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { createRunId, type AdapterId } from '@lchase/yak'
 import { FactoryLibrary } from '../factory/library.js'
 import { formatProblem } from '../factory/problem.js'
 import type { Factory, Group } from '../factory/types.js'
 import { GitHubApi } from '../github.js'
-import { ANSWERED, isFinal, type Answer, needsHelp, type FactorySummary, type Help, type HistoryEntry, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskEvent, type TaskStore } from '../store.js'
+import { ANSWERED, isFinal, type Answer, needsHelp, type FactorySummary, type Help, type HistoryEntry, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskEvent, type TaskStore } from '../store.js'
 import { describePullRequest } from './description.js'
+import { collectFiles, typeOf } from './files.js'
 import { nextStep, stagesInOrder, type NextStep } from './next.js'
 import { questionsIn, stagePrompt } from './prompt.js'
 import { lastCommit, openPullRequest, whyNoPullRequest } from './pull-request.js'
@@ -122,6 +124,19 @@ export class TaskRunner {
   stagesOf(task: Task): StageSummary[] {
     const factory = task.factoryVersion ? this.#library.get(task.factoryVersion) : undefined
     return factory ? summarizeStages(factory) : []
+  }
+
+  /** A file that a visit handed over, and how a browser may show it. */
+  readFile(task: Task, visit: string, name: string): { type: string; content: Buffer } | undefined {
+    const history = this.#store.history(task.id)
+    const finished = history.find((e) => e.type === 'visit.finished' && e.visit === visit)
+    const started = history.find((e) => e.type === 'visit.started' && e.visit === visit)
+    // Only a name from the list, so a request can't lead anywhere else.
+    if (started?.type !== 'visit.started' || finished?.type !== 'visit.finished' || !finished.files?.some((file) => file.name === name)) return undefined
+    const file = path.join(filesDir(path.join(this.#opts.home, 'tasks', String(task.id)), started.runId), name)
+    if (!existsSync(file)) return undefined
+    const content = readFileSync(file)
+    return { type: typeOf(name, content), content }
   }
 
   /** The newest valid factory. Throws when it can't run a task for this repository. */
@@ -382,8 +397,10 @@ export class TaskRunner {
       if (this.#closed) return
 
       let commit: string | undefined
+      let files: StageFile[] = []
       if (result.status === 'finished') {
         try {
+          files = collectFiles(worktree, filesDir(taskDir, runId), (text) => this.#store.clean(text))
           // Done again after a stop right here, it finds nothing left to commit.
           commit = await this.#repositories.commit(repo, worktree, `${stage.displayName ?? stage.name}: ${task.title}`)
         } catch (err) {
@@ -405,7 +422,7 @@ export class TaskRunner {
       } else {
         const { output, usage } = result
         const changed = commit !== lastCommit(history, task) ? commit : undefined
-        this.#store.record(id, { events: [{ type: 'visit.finished', visit, output, usage, commit: changed }] })
+        this.#store.record(id, { events: [{ type: 'visit.finished', visit, output, usage, commit: changed, files: files.length > 0 ? files : undefined }] })
       }
       if (result.status !== 'finished') return
     }
@@ -429,6 +446,8 @@ export class TaskRunner {
     return this.#store.record(task.id, { factoryVersion: factory.version, branch, baseCommit: base })
   }
 }
+
+const filesDir = (taskDir: string, runId: string) => path.join(taskDir, 'files', runId)
 
 const isOpened = (history: HistoryEntry[], approval: string) =>
   history.some((entry) => entry.type === 'approval.opened' && entry.visit === approval)

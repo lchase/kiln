@@ -36,8 +36,9 @@ export function setup(answers: Record<string, unknown[]> = {}, options: Partial<
     const fixtures = path.join(repo, 'test', 'fixtures', stage)
     mkdirSync(fixtures, { recursive: true })
     const name = typeof outputs[0] === 'string' ? 'text' : (OUTPUTS[stage.replace(/-\d+$/, '')] ?? stage.replace(/-\d+$/, ''))
-    const isQuestion = (output: unknown) => typeof output === 'object' && output !== null && 'question' in output
-    const responses = outputs.map((output) => ({ output: isQuestion(output) ? output : { [name]: output }, tokens: { input: 10, output: 5 } }))
+    // A question, or several outputs at once, already have their names.
+    const isWhole = (output: unknown) => typeof output === 'object' && output !== null && ('question' in output || 'change' in output)
+    const responses = outputs.map((output) => ({ output: isWhole(output) ? output : { [name]: output }, tokens: { input: 10, output: 5 } }))
     writeFileSync(path.join(fixtures, 'work.json'), JSON.stringify(responses))
   }
   git(repo, 'add', '-A')

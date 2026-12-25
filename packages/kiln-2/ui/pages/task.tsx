@@ -4,6 +4,7 @@ import { CancelButton } from '@/components/cancel-button'
 import { HelpForm } from '@/components/help-form'
 import { PageHeader } from '@/components/page-header'
 import { ReplyForm } from '@/components/reply-form'
+import { StageFiles } from '@/components/stage-files'
 import { StageOutput } from '@/components/stage-output'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -97,7 +98,7 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
         <div className="grid items-start gap-5 lg:grid-cols-[15rem_1fr] xl:grid-cols-[15rem_1fr_16rem]">
           <Path steps={pathOf(data, now)} />
           <div className="flex min-w-0 flex-col gap-5">
-            <Outputs history={data.history} />
+            <Outputs taskId={summary.id} history={data.history} />
             <History history={data.history} now={now} />
             <Card>
               <CardHeader>
@@ -166,7 +167,7 @@ function Path({ steps }: { steps: PathStep[] }) {
   )
 }
 
-function Outputs({ history }: { history: HistoryEntry[] }) {
+function Outputs({ taskId, history }: { taskId: number; history: HistoryEntry[] }) {
   const outputs = outputsOf(history)
   return (
     <Card className="gap-4">
@@ -179,6 +180,7 @@ function Outputs({ history }: { history: HistoryEntry[] }) {
         {outputs.map((output) => (
           <StageOutput key={`${output.visit}/${output.name}`} {...output} />
         ))}
+        <StageFiles taskId={taskId} history={history} />
       </CardContent>
     </Card>
   )

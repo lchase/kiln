@@ -24,6 +24,8 @@ export function describePullRequest(task: Task, workflow: Group, history: Histor
     }
     body += section
   }
+  const files = history.flatMap((entry) => (entry.type === 'visit.finished' ? (entry.files ?? []) : []))
+  if (files.length > 0) body += `\n\nKiln has ${files.length === 1 ? '1 file' : `${files.length} files`} from this task, such as screenshots, on its task page.`
   return { title: task.title, body }
 }
 

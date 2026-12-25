@@ -37,6 +37,11 @@
           "type": "integer",
           "minimum": 0
         },
+        "files": {
+          "description": "The files that the stage hands over besides its outputs, such as screenshots, in words for its agent.",
+          "type": "string",
+          "minLength": 1
+        },
         "artifacts": {
           "description": "What the stage must produce. Kiln checks each output against its schema.",
           "type": "object",

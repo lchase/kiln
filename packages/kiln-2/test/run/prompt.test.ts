@@ -88,6 +88,15 @@ describe('questions', () => {
     expect(schemaOf(false)({ question })).toBe(false)
   })
 
+  it('takes all of several results, or a question alone', () => {
+    const artifacts = ['change', 'reading'].map((name) => ({ name, file: `${name}.json`, schema: { type: 'object' } }))
+    const question = { text: 'CSV or JSON?', options: ['CSV', 'JSON'] }
+    const isValid = schemaOf(true, { artifacts })
+    expect([{ change: {}, reading: {} }, { question }].map((answer) => isValid(answer))).toEqual([true, true])
+    expect([{}, { change: {} }, { change: {}, question }, { change: {}, reading: {}, question }].map((answer) => isValid(answer))).toEqual([false, false, false, false])
+    expect(schemaOf(false, { artifacts })({ change: {} })).toBe(false)
+  })
+
   it("keeps the references inside a stage's own schema working", () => {
     const schema = { type: 'object', properties: { steps: { type: 'array', items: { $ref: '#/$defs/step' } } }, $defs: { step: { type: 'string' } } }
     const isValid = schemaOf(true, { artifacts: [{ name: 'plan', file: 'plan.json', schema }] })
