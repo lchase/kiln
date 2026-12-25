@@ -120,6 +120,32 @@ export function sizeLabel(bytes: number): string {
   return bytes < 1_000_000 ? `${Math.round(bytes / 1000)} kB` : `${(bytes / 1_000_000).toFixed(1)} MB`
 }
 
+export interface RanWith {
+  /** Such as `Kiln 2.0.0, yak 0.12.0, Claude Code 2.1.0`. */
+  tools: string
+  visits: { visit: string; models: string }[]
+}
+
+/** What each visit ran with. Visits in a row with the same tools are together. Older ones without a record are left out. */
+export function ranWith(history: HistoryEntry[]): RanWith[] {
+  const groups: RanWith[] = []
+  let claudeCode: string | undefined
+  for (const started of history) {
+    if (started.type !== 'visit.started' || !started.versions) continue
+    const { visit, versions } = started
+    const ended = history.find((entry) => 'agent' in entry && entry.agent && entry.visit === visit)
+    const agent = ended && 'agent' in ended ? ended.agent : undefined
+    // Known once the visit has ended. Until then it is most likely the same.
+    claudeCode = agent?.claudeCode ?? claudeCode
+    const tools = [`Kiln ${versions.kiln}`, `yak ${versions.yak}`, ...(claudeCode ? [`Claude Code ${claudeCode}`] : [])].join(', ')
+    const models = agent?.models?.join(', then ') || 'model not known'
+    const last = groups.at(-1)
+    if (last?.tools === tools) last.visits.push({ visit, models })
+    else groups.push({ tools, visits: [{ visit, models }] })
+  }
+  return groups
+}
+
 type Asked = Extract<HistoryEntry, { type: 'question.asked' }>
 type Replied = Extract<HistoryEntry, { type: 'question.answered' }>
 type Opened = Extract<HistoryEntry, { type: 'approval.opened' }>

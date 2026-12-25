@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { HistoryEntry, StageSummary, Task, TaskSummary } from '../../src/task.js'
-import { costLabel, describeEntry, durationLabel, filesOf, isPicture, listLabel, openApproval, openQuestion, outputsOf, pathOf, pullRequestLabel, sizeLabel, sourceLabel, totals, triesOf, visitLabel, whenLabel, whyClosed } from '../../ui/lib/task-view.js'
+import { costLabel, describeEntry, durationLabel, filesOf, isPicture, listLabel, openApproval, openQuestion, outputsOf, pathOf, pullRequestLabel, sizeLabel, sourceLabel, totals, triesOf, visitLabel, whenLabel, whyClosed, ranWith } from '../../ui/lib/task-view.js'
 
 const NOW = new Date(2026, 11, 23, 14, 30)
 const at = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000).toISOString()
@@ -195,4 +195,24 @@ it('lists the files of each visit, and tells pictures from the rest', () => {
   expect(filesOf(history, 'b#1')).toEqual([])
   expect(['after.PNG', 'page.svg', 'log.txt'].map(isPicture)).toEqual([true, false, false])
   expect([12, 1200, 2_500_000].map(sizeLabel)).toEqual(['12 B', '1 kB', '2.5 MB'])
+})
+
+describe('ranWith', () => {
+  const started = (visit: string, yak?: string) => entry({ type: 'visit.started', visit, runId: visit, ...(yak ? { versions: { kiln: '2.0.0', yak } } : {}) })
+  const finished = (visit: string, model: string, claudeCode = '2.1.0') => entry({ type: 'visit.finished', visit, output: {}, agent: { models: [model], claudeCode } })
+
+  it('shows an updated tool on the later stages only', () => {
+    const history = [
+      started('plan#1', '0.12.0'), finished('plan#1', 'opus'), started('build#1', '0.12.0'), finished('build#1', 'sonnet'),
+      started('test#1', '0.13.0'), finished('test#1', 'sonnet'), started('proof#1', '0.13.0'),
+    ]
+    expect(ranWith(history)).toEqual([
+      { tools: 'Kiln 2.0.0, yak 0.12.0, Claude Code 2.1.0', visits: [{ visit: 'plan#1', models: 'opus' }, { visit: 'build#1', models: 'sonnet' }] },
+      { tools: 'Kiln 2.0.0, yak 0.13.0, Claude Code 2.1.0', visits: [{ visit: 'test#1', models: 'sonnet' }, { visit: 'proof#1', models: 'model not known' }] },
+    ])
+  })
+
+  it('leaves out visits from before this was recorded', () => {
+    expect(ranWith([started('plan#1'), entry({ type: 'visit.finished', visit: 'plan#1', output: {} })])).toEqual([])
+  })
 })

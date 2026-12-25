@@ -5,6 +5,7 @@ import { FactoryLibrary } from '../factory/library.js'
 import { formatProblem } from '../factory/problem.js'
 import type { Factory, Group } from '../factory/types.js'
 import { GitHubApi } from '../github.js'
+import { toolVersions } from '../versions.js'
 import { ANSWERED, isFinal, type Answer, needsHelp, type FactorySummary, type Help, type HistoryEntry, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskEvent, type TaskStore } from '../store.js'
 import { describePullRequest } from './description.js'
 import { falseClaims } from './facts.js'
@@ -378,7 +379,7 @@ export class TaskRunner {
       if (next.type === 'start') this.#repositories.restore(repo, worktree)
       const runId = next.type === 'running' ? next.runId : createRunId()
       // Saved before the run exists, so a crash right here can't lose or repeat it.
-      if (next.type === 'start') this.#store.record(id, { events: [{ type: 'visit.started', visit, runId, because: retryOf || corrects ? undefined : sentBack?.reason }] })
+      if (next.type === 'start') this.#store.record(id, { events: [{ type: 'visit.started', visit, runId, because: retryOf || corrects ? undefined : sentBack?.reason, versions: toolVersions() }] })
 
       const worker = factory.workers.find(({ name }) => name === stage.worker)
       if (!worker) throw new Error(`there is no worker "${stage.worker}"`)
@@ -414,10 +415,10 @@ export class TaskRunner {
           })
           if (this.#closed) return
           if (wrong.length > 0) {
-            const { output, usage } = result
+            const { output, usage, agent } = result
             const reason = wrong.join('\n')
             if ((corrects?.tries ?? 0) < MAX_CORRECTIONS) {
-              this.#store.record(id, { events: [{ type: 'visit.refused', visit, reason, output, usage }] })
+              this.#store.record(id, { events: [{ type: 'visit.refused', visit, reason, output, usage, agent }] })
               continue
             }
             throw new Error(`its answer still isn't true. ${reason}`)
@@ -426,7 +427,7 @@ export class TaskRunner {
           // Done again after a stop right here, it finds nothing left to commit.
           commit = await this.#repositories.commit(repo, worktree, `${stage.displayName ?? stage.name}: ${task.title}`)
         } catch (err) {
-          result = { status: 'failed', usage: result.usage, reason: `${stage.name}: ${err instanceof Error ? err.message : String(err)}` }
+          result = { status: 'failed', usage: result.usage, agent: result.agent, reason: `${stage.name}: ${err instanceof Error ? err.message : String(err)}` }
         }
         if (this.#closed) return
       }
@@ -435,16 +436,16 @@ export class TaskRunner {
 
       if (result.status === 'cancelled') this.#store.record(id, { state: 'cancelled' })
       else if (result.status === 'failed') {
-        const { reason, usage } = result
-        this.#store.record(id, { events: [{ type: 'visit.failed', visit, reason, usage }], state: 'failed', reason })
+        const { reason, usage, agent } = result
+        this.#store.record(id, { events: [{ type: 'visit.failed', visit, reason, usage, agent }], state: 'failed', reason })
       } else if (result.status === 'asked') {
         // What it changed so far stays in the worktree, and is committed when the stage is done.
-        const { question, options, usage } = result
-        this.#store.record(id, { events: [{ type: 'question.asked', visit, question, options, usage }], state: 'waiting', reason: question })
+        const { question, options, usage, agent } = result
+        this.#store.record(id, { events: [{ type: 'question.asked', visit, question, options, usage, agent }], state: 'waiting', reason: question })
       } else {
-        const { output, usage } = result
+        const { output, usage, agent } = result
         const changed = commit !== lastCommit(history, task) ? commit : undefined
-        this.#store.record(id, { events: [{ type: 'visit.finished', visit, output, usage, commit: changed, files: files.length > 0 ? files : undefined }] })
+        this.#store.record(id, { events: [{ type: 'visit.finished', visit, output, usage, agent, commit: changed, files: files.length > 0 ? files : undefined }] })
       }
       if (result.status !== 'finished') return
     }
