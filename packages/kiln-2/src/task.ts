@@ -156,6 +156,13 @@ export interface Help {
 /** The most rounds that can be added at once. */
 export const MAX_ADDED_ROUNDS = 10
 
+/** What came of adding a markdown file. */
+export interface AddedFile {
+  task: Task
+  /** `checked again` when its ticket wasn't ready and the file has changed since. */
+  result: 'added' | 'checked again' | 'already added'
+}
+
 export interface TaskDetails {
   task: Task
   history: HistoryEntry[]

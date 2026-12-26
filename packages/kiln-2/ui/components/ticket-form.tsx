@@ -46,6 +46,8 @@ export function TicketForm({ task, unready: { visit, missing }, canEnd, onAnswer
       <p className="text-sm">
         {task.source === 'manual' ? (
           'Write what is missing in the note, then send the ticket on.'
+        ) : task.source === 'markdown' ? (
+          `Change ${sourceLabel(task)}, then add it again as a new task, and Kiln checks it again. Or send it on as it is.`
         ) : (
           <>
             Change{' '}

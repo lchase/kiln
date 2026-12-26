@@ -16,6 +16,7 @@ describe('labels', () => {
 
   it('names the source with its key', () => {
     expect(sourceLabel({ source: 'manual', dedupeKey: 'manual:abc' })).toBe('Added here')
+    expect(sourceLabel({ source: 'markdown', dedupeKey: 'markdown:01-fix #2.md#0a1b2c3d4e5f' })).toBe('01-fix #2.md')
     expect(sourceLabel({ source: 'jira', dedupeKey: 'jira:KILN-12' })).toBe('Jira KILN-12')
     expect(sourceLabel({ source: 'github', dedupeKey: 'github:me/app#12' })).toBe('GitHub me/app#12')
   })

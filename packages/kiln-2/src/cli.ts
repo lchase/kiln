@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -16,15 +16,18 @@ import { startServer } from './server.js'
 import { DEFAULT_PORT, kilnHome } from './settings.js'
 import { Intake } from './sources/intake.js'
 import { createSources } from './sources/index.js'
-import { TaskStore } from './store.js'
+import { TaskStore, type AddedFile, type FactorySummary } from './store.js'
 
 const USAGE = `Usage: kiln2 serve [--port ${DEFAULT_PORT}]
        kiln2 setup
        kiln2 check <factory folder>
+       kiln2 add <file.md> [--repo <owner/name>] [--port ${DEFAULT_PORT}]
 
 setup checks that agents can run in their sandbox on this computer, and says how to fix what is missing.
 
 check reads a factory, lists its workers, stages and paths, and reports mistakes with their file and line.
+
+add makes a task from a markdown file, in the Kiln that is running. It needs --repo when the factory has several.
 
 Data is kept in $KILN2_HOME, or ~/.kiln2.`
 
@@ -83,6 +86,37 @@ function check(folder: string): void {
   else throw new Error(result.problems.map(formatProblem).join('\n'))
 }
 
+async function add(file: string, port: number, repo?: string): Promise<void> {
+  const text = readFileSync(file, 'utf8')
+  const base = `http://127.0.0.1:${port}`
+  const ask = async <T>(target: string, body?: object): Promise<T> => {
+    const init = body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }
+    let answer: T & { error?: string }
+    let res: Response
+    try {
+      res = await fetch(`${base}/api/${target}`, init)
+      answer = (await res.json()) as typeof answer
+    } catch {
+      throw new Error(`Kiln 2.0 doesn't answer on port ${port}. Start it with: kiln2 serve`)
+    }
+    if (!res.ok) throw new Error(answer.error ?? `Kiln answered with ${res.status}`)
+    return answer
+  }
+
+  if (repo === undefined) {
+    const { repositories } = await ask<FactorySummary>('factory')
+    if (repositories.length !== 1) throw new Error(`Name the repository with --repo. The factory has:\n${repositories.join('\n')}`)
+    repo = repositories[0]
+  }
+  const { task, result } = await ask<AddedFile>('tasks', { repo, file: { name: path.basename(file), text } })
+  const said = {
+    added: `Added task ${task.id}: ${task.title}`,
+    'checked again': `Task ${task.id} has the changed file, and Kiln checks it again: ${task.title}`,
+    'already added': `This file is already task ${task.id}, so nothing was added: ${task.title}`,
+  }
+  console.log(`${said[result]}\n${base}/tasks/${task.id}`)
+}
+
 async function setup(): Promise<void> {
   const problems = await checkSandbox(readConfig(kilnHome())?.sandbox)
   if (problems.length === 0) {
@@ -97,6 +131,7 @@ async function main(): Promise<void> {
     allowPositionals: true,
     options: {
       port: { type: 'string', default: String(DEFAULT_PORT) },
+      repo: { type: 'string' },
       help: { type: 'boolean', short: 'h', default: false },
     },
   })
@@ -109,6 +144,7 @@ async function main(): Promise<void> {
   if (command === 'serve' && folder === undefined) await serve(parsePort(values.port))
   else if (command === 'setup' && folder === undefined) await setup()
   else if (command === 'check' && folder !== undefined && rest.length === 0) check(folder)
+  else if (command === 'add' && folder !== undefined && rest.length === 0) await add(folder, parsePort(values.port), values.repo)
   else throw new Error(USAGE)
 }
 

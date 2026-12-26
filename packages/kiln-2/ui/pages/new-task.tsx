@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import type { FactorySummary, StageSummary } from '../../src/task.js'
+import type { FactorySummary, StageSummary, Task } from '../../src/task.js'
 import { PageHeader } from '@/components/page-header'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -8,7 +8,7 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui
 import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Textarea } from '@/components/ui/textarea'
-import { addTask, useFactory } from '@/lib/api'
+import { addFile, addTask, useFactory } from '@/lib/api'
 import { Link, navigate } from '@/lib/router'
 
 export function NewTaskPage() {
@@ -39,7 +39,10 @@ export function NewTaskPage() {
       )}
       {factory && (
         <div className="grid items-start gap-5 lg:grid-cols-[1fr_20rem]">
-          <TaskForm factory={factory} />
+          <div className="flex flex-col gap-5">
+            <TaskForm factory={factory} />
+            <FileForm factory={factory} />
+          </div>
           <NextSteps factory={factory} />
         </div>
       )}
@@ -82,14 +85,7 @@ function TaskForm({ factory }: { factory: FactorySummary }) {
                 Describe the change, then list what must be true when it is finished. The agents see it as you write it.
               </FieldDescription>
             </Field>
-            <Field>
-              <FieldLabel htmlFor="repo">Repo</FieldLabel>
-              <NativeSelect id="repo" name="repo">
-                {factory.repositories.map((repo) => (
-                  <NativeSelectOption key={repo}>{repo}</NativeSelectOption>
-                ))}
-              </NativeSelect>
-            </Field>
+            <RepoField id="repo" factory={factory} />
             {problem && (
               <Alert variant="destructive">
                 <AlertTitle>The task wasn't added</AlertTitle>
@@ -103,6 +99,81 @@ function TaskForm({ factory }: { factory: FactorySummary }) {
         </form>
       </CardContent>
     </Card>
+  )
+}
+
+function FileForm({ factory }: { factory: FactorySummary }) {
+  const [problem, setProblem] = useState<string>()
+  const [existing, setExisting] = useState<Task>()
+  const [sending, setSending] = useState(false)
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    const file = form.get('file') as File
+    setSending(true)
+    setProblem(undefined)
+    setExisting(undefined)
+    try {
+      const { task, result } = await addFile(String(form.get('repo')), { name: file.name, text: await file.text() })
+      if (result !== 'already added') return navigate(`/tasks/${task.id}`)
+      setExisting(task)
+    } catch (err) {
+      setProblem((err as Error).message)
+    }
+    setSending(false)
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Or add a markdown file</CardTitle>
+        <CardDescription>One ticket in one file, such as those the to-tickets skill writes</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form onSubmit={(event) => void submit(event)}>
+          <FieldGroup>
+            <Field>
+              <FieldLabel htmlFor="file">File</FieldLabel>
+              <Input id="file" name="file" type="file" accept=".md,.markdown" required />
+            </Field>
+            <RepoField id="file-repo" factory={factory} />
+            {problem && (
+              <Alert variant="destructive">
+                <AlertTitle>The file wasn't added</AlertTitle>
+                <AlertDescription>{problem}</AlertDescription>
+              </Alert>
+            )}
+            {existing && (
+              <Alert>
+                <AlertTitle>This file already has a task</AlertTitle>
+                <AlertDescription>
+                  <Link href={`/tasks/${existing.id}`} className="underline underline-offset-4">
+                    {existing.title}
+                  </Link>
+                </AlertDescription>
+              </Alert>
+            )}
+            <Button type="submit" className="self-end" disabled={sending}>
+              Add file
+            </Button>
+          </FieldGroup>
+        </form>
+      </CardContent>
+    </Card>
+  )
+}
+
+function RepoField({ id, factory }: { id: string; factory: FactorySummary }) {
+  return (
+    <Field>
+      <FieldLabel htmlFor={id}>Repo</FieldLabel>
+      <NativeSelect id={id} name="repo">
+        {factory.repositories.map((repo) => (
+          <NativeSelectOption key={repo}>{repo}</NativeSelectOption>
+        ))}
+      </NativeSelect>
+    </Field>
   )
 }
 

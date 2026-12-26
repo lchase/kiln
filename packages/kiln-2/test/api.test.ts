@@ -39,6 +39,17 @@ describe('/api/tasks', () => {
     expect(await call('/1/cancel', {})).toMatchObject({ status: 409, body: { error: 'Task 1 is already cancelled' } })
   })
 
+  it('adds a markdown file once', async () => {
+    const file = { name: '01-fix-export.md', text: '# 01: Fix export\n\n**Blocked by:** None\n' }
+    expect(await call('', { repo: REPO, file })).toMatchObject({ status: 201, body: { result: 'added', task: { id: 1, title: '01: Fix export', source: 'markdown' } } })
+    await kiln.runner.idle()
+    expect(await call('', { repo: REPO, file })).toMatchObject({ status: 200, body: { result: 'already added', task: { id: 1 } } })
+    expect(await call('', { repo: REPO, file: { ...file, text: 'Blocked by: 02' } })).toMatchObject({ status: 422, body: { error: expect.stringContaining('blocked by 02') } })
+    expect(await call('', { repo: 'other/repo', file })).toMatchObject({ status: 422 })
+    expect((await call('', { repo: REPO, file: { name: 'a.md' } })).status).toBe(400)
+    expect(kiln.store.list()).toHaveLength(1)
+  })
+
   it('answers an approval once, also from two windows at the same time', async () => {
     await call('', { repo: REPO, title: 'Fix export', text: '' })
     await kiln.runner.idle()
