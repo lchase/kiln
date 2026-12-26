@@ -7,7 +7,7 @@ import { TEXT } from './visit.js'
 
 /** Everything an agent is told for one visit to a stage. It starts with no
  * memory of earlier stages, so their outputs are part of it. */
-export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, history: HistoryEntry[], { sentBack, retryOf, corrects, recheckOf, answered, note }: Arrival = {}, mayAsk = false): string {
+export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, history: HistoryEntry[], { sentBack, retryOf, corrects, recheckOf, answered, note }: Arrival = {}, mayAsk = false, aside = false): string {
   const earlier = newest(history).flatMap((entry) => {
     if (entry.type === 'visit.finished') return [`### ${entry.visit}\n\n${JSON.stringify(entry.output, null, 2)}`]
     if (entry.type === 'approval.answered' && entry.note) {
@@ -43,8 +43,10 @@ export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, histor
         (accepted.note ? ` Their note: ${accepted.note}` : ' Fill each gap with the simplest choice.'),
     note && `## A note for you\n\nFrom the person this work is for:\n\n${note}`,
     earlier.length > 0 && `## What earlier stages produced\n\n${earlier.join('\n\n')}`,
-    `## Rules\n\nYou are in a git worktree on this task's own branch. Stay in this folder. ` +
-      `Don't commit: git is read-only here, and Kiln commits your changes when you are done. ` +
+    `## Rules\n\n` +
+      (aside
+        ? `You are in your own copy of this task's files, while other agents look at theirs. Stay in this folder. Don't commit: git is read-only here. Nothing you change here is kept. Only your answer counts. `
+        : `You are in a git worktree on this task's own branch. Stay in this folder. Don't commit: git is read-only here, and Kiln commits your changes when you are done. `) +
       (task.baseCommit ? `\`git diff ${task.baseCommit}\` shows everything this task has changed so far, except new files. ` : '') +
       `Never push, and never open or comment on a pull request. Nobody can answer you while you work.`,
     mayAsk &&

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { createRunId, type AdapterId } from '@lchase/yak'
 import { FactoryLibrary } from '../factory/library.js'
@@ -10,7 +10,7 @@ import { ANSWERED, isFinal, type Answer, needsHelp, type FactorySummary, type He
 import { describePullRequest } from './description.js'
 import { falseClaims } from './facts.js'
 import { collectFiles, handedOver, HANDOVER, typeOf } from './files.js'
-import { nextStep, stagesInOrder, type NextStep } from './next.js'
+import { isWork, nextStep, nextSteps, stagesInOrder, type NextStep, type WorkStep } from './next.js'
 import { questionsIn, stagePrompt } from './prompt.js'
 import { lastCommit, openPullRequest, whyNoPullRequest } from './pull-request.js'
 import { Repositories } from './repos.js'
@@ -313,17 +313,30 @@ export class TaskRunner {
     } else {
       if (!help?.canRetry) throw new RetryRefusedError(`task ${id} can't go on, because no route from the start applies`)
       // Its run couldn't be followed to an end, so nothing says yet that it failed.
-      if (visit !== undefined && this.#nextFor(task)?.type === 'running') events.push({ type: 'visit.failed', visit, reason: task.reason ?? 'It was cut off' })
-      events.push({ type: 'retried', visit, by, note })
+      for (const step of this.#stepsFor(task)) {
+        if (step.type === 'running') events.push({ type: 'visit.failed', visit: step.visit, reason: task.reason ?? 'It was cut off' })
+        // Next to each other, more than one can have failed.
+        if (step.type === 'running' || step.type === 'failed') events.push({ type: 'retried', visit: step.visit, by, note })
+      }
+      if (events.length === 0) events.push({ type: 'retried', visit, by, note })
     }
     this.#store.record(id, { events, state: 'queued' })
     this.wake()
   }
 
   /** Undefined when the task hasn't got a factory version yet, or its saved copy is gone. */
-  #nextFor({ id, factoryVersion }: Task): NextStep | undefined {
-    const workflow = factoryVersion ? this.#library.get(factoryVersion)?.workflow : undefined
-    return workflow && nextStep(workflow, this.#store.history(id))
+  #nextFor(task: Task): NextStep | undefined {
+    const workflow = this.#workflowOf(task)
+    return workflow && nextStep(workflow, this.#store.history(task.id))
+  }
+
+  #stepsFor(task: Task): NextStep[] {
+    const workflow = this.#workflowOf(task)
+    return workflow ? nextSteps(workflow, this.#store.history(task.id)) : []
+  }
+
+  #workflowOf({ factoryVersion }: Task): Group | undefined {
+    return factoryVersion ? this.#library.get(factoryVersion)?.workflow : undefined
   }
 
   /** Starts nothing more. Runs in progress keep going, and the next start of Kiln picks them up. */
@@ -369,30 +382,72 @@ export class TaskRunner {
     const factory = this.#library.get(task.factoryVersion ?? '')
     if (!factory?.workflow) throw new Error(`the saved copy of factory version ${task.factoryVersion} is gone or was changed`)
 
+    const { workflow } = factory
+    /** The visits that Kiln is looking after now, by name. More than one only in a parallel group. */
+    const going = new Map<string, Promise<void>>()
+    // Neither stops what runs next to it. The task ends once that is done.
+    const errors: unknown[] = []
+    let isCancelled = false
     for (;;) {
       if (this.#closed) return
-      if (signal.aborted) {
+      const history = this.#store.history(id)
+      const steps = signal.aborted || isCancelled || errors.length > 0 ? [] : nextSteps(workflow, history)
+      const fresh = steps.filter(isWork).filter(({ visit }) => !going.has(visit))
+      if (fresh.length > 0) {
+        for (const [step, runId] of this.#saveStart(task, worktree, history, fresh)) {
+          const visit = this.#visit(task, factory, step, runId, history, { taskDir, worktree }, signal)
+            .then((end) => void (isCancelled ||= end === 'cancelled'), (err: unknown) => void errors.push(err))
+            .finally(() => going.delete(step.visit))
+          going.set(step.visit, visit)
+        }
+      }
+      if (going.size > 0) {
+        await Promise.race(going.values())
+        continue
+      }
+      if (signal.aborted || isCancelled) {
         this.#store.record(id, { state: 'cancelled' })
         return
       }
-      const history = this.#store.history(id)
-      const next = nextStep(factory.workflow, history)
-      if (next.type === 'done') {
-        const change = await this.#publish(task, factory.workflow, history, signal)
+      if (errors.length > 0) throw errors[0]
+      await this.#settle(task, workflow, history, steps, signal)
+      return
+    }
+  }
+
+  /** Saves that these visits start, before their runs exist, so a crash right here can't lose or repeat one. */
+  #saveStart(task: Task, worktree: string, history: HistoryEntry[], steps: WorkStep[]): [WorkStep, string][] {
+    const named = steps.map((step): [WorkStep, string] => [step, step.type === 'running' ? step.runId : createRunId()])
+    const events = named.flatMap(([{ type, visit, retryOf, corrects, sentBack }, runId]): TaskEvent[] =>
+      type === 'start' ? [{ type: 'visit.started', visit, runId, because: retryOf || corrects ? undefined : sentBack?.reason, versions: toolVersions() }] : [],
+    )
+    if (steps.some(({ type, aside }) => type === 'start' && !aside)) this.#repositories.restore(task.repo, worktree)
+    if (events.length > 0) this.#store.record(task.id, { events })
+    return named
+  }
+
+  /** Nothing is left for an agent to do now. Ends the task, or has it wait for you. */
+  async #settle(task: Task, workflow: Group, history: HistoryEntry[], steps: NextStep[], signal: AbortSignal): Promise<void> {
+    const { id } = task
+    const failed = steps.flatMap((step) => (step.type === 'failed' ? [step.reason] : []))
+    if (failed.length > 0) {
+      this.#store.record(id, { state: 'failed', reason: failed.join('\n') })
+      return
+    }
+    // In a parallel group, one thing after the other.
+    const [next] = steps
+    switch (next?.type) {
+      case 'done': {
+        const change = await this.#publish(task, workflow, history, signal)
         if (!this.#closed) this.#store.record(id, { state: 'done', ...change })
         return
       }
-      if (next.type === 'waiting') {
+      case 'waiting': {
         const { approval, opened } = next
-        this.#store.record(id, {
-          events: opened ? [] : [{ type: 'approval.opened', ...approval }],
-          state: 'waiting',
-          reason: approval.question,
-        })
+        this.#store.record(id, { events: opened ? [] : [{ type: 'approval.opened', ...approval }], state: 'waiting', reason: approval.question })
         return
       }
-
-      if (next.type === 'unready') {
+      case 'unready': {
         const { visit, missing, opened } = next
         const more = missing.length > 1 ? ` (and ${missing.length - 1} more)` : ''
         this.#store.record(id, {
@@ -402,98 +457,93 @@ export class TaskRunner {
         })
         return
       }
-
-      if (next.type === 'asking') {
+      case 'asking':
         this.#store.record(id, { state: 'waiting', reason: next.question })
         return
-      }
-
-      if (next.type === 'stuck') {
+      case 'stuck':
         this.#store.record(id, { state: 'stuck', reason: next.reason })
-        return
-      }
-
-      if (next.type === 'failed') {
-        this.#store.record(id, { state: 'failed', reason: next.reason })
-        return
-      }
-
-      const { visit, stage, sentBack, retryOf, corrects, recheckOf, answered, note } = next
-      const { repo } = task
-      if (next.type === 'start') this.#repositories.restore(repo, worktree)
-      const runId = next.type === 'running' ? next.runId : createRunId()
-      // Saved before the run exists, so a crash right here can't lose or repeat it.
-      if (next.type === 'start') this.#store.record(id, { events: [{ type: 'visit.started', visit, runId, because: retryOf || corrects ? undefined : sentBack?.reason, versions: toolVersions() }] })
-
-      const worker = factory.workers.find(({ name }) => name === stage.worker)
-      if (!worker) throw new Error(`there is no worker "${stage.worker}"`)
-      const mayAsk = questionsIn(history).filter((asked) => placeOf(asked.visit) === placeOf(visit)).length < stage.maxQuestions
-      let result = await runVisit({
-        visit,
-        stage,
-        round: roundOf(stage.name, visit, history),
-        mayAsk,
-        runId,
-        prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, corrects, recheckOf, answered, note }, mayAsk),
-        model: worker.model,
-        worktree,
-        taskDir,
-        adapter: this.#opts.adapter ?? 'claude-code',
-        sandbox: this.#opts.sandbox,
-        command: this.#opts.command,
-        signal,
-      })
-      if (this.#closed) return
-
-      let commit: string | undefined
-      let files: StageFile[] = []
-      if (result.status === 'finished') {
-        try {
-          // Before anything is moved or committed, so that the agent can go on from its own files.
-          const wrong = await falseClaims(stage, result.output, {
-            ticket: `${task.title}\n${task.text}`,
-            worktree,
-            // Compared with the commit before this visit, so it is the same after a stop during the commit.
-            changed: async () => (await this.#repositories.changes(repo, worktree, lastCommit(history, task) ?? 'HEAD')).filter((name) => !name.startsWith(`${HANDOVER}/`)),
-            handedOver: () => handedOver(worktree, filesDir(taskDir, runId)),
-            history,
-          })
-          if (this.#closed) return
-          if (wrong.length > 0) {
-            const { output, usage, agent } = result
-            const reason = wrong.join('\n')
-            if ((corrects?.tries ?? 0) < MAX_CORRECTIONS) {
-              this.#store.record(id, { events: [{ type: 'visit.refused', visit, reason, output, usage, agent }] })
-              continue
-            }
-            throw new Error(`its answer still isn't true. ${reason}`)
-          }
-          files = collectFiles(worktree, filesDir(taskDir, runId), (text) => this.#store.clean(text))
-          // Done again after a stop right here, it finds nothing left to commit.
-          commit = await this.#repositories.commit(repo, worktree, `${stage.displayName ?? stage.name}: ${task.title}`)
-        } catch (err) {
-          result = { status: 'failed', usage: result.usage, agent: result.agent, reason: `${stage.name}: ${err instanceof Error ? err.message : String(err)}` }
-        }
-        if (this.#closed) return
-      }
-      // It may have failed because the sandbox did, so look before the next task starts.
-      if (result.status === 'failed' && this.#opts.adapter !== 'mock') this.#setup = undefined
-
-      if (result.status === 'cancelled') this.#store.record(id, { state: 'cancelled' })
-      else if (result.status === 'failed') {
-        const { reason, usage, agent } = result
-        this.#store.record(id, { events: [{ type: 'visit.failed', visit, reason, usage, agent }], state: 'failed', reason })
-      } else if (result.status === 'asked') {
-        // What it changed so far stays in the worktree, and is committed when the stage is done.
-        const { question, options, usage, agent } = result
-        this.#store.record(id, { events: [{ type: 'question.asked', visit, question, options, usage, agent }], state: 'waiting', reason: question })
-      } else {
-        const { output, usage, agent } = result
-        const changed = commit !== lastCommit(history, task) ? commit : undefined
-        this.#store.record(id, { events: [{ type: 'visit.finished', visit, output, usage, agent, commit: changed, files: files.length > 0 ? files : undefined }] })
-      }
-      if (result.status !== 'finished') return
     }
+  }
+
+  /** Runs one visit to its end and saves what came of it. Changes nothing about the task's state. */
+  async #visit(task: Task, factory: Factory, step: WorkStep, runId: string, history: HistoryEntry[], { taskDir, worktree: shared }: { taskDir: string; worktree: string }, signal: AbortSignal): Promise<'cancelled' | undefined> {
+    const { id, repo } = task
+    const { visit, stage, aside, sentBack, retryOf, corrects, recheckOf, answered, note } = step
+    const worker = factory.workers.find(({ name }) => name === stage.worker)
+    if (!worker) throw new Error(`there is no worker "${stage.worker}"`)
+
+    // One for all tries at this stage in one visit to its group. Nothing is committed in the meantime.
+    const worktree = aside ? path.join(taskDir, 'copies', visit.replace(/#\d+$/, '').replaceAll('/', '.')) : shared
+    if (aside) await this.#repositories.createCopy(repo, worktree, lastCommit(history, task) ?? 'HEAD', signal)
+    if (this.#closed) return undefined
+
+    const mayAsk = questionsIn(history).filter((asked) => placeOf(asked.visit) === placeOf(visit)).length < stage.maxQuestions
+    let result = await runVisit({
+      visit,
+      stage,
+      round: roundOf(stage.name, visit, history),
+      mayAsk,
+      runId,
+      prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, corrects, recheckOf, answered, note }, mayAsk, aside),
+      model: worker.model,
+      worktree,
+      taskDir,
+      adapter: this.#opts.adapter ?? 'claude-code',
+      sandbox: this.#opts.sandbox,
+      command: this.#opts.command,
+      signal,
+    })
+    if (this.#closed) return undefined
+
+    let commit: string | undefined
+    let files: StageFile[] = []
+    if (result.status === 'finished') {
+      try {
+        // Before anything is moved or committed, so that the agent can go on from its own files.
+        const wrong = await falseClaims(stage, result.output, {
+          ticket: `${task.title}\n${task.text}`,
+          worktree,
+          // Compared with the commit before this visit, so it is the same after a stop during the commit.
+          changed: async () => (await this.#repositories.changes(repo, worktree, lastCommit(history, task) ?? 'HEAD')).filter((name) => !name.startsWith(`${HANDOVER}/`)),
+          handedOver: () => handedOver(worktree, filesDir(taskDir, runId)),
+          history,
+        })
+        if (this.#closed) return undefined
+        if (wrong.length > 0) {
+          const { output, usage, agent } = result
+          const reason = wrong.join('\n')
+          if ((corrects?.tries ?? 0) < MAX_CORRECTIONS) {
+            this.#store.record(id, { events: [{ type: 'visit.refused', visit, reason, output, usage, agent }] })
+            return undefined
+          }
+          throw new Error(`its answer still isn't true. ${reason}`)
+        }
+        files = collectFiles(worktree, filesDir(taskDir, runId), (text) => this.#store.clean(text))
+        // Done again after a stop right here, it finds nothing left to commit.
+        if (!aside) commit = await this.#repositories.commit(repo, worktree, `${stage.displayName ?? stage.name}: ${task.title}`)
+      } catch (err) {
+        result = { status: 'failed', usage: result.usage, agent: result.agent, reason: `${stage.name}: ${err instanceof Error ? err.message : String(err)}` }
+      }
+      if (this.#closed) return undefined
+    }
+    // It may have failed because the sandbox did, so look before the next task starts.
+    if (result.status === 'failed' && this.#opts.adapter !== 'mock') this.#setup = undefined
+
+    if (result.status === 'cancelled') return 'cancelled'
+    if (result.status === 'failed') {
+      const { reason, usage, agent } = result
+      this.#store.record(id, { events: [{ type: 'visit.failed', visit, reason, usage, agent }] })
+    } else if (result.status === 'asked') {
+      // What it changed so far stays in the worktree, and is committed when the stage is done.
+      const { question, options, usage, agent } = result
+      this.#store.record(id, { events: [{ type: 'question.asked', visit, question, options, usage, agent }] })
+    } else {
+      const { output, usage, agent } = result
+      const changed = commit !== lastCommit(history, task) ? commit : undefined
+      this.#store.record(id, { events: [{ type: 'visit.finished', visit, output, usage, agent, commit: changed, files: files.length > 0 ? files : undefined }] })
+      if (aside) rmSync(worktree, { recursive: true, force: true })
+    }
+    return undefined
   }
 
   /** Opens the pull request, or says why there is none. */
@@ -533,7 +583,7 @@ function summarizeGroup(group: Group): StageSummary[] {
     const { name, displayName, gates } = stage
     const approvals = gates.map((gate) => ({ name: gate.name, question: gate.prompt }))
     if (stage.kind === 'work') return [{ name, displayName, worker: stage.worker, approvals }]
-    return [{ name, displayName, worker: stage.group.worker, approvals, stages: summarizeGroup(stage.group) }]
+    return [{ name, displayName, worker: stage.group.worker, approvals, stages: summarizeGroup(stage.group), parallel: stage.group.parallel || undefined }]
   })
 }
 

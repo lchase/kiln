@@ -43,6 +43,15 @@ export class Repositories {
     return result
   }
 
+  /** Gives a stage its own copy of the files as they are in this commit. One that is there already is kept, so the
+   * same stage can go on in it. */
+  async createCopy(repo: string, folder: string, commit: string, signal?: AbortSignal): Promise<void> {
+    const before = this.#queues.get(repo) ?? Promise.resolve()
+    const result = before.catch(() => {}).then(() => this.#addCopy(this.#copyOf(repo), folder, commit, signal))
+    this.#queues.set(repo, result)
+    await result
+  }
+
   /** Commits what a stage changed, in your name. Gives the branch's newest commit. */
   async commit(repo: string, worktree: string, message: string): Promise<string> {
     return commitAll(this.#copyOf(repo), worktree, message, await (this.#author ??= readAuthor()))
@@ -121,6 +130,21 @@ export class Repositories {
     await runGit(copy, [...SAFE_GIT.args, 'worktree', 'add', '--quiet', '-b', branch, worktree, main], signal, SAFE_GIT.env)
     rmSync(unfinished)
     return { path: worktree, branch, base: main }
+  }
+
+  async #addCopy(copy: string, folder: string, commit: string, signal?: AbortSignal): Promise<void> {
+    await this.#cleanUp(copy)
+    // There while git makes it, as for a task's worktree.
+    const unfinished = `${folder}.unfinished`
+    if (existsSync(unfinished)) rmSync(folder, { recursive: true, force: true })
+    if (!existsSync(folder)) {
+      mkdirSync(path.dirname(folder), { recursive: true })
+      writeFileSync(unfinished, '')
+      await runGit(copy, ['worktree', 'prune'], signal)
+      await runGit(copy, [...SAFE_GIT.args, 'worktree', 'add', '--quiet', '--detach', folder, commit], signal, SAFE_GIT.env)
+      rmSync(unfinished)
+    }
+    restoreGitFile(copy, folder)
   }
 
   /** Once per start, clears what git left in Kiln's copy when Kiln or the computer stopped. Git itself can still be at
