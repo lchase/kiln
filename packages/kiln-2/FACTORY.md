@@ -95,6 +95,9 @@ the stage fails. A correction doesn't count as a round.
   the newest output of every stage, or your note.
 - Every loop needs a route with `maxVisits`. The count starts from zero each time the task enters the group again.
 - When no route applies, the task stops as stuck.
+- The task also stops when the same problem comes back right after it was worked on, even if rounds are left. Kiln compares
+  the whole output that the rule reads, without times and other details that change on every run. An output with only a
+  number, or a verdict, says too little to compare.
 - For a task that is stuck at `maxVisits`, you can allow more rounds. That raises the limit for this visit to the group by
   the number you give, and the task stops there again.
 - Doing a failed stage again doesn't count as a round.

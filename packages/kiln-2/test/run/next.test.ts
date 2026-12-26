@@ -77,6 +77,45 @@ describe('routes', () => {
     expect(last).toEqual({ type: 'done' })
   })
 
+  describe('when the same failure comes back', () => {
+    const broken = (output: string) => ({ tests: { failed: 1, output } })
+    const long = workflow('build', work('build', to('test')), work('test', [when('build', 'tests.failed > 0', 5), otherwise('end')]))
+
+    it('stop as stuck before the limit, whatever changes on every run', () => {
+      const { visits, last } = play(long, { test: [broken('a.test.ts failed (12 ms) at 10:00:01'), broken('a.test.ts failed (9 ms) at 10:03:44')] })
+      expect(visits).toEqual(['build#1', 'test#1', 'build#2', 'test#2'])
+      expect(last).toMatchObject({ type: 'stuck', visit: 'test#2', atLimit: true, reason: expect.stringContaining('exactly the same problem again after "build" worked on it') })
+    })
+
+    it('go on for another failure, or one that they cannot tell apart', () => {
+      expect(play(long, { test: [broken('a failed'), broken('b failed'), broken('a failed'), failed(0)] }).last).toEqual({ type: 'done' })
+      expect(play(long, { test: [broken(' '), broken(' '), failed(0)] }).last).toEqual({ type: 'done' })
+    })
+
+    it('go on for as many rounds as you allow', () => {
+      const history: HistoryEntry[] = []
+      const add = (event: object) => history.push({ position: history.length + 1, taskId: 1, at: '', ...event } as HistoryEntry)
+      const goOn = () => {
+        for (;;) {
+          const step = nextStep(long, history)
+          if (step.type !== 'start') return step
+          add({ type: 'visit.started', visit: step.visit, runId: step.visit })
+          add({ type: 'visit.finished', visit: step.visit, output: step.stage.name === 'test' ? broken('a failed') : {} })
+        }
+      }
+      expect(goOn()).toMatchObject({ type: 'stuck', visit: 'test#2' })
+      add({ type: 'rounds.added', visit: 'test#2', rounds: 2, by: 'me' })
+      expect(goOn()).toMatchObject({ type: 'stuck', visit: 'test#4', reason: expect.stringContaining('same problem') })
+      add({ type: 'rounds.added', visit: 'test#4', rounds: 3, by: 'me' })
+      expect(goOn()).toMatchObject({ type: 'stuck', visit: 'test#7', reason: expect.stringContaining('which is the limit') })
+    })
+
+    it('never count your own Send back', () => {
+      const asks = workflow('build', work('build', [when('build', "ok.answer == 'revise'", 5), otherwise('end')], [gate('ok')]))
+      expect(play(asks, {}, ['revise', 'revise', 'approve']).last).toEqual({ type: 'done' })
+    })
+  })
+
   it('stop as stuck at the limit, and never take the next route', () => {
     const { visits, last } = play(loop, { test: [failed(1), failed(1), failed(1)] })
     expect(visits).toEqual(['build#1', 'test#1', 'build#2', 'test#2', 'build#3', 'test#3'])
