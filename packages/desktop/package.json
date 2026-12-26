@@ -15,11 +15,11 @@
   },
   "devDependencies": {
     "electron": "45.6.1",
-    "electron-builder": "^26.8.1"
+    "electron-builder": "^25.1.0"
   },
   "author": "lchase",
   "dependencies": {
-    "electron-updater": "^6.8.3"
+    "electron-updater": "^6.6.8"
   },
   "build": {
     "appId": "com.lchase.kiln",
