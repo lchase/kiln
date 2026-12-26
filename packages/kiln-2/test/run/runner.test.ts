@@ -712,6 +712,82 @@ describe('TaskRunner after the computer stopped while git worked', () => {
   })
 })
 
+describe('TaskRunner with a parallel group', () => {
+  const factory = () => {
+    const { root, write } = copyExample('simple')
+    write('factory.yaml', `
+schemaVersion: "0.2.0"
+name: Reviews
+workerDefaults: { model: sonnet }
+repositories:
+  - { owner: your-name, name: your-repo }
+blueprint:
+  worker: lead
+  start: { to: reviews }
+  stages:
+    reviews:
+      worker: planner
+      x-kiln: { parallel: true }
+      start: { to: bugs }
+      stages:
+        bugs: { worker: builder, prompt: Find bugs., to: end }
+        safety: { worker: builder, prompt: Find risks., to: end }
+      to: end
+`)
+    return root
+  }
+  const copyOf = (k: ReturnType<typeof setup>, id: number, stage: string) => path.join(k.home, 'tasks', String(id), 'copies', `reviews#1.${stage}`)
+
+  it('runs its stages together in copies of the files, also over a restart, and keeps only their answers', async () => {
+    const k = kiln({}, { command: FAKE_YAK }, factory())
+    const id = k.add()
+    k.runner.wake()
+    const bothRun = () => ['bugs', 'safety'].every((stage) => existsSync(path.join(copyOf(k, id, stage), 'child.pid')))
+    await until(bothRun)
+    expect(existsSync(path.join(k.worktree(id), 'child.pid'))).toBe(false)
+
+    k.runner.close()
+    const next = k.newRunner()
+    next.wake()
+    writeFileSync(path.join(copyOf(k, id, 'safety'), 'release'), '')
+    await until(() => k.store.history(id).some(({ type }) => type === 'visit.finished'))
+    expect(k.store.get(id)?.state).toBe('running')
+    expect(k.store.summary(k.store.get(id)!).visit).toBe('reviews#1/bugs#1')
+    writeFileSync(path.join(copyOf(k, id, 'bugs'), 'release'), '')
+    await next.idle()
+
+    expect(k.store.get(id)).toMatchObject({ state: 'done', reason: 'No file was changed, so there is no pull request.' })
+    const history = k.store.history(id)
+    expect(history.flatMap((e) => (e.type === 'visit.started' || e.type === 'visit.finished' ? [e.visit] : []))).toEqual(['reviews#1/bugs#1', 'reviews#1/safety#1', 'reviews#1/safety#1', 'reviews#1/bugs#1'])
+    expect(existsSync(copyOf(k, id, 'bugs'))).toBe(false)
+  }, 20_000)
+
+  it('lets the others finish when one fails, and does only that one again', async () => {
+    const k = kiln({ safety: ['All safe.'] }, {}, factory())
+    const id = k.add()
+    k.runner.wake()
+    await k.runner.idle()
+    expect(k.store.get(id)).toMatchObject({ state: 'failed', reason: expect.stringMatching(/^bugs: /) })
+    expect(k.store.history(id)).toContainEqual(expect.objectContaining({ type: 'visit.finished', visit: 'reviews#1/safety#1' }))
+
+    k.runner.retry(id, { position: k.store.get(id)!.position, by: 'me' })
+    await k.runner.idle()
+    const visits = k.store.history(id).flatMap((e) => (e.type === 'visit.started' ? [e.visit] : []))
+    expect(visits).toEqual(['reviews#1/bugs#1', 'reviews#1/safety#1', 'reviews#1/bugs#2'])
+  })
+
+  it('stops all of them when the task is cancelled', async () => {
+    const k = kiln({}, { command: FAKE_YAK }, factory())
+    const id = k.add()
+    k.runner.wake()
+    const children = ['bugs', 'safety'].map((stage) => path.join(copyOf(k, id, stage), 'child.pid'))
+    await until(() => children.every((file) => existsSync(file) && readFileSync(file, 'utf8') !== ''))
+    const pids = children.map((file) => Number(readFileSync(file, 'utf8')))
+    expect(await k.runner.cancel(id)).toBe(true)
+    expect(await Promise.all(pids.map((pid) => isAlive(pid)))).toEqual([false, false])
+  }, 20_000)
+})
+
 describe('TaskRunner while agents work', () => {
   const release = (k: ReturnType<typeof setup>, id: number) => writeFileSync(path.join(k.worktree(id), 'release'), '')
   const childOf = (k: ReturnType<typeof setup>, id: number) => path.join(k.worktree(id), 'child.pid')

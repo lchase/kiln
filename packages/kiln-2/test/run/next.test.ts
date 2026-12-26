@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Gate, Group, GroupStage, Route, Stage, WorkStage } from '../../src/factory/types.js'
 import { parseRule } from '../../src/factory/rules.js'
-import { nextStep, stagesInOrder, type NextStep } from '../../src/run/next.js'
+import { nextStep, nextSteps, stagesInOrder, type NextStep } from '../../src/run/next.js'
 import type { Answer, HistoryEntry } from '../../src/store.js'
 
 const to = (name: string): Route[] => [{ to: name, otherwise: false }]
@@ -37,6 +37,35 @@ function play(flow: Group, outputs: Record<string, object[]>, answers: Answer[] 
   }
 }
 const failed = (count: number) => ({ tests: { failed: count } })
+
+describe('a parallel group', () => {
+  const reviews = group('reviews', 'a', [work('a', to('b')), work('b', to('end'), [gate('ok')])], to('end'))
+  reviews.group.parallel = true
+  const flow = workflow('reviews', reviews)
+  const log = (...events: object[]) => events.map((event, index) => ({ position: index + 1, taskId: 1, at: '', ...event }) as HistoryEntry)
+  const started = (name: string) => ({ type: 'visit.started', visit: `reviews#1/${name}`, runId: name })
+  const finished = (name: string) => ({ type: 'visit.finished', visit: `reviews#1/${name}`, output: {} })
+
+  it('starts every stage at once, and goes on when each has ended', () => {
+    expect(nextSteps(flow, [])).toMatchObject([{ type: 'start', visit: 'reviews#1/a#1', aside: true }, { type: 'start', visit: 'reviews#1/b#1', aside: true }])
+    const history = [started('a#1'), started('b#1'), finished('b#1')]
+    expect(nextSteps(flow, log(...history))).toMatchObject([{ type: 'running', visit: 'reviews#1/a#1' }, { type: 'waiting', opened: false }])
+    // What waits for you comes after what is still running.
+    expect(nextStep(flow, log(...history))).toMatchObject({ type: 'running' })
+    const answered = { type: 'approval.answered', visit: 'reviews#1/b#1/ok', answer: 'approve', by: 'me' }
+    expect(nextSteps(flow, log(...history, finished('a#1'), answered))).toEqual([{ type: 'done' }])
+  })
+
+  it('does only the failed one again', () => {
+    const failed = { type: 'visit.failed', visit: 'reviews#1/a#1', reason: 'It broke.' }
+    const history = [started('a#1'), started('b#1'), failed, finished('b#1')]
+    expect(nextStep(flow, log(...history))).toMatchObject({ type: 'failed', visit: 'reviews#1/a#1' })
+    expect(nextSteps(flow, log(...history, { type: 'retried', visit: 'reviews#1/a#1', by: 'me' }))).toMatchObject([
+      { type: 'start', visit: 'reviews#1/a#2', retryOf: { reason: 'It broke.' } },
+      { type: 'waiting' },
+    ])
+  })
+})
 
 describe('routes', () => {
   const loop = workflow('build', work('build', to('test')), work('test', [when('build', 'tests.failed > 0', 2), otherwise('end')]))

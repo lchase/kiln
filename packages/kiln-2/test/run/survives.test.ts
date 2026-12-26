@@ -50,6 +50,38 @@ const LOOP: Scenario = {
   answered: ['work#1/ok', 'work#2/ok'],
 }
 
+/** Two stages at the same time, then one that commits. */
+const TOGETHER: Scenario = {
+  make: () => {
+    const factory = copyExample('simple')
+    factory.write('factory.yaml', TOGETHER_FACTORY)
+    return setup({ bugs: ['None.'], safety: ['Safe.'], build: ['Built it.'] }, {}, factory.root)
+  },
+  finished: ['build#1', 'reviews#1/bugs#1', 'reviews#1/safety#1'],
+  answered: [],
+}
+
+const TOGETHER_FACTORY = `
+schemaVersion: "0.2.0"
+name: Together
+workerDefaults: { model: sonnet }
+repositories:
+  - { owner: your-name, name: your-repo }
+blueprint:
+  worker: lead
+  start: { to: reviews }
+  stages:
+    reviews:
+      worker: planner
+      x-kiln: { parallel: true }
+      start: { to: bugs }
+      stages:
+        bugs: { worker: builder, prompt: Find bugs., to: end }
+        safety: { worker: builder, prompt: Find risks., to: end }
+      to: build
+    build: { worker: builder, prompt: Build it., to: end }
+`
+
 const LOOP_FACTORY = `
 schemaVersion: "0.2.0"
 name: Loop
@@ -125,7 +157,7 @@ async function stopAt(scenario: Scenario, point: string, withRun: boolean): Prom
   return [
     ...wrong(`it ended as ${task.state}: ${task.reason} ${output}`, lost || task.state === 'done'),
     ...wrong(`something happened twice: ${atMostOnce}`, new Set(atMostOnce).size === atMostOnce.length),
-    ...wrong(`a step is missing: ${visitsOf('visit.finished')}`, lost || visitsOf('visit.finished').join() === scenario.finished.join()),
+    ...wrong(`a step is missing: ${visitsOf('visit.finished')}`, lost || visitsOf('visit.finished').sort().join() === scenario.finished.toSorted().join()),
     ...wrong(`the approval is missing: ${visitsOf('approval.answered')}`, lost || visitsOf('approval.answered').join() === scenario.answered.join()),
     // Every run that was made belongs to the history, so no agent did work that Kiln doesn't know of.
     ...wrong('there is a run too many', runsOf(k.home, task.id) <= visitsOf('visit.started').length),
@@ -189,4 +221,16 @@ it('ends right wherever it is killed from round two on', async () => {
   // With its run too only while round two is at work: a killed run always ends the task there.
   const working = [...range('before', roundTwo, roundTwo + 3), ...range('after', roundTwo, roundTwo + 3)]
   expect(await stopAtEach(LOOP, [...saved.map((at) => ({ at, withRun: false })), ...working.map((at) => ({ at, withRun: true }))])).toEqual([])
+}, 240_000)
+
+it('ends right wherever it is killed with two stages at the same time', async () => {
+  const whole = newKiln(TOGETHER)
+  const { output } = await whole.run()
+  const saves = Number(/saves:(\d+)/.exec(output)?.[1])
+  const gitCalls = whole.gitCalls()
+  expect(saves).toBeGreaterThan(4)
+  expect(gitCalls).toBeGreaterThan(8)
+
+  const points = [...range('before', 1, saves), ...range('after', 1, saves - 1), ...range('git', 1, gitCalls)]
+  expect(await stopAtEach(TOGETHER, points.map((at) => ({ at, withRun: false })))).toEqual([])
 }, 240_000)

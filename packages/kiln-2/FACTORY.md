@@ -20,7 +20,7 @@ Kiln adds these keys under `x-kiln`, so the file still passes the spec's own sch
 | `if`        | A route in a list  | A fixed rule, such as `tests.failed > 0`. Kiln decides it, before any route the foreman decides   |
 | `maxVisits` | A route in a list  | How often the route may be taken. After that the task stops as stuck, and never takes another route |
 | `otherwise` | The last route     | Taken when no other route applies                                                                 |
-| `parallel`  | A group            | Runs all of its stages at the same time                                                           |
+| `parallel`  | A group            | Runs all of its stages at the same time. See below                                                |
 | `artifacts` | A stage            | What it must produce, each with a JSON Schema file                                                |
 | `files`     | A stage            | Which files it hands over, such as screenshots, in words for its agent. Without it, none          |
 | `ticket`    | A stage            | Makes it check the ticket before work starts. See below                                           |
@@ -41,6 +41,18 @@ With `files`, a stage can also hand over files that aren't part of the change. T
 Kiln moves them out of its reach and removes secrets from text. Pictures are shown on the task page, and everything else
 opens as text or is downloaded. A stage may hand over 100 files, each up to 10 MB, and 50 MB together. With more than
 that, it fails. Later stages can't open them yet.
+
+## Stages at the same time
+
+A group with `parallel: true` starts all of its stages together, whatever their `to` says, and goes on when each has
+ended. That suits several reviews of one change.
+
+- Each stage gets its own copy of the task's files. It can run commands there, but nothing it changes is kept, only its
+  answer and the files it hands over. A `changed` check is therefore a mistake here.
+- The copy has what is committed. Installed packages and other ignored files aren't in it.
+- If one fails, the others finish first. A retry runs only the ones that failed.
+- `tasksAtOnce` counts tasks, so one task can have several agents at work.
+- A parallel group can't have a group inside it yet.
 
 ## Checking the ticket
 

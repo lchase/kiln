@@ -140,6 +140,8 @@ export interface StageSummary {
   approvals: { name: string; question: string }[]
   /** The stages inside, when it is a group. Its worker leads them. */
   stages?: StageSummary[]
+  /** The stages inside run at the same time. */
+  parallel?: true
 }
 
 /** What can be done for a stuck or failed task, besides ending it. */

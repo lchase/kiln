@@ -157,27 +157,38 @@ type Helped = Extract<HistoryEntry, { type: 'retried' | 'rounds.added' }>
 
 /** The approval the task waits on. */
 export function openApproval({ task, history }: Pick<TaskDetails, 'task' | 'history'>): Opened | undefined {
-  if (task.state !== 'waiting') return undefined
-  const last = lastQuestion(history)
+  const last = waitsOn(task, history)
   return last?.type === 'approval.opened' ? last : undefined
 }
 
 /** What an agent asked, while the task waits for the answer. */
 export function openQuestion({ task, history }: Pick<TaskDetails, 'task' | 'history'>): Asked | undefined {
-  if (task.state !== 'waiting') return undefined
-  const last = lastQuestion(history)
+  const last = waitsOn(task, history)
   return last?.type === 'question.asked' ? last : undefined
 }
 
 /** What the ticket lacks, while the task waits for that. */
 export function openTicket({ task, history }: Pick<TaskDetails, 'task' | 'history'>): Unready | undefined {
-  if (task.state !== 'waiting') return undefined
-  const last = lastQuestion(history)
+  const last = waitsOn(task, history)
   return last?.type === 'ticket.unready' ? last : undefined
 }
 
-const lastQuestion = (history: HistoryEntry[]) =>
-  history.findLast((entry): entry is Opened | Asked | Unready => entry.type === 'approval.opened' || entry.type === 'question.asked' || entry.type === 'ticket.unready')
+const CLOSED_BY = {
+  'approval.opened': ['approval.answered'],
+  'question.asked': ['question.answered'],
+  'ticket.unready': ['ticket.changed', 'ticket.accepted'],
+} as const
+
+/** Stages that ran at the same time can each have asked something. The task names the one that comes first. */
+function waitsOn(task: Task, history: HistoryEntry[]): Opened | Asked | Unready | undefined {
+  if (task.state !== 'waiting') return undefined
+  const open = history.filter((entry): entry is Opened | Asked | Unready => {
+    if (!(entry.type in CLOSED_BY)) return false
+    const { type, visit } = entry as Opened | Asked | Unready
+    return !history.some((other) => 'visit' in other && other.visit === visit && (CLOSED_BY[type] as readonly string[]).includes(other.type))
+  })
+  return open.find((entry) => 'question' in entry && entry.question === task.reason) ?? open.at(-1)
+}
 
 /** Why the task no longer waits, for a page that still shows its question. */
 export function whyClosed({ task, history }: Pick<TaskDetails, 'task' | 'history'>): string {
@@ -223,14 +234,14 @@ export interface PathStep {
 }
 
 /** A place in the workflow. `path` is a visit without its counts, such as `delivery/build`. */
-type Place = { path: string } & ({ stage: StageSummary } | { approval: string })
+type Place = { path: string; /** The parallel group it is in. */ beside?: string } & ({ stage: StageSummary } | { approval: string })
 
 /** Every stage and approval as work moves through them. */
-function placesIn(stages: StageSummary[], prefix = ''): Place[] {
+function placesIn(stages: StageSummary[], prefix = '', beside?: string): Place[] {
   return stages.flatMap((stage): Place[] => {
     const path = `${prefix}${stage.name}`
-    const inside = stage.stages ? placesIn(stage.stages, `${path}/`) : [{ path, stage }]
-    return [...inside, ...stage.approvals.map(({ name }) => ({ path: `${path}/${name}`, approval: name }))]
+    const inside = stage.stages ? placesIn(stage.stages, `${path}/`, stage.parallel ? path : undefined) : [{ path, stage, beside }]
+    return [...inside, ...stage.approvals.map(({ name }) => ({ path: `${path}/${name}`, approval: name, beside }))]
   })
 }
 
@@ -243,7 +254,13 @@ export function pathOf({ stages, history, task }: TaskDetails, now: Date): PathS
 
   const been = history.flatMap((entry) => (entry.type === 'visit.started' || entry.type === 'approval.opened' ? [entry.visit] : []))
   const last = been.at(-1)
-  const ahead = task.state === 'done' ? [] : places.slice(last === undefined ? 0 : placeOf(last) + 1)
+  // In a parallel group, one that comes later in the list can be over already.
+  const isOver = ({ path, beside }: Place) => {
+    if (beside === undefined || last === undefined) return false
+    const group = last.split('/').slice(0, beside.split('/').length).join('/')
+    return been.some((visit) => placeName(visit) === path && visit.startsWith(`${group}/`))
+  }
+  const ahead = task.state === 'done' ? [] : places.slice(last === undefined ? 0 : placeOf(last) + 1).filter((place) => !isOver(place))
   const tries = new Map<Place, number>()
   return [
     ...been.flatMap((visit) => {

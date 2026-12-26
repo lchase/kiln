@@ -35,7 +35,7 @@ export interface Group {
   worker: string
   start: Route[]
   stages: Stage[]
-  /** All stages run at the same time. */
+  /** All stages run at the same time. Each has its own copy of the task's files, and only its answer is kept. */
   parallel: boolean
 }
 

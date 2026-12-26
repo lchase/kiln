@@ -37,11 +37,9 @@ export function copyExample(name: 'simple' | 'delivery') {
   }
 }
 
-/** The delivery example without the two things Kiln can't do yet: stages at the same time, and routes that the foreman
- * decides. */
+/** The delivery example without the one thing Kiln can't do yet: routes that the foreman decides. */
 export function copyRunnableDelivery() {
   const factory = copyExample('delivery')
-  factory.replace('factory.yaml', '          x-kiln: { parallel: true }\n', '')
   factory.replace('factory.yaml', '            - stage: end\n              when: Nothing changes for users, so there is nothing to show.\n', '')
   return factory
 }

@@ -45,8 +45,7 @@ describe('the example factories', () => {
       line: 80,
       message: expect.stringContaining("can't let the foreman choose a route yet"),
     })
-    expect(notYet.some(({ message }) => message.includes('at the same time'))).toBe(true)
-    expect(notYet).toHaveLength(2)
+    expect(notYet).toHaveLength(1)
     expect(copyRunnableDelivery().load().notYet).toEqual([])
   })
 })
@@ -180,6 +179,7 @@ describe('mistakes in groups and routes', () => {
     ['a group led by a worker that already leads it', 'worker: review-lead', 'worker: delivery-lead', /^factory\.yaml:51: .*can't lead a group inside one that it already leads/],
     ['a route out of its group', '          to: end\n      to: finish', '          to: finish\n      to: finish', /^factory\.yaml:96: .*"finish" isn't a stage in this group/],
     ['a parallel group with conditions', '              to: security', '              to:\n                - { stage: security, when: Always. }', /can't have conditions, because the group runs all its stages/],
+    ['a parallel stage that says it changes files', '- { exists: correctness.findings.file, line: correctness.findings.line }', '- { changed: correctness.findings.file }', /only read the task's files/],
     ['a Kiln key where it does nothing', 'name: Delivery', 'name: Delivery\nx-kiln: { parallel: true }', /^factory\.yaml:4: x-kiln: does nothing here/],
     ['a fallback that is not last', "x-kiln: { if: security.verdict == 'changes', maxVisits: 3 }", 'x-kiln: { otherwise: true }', /^factory\.yaml:79: .*must be on the last route/],
     ['a loop without a limit', 'if: tests.failed > 0, maxVisits: 3', 'if: tests.failed > 0', /^factory\.yaml:44: .*can go back to "build" forever/],
