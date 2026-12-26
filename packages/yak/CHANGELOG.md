@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.13.0](https://github.com/lchase/kiln/compare/yak-v0.12.0...yak-v0.13.0) (2026-12-26)
+
+
+### Features
+
+* **kiln-2:** run a task's workflow on yak ([#259](https://github.com/lchase/kiln/issues/259)) ([8d32f97](https://github.com/lchase/kiln/commit/8d32f9777c6637f3021b735c57a06e1dbf8b3d2d))
+* **yak:** start, follow, resume and cancel runs from another program ([#253](https://github.com/lchase/kiln/issues/253)) ([978b178](https://github.com/lchase/kiln/commit/978b178ec82fda689911a7a30172997cf49adca8))
+
 ## [0.12.0](https://github.com/lchase/kiln/compare/yak-v0.11.0...yak-v0.12.0) (2026-12-11)
 
 
