@@ -2,8 +2,8 @@
 
 A factory folder says which workers exist and which stages a task goes through. It follows
 [Open Factory Spec 0.2.0](src/factory/spec/README.md). There are two to start from: [simple](examples/simple) and
-[delivery](examples/delivery), which has groups and loops. Kiln can't run delivery yet, because it also has stages that
-run at the same time and routes that the foreman decides.
+[delivery](examples/delivery), which has groups, loops and stages that run at the same time. Kiln can't run delivery
+yet, because it also has a route that the foreman decides.
 
 ```bash
 npm run build -w @lchase/kiln-2
@@ -22,6 +22,8 @@ Kiln adds these keys under `x-kiln`, so the file still passes the spec's own sch
 | `otherwise` | The last route     | Taken when no other route applies                                                                 |
 | `parallel`  | A group            | Runs all of its stages at the same time. See below                                                |
 | `artifacts` | A stage            | What it must produce, each with a JSON Schema file                                                |
+| `skill`     | A stage            | The skill that starts it. See below                                                               |
+| `skills`    | A stage            | The other skills that its agents can use. Without it, all that its worker has                     |
 | `files`     | A stage            | Which files it hands over, such as screenshots, in words for its agent. Without it, none          |
 | `ticket`    | A stage            | Makes it check the ticket before work starts. See below                                           |
 | `checks`    | A stage            | Claims in its answer that Kiln looks into itself. See below                                       |
@@ -53,6 +55,39 @@ ended. That suits several reviews of one change.
 - If one fails, the others finish first. A retry runs only the ones that failed.
 - `tasksAtOnce` counts tasks, so one task can have several agents at work.
 - A parallel group can't have a group inside it yet.
+
+## Skills
+
+A skill is a folder with a `SKILL.md`, as Claude Code uses them. Kiln finds skills in three places:
+
+- `skills/<name>/` is for every worker.
+- `workers/<worker>/skills/<name>/` is for one worker, and is used instead of a shared one with the same name.
+- `imports/<any name>.yaml` takes them from a repository on GitHub, for every worker:
+
+```yaml
+source: owner/repo@0123456789abcdef0123456789abcdef01234567
+path: skills # Where to look. Without it, the whole repository
+skills:
+  include: [implement, engineering/tdd, "review-*"] # Names, paths or patterns
+  exclude: [review-old]
+```
+
+A stage names the skill that starts it and the others that it may use:
+
+```yaml
+x-kiln:
+  skill: implement
+  skills: [tdd]
+```
+
+- The stage starts with its `skill` as if you had typed `/implement`, so it can also be one that only a person may start.
+- Its agents see no other skills, not even those in the repository that they work on. `skills: []` means none.
+- The source needs a full commit. A branch or a tag is refused, because it can change without you. To update, write
+  another commit.
+- Kiln fetches a commit once, with your own git login. A skill that it can't find is a mistake, like any other in the
+  factory.
+- A task keeps the skills that it started with, and no longer needs the other repository.
+- Kiln's rules come first. A skill can't commit, push or start other agents, even if it says so.
 
 ## Checking the ticket
 

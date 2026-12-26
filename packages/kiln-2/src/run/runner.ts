@@ -10,6 +10,7 @@ import { ANSWERED, isFinal, type Answer, needsHelp, type FactorySummary, type He
 import { describePullRequest } from './description.js'
 import { falseClaims } from './facts.js'
 import { collectFiles, handedOver, HANDOVER, typeOf } from './files.js'
+import { Imports } from './imports.js'
 import { isWork, nextStep, nextSteps, stagesInOrder, type NextStep, type WorkStep } from './next.js'
 import { questionsIn, stagePrompt } from './prompt.js'
 import { lastCommit, openPullRequest, whyNoPullRequest } from './pull-request.js'
@@ -91,6 +92,7 @@ export class TaskRunner {
   readonly #opts: RunnerOptions
   readonly #store: TaskStore
   readonly #library: FactoryLibrary
+  readonly #imports: Imports
   readonly #repositories: Repositories
   readonly #github: GitHubApi
   readonly #limit: number
@@ -107,7 +109,8 @@ export class TaskRunner {
   constructor(opts: RunnerOptions) {
     this.#opts = opts
     this.#store = opts.store
-    this.#library = new FactoryLibrary(opts.home)
+    this.#imports = new Imports(path.join(opts.home, 'imports'), opts.repos)
+    this.#library = new FactoryLibrary(opts.home, this.#imports.find)
     this.#repositories = new Repositories(path.join(opts.home, 'repos'), opts.repos)
     this.#github = opts.github ?? new GitHubApi()
     this.#limit = opts.tasksAtOnce ?? 3
@@ -161,6 +164,8 @@ export class TaskRunner {
 
   /** Picks up everything that Kiln left when it stopped, then checks again now and then in case a change was missed. */
   start(): void {
+    // Starts to fetch the skills that the factory takes from elsewhere, before a task needs them.
+    this.#library.refresh(this.#opts.factoryDir)
     this.wake()
     this.#timer = setInterval(() => {
       // Fixed in the meantime, perhaps.
@@ -491,6 +496,7 @@ export class TaskRunner {
       adapter: this.#opts.adapter ?? 'claude-code',
       sandbox: this.#opts.sandbox,
       command: this.#opts.command,
+      factoryDir: this.#library.folder(factory.version),
       signal,
     })
     if (this.#closed) return undefined
@@ -559,6 +565,9 @@ export class TaskRunner {
 
   async #prepare(task: Task, worktree: string, signal: AbortSignal): Promise<Task> {
     if (task.blockedBy.length > 0) throw new Error("it waits for other tasks, which Kiln can't track yet")
+    // The first look starts to fetch what is new.
+    this.#library.refresh(this.#opts.factoryDir)
+    await this.#imports.settled()
     const factory = this.factoryFor(task.repo)
     const { branch, base } = await this.#repositories.createWorktree(task.repo, task.id, worktree, signal)
     return this.#store.record(task.id, { factoryVersion: factory.version, branch, baseCommit: base })

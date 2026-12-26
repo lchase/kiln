@@ -37,6 +37,17 @@
           "type": "integer",
           "minimum": 0
         },
+        "skill": {
+          "description": "The skill that starts the stage, as if you had typed its name.",
+          "type": "string",
+          "minLength": 1
+        },
+        "skills": {
+          "description": "The other skills that the stage's agents can use. Without this, all of the worker's.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
         "files": {
           "description": "The files that the stage hands over besides its outputs, such as screenshots, in words for its agent.",
           "type": "string",

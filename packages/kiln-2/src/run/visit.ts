@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { cancelRun, followRun, RunLaunchError, runDirFor, startRun, type AdapterId, type JournalEnvelope, type RunRef } from '@lchase/yak'
 import { Ajv2020 } from 'ajv/dist/2020.js'
@@ -10,10 +10,15 @@ import { isAlive, stopProcessTree, waitForExit } from './process-tree.js'
 
 /** The spec has no list of tools per worker, so every worker gets these. */
 const TOOLS = ['Read', 'Grep', 'Glob', 'Bash', 'Write', 'Edit']
+/** Lets an agent start a skill by itself. */
+const SKILL_TOOL = 'Skill'
 const STEP = 'work'
 const OUTPUT = 'output'
 /** What a stage without a defined output gives. */
 export const TEXT = 'text'
+
+/** What comes before the name of each skill, as in `/kiln:tdd`. It keeps them apart from the repository's own. */
+export const SKILLS = 'kiln'
 
 export interface VisitOptions {
   visit: string
@@ -25,6 +30,8 @@ export interface VisitOptions {
   runId: string
   prompt: string
   model?: string
+  /** The saved factory that the task runs on, with its skills. */
+  factoryDir: string
   /** Where the agent works. */
   worktree: string
   /** Where the task's runs are kept, outside the worktree so an agent can't commit or delete them. */
@@ -82,7 +89,8 @@ interface Followed {
 async function start(ref: RunRef, opts: VisitOptions): Promise<Followed> {
   const workflow = path.join(opts.taskDir, 'visits', `${opts.runId}.json`)
   mkdirSync(path.dirname(workflow), { recursive: true })
-  writeFileSync(workflow, JSON.stringify(visitWorkflow({ ...opts, sandbox: opts.adapter === 'mock' ? undefined : (opts.sandbox ?? {}), name: workflowName(opts) })))
+  const skillDir = giveSkills(opts)
+  writeFileSync(workflow, JSON.stringify(visitWorkflow({ ...opts, skillDir, sandbox: opts.adapter === 'mock' ? undefined : (opts.sandbox ?? {}), name: workflowName(opts) })))
   try {
     const run = await startRun({ ...ref, workflow, adapter: opts.adapter, input: { visit: opts.visit }, command: opts.command, env: withoutTokens(process.env) })
     return { ...run, wasAlive: true }
@@ -91,6 +99,27 @@ async function start(ref: RunRef, opts: VisitOptions): Promise<Followed> {
     if (err instanceof RunLaunchError && hasJournal(ref)) return adopt(ref, opts.signal)
     throw err
   }
+}
+
+/** Makes a folder with just the skills of this stage, so its agent can't even open another one. */
+function giveSkills({ stage, runId, taskDir, factoryDir }: VisitOptions): string | undefined {
+  const skills = stage.lead ? [stage.lead, ...stage.skills] : stage.skills
+  if (skills.length === 0) return undefined
+  const folder = path.join(taskDir, 'skills', runId)
+  rmSync(folder, { recursive: true, force: true })
+  for (const { name, dir } of skills) {
+    const from = path.join(factoryDir, dir)
+    for (const entry of readdirSync(from, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile()) continue
+      const file = path.join(entry.parentPath, entry.name)
+      const to = path.join(folder, name, path.relative(from, file))
+      const content = readFileSync(file)
+      mkdirSync(path.dirname(to), { recursive: true })
+      // A saved factory has no permissions, and some skills run their own scripts.
+      writeFileSync(to, content, { mode: content.subarray(0, 2).toString() === '#!' ? 0o755 : 0o644 })
+    }
+  }
+  return folder
 }
 
 const hasJournal = (ref: RunRef) => existsSync(path.join(runDirFor(ref), 'journal.jsonl'))
@@ -116,7 +145,7 @@ function workflowName({ adapter, stage, round, worktree }: VisitOptions): string
 }
 
 /** The one-step yak workflow for a visit. */
-export function visitWorkflow({ stage, prompt, model, sandbox, mayAsk, name = stage.name }: Pick<VisitOptions, 'stage' | 'prompt' | 'model' | 'sandbox' | 'mayAsk'> & { name?: string }): object {
+export function visitWorkflow({ stage, prompt, model, sandbox, mayAsk, skillDir, name = stage.name }: Pick<VisitOptions, 'stage' | 'prompt' | 'model' | 'sandbox' | 'mayAsk'> & { name?: string; skillDir?: string }): object {
   return {
     name,
     version: '1',
@@ -129,7 +158,8 @@ export function visitWorkflow({ stage, prompt, model, sandbox, mayAsk, name = st
         produces: OUTPUT,
         agent: {
           prompt: { inline: escapeTemplate(prompt) },
-          tools: TOOLS,
+          tools: stage.skills.length > 0 ? [...TOOLS, SKILL_TOOL] : TOOLS,
+          ...(skillDir !== undefined ? { skillDirs: [skillDir], skillPlugin: SKILLS } : {}),
           ...(sandbox ? sandboxStep(sandbox) : {}),
           ...(model !== undefined ? { model } : {}),
           schema: { inline: answerSchema(stage, mayAsk) },

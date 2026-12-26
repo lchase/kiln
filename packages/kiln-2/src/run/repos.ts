@@ -187,7 +187,7 @@ export class Repositories {
   }
 }
 
-async function runGit(cwd: string, args: string[], signal?: AbortSignal, more: NodeJS.ProcessEnv = {}): Promise<string> {
+export async function runGit(cwd: string, args: string[], signal?: AbortSignal, more: NodeJS.ProcessEnv = {}): Promise<string> {
   // A question from git would wait forever, since nobody is there to answer it.
   const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', ...more }
   try {

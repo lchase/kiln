@@ -1,5 +1,5 @@
 import { formatProblem } from './problem.js'
-import type { Factory, Group, Route } from './types.js'
+import type { Factory, Group, Route, WorkStage } from './types.js'
 
 /** A factory as text: its workers, its stages, and where each stage can go next. */
 export function describeFactory(factory: Factory): string {
@@ -20,7 +20,7 @@ function describeGroup(group: Group, indent: string): string[] {
     ...group.stages.flatMap((stage) => {
       const details =
         stage.kind === 'work'
-          ? [stage.worker, ...stage.artifacts.map(({ name }) => `produces ${name}`)]
+          ? [stage.worker, ...skillsOf(stage), ...stage.artifacts.map(({ name }) => `produces ${name}`)]
           : stage.kind === 'group'
             ? [`led by ${stage.group.worker}`, ...(stage.group.parallel ? ['all at once'] : [])]
             : ['shared blueprint']
@@ -31,6 +31,11 @@ function describeGroup(group: Group, indent: string): string[] {
       ]
     }),
   ]
+}
+
+function skillsOf({ lead, skills }: WorkStage): string[] {
+  const names = skills.map(({ name }) => name).join(' and ')
+  return [...(lead ? [`starts with /${lead.name}`] : []), ...(names ? [`can use ${names}`] : [])]
 }
 
 function describeRoutes(from: string, routes: Route[], indent: string): string[] {

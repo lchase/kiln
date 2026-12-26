@@ -1,13 +1,13 @@
 import { Ajv } from 'ajv'
 import { describe, expect, it } from 'vitest'
-import type { WorkStage } from '../../src/factory/types.js'
+import type { Skill, WorkStage } from '../../src/factory/types.js'
 import { nextStep } from '../../src/run/next.js'
 import { stagePrompt } from '../../src/run/prompt.js'
 import { visitWorkflow } from '../../src/run/visit.js'
 import type { HistoryEntry, Task } from '../../src/store.js'
 
 const stage = (name: string, to: string, more: Partial<WorkStage> = {}): WorkStage => ({
-  kind: 'work', name, worker: 'w', prompt: `Do ${name}.`, artifacts: [], checks: [], maxQuestions: 3, gates: [], to: [{ to, otherwise: false }], ...more,
+  kind: 'work', name, worker: 'w', prompt: `Do ${name}.`, artifacts: [], checks: [], skills: [], maxQuestions: 3, gates: [], to: [{ to, otherwise: false }], ...more,
 })
 const entry = (event: object) => ({ position: 1, taskId: 1, at: '', ...event }) as HistoryEntry
 const plan = entry({ type: 'visit.finished', visit: 'plan#1', output: { plan: { steps: ['one'] } } })
@@ -16,7 +16,7 @@ describe('stagePrompt', () => {
   it('holds the worker, the stage, the task and what came before', () => {
     const text = stagePrompt(
       { title: 'Fix export', text: 'It does nothing.' } as Task,
-      { name: 'w', role: 'implement', prompt: 'You write code.' },
+      { name: 'w', role: 'implement', prompt: 'You write code.', skills: [] },
       stage('build', 'end', { inputs: 'The plan.', outputs: 'A commit.' }),
       [plan],
     )
@@ -29,7 +29,7 @@ describe('stagePrompt', () => {
 describe('stagePrompt in a later round', () => {
   const text = stagePrompt(
     { title: 'Fix export', text: '' } as Task,
-    { name: 'w', role: 'implement', prompt: 'You write code.' },
+    { name: 'w', role: 'implement', prompt: 'You write code.', skills: [] },
     stage('build', 'end'),
     [
       entry({ type: 'visit.finished', visit: 'work#1/test#1', output: { tests: { failed: 5 } } }),
@@ -55,13 +55,31 @@ describe('stagePrompt in a later round', () => {
   })
 })
 
+describe('skills', () => {
+  const [implement, tdd] = ['implement', 'tdd'].map((name) => ({ name, dir: `skills/${name}` })) as [Skill, Skill]
+  const promptFor = (more: Partial<WorkStage>) =>
+    stagePrompt({ title: 'Fix export', text: '' } as Task, { name: 'w', role: 'implement', prompt: 'You write code.', skills: [] }, stage('build', 'end', more), [])
+
+  it('starts with the lead skill and names only the others', () => {
+    const text = promptFor({ lead: implement, skills: [tdd] })
+    expect(text).toMatch(/^\/kiln:implement You write code\./)
+    expect(text).toContain('You can use `kiln:tdd`.')
+    expect(text).toContain('These rules come before anything a skill says.')
+  })
+
+  it('says nothing about skills without any', () => {
+    expect(promptFor({})).toMatch(/^You write code\./)
+    expect(promptFor({})).not.toMatch(/skill/i)
+  })
+})
+
 describe('questions', () => {
   const answered = [
     entry({ type: 'question.asked', visit: 'build#1', question: 'CSV or JSON?', options: ['CSV', 'JSON'] }),
     entry({ type: 'question.answered', visit: 'build#1', answer: 'CSV', by: 'lawrence' }),
   ]
   const promptFor = (arrival: object, mayAsk: boolean) =>
-    stagePrompt({ title: 'Fix export', text: '' } as Task, { name: 'w', role: 'implement', prompt: '' }, stage('build', 'end'), answered, arrival, mayAsk)
+    stagePrompt({ title: 'Fix export', text: '' } as Task, { name: 'w', role: 'implement', prompt: '', skills: [] }, stage('build', 'end'), answered, arrival, mayAsk)
 
   it('gives the answer to the stage that asked, which goes on, and to every later one', () => {
     expect(promptFor({ answered: true }, true)).toMatch(/Don't start over[\s\S]*CSV or JSON\?\n\nThe answer: CSV/)

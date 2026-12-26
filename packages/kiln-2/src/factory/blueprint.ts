@@ -4,7 +4,8 @@ import { UnusablePathError, type FactoryFiles } from './files.js'
 import type { Problem } from './problem.js'
 import { isSchema, parseRule, ruleMismatch, type Rule } from './rules.js'
 import { checkSchema } from './schemas.js'
-import type { Artifact, Gate, Group, JsonSchema, Route, Stage, Worker, WorkStage } from './types.js'
+import { whyNotLead } from './skills.js'
+import type { Artifact, Gate, Group, JsonSchema, Route, Skill, Stage, Worker, WorkStage } from './types.js'
 import { YamlSource, type Path } from './yaml-source.js'
 
 /** For a stage without a number of its own. */
@@ -15,6 +16,8 @@ interface StageKeys {
   artifacts?: Record<string, { schema: string }>
   checks?: RawCheck[]
   ticket?: { criteria: string; missing: string }
+  skill?: string
+  skills?: string[]
   files?: string
   maxQuestions?: number
 }
@@ -53,8 +56,8 @@ export interface BlueprintResult {
 }
 
 /** Reads the inline blueprint in a `factory.yaml` that already passed the spec's schema. */
-export function readBlueprint(source: YamlSource, files: FactoryFiles, workers: Worker[]): BlueprintResult {
-  const reader = new BlueprintReader(source, files, workers)
+export function readBlueprint(source: YamlSource, files: FactoryFiles, workers: Worker[], allSkillsKnown: boolean): BlueprintResult {
+  const reader = new BlueprintReader(source, files, workers, allSkillsKnown)
   const workflow = reader.read(source.value.blueprint as RawScope)
   return { workflow, problems: reader.problems, notYet: reader.notYet, kilnKeys: reader.kilnKeys }
 }
@@ -76,6 +79,8 @@ class BlueprintReader {
     readonly source: YamlSource,
     readonly files: FactoryFiles,
     readonly workers: Worker[],
+    /** False when a skill can be missing here because of a mistake that is reported already. */
+    readonly allSkillsKnown: boolean,
   ) {
     // With two of them, which is a mistake of its own, neither is the one to compare with.
     const foremen = workers.filter(({ role }) => role === 'foreman')
@@ -179,10 +184,11 @@ class BlueprintReader {
     const prompt = this.#prompt(raw.prompt, [...at, 'prompt'])
     const ticket = this.#ticket(kiln, artifacts, at)
     const checks = this.#checks(kiln, artifacts, at)
+    const { lead, skills } = this.#skills(kiln, worker, at)
     if (ticket) checks.push({ kind: 'quoted', field: ticket.criteria })
     // What a ticket lacks comes to you as a list, not as one question after the other.
     const maxQuestions = kiln?.maxQuestions ?? (ticket ? 0 : MAX_QUESTIONS)
-    return { ...base, kind: 'work', worker, prompt, artifacts, checks, ticket, files: kiln?.files, maxQuestions, to: routes() }
+    return { ...base, kind: 'work', worker, prompt, artifacts, checks, ticket, files: kiln?.files, lead, skills, maxQuestions, to: routes() }
   }
 
   #routes(raw: RawEdges, at: Path, siblings: string[], canEnd: boolean, outputs: Map<string, JsonSchema[]>): Route[] {
@@ -238,6 +244,26 @@ class BlueprintReader {
     } else problem = ruleMismatch(rule, schemas[0]!)
     if (problem) this.#problem(at, problem)
     return rule
+  }
+
+  /** A stage that names none of the others can use all that its worker has. */
+  #skills(kiln: StageKeys | undefined, worker: string, at: Path): { lead?: Skill; skills: Skill[] } {
+    const known = this.workers.find(({ name }) => name === worker)
+    if (!known) return { skills: [] }
+    const find = (name: string, path: Path): Skill | undefined => {
+      const skill = known.skills.find((other) => other.name === name)
+      if (!skill && this.allSkillsKnown) {
+        const names = known.skills.map((other) => other.name).join(', ')
+        this.#problem(path, `"${worker}" has no skill "${name}". ${names ? `It has: ${names}` : `Add skills/${name}/SKILL.md`}`)
+      }
+      return skill
+    }
+    const leadAt = [...at, 'x-kiln', 'skill']
+    const lead = kiln?.skill === undefined ? undefined : find(kiln.skill, leadAt)
+    const why = lead && whyNotLead(this.files, lead)
+    if (why) this.#problem(leadAt, why)
+    const others = kiln?.skills?.flatMap((name, i) => find(name, [...at, 'x-kiln', 'skills', i]) ?? []) ?? known.skills
+    return { lead, skills: others.filter((skill) => skill !== lead) }
   }
 
   #ticket(kiln: StageKeys | undefined, artifacts: Artifact[], at: Path): WorkStage['ticket'] {

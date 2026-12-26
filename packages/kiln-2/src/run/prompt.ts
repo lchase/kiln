@@ -3,7 +3,7 @@ import type { HistoryEntry, Task } from '../store.js'
 import { describeCheck } from './facts.js'
 import { HANDOVER } from './files.js'
 import type { Arrival } from './next.js'
-import { TEXT } from './visit.js'
+import { SKILLS, TEXT } from './visit.js'
 
 /** Everything an agent is told for one visit to a stage. It starts with no
  * memory of earlier stages, so their outputs are part of it. */
@@ -43,12 +43,16 @@ export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, histor
         (accepted.note ? ` Their note: ${accepted.note}` : ' Fill each gap with the simplest choice.'),
     note && `## A note for you\n\nFrom the person this work is for:\n\n${note}`,
     earlier.length > 0 && `## What earlier stages produced\n\n${earlier.join('\n\n')}`,
+    stage.skills.length > 0 &&
+      `## Skills\n\nYou can use ${stage.skills.map(({ name }) => `\`${SKILLS}:${name}\``).join(', ')}. When something here names one of them without \`${SKILLS}:\`, it means the same one. ` +
+        `If a skill tells you to use another one that isn't in this list, go on without it.`,
     `## Rules\n\n` +
       (aside
         ? `You are in your own copy of this task's files, while other agents look at theirs. Stay in this folder. Don't commit: git is read-only here. Nothing you change here is kept. Only your answer counts. `
         : `You are in a git worktree on this task's own branch. Stay in this folder. Don't commit: git is read-only here, and Kiln commits your changes when you are done. `) +
       (task.baseCommit ? `\`git diff ${task.baseCommit}\` shows everything this task has changed so far, except new files. ` : '') +
-      `Never push, and never open or comment on a pull request. Nobody can answer you while you work.`,
+      `Never push, and never open or comment on a pull request. Nobody can answer you while you work.` +
+      (stage.lead || stage.skills.length > 0 ? ` These rules come before anything a skill says.` : ''),
     mayAsk &&
       `## If you can't decide something\n\nDecide yourself whenever the task, the code or an answer above settles it, or when it is easy to change later. ` +
         `If a wrong guess would waste the work, stop and answer with only "question": one short question in plain words, and two or three "options" to pick from, the one you would choose first. ` +
@@ -63,7 +67,9 @@ export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, histor
     stage.checks.length > 0 && `## What Kiln checks\n\nKiln looks into these claims itself, and sends the work back when one isn't true:\n\n${stage.checks.map((check) => `- ${describeCheck(check)}`).join('\n')}`,
     `Give your final answer as ${names.map((name) => `"${name}"`).join(' and ')}, in the JSON format you were given.`,
   ]
-  return sections.filter(Boolean).join('\n\n')
+  const text = sections.filter(Boolean).join('\n\n')
+  // Claude Code starts the skill, also one that only a person may start, and hands it everything after its name.
+  return stage.lead ? `/${SKILLS}:${stage.lead.name} ${text}` : text
 }
 
 /** Everything that agents asked in this task, with your answers so far. */

@@ -2,7 +2,8 @@ import { isShared, readBlueprint } from './blueprint.js'
 import { FactoryFiles, UnusablePathError } from './files.js'
 import type { Problem } from './problem.js'
 import { checkSchema } from './schemas.js'
-import type { Factory, Repository, Worker } from './types.js'
+import { mergeSkills, readImports, readSkills, withoutTwins, type FindImport } from './skills.js'
+import type { Factory, Repository, Skill, Worker } from './types.js'
 import { splitFrontmatter, YamlSource, type Path } from './yaml-source.js'
 
 export type ReadResult =
@@ -15,11 +16,9 @@ const FACTORY = 'factory.yaml'
 const LATER_FOLDERS: Record<string, string> = {
   automations: 'automations',
   benchmarks: 'benchmarks',
-  imports: 'shared components',
   routers: 'model routers',
   runners: 'runners',
   scorers: 'scorers',
-  skills: 'factory skills',
   webhooks: 'webhooks',
 }
 
@@ -35,12 +34,13 @@ const LATER_WORKER_KEYS = [
 type RawRepository = Repository & { deferred?: boolean }
 type RawWorkerDefaults = Record<string, unknown> & { model?: string; runner?: string | null }
 
-/** Reads and checks a factory folder. Reports every mistake it can find, not only the first. */
-export function readFactory(root: string): ReadResult {
+/** Reads and checks a factory folder. Reports every mistake it can find, not only the first. `find` gives the files that
+ * it takes from other repositories. Without it, they must be in the folder, as they are in a saved factory. */
+export function readFactory(root: string, find?: FindImport): ReadResult {
   const files = new FactoryFiles(root)
   const problems: Problem[] = []
   try {
-    const factory = read(files, problems)
+    const factory = read(files, problems, find)
     if (factory && problems.length === 0) return { ok: true, factory, files: files.contents() }
   } catch (err) {
     if (!(err instanceof UnusablePathError)) throw err
@@ -49,7 +49,7 @@ export function readFactory(root: string): ReadResult {
   return { ok: false, problems: problems.sort((a, b) => a.file.localeCompare(b.file) || (a.line ?? 0) - (b.line ?? 0)) }
 }
 
-function read(files: FactoryFiles, problems: Problem[]): Factory | undefined {
+function read(files: FactoryFiles, problems: Problem[], find: FindImport | undefined): Factory | undefined {
   const text = files.read(FACTORY)
   if (text === undefined) {
     problems.push({ file: FACTORY, message: 'is missing. A factory folder needs one' })
@@ -70,7 +70,10 @@ function read(files: FactoryFiles, problems: Problem[]): Factory | undefined {
   const notYet: Problem[] = []
   const hasBlueprint = source.value.blueprint !== undefined
   const repositories = mistakes.length === 0 ? readRepositories(source, problems, notYet) : undefined
-  const workers = readWorkers(files, repositories, hasBlueprint, problems, notYet)
+  const own = readSkills(files, 'skills', problems)
+  const imported = readImports(files, find, problems, notYet)
+  const shared = withoutTwins([...own.skills, ...imported.skills], problems)
+  const { workers, complete } = readWorkers(files, repositories, hasBlueprint, shared, problems, notYet)
   if (!repositories) return undefined
 
   const defaultsKey = source.value.agentDefaults === undefined ? 'workerDefaults' : 'agentDefaults'
@@ -87,7 +90,7 @@ function read(files: FactoryFiles, problems: Problem[]): Factory | undefined {
   } else if (blueprint.extends !== undefined) {
     notYet.push(source.problem(['blueprint', 'extends'], "Kiln can't use shared blueprints yet"))
   } else {
-    const result = readBlueprint(source, files, workers)
+    const result = readBlueprint(source, files, workers, own.complete && imported.complete && complete)
     problems.push(...result.problems)
     notYet.push(...result.notYet)
     workflow = result.workflow
@@ -134,12 +137,15 @@ function readWorkers(
   files: FactoryFiles,
   repositories: RawRepository[] | undefined,
   hasBlueprint: boolean,
+  shared: Skill[],
   problems: Problem[],
   notYet: Problem[],
-): Worker[] {
+): { workers: Worker[]; complete: boolean } {
   const entries = files.list('workers')
   const names = entries.map(({ name }) => name)
   let anyShared = false
+  /** Whether every worker's own skills could be read. */
+  let complete = true
 
   const workers = entries.flatMap(({ name, isDir }): Worker[] => {
     if (!isDir) {
@@ -158,12 +164,12 @@ function readWorkers(
       problems.push({ file, message: 'is missing' })
       return []
     }
-    if (files.readAll(`workers/${name}/skills`).length > 0) {
-      notYet.push({ file: `workers/${name}/skills/`, message: "Kiln can't give a worker its own skills yet" })
-    }
+    const own = readSkills(files, `workers/${name}/skills`, problems)
+    complete &&= own.complete
+    const skills = mergeSkills(own.skills, shared)
 
     // Known by name even when broken, so the blueprint isn't blamed for it too.
-    const broken: Worker = { name, role: 'unknown', prompt: '' }
+    const broken: Worker = { name, role: 'unknown', prompt: '', skills }
     const parts = splitFrontmatter(text)
     if (!parts) {
       problems.push({ file, line: 1, message: 'must start with a block of settings between two "---" lines' })
@@ -204,7 +210,7 @@ function readWorkers(
       if (matches.length === 0) problems.push(source.problem(at, `${repo.owner}/${repo.name} isn't in ${FACTORY}`))
       if (matches.length > 1) problems.push(source.problem(at, 'needs "codeForge", because several repositories match'))
     })
-    return [{ name, role: raw.workerRole ?? 'custom', model: raw.model ?? undefined, prompt: parts.body }]
+    return [{ name, role: raw.workerRole ?? 'custom', model: raw.model ?? undefined, prompt: parts.body, skills }]
   })
 
   const foremen = workers.filter(({ role }) => role === 'foreman').map(({ name }) => name)
@@ -213,7 +219,7 @@ function readWorkers(
   } else if (foremen.length === 0 && !anyShared && !workers.some(({ role }) => role === 'unknown')) {
     problems.push({ file: 'workers/', message: 'one worker must have "workerRole: foreman"' })
   }
-  return workers
+  return { workers, complete }
 }
 
 function checkRunner(

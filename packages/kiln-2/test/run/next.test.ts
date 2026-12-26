@@ -8,7 +8,7 @@ const to = (name: string): Route[] => [{ to: name, otherwise: false }]
 const when = (target: string, rule: string, maxVisits?: number): Route => ({ to: target, when: `When ${rule}.`, rule: parseRule(rule), maxVisits, otherwise: false })
 const otherwise = (target: string): Route => ({ to: target, when: 'Anything else.', otherwise: true })
 const gate = (name: string): Gate => ({ name, prompt: `${name}?`, outputs: '' })
-const work = (name: string, routes: Route[], gates: Gate[] = []): WorkStage => ({ kind: 'work', name, worker: 'w', prompt: name, artifacts: [], checks: [], maxQuestions: 3, gates, to: routes })
+const work = (name: string, routes: Route[], gates: Gate[] = []): WorkStage => ({ kind: 'work', name, worker: 'w', prompt: name, artifacts: [], checks: [], skills: [], maxQuestions: 3, gates, to: routes })
 const group = (name: string, start: string, stages: Stage[], routes: Route[], gates: Gate[] = []): GroupStage => ({
   kind: 'group', name, gates, to: routes, group: { worker: 'lead', parallel: false, start: to(start), stages },
 })

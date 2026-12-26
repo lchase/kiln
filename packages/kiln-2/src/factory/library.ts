@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, w
 import path from 'node:path'
 import type { Problem } from './problem.js'
 import { readFactory } from './read.js'
+import type { FindImport } from './skills.js'
 import type { Factory } from './types.js'
 
 /** Keeps a copy of every valid factory version, so a task can finish on the version it started with and a broken
@@ -9,7 +10,11 @@ import type { Factory } from './types.js'
 export class FactoryLibrary {
   readonly #dir: string
 
-  constructor(home: string) {
+  constructor(
+    home: string,
+    /** Gives the files that a factory takes from other repositories. A saved version has its own copy of them. */
+    private readonly find?: FindImport,
+  ) {
     this.#dir = path.join(home, 'factories')
   }
 
@@ -18,7 +23,7 @@ export class FactoryLibrary {
   refresh(root: string): { factory: Factory | undefined; problems: Problem[] } {
     let result: ReturnType<typeof readFactory>
     try {
-      result = readFactory(root)
+      result = readFactory(root, this.find)
     } catch (err) {
       const message = `can't be read: ${err instanceof Error ? err.message : String(err)}`
       return { factory: this.current(), problems: [{ file: root, message }] }
@@ -37,10 +42,15 @@ export class FactoryLibrary {
 
   /** A saved version. Undefined when it was never saved, or its copy was changed since. */
   get(version: string): Factory | undefined {
-    const dir = path.join(this.#dir, version)
+    const dir = this.folder(version)
     if (!/^[0-9a-f]{16}$/.test(version) || !existsSync(dir)) return undefined
     const result = readFactory(dir)
     return result.ok && result.factory.version === version ? result.factory : undefined
+  }
+
+  /** Where a saved version's files are. */
+  folder(version: string): string {
+    return path.join(this.#dir, version)
   }
 
   #save(version: string, files: Map<string, Buffer>): void {
