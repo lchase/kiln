@@ -32,6 +32,7 @@ export function visitLabel(visit: string): string {
 
 export function sourceLabel({ source, dedupeKey }: Pick<Task, 'source' | 'dedupeKey'>): string {
   if (source === 'manual') return 'Added here'
+  if (source === 'markdown') return dedupeKey.replace(/^markdown:|#\w+$/g, '')
   const name = source === 'github' ? 'GitHub' : capitalize(source)
   return `${name} ${dedupeKey.replace(`${source}:`, '')}`
 }

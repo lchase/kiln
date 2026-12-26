@@ -1,3 +1,4 @@
+import { addIssueFile } from '../../src/sources/markdown.js'
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -5,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { isAlive } from '../../src/run/process-tree.js'
 import { Repositories } from '../../src/run/repos.js'
 import { copyExample, copyRunnableDelivery, EXAMPLES } from '../factory/helpers.js'
-import { FAKE_YAK, setup, until } from './setup.js'
+import { FAKE_YAK, REPO, setup, until } from './setup.js'
 
 const PLAN = { steps: ['Do it'] }
 const kilns: ReturnType<typeof setup>[] = []
@@ -342,6 +343,19 @@ describe('TaskRunner with a ticket that is not ready', () => {
     // It is ready now, so the build starts, and nothing can change the ticket any more.
     await until(() => visits(k, id).includes('delivery#1/build#1'))
     expect(k.runner.changeTicket(id, same)).toBe(false)
+  })
+
+  it('checks a markdown file again when it was changed and added again', async () => {
+    const k = kiln({ check_ticket: [ticket(['Say where.'])] }, {}, copyRunnableDelivery().root)
+    const add = (text: string) => addIssueFile(REPO, { name: '01-export.md', text }, k)
+    const { task, result } = add('# Export')
+    expect(result).toBe('added')
+    await k.runner.idle()
+    expect(add('# Export').result).toBe('already added')
+    expect(add('# Export\nOn the export page.')).toMatchObject({ result: 'checked again', task: { id: task.id } })
+    await k.runner.idle()
+    expect(visits(k, task.id)).toContain('check_ticket#2')
+    expect(k.store.list()).toHaveLength(1)
   })
 
   it('goes on as it is when you say so, once, also after a restart', async () => {
@@ -771,8 +785,9 @@ describe('TaskRunner while agents work', () => {
     k.runner.wake()
     await until(() => existsSync(childOf(k, id)))
     const [run] = readdirSync(path.join(k.home, 'tasks', String(id), 'runs'))
-    const journal = readFileSync(path.join(k.home, 'tasks', String(id), 'runs', run!, 'journal.jsonl'), 'utf8')
-    process.kill(JSON.parse(journal).pid, 'SIGKILL')
+    const journal = path.join(k.home, 'tasks', String(id), 'runs', run!, 'journal.jsonl')
+    await until(() => existsSync(journal) && readFileSync(journal, 'utf8') !== '')
+    process.kill(JSON.parse(readFileSync(journal, 'utf8')).pid, 'SIGKILL')
     await k.runner.idle()
     expect(k.store.get(id)).toMatchObject({ state: 'failed', reason: 'build: its process ended before it was finished' })
     process.kill(Number(readFileSync(childOf(k, id), 'utf8')), 'SIGKILL')

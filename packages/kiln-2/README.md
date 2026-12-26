@@ -170,6 +170,21 @@ An issue gets one task, ever. Closing it, or taking the label off and putting it
 To add a source, implement `Source` in [`src/sources/source.ts`](src/sources/source.ts), and turn it on in
 `src/sources/index.ts`. `test/sources/intake.test.ts` runs the same tests on every source.
 
+## Adding a markdown file
+
+A ticket in a markdown file, such as those Matt Pocock's `to-tickets` skill writes, becomes a task from the New task page
+or from the command line while Kiln runs:
+
+```bash
+npx kiln2 add .scratch/export/issues/01-fix-export.md --repo your-name/your-repo
+```
+
+- The title comes from the front matter, else from the first `#` heading, else from the file's name. Agents get the whole
+  file.
+- The same file makes one task. Kiln knows it by its repository, name and title. When its ticket wasn't ready, change the
+  file and add it again, and Kiln checks it again.
+- A file that is "Blocked by" something is refused, because Kiln can't wait for other work yet. "None" is fine.
+
 ## Next to today's Kiln
 
 It can run next to today's Kiln. The two share no code and no data:

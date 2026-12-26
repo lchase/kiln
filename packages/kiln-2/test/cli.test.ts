@@ -91,6 +91,28 @@ describe('kiln2', () => {
     expect(unknown.output()).toContain('Usage: kiln2 serve')
   })
 
+  it('adds a markdown file to the Kiln that is running', async () => {
+    const file = path.join(home, '01-greeting.md')
+    await writeFile(file, '# Add a greeting\n\n## Blocked by\n\nNone (can start immediately)\n')
+    const alone = run('add', file, '--port', '1')
+    expect(await alone.exited).toBe(1)
+    expect(alone.output()).toContain('Start it with: kiln2 serve')
+
+    await mkdir(path.join(home, '.kiln2'))
+    const factory = path.join(import.meta.dirname, '..', 'examples', 'simple')
+    await writeFile(path.join(home, '.kiln2', 'config.json'), JSON.stringify({ factory, adapter: 'mock' }))
+    const kiln = run('serve', '--port', '0')
+    const port = new URL(await kiln.running).port
+    const added = run('add', file, '--port', port)
+    expect(await added.exited).toBe(0)
+    expect(added.output()).toContain(`Added task 1: Add a greeting\nhttp://127.0.0.1:${port}/tasks/1\n`)
+    const again = run('add', file, '--port', port, '--repo', 'your-name/your-repo')
+    expect(await again.exited).toBe(0)
+    expect(again.output()).toContain('already task 1')
+    kiln.stop()
+    expect(await kiln.exited).toBe(0)
+  }, 20_000)
+
   it('checks a factory folder', async () => {
     const examples = path.join(import.meta.dirname, '..', 'examples')
     const good = run('check', path.join(examples, 'delivery'))

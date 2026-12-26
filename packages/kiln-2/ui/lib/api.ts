@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { Answer, FactorySummary, SetupProblem, SourceStatus, TaskDetails, TaskSummary } from '../../src/task.js'
+import type { AddedFile, Answer, FactorySummary, SetupProblem, SourceStatus, TaskDetails, TaskSummary } from '../../src/task.js'
 
 /** Asks Kiln, and throws with its own explanation when it refuses. */
 async function call<T>(target: string, init?: RequestInit): Promise<T> {
@@ -19,6 +19,7 @@ const post = <T>(target: string, body: object) =>
   call<T>(target, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
 
 export const addTask = (task: { repo: string; title: string; text: string }) => post('tasks', task)
+export const addFile = (repo: string, file: { name: string; text: string }) => post<AddedFile>('tasks', { repo, file })
 export const answerApproval = (id: number, answer: { approval: string; answer: Answer; note: string }) => post(`tasks/${id}/answer`, answer)
 export const replyToQuestion = (id: number, reply: { question: string; answer: string }) => post(`tasks/${id}/reply`, reply)
 export const acceptTicket = (id: number, ticket: { visit: string; note: string }) => post(`tasks/${id}/accept-ticket`, ticket)
