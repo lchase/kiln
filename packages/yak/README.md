@@ -110,6 +110,10 @@ Pass `runsDir` to keep runs, logs and cache out of `cwd`, for example when
 - **Skill allowlist:** `skills` lists the skill names (directory names under
   `skillDirs`) the step may use. Omitted means every skill in `skillDirs`. An
   empty list means none. When `tools` is set it must include `Skill`.
+- **Skill plugin:** `skillPlugin: <name>` offers those skills as
+  `<name>:<skill>` and hides every other one, also the checkout's own. A
+  prompt that starts with `/<name>:<skill>` starts that skill, also one that
+  the model can't start.
 
 Full behavior reference: `spec.md`. Release process and commit
 conventions: `CONTRIBUTING.md`.

@@ -53,6 +53,14 @@ export interface AgentStep extends BaseStep {
    * Needs `Skill` in `tools` when `tools` is set.
    */
   skills?: string[]
+  /**
+   * Offers the skills as a plugin with this name, so each is called
+   * `<skillPlugin>:<skill>`, and hides every other skill, such as the
+   * checkout's own. A skill with the same name in the checkout then can't
+   * take its place. Without it, skills keep their own names and load beside
+   * the others.
+   */
+  skillPlugin?: string
 }
 
 export interface CommandStep extends BaseStep {

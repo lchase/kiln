@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -63,6 +63,45 @@ export function prepareSkillSearch(
       rmSync(root, { recursive: true, force: true })
     },
   }
+}
+
+/** Skills as one plugin, for `options.plugins` and `options.skills`. */
+export interface SkillPlugin extends SkillSearch {
+  plugins: { type: 'local'; path: string }[]
+  /** `<plugin>:<skill>` for each. Claude Code hides and refuses all others. */
+  names: string[]
+}
+
+/** Links the skills into a plugin of their own. When two directories have the same skill, the first one counts. */
+export function prepareSkillPlugin(
+  plugin: string,
+  skillDirs: readonly string[] | undefined,
+  skills?: readonly string[],
+): SkillPlugin {
+  const allowed = skills === undefined ? undefined : new Set(skills)
+  const found = new Map<string, string>()
+  const dirs = existingSkillDirs(skillDirs ?? [])
+  for (const dir of dirs) {
+    for (const name of readdirSync(dir)) {
+      if (name.startsWith('.') || found.has(name) || (allowed && !allowed.has(name))) continue
+      if (existsSync(path.join(dir, name, 'SKILL.md'))) found.set(name, path.join(dir, name))
+    }
+  }
+  const names = [...found.keys()].map((name) => `${plugin}:${name}`)
+  if (names.length === 0) return { plugins: [], names, additionalDirectories: [], mountPaths: [], cleanup() {} }
+
+  const root = mkdtempSync(path.join(tmpdir(), 'yak-skills-'))
+  const cleanup = () => rmSync(root, { recursive: true, force: true })
+  try {
+    mkdirSync(path.join(root, '.claude-plugin'))
+    writeFileSync(path.join(root, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: plugin }))
+    mkdirSync(path.join(root, 'skills'))
+    for (const [name, dir] of found) symlinkSync(dir, path.join(root, 'skills', name))
+  } catch (error) {
+    cleanup()
+    throw error
+  }
+  return { plugins: [{ type: 'local', path: root }], names, additionalDirectories: [], mountPaths: [root, ...dirs], cleanup }
 }
 
 function existingSkillDirs(skillDirs: readonly string[]): string[] {

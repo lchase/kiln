@@ -77,6 +77,7 @@ function buildAdapter(
       : undefined,
     step.skillDirs,
     step.skills,
+    step.skillPlugin,
   )
 }
 
