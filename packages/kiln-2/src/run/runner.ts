@@ -54,6 +54,13 @@ export interface Reply {
   by: string
 }
 
+export interface AcceptedTicket {
+  /** The visit that found something missing, such as `check_ticket#1`. */
+  visit: string
+  by: string
+  note?: string
+}
+
 export interface Retry {
   /** The task's position when you decided. */
   position: number
@@ -68,7 +75,7 @@ export class RetryRefusedError extends Error {
   override name = 'RetryRefusedError'
 }
 
-/** The approval or question can't be answered, or no longer. */
+/** The approval, question or ticket can't be answered, or no longer. */
 export class ApprovalClosedError extends Error {
   override name = 'ApprovalClosedError'
 }
@@ -255,6 +262,32 @@ export class TaskRunner {
     this.wake()
   }
 
+  /** Sends a ticket on although something is missing. */
+  acceptTicket(id: number, { visit, by, note }: AcceptedTicket): void {
+    // Nothing here waits, so the ticket can't be changed in between.
+    const task = this.#store.get(id)
+    const next = task?.state === 'waiting' ? this.#nextFor(task) : undefined
+    if (next?.type !== 'unready' || next.visit !== visit) throw new ApprovalClosedError(`task ${id} doesn't wait for its ticket any more. Look at it again`)
+    this.#store.record(id, { events: [{ type: 'ticket.accepted', visit, by, note }], state: 'queued' })
+    this.wake()
+  }
+
+  /** The tasks from this source that wait until their ticket has what is missing. */
+  waitingForTicket(source: string): Task[] {
+    return this.#store.inState('waiting').filter((task) => task.source === source && this.#nextFor(task)?.type === 'unready')
+  }
+
+  /** Takes over what the ticket says now, and has it checked again. False when nothing changed, or the task went on meanwhile. */
+  changeTicket(id: number, now: { title: string; text: string }): boolean {
+    const task = this.#store.get(id)
+    const next = task?.state === 'waiting' ? this.#nextFor(task) : undefined
+    const [title, text] = [this.#store.clean(now.title), this.#store.clean(now.text)]
+    if (!task || next?.type !== 'unready' || (task.title === title && task.text === text)) return false
+    this.#store.record(id, { title, text, events: [{ type: 'ticket.changed', visit: next.visit }], state: 'queued' })
+    this.wake()
+    return true
+  }
+
   /** What can be done for a stuck or failed task. */
   helpFor(task: Task): Help | undefined {
     if (!needsHelp(task.state)) return undefined
@@ -359,6 +392,17 @@ export class TaskRunner {
         return
       }
 
+      if (next.type === 'unready') {
+        const { visit, missing, opened } = next
+        const more = missing.length > 1 ? ` (and ${missing.length - 1} more)` : ''
+        this.#store.record(id, {
+          events: opened ? [] : [{ type: 'ticket.unready', visit, missing }],
+          state: 'waiting',
+          reason: `The ticket isn't ready: ${missing[0]}${more}`,
+        })
+        return
+      }
+
       if (next.type === 'asking') {
         this.#store.record(id, { state: 'waiting', reason: next.question })
         return
@@ -374,7 +418,7 @@ export class TaskRunner {
         return
       }
 
-      const { visit, stage, sentBack, retryOf, corrects, answered, note } = next
+      const { visit, stage, sentBack, retryOf, corrects, recheckOf, answered, note } = next
       const { repo } = task
       if (next.type === 'start') this.#repositories.restore(repo, worktree)
       const runId = next.type === 'running' ? next.runId : createRunId()
@@ -390,7 +434,7 @@ export class TaskRunner {
         round: roundOf(stage.name, visit, history),
         mayAsk,
         runId,
-        prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, corrects, answered, note }, mayAsk),
+        prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, corrects, recheckOf, answered, note }, mayAsk),
         model: worker.model,
         worktree,
         taskDir,
@@ -407,6 +451,7 @@ export class TaskRunner {
         try {
           // Before anything is moved or committed, so that the agent can go on from its own files.
           const wrong = await falseClaims(stage, result.output, {
+            ticket: `${task.title}\n${task.text}`,
             worktree,
             // Compared with the commit before this visit, so it is the same after a stop during the commit.
             changed: async () => (await this.#repositories.changes(repo, worktree, lastCommit(history, task) ?? 'HEAD')).filter((name) => !name.startsWith(`${HANDOVER}/`)),

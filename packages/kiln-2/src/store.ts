@@ -12,6 +12,9 @@ export interface TaskChange {
   branch?: string
   baseCommit?: string
   pullRequest?: string
+  /** What the ticket says now, in its source. */
+  title?: string
+  text?: string
 }
 
 /** The same event was already recorded for the same visit. */
@@ -216,16 +219,17 @@ export class TaskStore {
 
   /** Records what happened to a task and its new state, all or nothing. */
   record(id: number, change: TaskChange): Task {
-    const { events = [], state, reason, factoryVersion, branch, baseCommit, pullRequest } = this.redactor.json(change)
+    const { events = [], state, reason, factoryVersion, branch, baseCommit, pullRequest, title, text } = this.redactor.json(change)
     const task = this.transaction(() => {
       const before = this.require(id)
       const at = new Date().toISOString()
       this.db
         .prepare(
           `UPDATE tasks SET factory_version = COALESCE(?, factory_version), branch = COALESCE(?, branch),
-             base_commit = COALESCE(?, base_commit), pull_request = COALESCE(?, pull_request) WHERE id = ?`,
+             base_commit = COALESCE(?, base_commit), pull_request = COALESCE(?, pull_request),
+             title = COALESCE(?, title), text = COALESCE(?, text) WHERE id = ?`,
         )
-        .run(factoryVersion ?? null, branch ?? null, baseCommit ?? null, pullRequest ?? null, id)
+        .run(factoryVersion ?? null, branch ?? null, baseCommit ?? null, pullRequest ?? null, title ?? null, text ?? null, id)
       for (const event of events) this.append(id, at, event)
 
       if (state !== undefined && (state !== before.state || reason !== before.reason)) {

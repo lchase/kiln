@@ -1,6 +1,7 @@
 import type { Group, Route, Stage, WorkStage } from '../factory/types.js'
 import type { Rule, RuleValue } from '../factory/rules.js'
 import type { HistoryEntry } from '../store.js'
+import { missingIn } from './facts.js'
 
 /** A question the task waits on. */
 export interface Approval {
@@ -28,6 +29,8 @@ export interface Arrival {
   corrects?: { visit: string; reason: string; output: Record<string, unknown>; tries: number }
   /** The stage stopped to ask you something, and you answered. */
   answered?: boolean
+  /** The ticket was changed since this visit checked it. */
+  recheckOf?: string
   /** What you want the agent to know. */
   note?: string
 }
@@ -40,6 +43,8 @@ export type NextStep =
   | { type: 'failed'; visit: string; reason: string }
   /** An agent asked you something. */
   | { type: 'asking'; visit: string; question: string }
+  /** The ticket lacks something. `opened` is false until this is in the history. */
+  | { type: 'unready'; visit: string; missing: string[]; opened: boolean }
   /** `opened` is false until the approval is in the history. */
   | { type: 'waiting'; approval: Approval; opened: boolean }
   /** No route may be taken from this visit. Without `visit`, from a group's start. */
@@ -107,6 +112,16 @@ function walk(group: Group, prefix: string, round: number, history: HistoryEntry
     arrival = {}
 
     const outputs = outputsOf(visit, history)
+    const missing = stage.kind === 'work' ? missingIn(stage, outputs) : []
+    if (missing.length > 0) {
+      const has = (type: HistoryEntry['type']) => history.some((entry) => entry.type === type && 'visit' in entry && entry.visit === visit)
+      if (has('ticket.changed')) {
+        arrival = { recheckOf: visit }
+        next = { to: stage.name }
+        continue
+      }
+      if (!has('ticket.accepted')) return { type: 'unready', visit, missing, opened: has('ticket.unready') }
+    }
     let note: string | undefined
     let sentBackBy: string | undefined
     for (const gate of stage.gates) {

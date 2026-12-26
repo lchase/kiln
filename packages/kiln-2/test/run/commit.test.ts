@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -131,6 +131,23 @@ describe('commits of what an agent wrote', () => {
     writeFileSync(path.join(copy, 'refs', 'heads', 'kiln2', '1.lock'), '')
     write('a.txt', 'two\n')
     expect(git(copy, 'show', `${await commit()}:a.txt`)).toBe('two')
+  })
+
+  it('stops a git that a killed Kiln left behind, and no other', async () => {
+    const place = `--git-dir=${path.join(copy, 'worktrees', 'worktree')}`
+    // It has no lock yet.
+    const start = (dirOption: string) => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', '--', dirOption, 'add'], { stdio: 'ignore' })
+    const [left, other] = [start(place), start(`${place}1`)]
+    try {
+      const ended = new Promise((resolve) => left.once('exit', resolve))
+      write('a.txt', 'two\n')
+      await commit()
+      await ended
+      expect(other.exitCode ?? other.signalCode).toBeNull()
+    } finally {
+      left.kill('SIGKILL')
+      other.kill('SIGKILL')
+    }
   })
 
   it('refuses a folder that is not one of its worktrees', () => {

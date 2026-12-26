@@ -7,7 +7,7 @@ import { TEXT } from './visit.js'
 
 /** Everything an agent is told for one visit to a stage. It starts with no
  * memory of earlier stages, so their outputs are part of it. */
-export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, history: HistoryEntry[], { sentBack, retryOf, corrects, answered, note }: Arrival = {}, mayAsk = false): string {
+export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, history: HistoryEntry[], { sentBack, retryOf, corrects, recheckOf, answered, note }: Arrival = {}, mayAsk = false): string {
   const earlier = newest(history).flatMap((entry) => {
     if (entry.type === 'visit.finished') return [`### ${entry.visit}\n\n${JSON.stringify(entry.output, null, 2)}`]
     if (entry.type === 'approval.answered' && entry.note) {
@@ -15,6 +15,7 @@ export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, histor
     }
     return []
   })
+  const accepted = history.flatMap((entry) => (entry.type === 'ticket.accepted' ? [entry] : [])).at(-1)
   const names = stage.artifacts.length === 0 ? [TEXT] : stage.artifacts.map(({ name }) => name)
   const answers = questionsIn(history).flatMap(({ visit, question, answer }) => (answer === undefined ? [] : [`${visit} asked: ${question}\n\nThe answer: ${answer}`]))
   const sections = [
@@ -28,6 +29,7 @@ export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, histor
     retryOf &&
       `## This stage is done again\n\n${retryOf.visit} ${retryOf.reason === undefined ? "ended, but the task couldn't go on from there" : `failed: ${retryOf.reason}`}\n\n` +
         `It may have left unfinished changes in this folder. Look at them first, then do the whole stage.`,
+    recheckOf && `## The ticket was changed\n\n${recheckOf} found something missing, and the ticket was changed since. Read it as it is now, and check all of it again.`,
     corrects &&
       `## Your answer wasn't true\n\nThis stage was finished, but Kiln checked the answer and found this:\n\n${corrects.reason}\n\n` +
         `The changes and the files to hand over are still in this folder. Correct what is wrong, the work or the answer, and don't start over. Then give the whole answer again. It was:\n\n` +
@@ -36,6 +38,9 @@ export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, histor
       `## You are in the middle of this stage\n\nIt stopped to ask a question, which is answered now. What was done before that is still in this folder. ` +
         `Look at it first and go on from there. Don't start over.`,
     answers.length > 0 && `## Questions that are decided\n\n${answers.join('\n\n')}`,
+    accepted &&
+      `## The ticket is used as it is\n\nThe person this work is for read what ${accepted.visit} found missing, and wants the work to start anyway.` +
+        (accepted.note ? ` Their note: ${accepted.note}` : ' Fill each gap with the simplest choice.'),
     note && `## A note for you\n\nFrom the person this work is for:\n\n${note}`,
     earlier.length > 0 && `## What earlier stages produced\n\n${earlier.join('\n\n')}`,
     `## Rules\n\nYou are in a git worktree on this task's own branch. Stay in this folder. ` +
@@ -50,6 +55,9 @@ export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, histor
     stage.files &&
       `## Files to hand over\n\n${stage.files}\n\nPut them in \`${HANDOVER}/\` at the top of this folder, with names that say what they show. ` +
         `Kiln takes them from there, and they don't become part of the change.`,
+    stage.ticket &&
+      `## A ticket that isn't ready\n\nPut each thing that is missing in \`${stage.ticket.missing.text}\`, in one short sentence that says what to add. Only list what would stop the work. ` +
+        `The person this work is for sees that list. If it is empty and there are criteria, work starts at once. Never write criteria yourself.`,
     stage.checks.length > 0 && `## What Kiln checks\n\nKiln looks into these claims itself, and sends the work back when one isn't true:\n\n${stage.checks.map((check) => `- ${describeCheck(check)}`).join('\n')}`,
     `Give your final answer as ${names.map((name) => `"${name}"`).join(' and ')}, in the JSON format you were given.`,
   ]

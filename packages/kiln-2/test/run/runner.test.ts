@@ -185,7 +185,7 @@ describe('TaskRunner with loops', () => {
   const tests = (failed: number) => ({ failed, output: failed ? 'export.test.ts: expected a file' : 'ok' })
   const REVIEW = { verdict: 'pass', findings: [] }
   const answers = {
-    check_ticket: [{ criteria: [{ id: 'saves', text: 'It saves a file.' }], missing: [] }], build: [{ change: { summary: 'Built it.', files: [] }, reading: { understood: 'Exports fail.', gaps: [] } }], test: [tests(1)], 'test-2': [tests(0)],
+    check_ticket: [{ criteria: [{ id: 'saves', text: 'use {{ braces }}', test: 'The export page' }], missing: [] }], build: [{ change: { summary: 'Built it.', files: [] }, reading: { understood: 'Exports fail.', gaps: [] } }], test: [tests(1)], 'test-2': [tests(0)],
     correctness: [REVIEW], security: [REVIEW], proof: [{ entries: [{ criterion: 'saves', shows: 'It did.', files: [] }] }], finish: ['Export works.'],
   }
   const promptOf = (k: ReturnType<typeof setup>, id: number, visit: string) => {
@@ -309,6 +309,61 @@ describe('TaskRunner with claims to check', () => {
     await k.runner.idle()
     expect(k.store.history(id).filter((e) => e.type === 'visit.refused')).toHaveLength(4)
   }, 20_000)
+})
+
+describe('TaskRunner with a ticket that is not ready', () => {
+  const ticket = (missing: string[], ...criteria: string[]) => ({ criteria: criteria.map((text) => ({ id: text, text, test: '' })), missing })
+  const start = async (answers: Record<string, unknown[]>) => {
+    const k = kiln(answers, {}, copyRunnableDelivery().root)
+    const id = k.add()
+    k.runner.wake()
+    await k.runner.idle()
+    return { k, id }
+  }
+  const visits = (k: ReturnType<typeof setup>, id: number) => k.store.history(id).flatMap((e) => (e.type === 'visit.started' ? [e.visit] : []))
+  const promptOfLast = (k: ReturnType<typeof setup>, id: number) => {
+    const last = k.store.history(id).findLast((e) => e.type === 'visit.started')
+    return readFileSync(path.join(k.home, 'tasks', String(id), 'visits', `${last?.type === 'visit.started' && last.runId}.json`), 'utf8')
+  }
+
+  it('waits with what is missing, and checks again once the ticket was changed', async () => {
+    const { k, id } = await start({ check_ticket: [ticket(['Say which format to use.', 'Say where.'])], 'check_ticket-2': [ticket([], 'Save a CSV')] })
+    expect(k.store.get(id)).toMatchObject({ state: 'waiting', reason: "The ticket isn't ready: Say which format to use. (and 1 more)" })
+    expect(k.store.history(id)).toContainEqual(expect.objectContaining({ type: 'ticket.unready', visit: 'check_ticket#1', missing: ['Say which format to use.', 'Say where.'] }))
+    expect(k.runner.waitingForTicket('manual')).toMatchObject([{ id }])
+    expect(k.runner.waitingForTicket('github')).toEqual([])
+
+    const same = { title: 'Fix export', text: 'Use {{ braces }}.' }
+    expect(k.runner.changeTicket(id, same)).toBe(false)
+    expect(k.runner.changeTicket(id, { ...same, text: 'Save a CSV.' })).toBe(true)
+    await until(() => visits(k, id).includes('check_ticket#2'))
+    expect(promptOfLast(k, id)).toContain('The ticket was changed')
+    expect(promptOfLast(k, id)).toContain('Save a CSV.')
+    // It is ready now, so the build starts, and nothing can change the ticket any more.
+    await until(() => visits(k, id).includes('delivery#1/build#1'))
+    expect(k.runner.changeTicket(id, same)).toBe(false)
+  })
+
+  it('goes on as it is when you say so, once, also after a restart', async () => {
+    const { k, id } = await start({ check_ticket: [ticket([])] })
+    expect(k.store.get(id)).toMatchObject({ reason: "The ticket isn't ready: It has no acceptance criteria." })
+    const next = k.newRunner()
+    next.wake()
+    await next.idle()
+    expect(k.store.get(id)?.state).toBe('waiting')
+    const accepted = { visit: 'check_ticket#1', by: 'lawrence', note: 'A CSV will do.' }
+    expect(() => next.acceptTicket(id, { ...accepted, visit: 'check_ticket#2' })).toThrow('any more')
+    next.acceptTicket(id, accepted)
+    expect(() => next.acceptTicket(id, accepted)).toThrow('any more')
+    await until(() => visits(k, id).includes('delivery#1/build#1'))
+    expect(promptOfLast(k, id)).toContain('A CSV will do.')
+    await next.idle()
+  })
+
+  it('sends made-up criteria back', async () => {
+    const { k, id } = await start({ check_ticket: [ticket([], 'It is fast')] })
+    expect(k.store.get(id)).toMatchObject({ state: 'failed', reason: expect.stringContaining("isn't in the ticket") })
+  })
 })
 
 describe('TaskRunner with a question from an agent', () => {

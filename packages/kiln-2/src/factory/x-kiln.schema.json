@@ -42,6 +42,16 @@
           "type": "string",
           "minLength": 1
         },
+        "ticket": {
+          "description": "Makes the stage check the ticket. A ticket without criteria, or with something missing, waits for you.",
+          "type": "object",
+          "required": ["criteria", "missing"],
+          "additionalProperties": false,
+          "properties": {
+            "criteria": { "description": "The field with the acceptance criteria, each quoted from the ticket.", "type": "string", "minLength": 1 },
+            "missing": { "description": "The field that lists what the ticket lacks.", "type": "string", "minLength": 1 }
+          }
+        },
         "checks": {
           "description": "What Kiln finds out itself about the stage's answer. A false claim goes back to the agent.",
           "type": "array",

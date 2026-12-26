@@ -21,6 +21,7 @@ const post = <T>(target: string, body: object) =>
 export const addTask = (task: { repo: string; title: string; text: string }) => post('tasks', task)
 export const answerApproval = (id: number, answer: { approval: string; answer: Answer; note: string }) => post(`tasks/${id}/answer`, answer)
 export const replyToQuestion = (id: number, reply: { question: string; answer: string }) => post(`tasks/${id}/reply`, reply)
+export const acceptTicket = (id: number, ticket: { visit: string; note: string }) => post(`tasks/${id}/accept-ticket`, ticket)
 export const fileUrl = (task: number, visit: string, name: string) => `/api/files?${new URLSearchParams({ task: String(task), visit, name })}`
 export const retryTask = (id: number, how: { position: number; note: string; rounds?: number }) => post(`tasks/${id}/retry`, how)
 export const cancelTask = (id: number) => post(`tasks/${id}/cancel`, {})

@@ -1,4 +1,4 @@
-import type { Check } from './checks.js'
+import type { Check, Field } from './checks.js'
 import type { Problem } from './problem.js'
 import type { Rule } from './rules.js'
 
@@ -55,6 +55,8 @@ export interface WorkStage extends StageBase {
   artifacts: Artifact[]
   /** What Kiln finds out itself about its answer. */
   checks: Check[]
+  /** For a stage that checks the ticket: where its answer has the acceptance criteria, and what is missing. */
+  ticket?: { criteria: Field; missing: Field }
   /** Which files it hands over besides that, in words. Without this, none. */
   files?: string
   /** How many questions its agents may ask in one task. */

@@ -7,6 +7,8 @@ import { HANDOVER } from './files.js'
 
 /** What Kiln found out itself about a stage's work. */
 export interface Facts {
+  /** The ticket's title and text. */
+  ticket: string
   worktree: string
   /** The files that the visit changed, when a check needs them. */
   changed: () => Promise<string[]>
@@ -26,7 +28,7 @@ export async function falseClaims(stage: WorkStage, output: Record<string, unkno
   return rest > 0 ? [...wrong.slice(0, MAX_NAMED), `And ${rest} more.`] : wrong
 }
 
-async function lookInto(check: Check, output: Record<string, unknown>, { worktree, changed, handedOver, history }: Facts): Promise<string[]> {
+async function lookInto(check: Check, output: Record<string, unknown>, { ticket, worktree, changed, handedOver, history }: Facts): Promise<string[]> {
   const { field } = check
   const claimed = [...new Set(read(field, output).map(String))]
   switch (check.kind) {
@@ -52,12 +54,29 @@ async function lookInto(check: Check, output: Record<string, unknown>, { worktre
       })
       return [...new Set(problems)].map((problem) => `${field.text}: ${problem}`)
     }
+    case 'quoted': {
+      const words = plainWords(ticket)
+      return claimed
+        .filter((quote) => plainWords(quote) === '' || !words.includes(plainWords(quote)))
+        .map((text) => `${field.text} has ${quote(text)}, which isn't in the ticket. Quote the ticket's own words, and add nothing.`)
+    }
     case 'handedOver': {
       const files = handedOver()
       const nameOf = (name: string) => path.posix.normalize(name).replace(`${HANDOVER}/`, '')
       return claimed.filter((name) => !files.includes(nameOf(name))).map((name) => `${field.text} has ${quote(name)}, but there is no such file in ${HANDOVER}/.`)
     }
   }
+}
+
+/** The words without their formatting, which an agent may leave out or lay out in its own way. */
+const plainWords = (text: string) => text.normalize('NFKC').replace(/[*_`~]/g, '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ').trim().toLowerCase()
+
+/** What keeps work on a ticket from starting, as the stage that checked it says. Empty when it is ready. */
+export function missingIn({ ticket }: WorkStage, output: Record<string, unknown>): string[] {
+  if (!ticket) return []
+  const missing = read(ticket.missing, output).map(String).filter((text) => text.trim() !== '')
+  if (missing.length > 0) return missing
+  return read(ticket.criteria, output).length === 0 ? ['It has no acceptance criteria.'] : []
 }
 
 const read = ({ output, path }: Field, outputs: Record<string, unknown>) => valuesAt(outputs[output], path)
@@ -90,6 +109,8 @@ export function describeCheck(check: Check): string {
       return `\`${text}\` has only files that you changed, added or deleted in this stage, as paths from the top of this folder. It is empty only if you changed none.`
     case 'exists':
       return `\`${text}\` has only files that exist, as paths from the top of this folder${check.line === undefined ? '' : `, and \`${check.line}\` is a line in that file`}.`
+    case 'quoted':
+      return `\`${text}\` has only words copied from the ticket.`
     case 'handedOver':
       return `\`${text}\` has only names of files that you put in \`${HANDOVER}/\`.`
   }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { HistoryEntry, StageSummary, Task, TaskSummary } from '../../src/task.js'
-import { costLabel, describeEntry, durationLabel, filesOf, isPicture, listLabel, openApproval, openQuestion, outputsOf, pathOf, pullRequestLabel, sizeLabel, sourceLabel, totals, triesOf, visitLabel, whenLabel, whyClosed, ranWith } from '../../ui/lib/task-view.js'
+import { costLabel, describeEntry, durationLabel, filesOf, isPicture, listLabel, openApproval, openQuestion, outputsOf, pathOf, pullRequestLabel, sizeLabel, sourceLabel, totals, triesOf, visitLabel, whenLabel, whyClosed, openTicket, ranWith } from '../../ui/lib/task-view.js'
 
 const NOW = new Date(2026, 11, 23, 14, 30)
 const at = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000).toISOString()
@@ -195,6 +195,18 @@ it('lists the files of each visit, and tells pictures from the rest', () => {
   expect(filesOf(history, 'b#1')).toEqual([])
   expect(['after.PNG', 'page.svg', 'log.txt'].map(isPicture)).toEqual([true, false, false])
   expect([12, 1200, 2_500_000].map(sizeLabel)).toEqual(['12 B', '1 kB', '2.5 MB'])
+})
+
+describe('a ticket that is not ready', () => {
+  const unready = entry({ type: 'ticket.unready', visit: 'plan#1', missing: ['Say where.'] })
+  it('is open until the ticket moves on', () => {
+    expect(openTicket({ task: { state: 'waiting' } as Task, history: [unready] })).toBe(unready)
+    expect(openTicket({ task: { state: 'queued' } as Task, history: [unready] })).toBeUndefined()
+    const changed = entry({ type: 'ticket.changed', visit: 'plan#1' })
+    expect(whyClosed({ task: { state: 'running' } as Task, history: [unready, changed] })).toContain('checks it again')
+    const accepted = entry({ type: 'ticket.accepted', visit: 'plan#1', by: 'ann', note: 'Fine.' })
+    expect(whyClosed({ task: { state: 'running' } as Task, history: [unready, accepted] })).toBe('ann already sent on this. Their note: Fine.')
+  })
 })
 
 describe('ranWith', () => {

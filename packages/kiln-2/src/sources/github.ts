@@ -14,6 +14,7 @@ interface Issue {
   html_url: string
   state: string
   created_at: string
+  updated_at: string
   user: { login: string } | null
   labels: (string | { name?: string })[]
   /** Only there when it is a pull request, which GitHub lists as an issue too. */
@@ -142,7 +143,7 @@ export class GitHubIssues implements Source {
 /** In lower case, because GitHub ignores case in them. */
 const labelNames = ({ labels }: Issue) => labels.map((label) => (typeof label === 'string' ? label : (label.name ?? '')).toLowerCase())
 
-const toItem = (repo: string, { number, title, html_url }: Issue): ReadyItem => ({ key: `${repo}#${number}`, title, url: html_url })
+const toItem = (repo: string, { number, title, html_url, updated_at }: Issue): ReadyItem => ({ key: `${repo}#${number}`, title, url: html_url, changedAt: updated_at })
 
 const stateOf = ({ state }: Issue): Blocker['state'] => (state === 'open' ? 'open' : 'done')
 

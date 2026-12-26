@@ -14,11 +14,13 @@ import { startFakeGitHub, type FakeIssue } from './fake-github.js'
 const REPO = 'your-name/your-repo'
 
 let store: TaskStore
+let changeTicket: ReturnType<typeof vi.fn<() => boolean>>
 let wake: ReturnType<typeof vi.fn<() => void>>
 const intakes: Intake[] = []
 beforeEach(() => {
   store = new TaskStore(path.join(mkdtempSync(path.join(tmpdir(), 'kiln2-intake-')), 'kiln.db'), createRedactor({}))
   wake = vi.fn<() => void>()
+  changeTicket = vi.fn<() => boolean>()
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -26,11 +28,14 @@ afterEach(() => {
   store.close()
 })
 
-function intakeOf(sources: (Source | [Source, number])[], options: Partial<IntakeOptions> = {}) {
+function intakeOf(sources: (Source | [Source, number])[], options: Partial<IntakeOptions> = {}, more: object = {}) {
   const runner = {
     factory: () => ({ name: 'Simple', repositories: [REPO], stages: [], problems: [] }),
     factoryFor: () => ({ name: 'Simple' }),
     wake,
+    waitingForTicket: () => [],
+    changeTicket,
+    ...more,
   } as unknown as IntakeOptions['runner']
   const setups = sources.map((entry) => (Array.isArray(entry) ? { source: entry[0], newTasksPerDay: entry[1] } : { source: entry, newTasksPerDay: 10 }))
   const intake = new Intake({ store, runner, sources: setups, ...options })
@@ -102,6 +107,7 @@ const STATUS_LABELS = { started: 'kiln: started', 'needs you': 'kiln: needs you'
 
 async function githubWorld(): Promise<World> {
   const issues: FakeIssue[] = []
+  let changes = 0
   const github = await startFakeGitHub({ [REPO]: issues })
   const put = (issue: FakeIssue) => {
     const index = issues.findIndex(({ number }) => number === issue.number)
@@ -112,7 +118,8 @@ async function githubWorld(): Promise<World> {
     source: new GitHubIssues({ label: 'ready', statusLabels: STATUS_LABELS, github: new GitHubApi({ api: github.url, token: async () => github.token }) }),
     key: (number) => `${REPO}#${number}`,
     put(number, { title, text, ready = true, blockedBy, blockerDone } = {}) {
-      put({ number, title, body: text, labels: ready ? ['ready'] : [], blockedBy: blockedBy === undefined ? [] : [`${REPO}#${blockedBy}`] })
+      changes += 1
+      put({ number, title, body: text, updatedAt: new Date(Date.UTC(2026, 0, 2, 0, changes)).toISOString(), labels: ready ? ['ready'] : [], blockedBy: blockedBy === undefined ? [] : [`${REPO}#${blockedBy}`] })
       if (blockedBy !== undefined) put({ number: blockedBy, labels: [], state: blockerDone ? 'closed' : 'open' })
     },
     setDown: (down) => void (github.broken = down ? { status: 502, body: '<html>' } : undefined),
@@ -224,6 +231,18 @@ describe.each([
     world.setDown(false)
     await vi.waitFor(() => expect(store.list()).toHaveLength(2))
     await vi.waitFor(() => expect(statusOf(intake).down).toBeUndefined())
+  })
+
+  it('passes on what a ticket says now, while its task waits for that', async () => {
+    world.put(1, { title: 'Fix export', text: 'It does nothing.' })
+    changeTicket.mockReturnValue(true)
+    const intake = intakeOf([world.source], {}, { waitingForTicket: () => store.list() })
+    await intake.check()
+    await intake.check()
+    changeTicket.mockClear()
+    world.put(1, { title: 'Fix export', text: 'It must save a CSV file.' })
+    await intake.check()
+    expect(changeTicket).toHaveBeenCalledExactlyOnceWith(1, expect.objectContaining({ title: 'Fix export', text: 'It must save a CSV file.' }))
   })
 
   it('is told how its task is going', async () => {

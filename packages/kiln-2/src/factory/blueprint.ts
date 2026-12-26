@@ -1,10 +1,10 @@
 import { Ajv2020 } from 'ajv/dist/2020.js'
-import { fieldMismatch, parseCheck, type Check, type Field, type RawCheck } from './checks.js'
+import { fieldMismatch, parseCheck, parseField, type Check, type Field, type RawCheck } from './checks.js'
 import { UnusablePathError, type FactoryFiles } from './files.js'
 import type { Problem } from './problem.js'
 import { isSchema, parseRule, ruleMismatch, type Rule } from './rules.js'
 import { checkSchema } from './schemas.js'
-import type { Artifact, Gate, Group, JsonSchema, Route, Stage, Worker } from './types.js'
+import type { Artifact, Gate, Group, JsonSchema, Route, Stage, Worker, WorkStage } from './types.js'
 import { YamlSource, type Path } from './yaml-source.js'
 
 /** For a stage without a number of its own. */
@@ -14,6 +14,7 @@ const MAX_QUESTIONS = 3
 interface StageKeys {
   artifacts?: Record<string, { schema: string }>
   checks?: RawCheck[]
+  ticket?: { criteria: string; missing: string }
   files?: string
   maxQuestions?: number
 }
@@ -170,7 +171,12 @@ class BlueprintReader {
       addOutput(this.#outputs, artifact)
     }
     const prompt = this.#prompt(raw.prompt, [...at, 'prompt'])
-    return { ...base, kind: 'work', worker, prompt, artifacts, checks: this.#checks(kiln, artifacts, at), files: kiln?.files, maxQuestions: kiln?.maxQuestions ?? MAX_QUESTIONS, to: routes() }
+    const ticket = this.#ticket(kiln, artifacts, at)
+    const checks = this.#checks(kiln, artifacts, at)
+    if (ticket) checks.push({ kind: 'quoted', field: ticket.criteria })
+    // What a ticket lacks comes to you as a list, not as one question after the other.
+    const maxQuestions = kiln?.maxQuestions ?? (ticket ? 0 : MAX_QUESTIONS)
+    return { ...base, kind: 'work', worker, prompt, artifacts, checks, ticket, files: kiln?.files, maxQuestions, to: routes() }
   }
 
   #routes(raw: RawEdges, at: Path, siblings: string[], canEnd: boolean, outputs: Map<string, JsonSchema[]>): Route[] {
@@ -226,6 +232,23 @@ class BlueprintReader {
     } else problem = ruleMismatch(rule, schemas[0]!)
     if (problem) this.#problem(at, problem)
     return rule
+  }
+
+  #ticket(kiln: StageKeys | undefined, artifacts: Artifact[], at: Path): WorkStage['ticket'] {
+    if (!kiln?.ticket) return undefined
+    const own = new Map(artifacts.map(({ name, schema }) => [name, [schema]]))
+    const read = (key: 'criteria' | 'missing', text: string): Field | undefined => {
+      const path = [...at, 'x-kiln', 'ticket', key]
+      try {
+        const field = parseField(text)
+        return this.#checkField(field, ['string'], own, path) ? field : undefined
+      } catch (err) {
+        this.#problem(path, (err as Error).message)
+        return undefined
+      }
+    }
+    const [criteria, missing] = [read('criteria', kiln.ticket.criteria), read('missing', kiln.ticket.missing)]
+    return criteria && missing && { criteria, missing }
   }
 
   #checks(kiln: StageKeys | undefined, artifacts: Artifact[], at: Path): Check[] {
