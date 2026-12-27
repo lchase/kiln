@@ -133,7 +133,8 @@ Kiln also reads these from its environment:
 | `GH_TOKEN` or `GITHUB_TOKEN` | Kiln's access to GitHub. Without one, it uses the login of the GitHub CLI |
 | `KILN2_HOME` | Another home folder than `~/.kiln2` |
 
-What a stage may use, such as its model and skills, is in the factory and not here.
+What a stage may use, such as its model and skills, is in the factory and not here. So is
+[what each repository needs](FACTORY.md#what-each-repository-needs).
 
 ## Commands
 
