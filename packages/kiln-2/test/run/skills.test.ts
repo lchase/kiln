@@ -3,7 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSy
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import type { WorkStage } from '../../src/factory/types.js'
 import { Imports } from '../../src/run/imports.js'
+import { visitWorkflow } from '../../src/run/visit.js'
 import { REPO, setup } from './setup.js'
 
 /** A repository with two skills, and a tag for its only commit. */
@@ -99,5 +101,13 @@ describe('a task with skills', () => {
     expect(readFileSync(path.join(folder!, 'implement', 'SKILL.md'), 'utf8')).toContain('The first implement.')
     expect(statSync(path.join(folder!, 'tdd', 'scripts', 'run.sh')).mode & 0o111).not.toBe(0)
     expect(existsSync(path.join(k.worktree(id), 'skills'))).toBe(false)
+  })
+
+  it('can start agents with only a lead skill, and then has no other skill to start', () => {
+    const lead = { name: 'smart-review', dir: 'skills/smart-review' }
+    const stage: WorkStage = { kind: 'work', name: 'review', worker: 'w', prompt: '', artifacts: [], checks: [], lead, skills: [], maxQuestions: 0, gates: [], to: [] }
+    const { steps } = visitWorkflow({ stage, prompt: 'x', mayAsk: false }) as { steps: { agent: { tools: string[]; maxSubagents?: number } }[] }
+    expect(steps[0]?.agent).toMatchObject({ maxSubagents: 8, tools: expect.arrayContaining(['Task']) })
+    expect(steps[0]?.agent.tools).not.toContain('Skill')
   })
 })
