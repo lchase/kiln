@@ -11,7 +11,8 @@ import { describePullRequest } from './description.js'
 import { falseClaims } from './facts.js'
 import { collectFiles, handedOver, HANDOVER, typeOf } from './files.js'
 import { Imports } from './imports.js'
-import { isWork, nextStep, nextSteps, stagesInOrder, type NextStep, type WorkStep } from './next.js'
+import { runChecks } from './checks.js'
+import { isWork, nextStep, nextSteps, stagesInOrder, type CheckStep, type NextStep, type WorkStep } from './next.js'
 import { questionsIn, stagePrompt } from './prompt.js'
 import { lastCommit, openPullRequest, whyNoPullRequest } from './pull-request.js'
 import { Repositories } from './repos.js'
@@ -35,8 +36,8 @@ export interface RunnerOptions {
   checkSetup?: () => Promise<SetupProblem[]>
   /** How often the backup check runs. */
   checkEveryMs?: number
-  /** Runs a repository's setup on this computer beside the mock agent, which has no sandbox. Only tests set it. */
-  setupHere?: boolean
+  /** Runs a repository's own commands on this computer beside the mock agent, which has no sandbox. Only tests set it. */
+  commandsHere?: boolean
   /** Starts yak. Only tests set it. */
   command?: [string, ...string[]]
 }
@@ -300,6 +301,8 @@ export class TaskRunner {
     if (!needsHelp(task.state)) return undefined
     const next = this.#nextFor(task)
     if (next?.type === 'stuck') return { visit: next.visit, canRetry: next.visit !== undefined, hasNextAgent: true, canAddRounds: next.atLimit && next.visit !== undefined }
+    // Only the checks are done again, and not the stage.
+    if (next?.type === 'check' || (next?.type === 'failed' && next.ofChecks)) return { canRetry: true, hasNextAgent: true, canAddRounds: false }
     return { visit: next?.type === 'failed' || next?.type === 'running' ? next.visit : undefined, canRetry: true, hasNextAgent: next?.type !== 'done', canAddRounds: false }
   }
 
@@ -323,7 +326,7 @@ export class TaskRunner {
       for (const step of this.#stepsFor(task)) {
         if (step.type === 'running') events.push({ type: 'visit.failed', visit: step.visit, reason: task.reason ?? 'It was cut off' })
         // Next to each other, more than one can have failed.
-        if (step.type === 'running' || step.type === 'failed') events.push({ type: 'retried', visit: step.visit, by, note })
+        if (step.type === 'running' || step.type === 'failed') events.push({ type: 'retried', visit: step.type === 'failed' && step.ofChecks ? undefined : step.visit, by, note })
       }
       if (events.length === 0) events.push({ type: 'retried', visit, by, note })
     }
@@ -334,12 +337,18 @@ export class TaskRunner {
   /** Undefined when the task hasn't got a factory version yet, or its saved copy is gone. */
   #nextFor(task: Task): NextStep | undefined {
     const workflow = this.#workflowOf(task)
-    return workflow && nextStep(workflow, this.#store.history(task.id))
+    return workflow && nextStep(workflow, this.#store.history(task.id), this.#hasChecks(task))
   }
 
   #stepsFor(task: Task): NextStep[] {
     const workflow = this.#workflowOf(task)
-    return workflow ? nextSteps(workflow, this.#store.history(task.id)) : []
+    return workflow ? nextSteps(workflow, this.#store.history(task.id), this.#hasChecks(task)) : []
+  }
+
+  /** Whether Kiln checks the work itself. The mock agent has no sandbox, and a repository's commands never run outside one. */
+  #hasChecks({ factoryVersion, repo }: Task, factory = factoryVersion ? this.#library.get(factoryVersion) : undefined): boolean {
+    if (this.#opts.adapter === 'mock' && !this.#opts.commandsHere) return false
+    return repositoryIn(factory, repo)?.checks !== undefined
   }
 
   #workflowOf({ factoryVersion }: Task): Group | undefined {
@@ -390,6 +399,7 @@ export class TaskRunner {
     if (!factory?.workflow) throw new Error(`the saved copy of factory version ${task.factoryVersion} is gone or was changed`)
 
     const { workflow } = factory
+    const hasChecks = this.#hasChecks(task, factory)
     /** The visits that Kiln is looking after now, by name. More than one only in a parallel group. */
     const going = new Map<string, Promise<void>>()
     // Neither stops what runs next to it. The task ends once that is done.
@@ -398,7 +408,7 @@ export class TaskRunner {
     for (;;) {
       if (this.#closed) return
       const history = this.#store.history(id)
-      const steps = signal.aborted || isCancelled || errors.length > 0 ? [] : nextSteps(workflow, history)
+      const steps = signal.aborted || isCancelled || errors.length > 0 ? [] : nextSteps(workflow, history, hasChecks)
       const fresh = steps.filter(isWork).filter(({ visit }) => !going.has(visit))
       if (fresh.length > 0) {
         for (const [step, runId] of this.#saveStart(task, worktree, history, fresh)) {
@@ -407,6 +417,13 @@ export class TaskRunner {
             .finally(() => going.delete(step.visit))
           going.set(step.visit, visit)
         }
+      }
+      const [step] = steps
+      if (step?.type === 'check' && !going.has(step.visit)) {
+        const checking = this.#check(task, factory, step, history, taskDir, signal)
+          .then((end) => void (isCancelled ||= end === 'cancelled'), (err: unknown) => void errors.push(err))
+          .finally(() => going.delete(step.visit))
+        going.set(step.visit, checking)
       }
       if (going.size > 0) {
         await Promise.race(going.values())
@@ -484,7 +501,7 @@ export class TaskRunner {
     if (aside) await this.#repositories.createCopy(repo, worktree, lastCommit(history, task) ?? 'HEAD', signal)
     if (this.#closed) return undefined
 
-    const repository = factory.repositories.find(({ owner, name }) => `${owner}/${name}` === repo)
+    const repository = repositoryIn(factory, repo)
     // Kept outside the worktree, where no agent can reach it.
     const setUp = path.join(taskDir, 'setup', path.relative(taskDir, worktree).replaceAll(path.sep, '.'))
     const mayAsk = questionsIn(history).filter((asked) => placeOf(asked.visit) === placeOf(visit)).length < stage.maxQuestions
@@ -501,7 +518,7 @@ export class TaskRunner {
       adapter: this.#opts.adapter ?? 'claude-code',
       sandbox: sandboxFor(repository, this.#opts.sandbox),
       setup: existsSync(setUp) ? [] : repository?.setup,
-      setupHere: this.#opts.setupHere,
+      commandsHere: this.#opts.commandsHere,
       command: this.#opts.command,
       factoryDir: this.#library.folder(factory.version),
       signal,
@@ -563,6 +580,51 @@ export class TaskRunner {
     return undefined
   }
 
+  /** Runs the repository's own commands on a fresh copy of what the visit left, and saves how they went. */
+  async #check(task: Task, factory: Factory, step: CheckStep, history: HistoryEntry[], taskDir: string, signal: AbortSignal): Promise<'cancelled' | undefined> {
+    const { id, repo } = task
+    const { visit, runId = createRunId() } = step
+    if (!step.runId) this.#store.record(id, { events: [{ type: 'checks.started', visit, runId }] })
+    const { setup, checks = [], ...repository } = repositoryIn(factory, repo) ?? { owner: '', name: '' }
+    const folder = path.join(taskDir, 'copies', `checks.${runId}`)
+    let end: TaskEvent
+    try {
+      await this.#repositories.createCopy(repo, folder, lastCommit(history, task) ?? 'HEAD', signal)
+      if (this.#closed) return undefined
+      const results = await runChecks({
+        runId,
+        visit,
+        setup,
+        checks,
+        folder,
+        taskDir,
+        adapter: this.#opts.adapter ?? 'claude-code',
+        sandbox: this.#opts.adapter === 'mock' ? undefined : sandboxFor(repository, this.#opts.sandbox),
+        command: this.#opts.command,
+        signal,
+      })
+      if (results === 'cancelled') {
+        rmSync(folder, { recursive: true, force: true })
+        return 'cancelled'
+      }
+      end = { type: 'checks.finished', visit, results }
+    } catch (err) {
+      if (signal.aborted) return 'cancelled'
+      // They were cut off while Kiln was away. Nothing is lost by starting over.
+      if (step.runId && !this.#closed) {
+        rmSync(folder, { recursive: true, force: true })
+        return this.#check(task, factory, { type: 'check', visit }, history, taskDir, signal)
+      }
+      // The sandbox may be the reason, so look before the next task starts.
+      if (this.#opts.adapter !== 'mock') this.#setup = undefined
+      end = { type: 'checks.failed', visit, reason: err instanceof Error ? err.message : String(err) }
+    }
+    if (this.#closed) return undefined
+    this.#store.record(id, { events: [end] })
+    rmSync(folder, { recursive: true, force: true })
+    return undefined
+  }
+
   /** Opens the pull request, or says why there is none. */
   async #publish(task: Task, workflow: Group, history: HistoryEntry[], signal: AbortSignal): Promise<TaskChange> {
     const { repo, branch } = task
@@ -589,6 +651,8 @@ const filesDir = (taskDir: string, runId: string) => path.join(taskDir, 'files',
 
 const isOpened = (history: HistoryEntry[], approval: string) =>
   history.some((entry) => entry.type === 'approval.opened' && entry.visit === approval)
+
+const repositoryIn = (factory: Factory | undefined, repo: string) => factory?.repositories.find(({ owner, name }) => `${owner}/${name}` === repo)
 
 const repositoryNames = (factory: Factory) => factory.repositories.map(({ owner, name }) => `${owner}/${name}`)
 

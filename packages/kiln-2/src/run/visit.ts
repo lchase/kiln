@@ -1,12 +1,11 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { cancelRun, followRun, RunLaunchError, runDirFor, startRun, type AdapterId, type JournalEnvelope, type RunRef } from '@lchase/yak'
+import { runDirFor, type AdapterId, type JournalEnvelope, type RunRef } from '@lchase/yak'
 import { Ajv2020 } from 'ajv/dist/2020.js'
 import type { WorkStage } from '../factory/types.js'
-import { withoutTokens } from '../github.js'
 import type { AgentInfo, Usage } from '../store.js'
 import { sandboxCommand, sandboxStep, type SandboxConfig } from './sandbox.js'
-import { isAlive, stopProcessTree, waitForExit } from './process-tree.js'
+import { followYak } from './yak-run.js'
 
 /** The spec has no list of tools per worker, so every worker gets these. */
 const TOOLS = ['Read', 'Grep', 'Glob', 'Bash', 'Write', 'Edit']
@@ -21,8 +20,6 @@ export const mayStartAgents = (stage: WorkStage): boolean => stage.lead !== unde
 const STEP = 'work'
 const OUTPUT = 'output'
 const SETUP = 'setup'
-/** How much of a failed command's output is worth reading. Errors come last. */
-const OUTPUT_LINES = 40
 /** What a stage without a defined output gives. */
 export const TEXT = 'text'
 
@@ -51,7 +48,7 @@ export interface VisitOptions {
   /** The repository's own commands to run first, when this copy of the files hasn't had them yet. */
   setup?: string[]
   /** Runs `setup` on this computer when there is no sandbox. Only tests set it. */
-  setupHere?: boolean
+  commandsHere?: boolean
   /** Starts yak. Only tests set it. */
   command?: [string, ...string[]]
   signal: AbortSignal
@@ -73,52 +70,20 @@ type VisitEnd =
  */
 export async function runVisit(opts: VisitOptions): Promise<VisitResult> {
   const ref: RunRef = { cwd: opts.worktree, runId: opts.runId, runsDir: path.join(opts.taskDir, 'runs') }
-  const { pid, exited, wasAlive } = hasJournal(ref) ? await adopt(ref, opts.signal) : await start(ref, opts)
-
-  let stopping: Promise<void> | undefined
-  const stop = () => (stopping ??= wasAlive ? stopProcessTree(pid, () => cancelRun(ref)) : Promise.resolve())
-  opts.signal.addEventListener('abort', stop)
-  if (opts.signal.aborted) void stop()
-
-  const events: JournalEnvelope[] = []
-  try {
-    for await (const { event } of followRun(ref, { until: exited })) events.push(event)
-  } finally {
-    opts.signal.removeEventListener('abort', stop)
-    await stopping
-  }
-  if (stopping) return { status: 'cancelled' }
-  // yak was killed, but its agent can still be at work.
-  if (wasAlive && events.at(-1)?.t !== 'run.finished') await stopProcessTree(pid, async () => {}, 0)
+  const { adapter, command, signal } = opts
+  const events = await followYak(ref, { file: path.join(opts.taskDir, 'visits', `${opts.runId}.json`), workflow: () => workflowFor(opts), adapter, input: { visit: opts.visit }, command }, signal)
+  if (events === 'cancelled') return { status: 'cancelled' }
   const setup = readSetup(ref)
   if (setup?.failure) return { status: 'failed', usage: { tokens: 0 }, reason: `${opts.stage.name}: ${setup.failure}` }
   const result = { ...readResult(ref, opts.stage, events), isSetUp: setup !== undefined }
   return result.status === 'cancelled' ? result : { ...result, agent: readAgent(path.join(runDirFor(ref), 'sessions', `${STEP}.jsonl`)) }
 }
 
-interface Followed {
-  pid: number
-  exited: Promise<unknown>
-  /** False for an old run that was gone already. Another program can have its pid now, so it must not be stopped. */
-  wasAlive: boolean
-}
-
-async function start(ref: RunRef, opts: VisitOptions): Promise<Followed> {
-  const workflow = path.join(opts.taskDir, 'visits', `${opts.runId}.json`)
-  mkdirSync(path.dirname(workflow), { recursive: true })
-  const skillDir = giveSkills(opts)
+function workflowFor(opts: VisitOptions): object {
   const isMock = opts.adapter === 'mock'
   // The mock agent has no sandbox, and a repository's commands never run outside one.
-  const setup = isMock && !opts.setupHere ? undefined : opts.setup
-  writeFileSync(workflow, JSON.stringify(visitWorkflow({ ...opts, skillDir, setup, sandbox: isMock ? undefined : (opts.sandbox ?? {}), name: workflowName(opts) })))
-  try {
-    const run = await startRun({ ...ref, workflow, adapter: opts.adapter, input: { visit: opts.visit }, command: opts.command, env: withoutTokens(process.env) })
-    return { ...run, wasAlive: true }
-  } catch (err) {
-    // Kiln stopped just after it started this run and came back before the run showed itself.
-    if (err instanceof RunLaunchError && hasJournal(ref)) return adopt(ref, opts.signal)
-    throw err
-  }
+  const setup = isMock && !opts.commandsHere ? undefined : opts.setup
+  return visitWorkflow({ ...opts, skillDir: giveSkills(opts), setup, sandbox: isMock ? undefined : (opts.sandbox ?? {}), name: workflowName(opts) })
 }
 
 /** Makes a folder with just the skills of this stage, so its agent can't even open another one. */
@@ -140,20 +105,6 @@ function giveSkills({ stage, runId, taskDir, factoryDir }: VisitOptions): string
     }
   }
   return folder
-}
-
-const hasJournal = (ref: RunRef) => existsSync(path.join(runDirFor(ref), 'journal.jsonl'))
-
-async function adopt(ref: RunRef, signal: AbortSignal): Promise<Followed> {
-  const [first] = readFileSync(path.join(runDirFor(ref), 'journal.jsonl'), 'utf8').split('\n')
-  let pid: number | undefined
-  try {
-    pid = (JSON.parse(first ?? '') as { pid?: number }).pid
-  } catch {
-    // The computer stopped while yak wrote this.
-  }
-  if (pid === undefined) throw new Error(`run ${ref.runId} was cut off before it did anything`)
-  return { pid, exited: waitForExit(pid, ref.runId, signal), wasAlive: await isAlive(pid, ref.runId) }
 }
 
 /** The mock agent finds its answers by this name. From round 2 on they can be in `test-2`, and stay so until `test-3`. */
@@ -194,9 +145,21 @@ export function visitWorkflow({ stage, prompt, model, sandbox, mayAsk, skillDir,
   }
 }
 
+/** Keeps the shell from reading anything in the text. */
+export const quoted = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`
+
+/** How much of a command's output is worth keeping. Errors come last. */
+const OUTPUT_LINES = 60
+const OUTPUT_LENGTH = 8_000
+
+export function endOf(output: string): string {
+  const lines = output.trimEnd().split('\n')
+  const end = lines.slice(-OUTPUT_LINES).join('\n').slice(-OUTPUT_LENGTH)
+  return end.length < lines.join('\n').length ? `…\n${end}` : end
+}
+
 /** Runs the commands one after the other, up to the first that fails. */
 export function inOrder(commands: string[]): string {
-  const quoted = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`
   // Each has its own shell, so one can't change what the next one sees, and `&&` or a comment in it stays its own.
   return ['exec 2>&1', ...commands.map((command) => `printf '$ %s\\n' ${quoted(command)}\nsh -c ${quoted(command)} || exit $?`)].join('\n')
 }
@@ -207,9 +170,7 @@ function readSetup(ref: RunRef): { failure?: string } | undefined {
   if (!existsSync(file)) return undefined
   const { exitCode, stdout = '' } = JSON.parse(readFileSync(file, 'utf8')) as { exitCode: number; stdout?: string }
   if (exitCode === 0) return {}
-  const lines = stdout.trimEnd().split('\n')
-  const end = lines.length > OUTPUT_LINES ? ['…', ...lines.slice(-OUTPUT_LINES)] : lines
-  return { failure: `the repository's setup failed with exit code ${exitCode}, so no agent was started.\n\n${end.join('\n')}` }
+  return { failure: `the repository's setup failed with exit code ${exitCode}, so no agent was started.\n\n${endOf(stdout)}` }
 }
 
 /** yak fills in `{{ name }}` in prompts. Text from a ticket or a file must reach the agent as it is. */

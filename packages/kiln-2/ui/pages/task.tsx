@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { isFinal, needsHelp, type HistoryEntry, type Task, type TaskDetails, type TaskSummary } from '../../src/task.js'
 import { AnswerForm } from '@/components/answer-form'
 import { CancelButton } from '@/components/cancel-button'
+import { CheckList, ChecksForApproval } from '@/components/checks'
 import { HelpForm } from '@/components/help-form'
 import { Markdown } from '@/components/markdown'
 import { PageHeader } from '@/components/page-header'
@@ -66,7 +67,8 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
             <CardTitle>{approval.question}</CardTitle>
             <CardDescription>Waiting for your answer. Nothing runs until you give it.</CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent className="flex flex-col gap-5">
+            <ChecksForApproval history={data.history} />
             <AnswerForm key={approval.visit} taskId={summary.id} approval={approval.visit} />
           </CardContent>
         </Card>
@@ -230,6 +232,7 @@ function Path({ steps, open, onOpen }: { steps: PathStep[]; open: string; onOpen
 function StepCard({ step, details: { task, history }, now }: { step: PathStep; details: TaskDetails; now: Date }) {
   const outputs = outputsOf(history, step.key)
   const events = eventsOf(history, step.key)
+  const checked = history.findLast((entry) => entry.type === 'checks.finished' && entry.visit === step.key)
   const isEmpty = outputs.length === 0 && events.length === 0 && filesOf(history, step.key).length === 0
   return (
     <Card className="min-w-0 gap-4">
@@ -244,6 +247,12 @@ function StepCard({ step, details: { task, history }, now }: { step: PathStep; d
           <StageOutput key={output.name} {...output} isAlone />
         ))}
         <StageFiles taskId={task.id} history={history} visit={step.key} />
+        {checked?.type === 'checks.finished' && (
+          <section className="flex flex-col gap-2">
+            <h3 className="text-sm font-semibold">Checks that Kiln ran</h3>
+            <CheckList results={checked.results} />
+          </section>
+        )}
       </CardContent>
     </Card>
   )

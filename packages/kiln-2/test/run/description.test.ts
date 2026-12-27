@@ -55,3 +55,11 @@ it('lays a plan out as lists, with the same care for names and numbers in it', (
   expect(body).toContain('npm i @types/node')
   expect(body).not.toMatch(/@ann|#7/)
 })
+
+it('says how the checks went, or that there were none', () => {
+  const changed = { ...finished('delivery#1/build#1', { text: 'Built.' }), commit: 'c1' } as HistoryEntry
+  const results = [{ command: 'npm test', exitCode: 0, output: '' }]
+  const checked = { type: 'checks.finished', visit: 'delivery#1/build#1', results } as HistoryEntry
+  expect(describeIt([changed]).body).toContain('**Checks:** Kiln ran none on this change.')
+  expect(describeIt([changed, checked]).body).toContain('**Checks**, run by Kiln on a fresh copy:\n\n- `npm test` passed')
+})

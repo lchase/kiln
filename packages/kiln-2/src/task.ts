@@ -83,6 +83,14 @@ export interface StageFile {
   size: number
 }
 
+/** How one of the repository's own commands went. */
+export interface CheckResult {
+  command: string
+  exitCode: number
+  /** The end of what it printed. */
+  output: string
+}
+
 /** `revise` sends the work back. */
 export type Answer = 'approve' | 'revise' | 'reject'
 export const ANSWERED: Record<Answer, string> = { approve: 'approved', revise: 'sent back', reject: 'rejected' }
@@ -110,6 +118,11 @@ export type TaskEvent =
   /** `about` is the visit whose output is to be judged. */
   | { type: 'approval.opened'; visit: string; about: string; question: string }
   | { type: 'approval.answered'; visit: string; answer: Answer; by: string; note?: string }
+  /** Kiln runs the repository's own check commands on what the visit changed. */
+  | { type: 'checks.started'; visit: string; runId: string }
+  | { type: 'checks.finished'; visit: string; results: CheckResult[] }
+  /** They couldn't be run, which says nothing about the work. */
+  | { type: 'checks.failed'; visit: string; reason: string }
   /** You had a visit done again. Without `visit`, the task failed outside of any. */
   | { type: 'retried'; visit?: string; by: string; note?: string }
   /** The visit's route was at its limit, and you raised it. */
@@ -247,4 +260,22 @@ export function nameLabel(name: string): string {
     .replace(/[_-]+/g, ' ')
     .trim()
   return words === '' ? name : words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+/** What `timeout` ends with when it had to stop a command. */
+export const TIMED_OUT = 124
+
+/** Such as `failed with exit code 1`. */
+export function checkLabel({ exitCode }: CheckResult): string {
+  if (exitCode === 0) return 'passed'
+  return exitCode === TIMED_OUT ? 'took too long and was stopped' : `failed with exit code ${exitCode}`
+}
+
+/** How the newest change did in the repository's own checks. `results` is missing when Kiln ran none on it, which must
+ * never look like a pass. Undefined when nothing has changed yet. */
+export function checksOf(history: HistoryEntry[]): { results?: CheckResult[] } | undefined {
+  const changed = history.findLastIndex((entry) => entry.type === 'visit.finished' && entry.commit !== undefined)
+  if (changed === -1) return undefined
+  const finished = history.slice(changed).findLast((entry) => entry.type === 'checks.finished')
+  return finished?.type === 'checks.finished' ? { results: finished.results } : {}
 }

@@ -71,7 +71,7 @@ describe('the pull request after approval', () => {
 
     expect(await approve(kiln, id)).toMatchObject({ state: 'done', pullRequest: `https://github.com/${REPO}/pull/1` })
     const [pull] = github.pulls
-    expect(pull).toMatchObject({ title: 'Fix export', head: 'kiln2/1', base: 'trunk', draft: true, body: 'built' })
+    expect(pull).toMatchObject({ title: 'Fix export', head: 'kiln2/1', base: 'trunk', draft: true, body: 'built\n\n**Checks:** Kiln ran none on this change.' })
     expect(github.git(REPO, 'log', '--format=%s', 'trunk..kiln2/1')).toBe('build: Fix export')
     expect(kiln.k.store.history(id)).toContainEqual(expect.objectContaining({ type: 'pull_request.opened', draft: true }))
   })

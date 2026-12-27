@@ -1,0 +1,159 @@
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { checksOf, type HistoryEntry } from '../../src/task.js'
+import { checksWorkflow } from '../../src/run/checks.js'
+import { copyExample } from '../factory/helpers.js'
+import { setup, until } from './setup.js'
+
+let k: ReturnType<typeof setup> | undefined
+afterEach(() => {
+  k?.runner.close()
+  k?.store.close()
+  k = undefined
+})
+
+/** The mock agent changes no files, so the repository's setup does it here: once, for the first stage. */
+const CHANGE = 'echo changed > made.txt'
+
+async function run(checks: string[], { commandsHere = true, before = [CHANGE], stage = '', idle = true } = {}) {
+  const factory = copyExample('simple')
+  factory.replace('factory.yaml', '  - { owner: your-name, name: your-repo }', `  - { owner: your-name, name: your-repo, x-kiln: ${JSON.stringify({ setup: before, checks })} }`)
+  if (stage) factory.replace('factory.yaml', '        artifacts:\n          plan:', `        ${stage}\n        artifacts:\n          plan:`)
+  k = setup({ plan: [{ steps: ['a'] }], build: ['Built.'] }, { commandsHere }, factory.root)
+  const id = k.add()
+  k.runner.wake()
+  if (idle) await k.runner.idle()
+  const { store, runner, home } = k
+  const taskDir = path.join(home, 'tasks', String(id))
+  const history = () => store.history(id)
+  const visits = () => history().flatMap((entry) => (entry.type === 'visit.started' ? [entry.visit] : []))
+  return { store, runner, id, taskDir, history, visits, task: () => store.get(id)! }
+}
+
+describe("the repository's checks", () => {
+  it('run after a change on a fresh copy, all of them, and only then you are asked', async () => {
+    const t = await run(['test -f made.txt && ls -A', 'echo two'])
+    expect(t.task()).toMatchObject({ state: 'waiting', reason: 'Is this plan right?' })
+    const finished = t.history().find((entry) => entry.type === 'checks.finished')
+    expect(finished).toMatchObject({ visit: 'plan#1', results: [{ exitCode: 0, output: expect.stringContaining('made.txt') }, { command: 'echo two', exitCode: 0, output: 'two' }] })
+    expect(readdirSync(path.join(t.taskDir, 'copies'))).toEqual([])
+
+    // Build changes nothing, so there is nothing new to check.
+    t.runner.answer(t.id, { approval: 'plan#1/plan_ok', answer: 'approve', by: 'ann' })
+    await t.runner.idle()
+    expect(t.task().state).toBe('done')
+    expect(t.history().filter((entry) => entry.type === 'checks.finished')).toHaveLength(1)
+  }, 30_000)
+
+  it('send the work back with the output, until they pass', async () => {
+    const t = await run(['echo x >> ../../count; test $(wc -l < ../../count) -ge 2 || { echo "token ghp_0123456789abcdefghijklmnopqrstuvwxyz"; echo "expected 2"; exit 3; }', 'echo ok'])
+    expect(t.task().state).toBe('waiting')
+    expect(t.visits()).toEqual(['plan#1', 'plan#2'])
+    const [first] = t.history().filter((entry) => entry.type === 'checks.finished')
+    expect(first).toMatchObject({ results: [{ exitCode: 3, output: expect.stringContaining('expected 2') }, { exitCode: 0 }] })
+    expect(JSON.stringify(t.history())).not.toContain('ghp_0123')
+    const prompts = readdirSync(path.join(t.taskDir, 'visits')).map((name) => readFileSync(path.join(t.taskDir, 'visits', name), 'utf8'))
+    const [second] = prompts.filter((text) => text.includes('Why this comes back to you'))
+    expect(second).toContain('failed with exit code 3')
+    expect(second).toContain('expected 2')
+  }, 30_000)
+
+  it('stop the task as stuck when they fail in the same way, until you allow another round', async () => {
+    const t = await run(['echo same; exit 1'])
+    expect(t.task()).toMatchObject({ state: 'stuck', reason: expect.stringMatching(/exactly the same way after "plan" worked on it[^]*same/) })
+    expect(t.visits()).toEqual(['plan#1', 'plan#2'])
+    expect(t.runner.helpFor(t.task())).toMatchObject({ visit: 'plan#2', canAddRounds: true })
+    t.runner.retry(t.id, { position: t.task().position, by: 'ann', rounds: 1, note: 'Try harder.' })
+    await t.runner.idle()
+    expect(t.visits()).toHaveLength(3)
+    expect(t.task().state).toBe('stuck')
+  }, 30_000)
+
+  it('stop it at the limit when every failure is new', async () => {
+    const t = await run(['echo x >> ../../count; tr "\\n" y < ../../count; exit 1'])
+    expect(t.task()).toMatchObject({ state: 'stuck', reason: expect.stringContaining('sent back 3 times, which is the limit') })
+    expect(t.visits()).toHaveLength(4)
+  }, 60_000)
+
+  it('count a setup that fails on the fresh copy, and start no check after it', async () => {
+    const t = await run(['touch ../../never'], { before: [CHANGE, 'case $PWD in *checks*) echo "lock file is old"; exit 4;; esac'] })
+    expect(t.history().find((entry) => entry.type === 'checks.finished')).toMatchObject({ results: [{ exitCode: 4, output: expect.stringContaining('lock file is old') }] })
+    expect(existsSync(path.join(t.taskDir, 'never'))).toBe(false)
+  }, 30_000)
+
+  it('may fail after a stage that says so, and never run outside the sandbox', async () => {
+    const skipped = await run(['exit 1'], { stage: 'runChecks: false' })
+    expect(skipped.task().state).toBe('waiting')
+    expect(checksOf(skipped.history())).toEqual({})
+    skipped.runner.close()
+    const mock = await run(['touch ../../here'], { commandsHere: false })
+    expect(mock.task().state).toBe('waiting')
+    expect(existsSync(path.join(mock.taskDir, 'here'))).toBe(false)
+  }, 30_000)
+
+  it('go on after Kiln restarts, and start over when they were cut off', async () => {
+    const wait = 'echo x >> ../../begun; until test -f ../../go; do sleep 0.1; done'
+    for (const isCutOff of [false, true]) {
+      const t = await run([wait], { idle: false })
+      await until(() => existsSync(path.join(t.taskDir, 'begun')))
+      t.runner.close()
+      writeFileSync(path.join(t.taskDir, 'go'), '')
+      if (isCutOff) {
+        const started = t.history().find((entry) => entry.type === 'checks.started')
+        const runDir = path.join(t.taskDir, 'runs', started?.type === 'checks.started' ? started.runId : '')
+        const journal = path.join(runDir, 'journal.jsonl')
+        await until(() => readFileSync(journal, 'utf8').includes('run.finished'))
+        // As it looks when the computer stopped before the end.
+        writeFileSync(journal, readFileSync(journal, 'utf8').split('\n').filter((line) => !line.includes('run.finished') && !line.includes('step.finished')).join('\n') + '\n')
+        rmSync(path.join(runDir, 'artifacts'), { recursive: true, force: true })
+      }
+      const again = k!.newRunner()
+      again.wake()
+      await again.idle()
+      again.close()
+      expect(t.task()).toMatchObject({ state: 'waiting', reason: 'Is this plan right?' })
+      expect(t.visits()).toEqual(['plan#1'])
+      expect(t.history().filter((entry) => entry.type === 'checks.started')).toHaveLength(isCutOff ? 2 : 1)
+      k!.store.close()
+      k = undefined
+    }
+  }, 40_000)
+
+  it('are done again without the stage when they could not be run', async () => {
+    const killYak = `test -f ../../once || { touch ../../once; kill -9 $(head -1 ../../runs/\${PWD##*/checks.}/journal.jsonl | sed 's/.*"pid":\\([0-9]*\\).*/\\1/'); sleep 5; }`
+    const t = await run([killYak])
+    expect(t.task()).toMatchObject({ state: 'failed', reason: expect.stringContaining('ended before') })
+    expect(t.runner.helpFor(t.task())).toEqual({ canRetry: true, hasNextAgent: true, canAddRounds: false })
+    t.runner.retry(t.id, { position: t.task().position, by: 'ann' })
+    await t.runner.idle()
+    expect(t.task()).toMatchObject({ state: 'waiting', reason: 'Is this plan right?' })
+    expect(t.visits()).toEqual(['plan#1'])
+  }, 30_000)
+
+  it('stop with the task when you cancel it', async () => {
+    const t = await run(['touch ../../begun; sleep 60'], { idle: false })
+    await until(() => existsSync(path.join(t.taskDir, 'begun')))
+    t.runner.cancel(t.id)
+    await t.runner.idle()
+    expect(t.task().state).toBe('cancelled')
+    expect(readdirSync(path.join(t.taskDir, 'copies'))).toEqual([])
+  }, 30_000)
+
+  it('go through the sandbox, each with a time limit', () => {
+    const { steps } = checksWorkflow({ setup: ['npm ci'], checks: ['npm test'], sandbox: { allow: ['registry.npmjs.org'] } }) as { steps: { command: { run: string } }[] }
+    expect(steps).toHaveLength(2)
+    for (const { command } of steps) {
+      expect(command).toMatchObject({ sandbox: 'microvm', allowedDomains: ['registry.npmjs.org'], failOn: 'never' })
+      expect(command.run).toContain('timeout -k 10 1200')
+    }
+  })
+
+  it('never look passed when none ran on the newest change', () => {
+    const done = (visit: string, commit?: string) => ({ type: 'visit.finished', visit, output: {}, commit }) as HistoryEntry
+    const checked = { type: 'checks.finished', visit: 'a#1', results: [{ command: 't', exitCode: 0, output: '' }] } as unknown as HistoryEntry
+    expect(checksOf([done('plan#1')])).toBeUndefined()
+    expect(checksOf([done('a#1', 'c1'), checked, done('b#1')])).toEqual({ results: [{ command: 't', exitCode: 0, output: '' }] })
+    expect(checksOf([done('a#1', 'c1'), checked, done('b#1', 'c2')])).toEqual({})
+  })
+})

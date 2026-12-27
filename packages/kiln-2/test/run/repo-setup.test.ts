@@ -21,8 +21,8 @@ afterEach(() => {
   k = undefined
 })
 
-async function run(needs: object, setupHere = true) {
-  k = setup({ plan: [{ steps: ['a'] }], build: ['Built.'] }, { setupHere }, withNeeds(needs).root)
+async function run(needs: object, commandsHere = true) {
+  k = setup({ plan: [{ steps: ['a'] }], build: ['Built.'] }, { commandsHere }, withNeeds(needs).root)
   const id = k.add()
   k.runner.wake()
   await k.runner.idle()
@@ -60,12 +60,12 @@ describe("a repository's needs", () => {
 
 describe("a repository's setup", () => {
   it('runs once, before the first agent, and agents are told of it and of the checks', async () => {
-    const { k, id, visitFiles } = await run({ setup: ['echo x >> .git-ignored-log', "node -e 'process.exit(0)'"], checks: ['npm test'] })
+    const { k, id, visitFiles } = await run({ setup: ['echo x >> ../setup.log', "node -e 'process.exit(0)'"], checks: ['npm test'] })
     expect(k.store.get(id)?.state).toBe('waiting')
     k.runner.answer(id, { approval: 'plan#1/plan_ok', answer: 'approve', by: 'ann' })
     await k.runner.idle()
     expect(k.store.get(id)?.state).toBe('done')
-    expect(readFileSync(path.join(k.worktree(id), '.git-ignored-log'), 'utf8')).toBe('x\n')
+    expect(readFileSync(path.join(k.worktree(id), '..', 'setup.log'), 'utf8')).toBe('x\n')
     const visits = visitFiles()
     expect(visits.filter((text) => text.includes('"id":"setup"'))).toHaveLength(1)
     for (const text of visits) {
