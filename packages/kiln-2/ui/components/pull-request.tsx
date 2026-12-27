@@ -3,8 +3,8 @@ import { isFinal, isTakenOver, lastCommit, type HistoryEntry, type Task, type Ta
 import { checkedNow, stepsToMerge, threadsOf, turnOf, type Thread } from '../../src/open-pull-request.js'
 import { FailedChecks } from '@/components/checks'
 import { Fold } from '@/components/fold'
-import { Markdown } from '@/components/markdown'
 import { RoundList } from '@/components/rounds'
+import { Said } from '@/components/said'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -44,7 +44,7 @@ export function PullRequestTab({ details, summary, now }: { details: TaskDetails
       </div>
       <div className="flex min-w-0 flex-col gap-4">
         {rounds > 0 && (
-          <Section title="Rounds" about="Each fix passes the checks and a review in Kiln before it is pushed.">
+          <Section title="Rounds" about="Each fix passes the checks and a review in Kiln before it is pushed. One that answers people also waits for you.">
             <RoundList details={details} />
           </Section>
         )}
@@ -119,25 +119,13 @@ function Threads({ task, threads }: { task: Task; threads: Thread[] }) {
   )
 }
 
-function ThreadItem({ thread: { file, line, url, comments, state, commit }, task }: { thread: Thread; task: Task }) {
+function ThreadItem({ thread: { file, line, url, comments, state, commit, hasReturned }, task }: { thread: Thread; task: Task }) {
   const { label, tone } = THREAD_STATES[state]
-  const all = (
-    <ol className="flex flex-col gap-3">
-      {comments.map((comment) => (
-        <li key={comment.position} className="flex min-w-0 flex-col gap-1">
-          <span className="font-semibold wrap-anywhere">
-            {comment.by}
-            {comment.type === 'pull_request.reviewed' && comment.verdict !== 'commented' && <span className="font-normal text-muted-foreground"> {comment.verdict === 'approved' ? 'approved it' : 'asked for changes'}</span>}
-          </span>
-          <Markdown text={comment.text} />
-        </li>
-      ))}
-    </ol>
-  )
+  const all = <Said comments={comments} />
   return (
     <li className="flex min-w-0 flex-col gap-3 rounded-md border p-3 text-sm">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <Badge variant={tone}>{label}</Badge>
+        <Badge variant={tone}>{hasReturned ? 'Wrote again' : label}</Badge>
         {file ? (
           <code className="font-mono text-xs wrap-anywhere">
             {file}

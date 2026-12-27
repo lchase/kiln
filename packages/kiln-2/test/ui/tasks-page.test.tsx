@@ -104,4 +104,10 @@ describe('the Tasks page', () => {
     expect(header).not.toContain('<span>Limit reached')
     expect(limited({ addedToday: 15, nextAt: '2026-12-21T10:00:00.000Z' })).toContain('<span>Limit reached')
   })
+
+  it('names the reviewer who wrote again after an answer of Kiln', () => {
+    const why = 'maria wrote again after an answer'
+    const markup = page([task(1, 'in_review', { pullRequest: 'https://github.com/me/app/pull/3', turn: { who: 'you', why, hasReturned: true } })])
+    expect(groups(markup).get('Needs you')).toContain(why)
+  })
 })

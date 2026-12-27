@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Ajv2020, type JSONSchemaType } from 'ajv/dist/2020.js'
-import { ApprovalClosedError, ReasonNeededError, RetryRefusedError, type TaskRunner } from './run/runner.js'
+import { ApprovalClosedError, ReasonNeededError, RetryRefusedError, WrongReplyError, type TaskRunner } from './run/runner.js'
 import { addIssueFile } from './sources/markdown.js'
 import type { Intake } from './sources/intake.js'
 import { MAX_ADDED_ROUNDS, type Answer, type TaskDetails, type TaskStore } from './store.js'
@@ -103,6 +103,30 @@ interface RetryBody {
   rounds?: number
 }
 
+interface RoundBody {
+  asked: number
+  answer: 'approve' | 'revise'
+  note?: string
+  replies?: { comment: number; reply: string }[]
+}
+
+const ROUND: JSONSchemaType<RoundBody> = {
+  type: 'object',
+  required: ['asked', 'answer'],
+  additionalProperties: false,
+  properties: {
+    asked: { type: 'integer' },
+    answer: { type: 'string', enum: ['approve', 'revise'] },
+    note: { type: 'string', nullable: true },
+    replies: {
+      type: 'array',
+      nullable: true,
+      items: { type: 'object', required: ['comment', 'reply'], additionalProperties: false, properties: { comment: { type: 'integer' }, reply: { type: 'string', pattern: '\\S' } } },
+    },
+  },
+}
+const isRound = new Ajv2020().compile(ROUND)
+
 const RETRY: JSONSchemaType<RetryBody> = {
   type: 'object',
   required: ['position'],
@@ -158,8 +182,9 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
   if (action === 'changes' && req.method === 'GET') {
     if (!runner) return error(409, NOT_SET_UP)
     const file = query.get('file')
-    if (file === null) return { status: 200, body: await runner.changesOf(task) }
-    const diff = await runner.diffOf(task, file)
+    const round = query.has('round') ? Number(query.get('round')) : undefined
+    if (file === null) return { status: 200, body: await runner.changesOf(task, round) }
+    const diff = await runner.diffOf(task, file, round)
     return diff ? { status: 200, body: diff } : error(404, `Task ${task.id} didn't change ${file}`)
   }
   if (action === 'activity' && req.method === 'GET') {
@@ -201,6 +226,22 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
     } catch (err) {
       // GitHub can refuse it, or be down.
       return error(409, err instanceof Error ? err.message : String(err))
+    }
+    return { status: 200, body: { task: store.get(task.id) } }
+  }
+  if (action === 'round' && req.method === 'POST') {
+    const body = await readJson(req)
+    if (body instanceof BadBody) return body.answer
+    if (!isRound(body)) return error(400, 'Answering a round needs "asked", "answer" ("approve" or "revise"), and maybe "note" and "replies", each with "comment" and "reply"')
+    const note = body.note?.trim() || undefined
+    if (body.answer === 'revise' && !note) return error(400, 'Say in "note" what should change')
+    if (!runner) return error(409, NOT_SET_UP)
+    try {
+      runner.answerRound(task.id, { asked: body.asked, answer: body.answer, by: user, note, replies: body.replies ?? undefined })
+    } catch (err) {
+      if (err instanceof WrongReplyError) return error(400, err.message)
+      if (err instanceof ApprovalClosedError) return error(409, err.message)
+      throw err
     }
     return { status: 200, body: { task: store.get(task.id) } }
   }

@@ -28,6 +28,7 @@ export const retryTask = (id: number, how: { position: number; note: string; rou
 export const cancelTask = (id: number) => post(`tasks/${id}/cancel`, {})
 export const takeOver = (id: number) => post(`tasks/${id}/take-over`, {})
 export const answerReady = (id: number, ready: boolean) => post(`tasks/${id}/ready`, { ready })
+export const answerRound = (id: number, answer: { asked: number; answer: 'approve' | 'revise'; note?: string; replies?: { comment: number; reply: string }[] }) => post(`tasks/${id}/round`, answer)
 export const handBack = (id: number) => post(`tasks/${id}/hand-back`, {})
 
 export interface LiveTasks {
@@ -88,8 +89,10 @@ function useLoaded<T>(target: string, version: number): Loaded<T> {
 }
 
 /** `version` is the task's latest history entry, as for `useTask`. */
-export const useChanges = (id: number, version: number) => useLoaded<TaskChanges>(`tasks/${id}/changes`, version)
-export const useDiff = (id: number, file: string, version: number) => useLoaded<FileDiff>(`tasks/${id}/changes?${new URLSearchParams({ file })}`, version)
+const changesOf = (id: number, query: Record<string, string>, round?: number) => `tasks/${id}/changes?${new URLSearchParams({ ...query, ...(round !== undefined && { round: String(round) }) })}`
+/** With `round`, only what that round on the pull request changed. */
+export const useChanges = (id: number, version: number, round?: number) => useLoaded<TaskChanges>(changesOf(id, {}, round), version)
+export const useDiff = (id: number, file: string, version: number, round?: number) => useLoaded<FileDiff>(changesOf(id, { file }, round), version)
 
 export const useFactory = () => useLoaded<FactorySummary>('factory', 0)
 

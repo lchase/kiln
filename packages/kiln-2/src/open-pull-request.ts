@@ -1,8 +1,9 @@
 // What an open pull request still needs, and from whom. The page and the server both use it, so nothing here may need Node.js.
-import { type CommentAnswer, isFinal, isTakenOver, lastCommit, needsYou, openRound, ownFailures, type HistoryEntry, type Task, type TaskSummary } from './task.js'
+import { type CommentAnswer, isFinal, isTakenOver, lastCommit, needsYou, openRound, ownFailures, pullRequestChecks, type HistoryEntry, type PullRequestCheck, type Task, type TaskSummary } from './task.js'
 
 type Commented = Extract<HistoryEntry, { type: 'pull_request.commented' }>
 type Reviewed = Extract<HistoryEntry, { type: 'pull_request.reviewed' }>
+type Said = Commented | Reviewed
 type Checked = Extract<HistoryEntry, { type: 'pull_request.checked' }>
 
 /** Who has to do something before it can go on. `checks` are GitHub's own. */
@@ -14,6 +15,8 @@ export interface Turn {
   why: string
   /** Nothing is left to do but to merge it. */
   canMerge?: true
+  /** A reviewer didn't leave it at Kiln's answer. */
+  hasReturned?: true
 }
 
 /** One thing that has to be so before the pull request can be merged. */
@@ -30,11 +33,15 @@ export interface Thread {
   line?: number
   /** Where it is on GitHub: its newest comment. */
   url: string
-  comments: (Commented | Reviewed)[]
-  /** `changed`: the pull request got a new commit since. `answered`: you or Kiln have the last word. `quiet`: nothing in it asks for an answer. `kiln`: Kiln answers it. */
+  comments: Said[]
+  /** `changed`: the pull request got a new commit since. `answered`: you or Kiln have the last word. `quiet`: nothing in it asks for an answer. `kiln`: Kiln deals with it. */
   state: 'open' | 'changed' | 'answered' | 'quiet' | 'kiln' | 'resolved'
   /** The first commit after it, when it is `changed`. */
   commit?: string
+  /** What a round still has to work on. */
+  forKiln?: Said[]
+  /** The reviewer wrote again after Kiln's answer. Kiln doesn't argue, so it is yours. */
+  hasReturned?: true
 }
 
 /** Who opened the pull request on GitHub, and whether it is a draft, as of the last look. */
@@ -54,7 +61,7 @@ function commitAfter(history: HistoryEntry[], position: number): string | undefi
 export function threadsOf(history: HistoryEntry[]): Thread[] {
   const { author } = statusOf(history)
   const onLines = new Map<number, Commented[]>()
-  const onAll: (Commented | Reviewed)[] = []
+  const onAll: Said[] = []
   for (const entry of history) {
     if (entry.type === 'pull_request.reviewed' && entry.text !== '') onAll.push(entry)
     if (entry.type !== 'pull_request.commented') continue
@@ -63,7 +70,7 @@ export function threadsOf(history: HistoryEntry[]): Thread[] {
     else onLines.set(entry.replyTo ?? entry.id, [...(onLines.get(entry.replyTo ?? entry.id) ?? []), entry])
   }
 
-  const toThread = (comments: (Commented | Reviewed)[], last: Commented | Reviewed | undefined, place: Pick<Thread, 'file' | 'line'>): Thread => {
+  const toThread = (comments: Said[], last: Said | undefined, place: Pick<Thread, 'file' | 'line'>): Thread => {
     const url = (last ?? comments.at(-1)!).url
     if (!last) return { ...place, url, comments, state: 'quiet' }
     if (last.by === author) return { ...place, url, comments, state: 'answered' }
@@ -72,20 +79,47 @@ export function threadsOf(history: HistoryEntry[]): Thread[] {
   }
   const status = history.findLast((entry) => entry.type === 'pull_request.threads')
   const resolved = new Set(status?.type === 'pull_request.threads' ? status.resolved : [])
-  const replied = new Set(history.flatMap((entry) => (entry.type === 'pull_request.replied' ? [entry.comment] : [])))
+  const replied = repliedTo(history)
+  const { answers, yours } = answersIn(history)
+  /** For a comment that is Kiln's to deal with, unless you kept it for yourself. */
+  const stateOf = ({ id }: Said) => (replied.has(id) ? 'answered' : yours.has(id) ? 'open' : 'kiln')
+
   const lines = [...onLines].map(([first, comments]): Thread => {
     // A look can find several at once, and not in this order.
     comments.sort((a, b) => a.id - b.id)
     const { file, line } = comments[0]!
-    const url = comments.at(-1)!.url
-    if (resolved.has(first)) return { file, line, url, comments, state: 'resolved' }
-    // Once a person says something in it, it is no longer only for Kiln.
-    if (comments.every((entry) => entry.type === 'pull_request.commented' && entry.forKiln)) return { file, line, url, comments, state: replied.has(first) ? 'answered' : 'kiln' }
-    return toThread(comments, comments.at(-1), { file, line })
+    const last = comments.at(-1)!
+    const isPerson = ({ isBot, by }: Commented) => !isBot && by !== author
+    // Kiln resolves a bot's thread itself, so a person can still say there that the answer was wrong.
+    const hasReturned = replied.has(first) && isPerson(last) && comments.some(({ by }) => by === author) && (!resolved.has(first) || comments[0]!.isBot === true)
+    if (hasReturned) return { file, line, url: last.url, comments, state: 'open', hasReturned }
+    if (resolved.has(first)) return { file, line, url: last.url, comments, state: 'resolved' }
+    const isForKiln = comments.every(({ forKiln }) => forKiln) || (comments.some((entry) => entry.forKiln && isPerson(entry)) && !comments.some(({ by }) => by === author))
+    if (!isForKiln) return toThread(comments, last, { file, line })
+    const state = stateOf(comments[0]!)
+    return { file, line, url: last.url, comments, state, forKiln: state === 'kiln' && !answers.has(first) ? [comments[0]!] : undefined }
   })
+  if (onAll.length === 0) return lines
+
+  // Each one there needs its own answer, because GitHub keeps no threads for them.
+  const yourLast = onAll.findLastIndex((entry) => entry.by === author && !(entry.type === 'pull_request.commented' && entry.byKiln))
+  const kilns = onAll.slice(yourLast + 1).filter(({ forKiln }) => forKiln)
+  const waiting = kilns.filter((entry) => stateOf(entry) === 'kiln')
+  if (waiting.length > 0) return [...lines, { url: waiting.at(-1)!.url, comments: onAll, state: 'kiln', forKiln: waiting.filter(({ id }) => !answers.has(id)) }]
+  const kept = kilns.findLast((entry) => stateOf(entry) === 'open')
+  if (kept) return [...lines, { url: kept.url, comments: onAll, state: 'open' }]
   // Bots only report there, such as how much the tests cover.
-  const asks = onAll.filter((entry) => !entry.isBot && !(entry.type === 'pull_request.reviewed' && entry.verdict === 'approved'))
-  return onAll.length > 0 ? [...lines, toThread(onAll, asks.at(-1), {})] : lines
+  const last = onAll.findLast((entry) => !entry.isBot && !(entry.type === 'pull_request.reviewed' && entry.verdict === 'approved'))
+  const all = toThread(onAll, last, {})
+  return [...lines, last && replied.has(last.id) ? { ...all, state: 'answered', commit: undefined } : all]
+}
+
+const repliedTo = (history: HistoryEntry[]) => new Set(history.flatMap((entry) => (entry.type === 'pull_request.replied' ? [entry.comment] : [])))
+
+/** A comment by its number. GitHub numbers comments on lines and the others each on their own. */
+export function findComment(history: HistoryEntry[], id: number): Said | undefined {
+  const all = history.filter((entry) => (entry.type === 'pull_request.commented' || entry.type === 'pull_request.reviewed') && entry.id === id) as Said[]
+  return all.find((entry) => 'file' in entry && entry.file !== undefined) ?? all[0]
 }
 
 export interface Reply extends CommentAnswer {
@@ -93,30 +127,66 @@ export interface Reply extends CommentAnswer {
   commit: string
   /** It says the same as an earlier comment that was declined, so it gets the same answer. */
   isRepeat?: true
+  /** You have agreed to it. The reviewer resolves the thread. */
+  toPerson?: true
+  /** What it answers, when that is about the pull request as a whole. */
+  quote?: string
 }
 
-/** What bots said that Kiln still has to deal with: the comments for a next round, and the replies that are ready to go out. */
-export function commentsForKiln(history: HistoryEntry[]): { open: Commented[]; replies: Reply[] } {
+/** What rounds have answered so far, by comment. `yours` are the comments of people for which you had Kiln post nothing. */
+function answersIn(history: HistoryEntry[]): { answers: Map<number, Reply>; yours: Set<number> } {
   const answers = new Map<number, Reply>()
+  const yours = new Set<number>()
+  let started: Extract<HistoryEntry, { type: 'round.started' }> | undefined
   for (const entry of history) {
+    if (entry.type === 'round.started') started = entry
     if (entry.type !== 'round.finished' || entry.result === 'stopped') continue
-    for (const answer of entry.answers ?? []) answers.set(answer.comment, { ...answer, commit: entry.commit })
+    const toPerson = started?.needsApproval
+    for (const answer of entry.answers ?? []) {
+      const about = toPerson && findComment(history, answer.comment)
+      const isOnLine = about && 'file' in about && about.file !== undefined
+      answers.set(answer.comment, { ...answer, commit: entry.commit, toPerson, quote: about && !isOnLine ? about.text : undefined })
+    }
+    if (toPerson) for (const id of started?.comments ?? []) if (!answers.has(id)) yours.add(id)
   }
+  return { answers, yours }
+}
+
+/** What was said that Kiln still has to deal with: the comments for next rounds, and the replies that are ready to go out. */
+export function commentsForKiln(history: HistoryEntry[]): { ofBots: Said[]; ofPeople: Said[]; replies: Reply[] } {
+  const { answers } = answersIn(history)
+  const isReplied = repliedTo(history)
   const all = history.filter((entry) => entry.type === 'pull_request.commented')
-  const same = new Map(all.flatMap((entry) => (answers.get(entry.id)?.fixed === false && entry.file !== undefined ? [[whatItSays(entry), answers.get(entry.id)!] as const] : [])))
-  const isReplied = new Set(history.flatMap((entry) => (entry.type === 'pull_request.replied' ? [entry.comment] : [])))
+  const same = new Map(all.flatMap((entry) => (entry.isBot && answers.get(entry.id)?.fixed === false && entry.file !== undefined ? [[whatItSays(entry), answers.get(entry.id)!] as const] : [])))
 
   // With Kiln's reply in it, a thread is no longer `kiln`, but it may still have to be marked as resolved.
   const replies = [...answers.values()].filter(({ comment }) => !isReplied.has(comment))
-  const open: Commented[] = []
-  for (const { state, comments } of threadsOf(history)) {
-    const [first] = comments
-    if (state !== 'kiln' || first?.type !== 'pull_request.commented' || answers.has(first.id) || isReplied.has(first.id)) continue
-    const before = same.get(whatItSays(first))
-    if (before) replies.push({ ...before, comment: first.id, isRepeat: true })
-    else open.push(first)
+  const ofBots: Said[] = []
+  const ofPeople: Said[] = []
+  for (const { file, comments, forKiln = [] } of threadsOf(history)) {
+    if (file === undefined || comments.some(({ isBot }) => !isBot)) {
+      ofPeople.push(...forKiln)
+      continue
+    }
+    for (const first of forKiln) {
+      const before = first.type === 'pull_request.commented' ? same.get(whatItSays(first)) : undefined
+      if (before) replies.push({ ...before, comment: first.id, isRepeat: true })
+      else ofBots.push(first)
+    }
   }
-  return { open, replies }
+  return { ofBots, ofPeople, replies }
+}
+
+/**
+ * What the next round is about. A round is either for checks and bots, which Kiln pushes by itself, or for people, which waits for you.
+ * So the first kind never has to wait. With `quietMs`, people get that long to finish what they are writing.
+ */
+export function nextRound(history: HistoryEntry[], checks = pullRequestChecks(history), quietMs = 0): { failed: PullRequestCheck[]; comments: Said[]; needsApproval?: true } {
+  const failed = ownFailures(checks)
+  const { ofBots, ofPeople } = commentsForKiln(history)
+  if (failed.length > 0 || ofBots.length > 0) return { failed, comments: ofBots }
+  const newest = Math.max(...threadsOf(history).flatMap(({ forKiln, comments }) => (forKiln ? comments.map(({ at }) => Date.parse(at)) : [])))
+  return ofPeople.length > 0 && Date.now() - newest >= quietMs ? { failed, comments: ofPeople, needsApproval: true } : { failed, comments: [] }
 }
 
 /** Copilot says the same again after a push, also when its comment was resolved. */
@@ -126,7 +196,7 @@ export interface Verdict {
   by: string
   verdict: 'approved' | 'changes requested'
   url: string
-  /** The pull request got a new commit since. */
+  /** The pull request got a new commit since, or Kiln answered with your agreement. */
   isOld: boolean
 }
 
@@ -135,10 +205,14 @@ export function verdictsOf(history: HistoryEntry[]): Verdict[] {
   const last = new Map<string, Verdict>()
   for (const entry of history) {
     if (entry.type !== 'pull_request.reviewed' || entry.verdict === 'commented') continue
-    last.set(entry.by, { by: entry.by, verdict: entry.verdict, url: entry.url, isOld: commitAfter(history, entry.position) !== undefined })
+    last.set(entry.by, { by: entry.by, verdict: entry.verdict, url: entry.url, isOld: commitAfter(history, entry.position) !== undefined || isAnsweredAfter(history, entry) })
   }
   return [...last.values()]
 }
+
+/** Whether this reviewer has had a reply from Kiln since. */
+const isAnsweredAfter = (history: HistoryEntry[], { by, position }: Reviewed) =>
+  history.some((entry) => entry.type === 'pull_request.replied' && entry.position > position && findComment(history, entry.comment)?.by === by)
 
 /** GitHub's checks on what the pull request has now. Undefined until they have all ended. */
 export function checkedNow(task: Pick<Task, 'baseCommit'>, history: HistoryEntry[]): Checked | undefined {
@@ -194,18 +268,21 @@ export function stepsToMerge(task: Pick<Task, 'baseCommit'>, history: HistoryEnt
 export function turnOf(task: Task, history: HistoryEntry[]): Turn | undefined {
   if (!task.pullRequest || isFinal(task.state)) return undefined
   if (isReadyAsked(task, history)) return { who: 'you', why: READY_QUESTION }
+  if (isRoundAsked(task, history)) return { who: 'you', why: ROUND_QUESTION }
   if (needsYou(task.state)) return { who: 'you', why: task.state === 'waiting' ? 'Kiln waits for your answer' : 'Kiln needs your help' }
   if (task.state !== 'in_review') {
     const round = openRound(history)
     return { who: 'kiln', why: round ? `Kiln works on round ${round.round}` : 'Kiln works on it' }
   }
   if (isTakenOver(history)) return { who: 'you', why: 'You took it over' }
+  const returned = threadsOf(history).find(({ hasReturned }) => hasReturned)
+  if (returned) return { who: 'you', why: `${returned.comments.at(-1)!.by} wrote again after Kiln's answer`, hasReturned: true }
   const next = stepsToMerge(task, history).find(({ who }) => who !== undefined)
   return next?.who ? { who: next.who, why: next.text } : { who: 'you', why: 'It is approved and its checks have passed, so you can merge it', canMerge: true }
 }
 
-/** Whether the task needs you now: for an answer, for help, or to merge its pull request. */
-export const isForYou = ({ state, turn }: Pick<TaskSummary, 'state' | 'turn'>): boolean => needsYou(state) || turn?.canMerge === true
+/** Whether the task needs you now: for an answer, for help, for a reviewer, or to merge its pull request. */
+export const isForYou = ({ state, turn }: Pick<TaskSummary, 'state' | 'turn'>): boolean => needsYou(state) || turn?.canMerge === true || turn?.hasReturned === true
 
 export const READY_QUESTION = 'Is this pull request ready for review?'
 
@@ -218,4 +295,16 @@ export function isReadyAsked({ state }: Pick<Task, 'state'>, history: HistoryEnt
 /** Whether being a draft is what stands in the way now: the checks have passed, and no comment waits for an answer. */
 export function canBeReady(task: Pick<Task, 'baseCommit'>, history: HistoryEntry[]): boolean {
   return !openRound(history) && !isTakenOver(history) && stepsToMerge(task, history).find(({ who }) => who !== undefined)?.text === IS_DRAFT
+}
+
+export const ROUND_QUESTION = 'Should this go out to your reviewers?'
+
+/** Whether a round that answers people waits for you to look at it. */
+export const isRoundAsked = ({ state }: Pick<Task, 'state'>, history: HistoryEntry[]): boolean => state === 'waiting' && roundAsked(history)?.type === 'round.asked'
+
+/** The last question about the open round, or your answer to it. */
+export function roundAsked(history: HistoryEntry[]): Extract<HistoryEntry, { type: 'round.asked' | 'round.answered' }> | undefined {
+  const round = openRound(history)?.round
+  const last = history.findLast((entry) => (entry.type === 'round.asked' || entry.type === 'round.answered') && entry.round === round)
+  return last?.type === 'round.asked' || last?.type === 'round.answered' ? last : undefined
 }

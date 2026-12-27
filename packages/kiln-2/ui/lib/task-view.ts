@@ -5,7 +5,7 @@ import {
   newTestsLabel,
 } from '../../src/task.js'
 import type { Actor, Thread } from '../../src/open-pull-request.js'
-import { isForYou } from '../../src/open-pull-request.js'
+import { findComment, isForYou, isRoundAsked } from '../../src/open-pull-request.js'
 
 export type Tone = 'outline' | 'live' | 'pass' | 'changes' | 'human' | 'destructive'
 
@@ -200,6 +200,7 @@ type Opened = Extract<HistoryEntry, { type: 'approval.opened' }>
 type Answered = Extract<HistoryEntry, { type: 'approval.answered' }>
 type TakenOver = Extract<HistoryEntry, { type: 'pull_request.taken_over' }>
 type ReadyAnswered = Extract<HistoryEntry, { type: 'pull_request.ready_answered' }>
+type RoundAnswered = Extract<HistoryEntry, { type: 'round.answered' }>
 type Helped = Extract<HistoryEntry, { type: 'retried' | 'rounds.added' }>
 
 /** The approval the task waits on. */
@@ -240,9 +241,10 @@ function waitsOn(task: Task, history: HistoryEntry[]): Opened | Asked | Unready 
 /** Why the task no longer waits, for a page that still shows its question. */
 export function whyClosed({ task, history }: Pick<TaskDetails, 'task' | 'history'>): string {
   const last = history.findLast(
-    (entry): entry is Answered | Replied | Helped | TakenOver | TicketMoved | ReadyAnswered =>
-      ['approval.answered', 'question.answered', 'retried', 'rounds.added', 'pull_request.taken_over', 'pull_request.ready_answered', 'ticket.changed', 'ticket.accepted'].includes(entry.type),
+    (entry): entry is Answered | Replied | Helped | TakenOver | TicketMoved | ReadyAnswered | RoundAnswered =>
+      ['approval.answered', 'question.answered', 'retried', 'rounds.added', 'pull_request.taken_over', 'pull_request.ready_answered', 'round.answered', 'ticket.changed', 'ticket.accepted'].includes(entry.type),
   )
+  if (last?.type === 'round.answered') return `${last.by} already ${last.answer === 'approve' ? 'agreed to this round' : 'sent this round back'}.${last.note ? ` Their note: ${last.note}` : ''}`
   if (last?.type === 'pull_request.ready_answered') return `${last.by} already ${last.isReady ? 'marked the pull request as ready for review' : 'said that it stays a draft for now'}.`
   if (history.some(({ type }) => type === 'pull_request.ready_asked') && task.state === 'in_review') return 'Something changed on the pull request, so Kiln no longer asks this.'
   if (!last || task.state === 'cancelled') return `This task is ${stateLabel(task.state).toLowerCase()}.`
@@ -304,9 +306,9 @@ export function roundsOf({ task, history }: Pick<TaskDetails, 'task' | 'history'
     const comments = started.comments?.length ?? 0
     const reasons = [failed.length > 0 && `${failed.map(({ name }) => name).join(', ')} failed`, comments > 0 && (comments === 1 ? '1 comment to answer' : `${comments} comments to answer`)].filter((reason) => reason !== false)
     const answers = (end?.answers ?? []).map((answer) => {
-      const about = history.find((entry) => entry.type === 'pull_request.commented' && entry.file !== undefined && entry.id === answer.comment)
-      const { file, line, url, by, text = '' } = about?.type === 'pull_request.commented' ? about : {}
-      return { ...answer, file, line, url, by, said: text }
+      const about = findComment(history, answer.comment)
+      const { file, line } = about?.type === 'pull_request.commented' ? about : {}
+      return { ...answer, file, line, url: about?.url, by: about?.by, said: about?.text ?? '' }
     })
     return [
       {
@@ -330,8 +332,9 @@ const changeLabel = ({ commit, size }: RoundFinished) =>
   `Commit ${commit.slice(0, 7)}${size ? `: ${size.files === 1 ? '1 file' : `${size.files} files`}, +${size.added} −${size.removed}` : ''}.`
 
 function roundResult(end: RoundFinished | undefined, { state }: Task, history: HistoryEntry[]): string {
+  if (!end && isRoundAsked({ state }, history)) return 'It is ready, and waits for you to look at it.'
   if (!end) return isFinal(state) ? 'The task ended before it was done.' : needsYou(state) ? 'It stopped before it was done.' : "It isn't done yet."
-  if (end.result === 'unchanged') return end.answers ? 'It changed nothing, and answered the comments.' : 'It changed nothing.'
+  if (end.result === 'unchanged') return end.answers?.length ? 'It changed nothing, and answered the comments.' : 'It changed nothing.'
   if (end.result === 'stopped') return 'It was dropped, because the pull request changed or was taken over.'
   // Up to the next change, by whoever made it.
   const next = history.find((entry) => entry.position > end.position && (entry.type === 'round.started' || entry.type === 'pull_request.pushed'))
@@ -541,6 +544,12 @@ export function historyLines(history: HistoryEntry[]): HistoryEntry[] {
 /** What a task asks when its pull request waits only for your merge. */
 export const CAN_MERGE = 'You can merge the pull request'
 
+/** What a task needs you for, in one line. */
+export function asksLabel({ turn, reason }: Pick<TaskSummary, 'turn' | 'reason'>): string | undefined {
+  if (turn?.canMerge) return CAN_MERGE
+  return turn?.hasReturned ? turn.why : reason && reasonParts(reason).words
+}
+
 /** Tasks by what they need: you, time to run, or nothing more. */
 export function groupTasks(tasks: TaskSummary[]): { needsYou: TaskSummary[]; running: TaskSummary[]; finished: TaskSummary[] } {
   const rank = ({ state, turn }: TaskSummary) => (state === 'running' ? 0 : state === 'in_review' && turn?.who !== 'you' ? 2 : 1)
@@ -633,13 +642,17 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
       return { who: 'GitHub', text: `${pullRequestChecksLabel(entry.checks)} On commit ${entry.commit.slice(0, 7)}.` }
     case 'round.started':
       return { who: 'Kiln', text: `Started round ${entry.round} on the pull request, from commit ${entry.commit.slice(0, 7)}.` }
+    case 'round.asked':
+      return { who: 'Kiln', text: `Round ${entry.round} answers people, so Kiln asked you to look at it first.` }
+    case 'round.answered':
+      return { who: entry.by, text: entry.answer === 'approve' ? `Agreed to round ${entry.round}.` : `Sent round ${entry.round} back. ${entry.note ?? ''}`.trim() }
     case 'round.finished': {
       if (entry.result === 'stopped') return { who: 'Kiln', text: `Stopped round ${entry.round}. What it did so far is dropped.` }
       if (entry.result === 'unchanged') return { who: 'Kiln', text: `Round ${entry.round} changed nothing.` }
       return { who: 'Kiln', text: `Pushed round ${entry.round} as commit ${entry.commit.slice(0, 7)}.${entry.testChanges ? ' It touches how the change is tested.' : ''}` }
     }
     case 'pull_request.replied':
-      return { who: 'Kiln', text: "Answered a bot's comment on GitHub, and marked its thread as resolved." }
+      return { who: 'Kiln', text: 'Answered a comment on GitHub.' }
     case 'pull_request.ready_asked':
       return { who: 'Kiln', text: 'Asked whether the pull request is ready for review.' }
     case 'pull_request.ready_answered':

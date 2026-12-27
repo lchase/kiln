@@ -11,17 +11,17 @@ import { linesOf, type DiffLine } from '@/lib/diff-view'
 import { cn } from '@/lib/utils'
 
 /** Every changed file, to open one at a time. Its lines are loaded only then, so a big change stays quick. */
-export function Changes({ taskId, version, changes, findings }: { taskId: number; version: number; changes: TaskChanges; findings: Finding[] }) {
+export function Changes({ taskId, version, changes, findings, round }: { taskId: number; version: number; changes: TaskChanges; findings: Finding[]; /** Only what this round changed. */ round?: number }) {
   return (
     <ul className="flex flex-col gap-2">
       {changes.files.map((file, index) => (
-        <FileChange key={file.name} taskId={taskId} version={version} file={file} startsOpen={index === 0} findings={findings.filter((finding) => finding.file === file.name)} />
+        <FileChange key={file.name} taskId={taskId} round={round} version={version} file={file} startsOpen={index === 0} findings={findings.filter((finding) => finding.file === file.name)} />
       ))}
     </ul>
   )
 }
 
-function FileChange({ taskId, version, file, startsOpen, findings }: { taskId: number; version: number; file: ChangedFile; startsOpen: boolean; findings: Finding[] }) {
+function FileChange({ taskId, version, file, startsOpen, findings, round }: { round?: number; taskId: number; version: number; file: ChangedFile; startsOpen: boolean; findings: Finding[] }) {
   return (
     <li className="min-w-0">
       <Fold
@@ -42,7 +42,7 @@ function FileChange({ taskId, version, file, startsOpen, findings }: { taskId: n
           </>
         }
       >
-        <Lines isBinary={file.isBinary} taskId={taskId} version={version} name={file.name} findings={findings} />
+        <Lines round={round} isBinary={file.isBinary} taskId={taskId} version={version} name={file.name} findings={findings} />
       </Fold>
     </li>
   )
@@ -52,8 +52,8 @@ function FileChange({ taskId, version, file, startsOpen, findings }: { taskId: n
 const AT_FIRST = 400
 const COLORS: Record<DiffLine['kind'], string> = { hunk: 'text-live', added: 'bg-pass/10 text-pass', removed: 'bg-destructive/10 text-destructive', same: '' }
 
-function Lines({ taskId, version, name, isBinary, findings }: { isBinary?: boolean; taskId: number; version: number; name: string; findings: Finding[] }) {
-  const { data, error } = useDiff(taskId, name, version)
+function Lines({ taskId, version, name, isBinary, findings, round }: { round?: number; isBinary?: boolean; taskId: number; version: number; name: string; findings: Finding[] }) {
+  const { data, error } = useDiff(taskId, name, version, round)
   const [showsAll, setShowsAll] = useState(false)
   const lines = useMemo(() => linesOf(data?.text ?? ''), [data])
   if (error) {

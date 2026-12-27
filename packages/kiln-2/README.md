@@ -285,10 +285,8 @@ at the pull request on GitHub, and puts what is new in the task's History:
 | It is closed without a merge | The task ends as cancelled, with that reason. Kiln doesn't notice when you open it again |
 | Someone pushes to its branch | Kiln goes on from their commit, also when they rewrote the branch, and never overwrites it |
 | Its checks have all ended | How each one went. When one failed, [Kiln fixes it](#when-checks-fail) |
-| Someone reviews or comments, a bot too | Who it was and what they wrote. What Copilot says about lines of the change, [Kiln answers](#when-copilot-comments) |
+| Someone reviews or comments, a bot too | Who it was and what they wrote. Kiln answers [Copilot](#when-copilot-comments) by itself, and [people](#when-people-comment) once you agree |
 | A thread is marked as resolved | It no longer waits for anyone |
-
-Kiln doesn't answer comments of people yet. It only takes note of them.
 
 - Kiln can be off, or GitHub down, for as long as you like. The next look finds everything that happened, and nothing is
   noted twice. The task's page says when a look didn't work, and why.
@@ -307,15 +305,16 @@ The task's page, its *Pull request* tab and the list of tasks say who has to do 
 | Next | When |
 | ---- | ---- |
 | Checks | GitHub's checks on the newest commit haven't all ended |
-| Kiln | It works on a [round](#when-checks-fail), or comments of [Copilot](#when-copilot-comments) wait for its answer |
+| Kiln | It works on a [round](#when-checks-fail), or comments of [Copilot](#when-copilot-comments) or [people](#when-people-comment) wait for it |
 | You | Kiln needs your help, or you took over. A check failed that Kiln leaves alone. Someone asked for changes, or a thread waits for an answer. It is still [a draft](#when-a-draft-is-ready). Or everything is done, and you can merge it |
-| Reviewer | Nobody has approved it yet, or someone asked for changes and hasn't looked again since your new commit |
+| Reviewer | Nobody has approved it yet, or someone asked for changes and hasn't looked again since your new commit or Kiln's answer |
 
 The tab lists everything that is left before you can merge, and not only what comes next. Each failed check and each thread links
 to its place on GitHub. A thread is in one of these states:
 
 - **Waits for you**: someone else has the last word in it.
-- **Waits for Kiln**: Copilot started it, and Kiln is going to answer it.
+- **Waits for Kiln**: Kiln is going to work on it. For people, it shows you its answer first.
+- **Wrote again**: a reviewer didn't leave it at Kiln's answer, so it is [yours](#when-people-comment).
 - **Resolved**: someone, or Kiln, marked it as resolved on GitHub.
 - **New commit since**: the pull request got a commit after the last comment. The commit may be about something else.
 - **Answered**: the account that opened the pull request has the last word. That is yours.
@@ -406,8 +405,43 @@ tab, with the round that gave them.
 | The limit of rounds is reached with comments left | Comes to your Inbox. Resolve them on GitHub and it goes on, or allow more rounds |
 | GitHub refuses a reply | Says so on the task's page, and tries again about once a minute. A reply is never posted twice |
 
-What Copilot writes about the pull request as a whole gets no answer. Your GitHub token needs write access to pull requests, as it
+What Copilot writes about the pull request as a whole gets no answer. Once a person writes in its thread, the thread counts as
+[theirs](#when-people-comment). Your GitHub token needs write access to pull requests, as it
 does for opening them. Whether Copilot looks again after a push is a setting of the repository on GitHub.
+
+### When people comment
+
+Kiln also works on what people say about the pull request, but nothing reaches GitHub before you have seen it. The factory [switches
+this on](FACTORY.md#answering-comments) with `people: true`. Only comments from people who may write to the repository start work.
+Kiln takes note of all others, and leaves them to you.
+
+1. Kiln waits until all checks have ended and nobody has written for five minutes, so that one [round](#when-checks-fail) takes
+   everything. Checks that failed and comments of Copilot go first, in a round of their own that doesn't wait for you.
+2. An agent looks into each comment. It makes the change when that is right. For a question, or when it doesn't agree, it changes
+   nothing and only drafts an answer. The checks and the review in Kiln follow, as in every round.
+3. The Inbox asks **Should this go out to your reviewers?** It shows each comment, whether something was changed for it, the reply
+   and the changed lines.
+4. When you agree, Kiln pushes the fix and posts the replies right after it. So no reply names a commit that isn't there.
+
+In the Inbox you can:
+
+- **Change a reply** before it goes out. It is posted from your account, and says that it comes from Kiln.
+- Tick **I answer this one myself**. Kiln then posts nothing there, and the comment stays with you. The fix is pushed all the same.
+- **Send back** with a note, and the round is done again. That doesn't count as another round.
+- **Take over** on the task's page, which drops the round and its fix.
+
+| What happens | What Kiln does |
+| ------------ | -------------- |
+| The reviewer writes again in a thread after Kiln's answer | Nothing. It doesn't argue, so the thread comes to your Inbox until you reply or it is resolved |
+| Someone pushes while the round waits for you | Drops the round and starts a new one from their commit |
+| You already answered a comment on GitHub | Leaves it alone |
+| A comment or review is about the pull request as a whole | Answers it in a new comment that quotes it, because GitHub has no threads there. Another one like that is something new, and starts another round |
+| Someone approves with a few words | Takes note of it, and nothing else |
+
+Kiln never marks a person's thread as resolved. That is for the reviewer to do. All rounds count towards the same limit. A script answers with
+`{ "asked": 57, "answer": "approve", "replies": [{ "comment": 11, "reply": "Done." }] }` sent to `/api/tasks/1/round`, where `asked`
+is the position of the question in the task's history. Comments without a reply there stay with you. To send it back, use
+`"answer": "revise"` and a `note`.
 
 ## Taking in GitHub issues
 

@@ -78,7 +78,8 @@ export function nextSteps(workflow: Group, history: HistoryEntry[], hasChecks = 
   const mode = { hasChecks, aside: false }
   const open = openRound(history)
   if (open && !round) throw new Error('the factory has no stages for a round on the pull request')
-  const steps = open && round ? walk(round, `${ROUND}#${open.round}/`, 1, history, {}, mode, 'checks_failed') : walk(workflow, '', 1, history, {}, mode)
+  const again = open ? history.flatMap((entry) => (entry.type === 'round.answered' && entry.round === open.round && entry.answer === 'revise' ? [entry.note ?? ''] : [])) : []
+  const steps = open && round ? walk(round, `${ROUND}#${open.round}/`, 1, history, {}, mode, 'checks_failed', again) : walk(workflow, '', 1, history, {}, mode)
   return steps.length > 0 ? steps : [{ type: 'done' }]
 }
 
@@ -90,6 +91,8 @@ export function nextStep(workflow: Group, history: HistoryEntry[], hasChecks = f
 
 /** Who sends work back when the repository's own commands fail. */
 const CHECKS = "Kiln's own run of the checks"
+/** Who sends a round back. */
+const YOU = 'the person this work is for'
 /** Who sends it back when it no longer fits the main branch. */
 const MAIN = 'Kiln, which merged the main branch into it,'
 /** How often in a row the same stage may be sent back for them. */
@@ -106,8 +109,9 @@ interface Mode {
   aside: boolean
 }
 
-/** Follows one visit to a group. Empty when it has reached the group's end. `why` is the reason for a round, for its rules. */
-function walk(group: Group, prefix: string, round: number, history: HistoryEntry[], entered: Arrival, mode: Mode, why?: 'checks_failed'): NextStep[] {
+/** Follows one visit to a group. Empty when it has reached the group's end. `why` is the reason for a round, for its rules.
+ * `again` has your notes for each time that you sent the whole of it back. */
+function walk(group: Group, prefix: string, round: number, history: HistoryEntry[], entered: Arrival, mode: Mode, why?: 'checks_failed', again: string[] = []): NextStep[] {
   const { hasChecks, aside } = mode
   if (group.parallel) {
     // Each stage goes its own way, as if it were alone in the group.
@@ -124,11 +128,21 @@ function walk(group: Group, prefix: string, round: number, history: HistoryEntry
   const order = stagesInOrder(group).map(({ name }) => name)
   let arrival = entered
 
-  let next = choose(group.start, { entry: { reason: why ?? (entered.sentBack?.from === MAIN ? 'main_moved' : round === 1 ? 'new' : 'changes_requested') } }, taken, 'start', ['entry'])
+  const begin = () => choose(group.start, { entry: { reason: why ?? (entered.sentBack?.from === MAIN ? 'main_moved' : round === 1 ? 'new' : 'changes_requested') } }, taken, 'start', ['entry'])
+  let next = begin()
   let from: string | undefined
+  let timesAgain = 0
   for (;;) {
     if ('stuck' in next) return [{ type: 'stuck', reason: next.stuck, visit: from, atLimit: next.atLimit }]
     const { to } = next
+    if (to === 'end' && timesAgain < again.length) {
+      // You decide each time, so every limit inside starts from zero.
+      taken.clear()
+      failing.clear()
+      arrival = { sentBack: { from: YOU, reason: again[timesAgain++]! } }
+      next = begin()
+      continue
+    }
     if (to === 'end') return next.pullRequest === false ? [{ type: 'done', pullRequest: false }] : []
     const stage = group.stages.find(({ name }) => name === to)
     if (!stage) throw new Error(`there is no stage "${to}"`)

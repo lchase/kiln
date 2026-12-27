@@ -9,7 +9,7 @@ import { Progress } from '@/components/ui/progress'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useFactory, useNow } from '@/lib/api'
 import { Link } from '@/lib/router'
-import { ACTORS, CAN_MERGE, costLabel, groupTasks, issueLabel, limitLabel, pullRequestLabel, reasonParts, stateLabel, stateTone, totals, visitLabel, waitLabel, whenLabel, workerOf } from '@/lib/task-view'
+import { ACTORS, asksLabel, costLabel, groupTasks, issueLabel, limitLabel, pullRequestLabel, stateLabel, stateTone, totals, visitLabel, waitLabel, whenLabel, workerOf } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
 
 const newTask = (
@@ -110,7 +110,7 @@ const GROUPS: Record<Group, { title: string; icon: LucideIcon; quiet: TaskState;
     quiet: 'waiting',
     columns: [
       { head: 'Asks', className: 'w-[45%]', cell: (task) => {
-        const asks = task.turn?.canMerge ? CAN_MERGE : task.reason && reasonParts(task.reason).words
+        const asks = asksLabel(task)
         return asks && <span className="line-clamp-2 wrap-anywhere">{asks}</span>
       } },
       // Nothing changes on a task while it waits, so its last change is when it asked.

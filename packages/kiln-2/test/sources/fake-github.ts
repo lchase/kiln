@@ -55,6 +55,8 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
     repos,
     token: 'good-token',
     writers: ['lawrence'],
+    /** Refuses to say who may write. */
+    hidesWriters: false,
     /** When set, every answer is this. */
     broken: undefined as { status: number; headers?: Record<string, string>; body?: string } | undefined,
     pulls: [] as FakePullRequest[],
@@ -225,6 +227,15 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
     return said
   }
 
+  const comment = async (number: number, req: IncomingMessage) => {
+    const pull = github.pulls.find((candidate) => candidate.number === number)
+    if (!pull) return undefined
+    const { body } = JSON.parse(await textOf(req)) as { body: string }
+    const said = { id: 8000 + (pull.comments?.length ?? 0), body, user: { login: 'lawrence', type: 'User' } }
+    github.change(number, { comments: [...(pull.comments ?? []), said] })
+    return said
+  }
+
   /** The few things that Kiln asks GraphQL. */
   const graph = async (req: IncomingMessage) => {
     const { query, variables } = JSON.parse(await textOf(req)) as { query: string; variables: { id?: string; pull?: number } }
@@ -295,8 +306,10 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
       if (github.losesAnswer) return void res.destroy()
       return void send(status, body)
     }
-    const [, pull, comment] = /\/pulls\/(\d+)\/comments\/(\d+)\/replies$/.exec(url.pathname) ?? []
-    const body = comment !== undefined ? await reply(Number(pull), Number(comment), req) : req.method === 'GET' ? await answer(url) : await write(req, url)
+    if (github.hidesWriters && url.pathname.endsWith('/permission')) return void send(403, { message: 'Must have push access to view collaborator permission.' })
+    const [, onPull] = /\/issues\/(\d+)\/comments$/.exec(url.pathname) ?? []
+    const [, pull, answered] = /\/pulls\/(\d+)\/comments\/(\d+)\/replies$/.exec(url.pathname) ?? []
+    const body = answered !== undefined ? await reply(Number(pull), Number(answered), req) : onPull !== undefined && req.method === 'POST' ? await comment(Number(onPull), req) : req.method === 'GET' ? await answer(url) : await write(req, url)
     if (body === undefined) return void send(404, { message: 'Not Found' })
     const etag = `"${createHash('sha1').update(JSON.stringify(body)).digest('hex')}"`
     const isKnown = req.headers['if-none-match'] === etag

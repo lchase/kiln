@@ -17,7 +17,7 @@ export function describeFactory(factory: Factory): string {
 
   if (factory.workflow) lines.push('', 'Stages', ...describeGroup(factory.workflow, '  '))
   if (factory.round) lines.push('', `A round on the open pull request, at most ${factory.maxRounds} for each`, ...describeGroup(factory.round, '  '))
-  if (factory.comments) lines.push('', `Comments on the pull request that Kiln answers: those of ${factory.comments.from.join(', ')}`)
+  if (factory.comments) lines.push('', `Comments on the pull request that Kiln answers: those of ${factory.comments.from.join(', ')}${factory.comments.people ? ', and of people once you agree' : ''}`)
   if (factory.notYet.length > 0) {
     lines.push('', "Kiln can't run this factory yet, because it uses:")
     lines.push(...factory.notYet.map((problem) => `  ${formatProblem(problem)}`))

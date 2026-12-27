@@ -19,7 +19,7 @@
           "minimum": 1
         },
         "comments": {
-          "description": "Has Kiln answer the comments that these bots leave on lines of the pull request. A round fixes each one or says why not.",
+          "description": "Has Kiln answer the comments on the pull request. A round fixes each one or says why not.",
           "type": "object",
           "required": ["from", "answers"],
           "additionalProperties": false,
@@ -30,6 +30,10 @@
               "minItems": 1,
               "uniqueItems": true,
               "items": { "type": "string", "pattern": "\\S" }
+            },
+            "people": {
+              "description": "Kiln also works on what people say who may write to the repository. It pushes and replies nothing until you agree. false without it.",
+              "type": "boolean"
             },
             "answers": { "description": "The list in which a stage of the round answers them, each with `comment`, `fixed` and `reply`.", "$ref": "#/$defs/field" }
           }

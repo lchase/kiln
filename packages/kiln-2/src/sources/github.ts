@@ -1,10 +1,9 @@
 import { blockersInText } from './blockers.js'
-import { GitHubApi, orNone, RefusedError } from '../github.js'
+import { GitHubApi, mayWrite, orNone, RefusedError } from '../github.js'
 import { PROGRESS, type Progress } from '../task.js'
 import type { Blocker, ReadyItem, ReadyList, Source, SourceItem, StatusReport } from './source.js'
 
 const PAGE = 100
-const CAN_WRITE = new Set(['admin', 'write'])
 
 /** The parts of GitHub's issue that Kiln uses. */
 interface Issue {
@@ -114,8 +113,7 @@ export class GitHubIssues implements Source {
   /** The text tells an agent what to do, so it must come from someone who could change the code anyway. */
   async #whyNotTrusted(repo: string, { user }: Issue, signal: AbortSignal): Promise<string | undefined> {
     if (!user) return "Its author's GitHub account is gone, so Kiln can't tell if they may write to the repository"
-    const answer = await this.#getOrNone<{ permission: string }>(`/repos/${repo}/collaborators/${encodeURIComponent(user.login)}/permission`, signal)
-    return CAN_WRITE.has(answer?.permission ?? 'none') ? undefined : `${user.login} wrote it, and can't write to ${repo}`
+    return (await mayWrite(this.#github, repo, user.login, signal)) ? undefined : `${user.login} wrote it, and can't write to ${repo}`
   }
 
   /** GitHub's own links, and the ones that are only in the text. */
