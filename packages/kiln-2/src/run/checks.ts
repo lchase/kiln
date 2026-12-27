@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
-import { runDirFor, type AdapterId, type RunRef } from '@lchase/yak'
-import type { CheckResult } from '../store.js'
+import { runDirFor, type AdapterId, type JournalEnvelope, type RunRef } from '@lchase/yak'
+import type { CheckResult, CurrentCheck } from '../task.js'
 import { sandboxCommand, type SandboxConfig } from './sandbox.js'
 import { endOf, inOrder, quoted } from './visit.js'
 import { followYak } from './yak-run.js'
@@ -26,14 +26,22 @@ export interface ChecksOptions {
   sandbox?: SandboxConfig
   command?: [string, ...string[]]
   signal: AbortSignal
+  /** Told about each command when it starts. After a restart, about the earlier ones too. */
+  onCheck?: (check: Pick<CurrentCheck, 'command' | 'place' | 'startedAt'>) => void
 }
 
 /** Runs every check, also after one fails, so that all failures can be fixed at once. Throws when they couldn't be run. */
 export async function runChecks(opts: ChecksOptions): Promise<CheckResult[] | 'cancelled'> {
-  const { runId, visit, setup, checks, folder, taskDir, adapter, command, signal } = opts
+  const { runId, visit, setup, checks, folder, taskDir, adapter, command, signal, onCheck } = opts
   const ref: RunRef = { cwd: folder, runId, runsDir: path.join(taskDir, 'runs') }
   // yak reuses a result when a step and its inputs are the same, and the run's name never is.
-  const launch = { file: path.join(taskDir, 'checks', `${runId}.json`), workflow: () => checksWorkflow(opts), adapter, input: { visit, runId }, command }
+  const onEvent = (event: JournalEnvelope) => {
+    if (event.t !== 'step.started') return
+    const index = checks.findIndex((_, at) => stepName(at) === event.stepId)
+    if (index !== -1) onCheck?.({ command: checks[index]!, place: { number: index + 1, of: checks.length }, startedAt: event.at })
+    else if (setup && event.stepId === SETUP) onCheck?.({ command: setup.join('; '), startedAt: event.at })
+  }
+  const launch = { file: path.join(taskDir, 'checks', `${runId}.json`), workflow: () => checksWorkflow(opts), adapter, input: { visit, runId }, command, onEvent }
   const events = await followYak(ref, launch, signal)
   if (events === 'cancelled') return 'cancelled'
 

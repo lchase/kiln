@@ -127,8 +127,11 @@ gives the same to a script. With an API key there are no such limits, and nothin
   request it says [who acts next](#who-acts-next). Below them are the
   finished ones. It also shows what each has cost so far, and how many of the issues that Kiln may take in
   within 24 hours it has [already taken](#taking-in-github-issues), and how full the
-  [limits of your Claude plan](#when-a-limit-of-your-claude-plan-is-reached) are. You add one here.
-- **A task's own page** has what needs you at the top, and these tabs below it:
+  [limits of your Claude plan](#when-a-limit-of-your-claude-plan-is-reached) are. While Kiln runs a repository's checks, the
+  task's row names the command, its place in the list and how long it has run. You add a task here.
+- **A task's own page** has what needs you at the top, and these tabs below it. While Kiln runs [the
+  repository's checks](FACTORY.md#what-each-repository-needs), a line above the tabs shows the command, such as "Check 2 of 3",
+  with a clock. It says so when the command runs on the old code, to try the new tests there:
   - *Review*: once files were changed, what you need to judge the work: the proof for each criterion, what reviews found,
     the checks, [how risky it looks](FACTORY.md#the-risk-label), and every changed file. It opens first when
     [finished work](FACTORY.md#reviewing-finished-work) waits for your approval.

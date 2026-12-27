@@ -966,10 +966,13 @@ export class TaskRunner {
         command: this.#opts.command,
         signal,
       }
-      const results = await runChecks(options)
+      const show = (onOldCode?: true): ChecksOptions['onCheck'] => (check) => {
+        if (!this.#closed) this.#store.setCurrentCheck(id, { visit, ...check, onOldCode })
+      }
+      const results = await runChecks({ ...options, onCheck: show() })
       if (this.#closed) return undefined
       const havePassed = results !== 'cancelled' && results.every(({ exitCode }) => exitCode === 0)
-      const newTests = havePassed ? await this.#tryNewTests(task, history, { ...options, folder: oldFolder, taskDir: path.join(taskDir, 'old-code') }, step.runId !== undefined) : undefined
+      const newTests = havePassed ? await this.#tryNewTests(task, history, { ...options, folder: oldFolder, taskDir: path.join(taskDir, 'old-code'), onCheck: show(true) }, step.runId !== undefined) : undefined
       if (results === 'cancelled' || newTests === 'cancelled') {
         clear()
         return 'cancelled'
@@ -985,6 +988,8 @@ export class TaskRunner {
       // The sandbox may be the reason, so look before the next task starts.
       if (this.#opts.adapter !== 'mock') this.#setup = undefined
       end = { type: 'checks.failed', visit, reason: err instanceof Error ? err.message : String(err) }
+    } finally {
+      if (!this.#closed) this.#store.setCurrentCheck(id, undefined)
     }
     if (this.#closed) return undefined
     this.#store.record(id, { events: [end] })

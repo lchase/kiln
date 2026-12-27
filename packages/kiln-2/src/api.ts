@@ -5,7 +5,7 @@ import { ApprovalClosedError, ReasonNeededError, RetryRefusedError, WrongReplyEr
 import { waitsFor } from './run/blockers.js'
 import { addIssueFile } from './sources/markdown.js'
 import type { Intake } from './sources/intake.js'
-import { MAX_ADDED_ROUNDS, type Answer, type TaskDetails, type TaskStore } from './store.js'
+import { MAX_ADDED_ROUNDS, type Answer, type CurrentCheck, type TaskDetails, type TaskStore } from './store.js'
 
 const MAX_BODY_BYTES = 1024 * 1024
 
@@ -352,9 +352,17 @@ function addTask(body: unknown, store: TaskStore, runner: TaskRunner | undefined
 export function streamTasks(res: ServerResponse, store: TaskStore): void {
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
   let position = 0
+  let checksSent = new Map<number, CurrentCheck>()
   const send = () => {
     const changed = store.changedSince(position)
     position = changed.at(-1)?.position ?? position
+    // A command that starts or ends isn't in the history, so it doesn't move the position.
+    const checks = new Map(store.currentChecks())
+    for (const id of new Set([...checksSent.keys(), ...checks.keys()])) {
+      const task = checks.get(id) !== checksSent.get(id) && !changed.some((other) => other.id === id) ? store.get(id) : undefined
+      if (task) changed.push(task)
+    }
+    checksSent = checks
     res.write(`data: ${JSON.stringify(changed.map((task) => store.summary(task)))}\n\n`)
   }
   send()

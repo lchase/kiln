@@ -175,6 +175,36 @@ describe("the repository's checks", () => {
     }
   }, 40_000)
 
+  it('show which command runs, from when and on which code, also after Kiln restarts', async () => {
+    const wait = (name: string) => `touch ../../at-${name}; until test -f ../../go-${name}; do sleep 0.1; done`
+    const script = `if test -f code.js; then ${wait('new')}; else ${wait('old')}; exit 1; fi`
+    const change = `case $PWD in *checks*) ;; *) mkdir -p test; echo 1 > code.js; echo '${script}' > test/a.sh;; esac`
+    const t = await run(['true', 'sh test/a.sh', 'echo last'], { before: [change], idle: false })
+    const now = () => t.store.summary(t.task()).currentCheck
+    const go = (name: string) => writeFileSync(path.join(t.taskDir, `go-${name}`), '')
+    const isAt = (name: string) => until(() => existsSync(path.join(t.taskDir, `at-${name}`)) && now()?.command === 'sh test/a.sh')
+
+    await isAt('new')
+    const first = now()
+    expect(first).toEqual({ visit: 'plan#1', command: 'sh test/a.sh', place: { number: 2, of: 3 }, startedAt: expect.any(String) })
+    t.runner.close()
+    t.store.setCurrentCheck(t.id, undefined)
+    expect(now()).toBeUndefined()
+
+    const again = k!.newRunner()
+    again.wake()
+    await until(() => now()?.command === 'sh test/a.sh')
+    expect(now()).toEqual(first)
+    go('new')
+    await until(() => existsSync(path.join(t.taskDir, 'at-old')) && now()?.onOldCode === true && now()?.place?.number === 2)
+    expect(now()).toMatchObject({ command: 'sh test/a.sh', place: { number: 2, of: 2 } })
+    go('old')
+    await again.idle()
+    again.close()
+    expect(now()).toBeUndefined()
+    expect(checksOf(t.history())?.newTests?.result).toBe('proven')
+  }, 30_000)
+
   it('are done again without the stage when they could not be run', async () => {
     const killYak = `test -f ../../once || { touch ../../once; kill -9 $(head -1 ../../runs/\${PWD##*/checks.}/journal.jsonl | sed 's/.*"pid":\\([0-9]*\\).*/\\1/'); sleep 5; }`
     const t = await run([killYak])

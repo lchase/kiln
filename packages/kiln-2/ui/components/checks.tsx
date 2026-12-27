@@ -1,9 +1,28 @@
-import { checkLabel, checksOf, newTestsLabel, testChangesOf, type CheckResult, type HistoryEntry, type NewTests, type PullRequestCheck, type TestChanges, type TestLine } from '../../src/task.js'
+import { checkLabel, checksOf, newTestsLabel, testChangesOf, type CheckResult, type HistoryEntry, type NewTests, type PullRequestCheck, type CurrentCheck, type TestChanges, type TestLine } from '../../src/task.js'
 import type { ReactNode } from 'react'
+import { LoaderCircleIcon } from 'lucide-react'
 import { Fold } from '@/components/fold'
 import { Printed } from '@/components/printed'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
+import { durationLabel, currentCheckLabel } from '@/lib/task-view'
+
+/** The command that checks the task right now, so that a long one doesn't look like nothing is happening. */
+export function CheckInProgress({ check, now }: { check: CurrentCheck; now: Date }) {
+  return (
+    <section aria-label="Checks that are running" className="flex gap-3 text-sm">
+      <LoaderCircleIcon aria-hidden className="mt-0.5 size-4 shrink-0 animate-spin text-live motion-reduce:animate-none" />
+      <div className="flex min-w-0 flex-col gap-1">
+        <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <span className="font-semibold">{currentCheckLabel(check)}</span>
+          <code className="font-mono text-xs wrap-anywhere">{check.command}</code>
+          <span className="font-mono text-xs text-muted-foreground tabular-nums">{durationLabel(now.getTime() - Date.parse(check.startedAt))}</span>
+        </p>
+        {check.onOldCode && <p className="text-muted-foreground">The checks have passed. Now Kiln looks whether the new tests fail without the change, as they should.</p>}
+      </div>
+    </section>
+  )
+}
 
 /** How the repository's own commands went. The output of those that failed is open. */
 export function CheckList({ results }: { results: CheckResult[] }) {

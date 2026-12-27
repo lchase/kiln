@@ -122,6 +122,18 @@ export interface CheckResult {
   output: string
 }
 
+/** The command that Kiln runs now while it checks a task. Never saved, because yak's own files have it after a restart. */
+export interface CurrentCheck {
+  /** The visit or the approval whose work is checked. */
+  visit: string
+  command: string
+  /** Its place in the list, from 1, and how long the list is. Missing for the repository's setup, which comes before it. */
+  place?: { number: number; of: number }
+  startedAt: string
+  /** It runs on the code from before the task, where the new tests should fail. */
+  onOldCode?: true
+}
+
 /** The name a rule reads it by, such as `newTests.result == 'unproven'`. */
 export const NEW_TESTS = 'newTests'
 /** `unproven`: they pass either way. `none`: there is code but no new test. `only_tests`: there is no code to try them without. */
@@ -389,6 +401,8 @@ export interface TaskSummary extends Omit<Task, 'text'> {
   usage: Usage
   /** Who has to act next on its open pull request. */
   turn?: Turn
+  /** Only while Kiln runs the repository's checks. */
+  currentCheck?: CurrentCheck
 }
 
 /** A stage of the task's workflow, whether it has run or not. */

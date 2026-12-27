@@ -9,7 +9,7 @@ import { Progress } from '@/components/ui/progress'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useFactory, useNow } from '@/lib/api'
 import { Link } from '@/lib/router'
-import { ACTORS, asksLabel, costLabel, groupTasks, issueLabel, limitLabel, pullRequestLabel, stateTone, taskLabel, totals, visitLabel, waitLabel, whenLabel, windowLabel, workerOf } from '@/lib/task-view'
+import { ACTORS, asksLabel, costLabel, groupTasks, issueLabel, limitLabel, pullRequestLabel, currentCheckLabel, stateTone, taskLabel, totals, visitLabel, waitLabel, whenLabel, windowLabel, workerOf } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
 
 const newTask = (
@@ -145,10 +145,10 @@ const GROUPS: Record<Group, { title: string; icon: LucideIcon; quiet: TaskState;
     icon: LoaderCircleIcon,
     quiet: 'running',
     columns: [
-      { head: 'Stage', className: 'w-[30%]', cell: (task) => stageOf(task) },
+      { head: 'Stage', className: 'w-[30%]', cell: (task, { now }) => stageOf(task, now) },
       { head: 'Worker', className: 'w-[15%]', cell: (task, { stages }) => (task.state === 'running' && task.visit && workerOf(stages, task.visit)) || undefined },
       // Each step of a task is a change, so its last one is when its stage started.
-      { head: 'Time', className: 'w-24', isNumber: true, cell: (task, { now }) => <span title={new Date(task.updatedAt).toLocaleString()}>{waitLabel(now.getTime() - Date.parse(task.updatedAt))}</span> },
+      { head: 'Time', className: 'w-36', isNumber: true, cell: (task, { now }) => <span title={new Date(task.updatedAt).toLocaleString()}>{waitLabel(now.getTime() - Date.parse(task.updatedAt))}</span> },
     ],
   },
   finished: {
@@ -271,7 +271,7 @@ function PullRequestLink({ url }: { url: string }) {
 }
 
 /** The pull request once there is one, with who acts next on it. Before that, the stage. */
-function stageOf(task: TaskSummary): ReactNode | undefined {
+function stageOf(task: TaskSummary, now: Date): ReactNode | undefined {
   if (task.pullRequest && task.state === 'in_review') {
     return (
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -285,7 +285,18 @@ function stageOf(task: TaskSummary): ReactNode | undefined {
     )
   }
   if (task.state === 'blocked') return task.reason && <span className="line-clamp-2 wrap-anywhere">{task.reason}</span>
-  return task.state === 'running' && task.visit ? <span className="wrap-anywhere">{visitLabel(task.visit)}</span> : undefined
+  if (task.state !== 'running' || !task.visit) return undefined
+  const { currentCheck } = task
+  return (
+    <span className="flex flex-col gap-1 wrap-anywhere">
+      {visitLabel(task.visit)}
+      {currentCheck && (
+        <span className="line-clamp-2 text-xs text-muted-foreground">
+          {currentCheckLabel(currentCheck)}: <code className="font-mono">{currentCheck.command}</code>, {waitLabel(now.getTime() - Date.parse(currentCheck.startedAt))}
+        </span>
+      )}
+    </span>
+  )
 }
 
 function Added({ task, now }: { task: TaskSummary; now: Date }) {

@@ -6,7 +6,7 @@ import { isReadyAsked, isRoundAsked, READY_QUESTION, ROUND_QUESTION } from '../.
 import { LiveActivity, PastActivity } from '@/components/activity'
 import { AnswerForm } from '@/components/answer-form'
 import { CancelButton } from '@/components/cancel-button'
-import { ChangedTests, CheckList, ChecksForApproval, FailedChecks, NewTestsResult } from '@/components/checks'
+import { ChangedTests, CheckInProgress, CheckList, ChecksForApproval, FailedChecks, NewTestsResult } from '@/components/checks'
 import { HelpForm } from '@/components/help-form'
 import { Markdown } from '@/components/markdown'
 import { Loading } from '@/components/loading'
@@ -84,6 +84,7 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
         <span>added {whenLabel(summary.createdAt, now)}</span>
       </PageHeader>
       <Outcome task={summary} />
+      {summary.state === 'running' && summary.currentCheck && <CheckInProgress check={summary.currentCheck} now={now} />}
       {data?.waitsFor && <WaitsForCard waitsFor={data.waitsFor} isHeldUp={data.help !== undefined} />}
       {data?.task.state === 'in_review' && <InReview task={data.task} history={data.history} now={now} />}
       {data && <TestsInRounds history={data.history} />}
