@@ -68,3 +68,7 @@ describe('choosing a theme', () => {
     expect(read('index.html')).toContain(`localStorage.getItem('${STORAGE_KEY}')`)
   })
 })
+
+it('makes the main action ember in the dark theme, the orange of waiting on you', () => {
+  expect(values('dark').primary).toBe(values('dark').human)
+})

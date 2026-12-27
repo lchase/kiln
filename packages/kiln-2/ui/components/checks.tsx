@@ -168,7 +168,7 @@ function ChecksThatRan({ history }: { history: HistoryEntry[] }) {
   }
   return (
     <section className="flex flex-col gap-2">
-      <h3 className="text-sm font-semibold">Checks that Kiln ran</h3>
+      <h3 className="text-base font-semibold">Checks that Kiln ran</h3>
       <CheckList results={checks.results} />
       {checks.newTests && <NewTestsResult newTests={checks.newTests} />}
     </section>

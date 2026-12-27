@@ -33,7 +33,7 @@ export function App() {
           {waiting > 0 && (
             <Button asChild variant="ghost" size="sm">
               <Link href="/inbox">
-                Inbox <Badge variant="changes">{waiting}</Badge>
+                Inbox <Badge variant="human" className="rounded-full">{waiting}</Badge>
               </Link>
             </Button>
           )}

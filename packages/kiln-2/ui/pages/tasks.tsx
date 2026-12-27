@@ -16,7 +16,7 @@ import { cn } from '@/lib/utils'
 const newTask = (
   <Button asChild>
     <Link href="/tasks/new">
-      <PlusIcon /> New task
+      <PlusIcon aria-hidden /> New task
     </Link>
   </Button>
 )
@@ -61,7 +61,7 @@ function Totals({ tasks }: { tasks: TaskSummary[] }) {
         <Card key={label} className="gap-1 py-4">
           <CardHeader className="gap-1 px-4">
             <CardDescription>{label}</CardDescription>
-            <CardTitle className="text-2xl">{value}</CardTitle>
+            <CardTitle className={cn('text-2xl tabular-nums', label === 'Waiting on you' && Number(value) > 0 && 'text-human')}>{value}</CardTitle>
           </CardHeader>
         </Card>
       ))}
@@ -118,10 +118,10 @@ function TaskList({ title, tasks }: { title: string; tasks: TaskSummary[] }) {
   const now = useNow(60_000)
   return (
     <section className="flex flex-col gap-3">
-      <h2 className="font-semibold">{title}</h2>
+      <h2 className="text-base font-semibold">{title}</h2>
       <ul className="flex flex-col gap-2 md:hidden">
         {tasks.map((task) => (
-          <li key={task.id} className="flex flex-col gap-2 rounded-lg border bg-card p-4 text-sm">
+          <li key={task.id} className="flex flex-col gap-2 rounded-md border bg-card p-4 text-sm">
             <TaskName task={task} />
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
               <Badge variant={stateTone(task.state)}>{stateLabel(task.state)}</Badge>

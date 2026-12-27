@@ -45,10 +45,10 @@ export function NewTaskPage() {
           <Tabs defaultValue="write" className="gap-4">
             <TabsList aria-label="How to add it">
               <TabsTrigger value="write">
-                <PencilIcon /> Write it here
+                <PencilIcon aria-hidden /> Write it here
               </TabsTrigger>
               <TabsTrigger value="file">
-                <FileTextIcon /> Add a markdown file
+                <FileTextIcon aria-hidden /> Add a markdown file
               </TabsTrigger>
             </TabsList>
             <TabsContent value="write" forceMount className="data-[state=inactive]:hidden">
