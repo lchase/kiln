@@ -1,4 +1,4 @@
-import { needsYou } from '../src/task.js'
+import { isForYou } from '../src/open-pull-request.js'
 import { AppSidebar } from '@/components/app-sidebar'
 import { Loading } from '@/components/loading'
 import { SetupAlert } from '@/components/setup-alert'
@@ -21,7 +21,7 @@ export function App() {
   const sources = useSources()
   const setup = useSetup()
   const troubled = sources.data?.sources.filter(hasProblem).length ?? 0
-  const waiting = tasks?.filter(({ state }) => needsYou(state)).length ?? 0
+  const waiting = tasks?.filter(isForYou).length ?? 0
 
   return (
     <SidebarProvider defaultOpen={wasOpen()}>

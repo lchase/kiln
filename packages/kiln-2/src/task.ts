@@ -295,6 +295,10 @@ export type TaskEvent =
   | { type: 'round.finished'; round: number; commit: string; result: 'pushed' | 'unchanged' | 'stopped'; size?: ChangeSize; testChanges?: TestChanges; answers?: CommentAnswer[] }
   /** Kiln replied to this comment on GitHub, and marked its thread as resolved. */
   | { type: 'pull_request.replied'; comment: number }
+  /** Kiln asks whether the draft is ready for review, as it is with this commit. */
+  | { type: 'pull_request.ready_asked'; commit: string }
+  /** Without `isReady`, it stays a draft, and Kiln asks again once there is another commit. */
+  | { type: 'pull_request.ready_answered'; commit: string; by: string; isReady: boolean }
   /** The threads on lines that are resolved on GitHub, each by its first comment. */
   | { type: 'pull_request.threads'; resolved: number[] }
   /** You work on the pull request yourself. Kiln only looks at it until you hand it back. */

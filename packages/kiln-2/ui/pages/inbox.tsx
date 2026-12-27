@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { ArrowLeftIcon } from 'lucide-react'
 import { allStages, sourcesFor } from '../../src/review.js'
-import { needsHelp, needsYou, pullRequestChecks, type TaskDetails, type TaskSummary } from '../../src/task.js'
+import { isForYou, isReadyAsked, READY_QUESTION, turnOf } from '../../src/open-pull-request.js'
+import { needsHelp, pullRequestChecks, type TaskDetails, type TaskSummary } from '../../src/task.js'
 import { AnswerForm } from '@/components/answer-form'
 import { ChecksForApproval, FailedChecks } from '@/components/checks'
 import { HelpForm } from '@/components/help-form'
@@ -9,6 +10,7 @@ import { Loading } from '@/components/loading'
 import { PageHeader } from '@/components/page-header'
 import { reviewFor, ReviewGlance } from '@/components/review'
 import { Reason } from '@/components/reason'
+import { ReadyForm } from '@/components/ready-form'
 import { ReplyForm } from '@/components/reply-form'
 import { StageFiles } from '@/components/stage-files'
 import { StageOutput } from '@/components/stage-output'
@@ -20,7 +22,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/u
 import { Item } from '@/components/ui/item'
 import { useChanges, useNow, useTask } from '@/lib/api'
 import { Link } from '@/lib/router'
-import { openApproval, openQuestion, openTicket, outputsOf, reasonParts, sourceLabel, stateLabel, waitLabel, whyClosed } from '@/lib/task-view'
+import { CAN_MERGE, openApproval, openQuestion, openTicket, outputsOf, reasonParts, sourceLabel, stateLabel, waitLabel, whyClosed } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
 
 /** The page's answer: how many tasks need you. It is the size of a control, not of the metadata around it. */
@@ -35,7 +37,7 @@ export function InboxPage({ tasks }: { tasks: TaskSummary[] }) {
   // Where each task stood when it was answered here. Until Kiln reports it moved on, it would still look unanswered.
   const [answered, setAnswered] = useState<ReadonlyMap<number, number>>(new Map())
   const waiting = tasks
-    .filter((task) => needsYou(task.state) && answered.get(task.id) !== task.position)
+    .filter((task) => isForYou(task) && answered.get(task.id) !== task.position)
     .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
 
   // The open one stays open when someone else answers it, so it can say so instead of turning into another question.
@@ -64,7 +66,7 @@ export function InboxPage({ tasks }: { tasks: TaskSummary[] }) {
         <Empty className="border">
           <EmptyHeader>
             <EmptyTitle>All answered</EmptyTitle>
-            <EmptyDescription>A task shows up here as soon as it has a question for you, fails or gets stuck.</EmptyDescription>
+            <EmptyDescription>A task shows up here as soon as it has a question for you, fails, gets stuck or can be merged.</EmptyDescription>
           </EmptyHeader>
         </Empty>
       )}
@@ -85,7 +87,7 @@ export function InboxPage({ tasks }: { tasks: TaskSummary[] }) {
                     <span className="flex justify-between gap-3 text-xs">
                       <span className={cn('line-clamp-2 min-w-0 font-semibold wrap-anywhere', needsHelp(task.state) ? 'text-destructive' : 'text-changes')}>
                         {needsHelp(task.state) && `${stateLabel(task.state)}: `}
-                        {task.reason && reasonParts(task.reason).words}
+                        {task.turn?.canMerge ? CAN_MERGE : task.reason && reasonParts(task.reason).words}
                       </span>
                       <span className="shrink-0 text-muted-foreground">{waitedFor(task, now)}</span>
                     </span>
@@ -148,15 +150,17 @@ function Question({ task, now, onAnswered }: { task: TaskSummary; now: Date; onA
   const approval = openApproval(data)
   const asked = openQuestion(data)
   const unready = openTicket(data)
+  const isReady = isReadyAsked(data.task, data.history)
+  const { canMerge } = turnOf(data.task, data.history) ?? {}
   return (
     <Card className="min-w-0">
       <CardHeader>
-        <CardTitle className="text-base leading-snug wrap-anywhere">{(approval ?? asked)?.question ?? (unready ? UNREADY_TITLE : data.help ? HELP_TITLES[data.task.state] : 'This no longer needs you')}</CardTitle>
+        <CardTitle className="text-base leading-snug wrap-anywhere">{(approval ?? asked)?.question ?? (isReady ? READY_QUESTION : canMerge ? CAN_MERGE : unready ? UNREADY_TITLE : data.help ? HELP_TITLES[data.task.state] : 'This no longer needs you')}</CardTitle>
         <CardDescription>
           <Link href={`/tasks/${task.id}`} className="underline underline-offset-4">
             {task.title}
           </Link>
-          {(approval || asked || unready || data.help) && ` · waiting for ${waitedFor(task, now)}`}
+          {(approval || asked || unready || isReady || canMerge || data.help) && ` · waiting for ${waitedFor(task, now)}`}
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-5">
@@ -177,6 +181,17 @@ function Question({ task, now, onAnswered }: { task: TaskSummary; now: Date; onA
           </>
         ) : asked ? (
           <ReplyForm key={asked.visit} taskId={task.id} asked={asked} canEnd onAnswered={onAnswered} />
+        ) : isReady ? (
+          <ReadyForm key={data.task.position} details={data} canEnd onAnswered={onAnswered} />
+        ) : canMerge ? (
+          <>
+            <p className="text-sm">It is approved, GitHub's checks have passed, and no thread waits for an answer. Merge it on GitHub, and Kiln finishes the task.</p>
+            <Button asChild className="self-end">
+              <a href={data.task.pullRequest} target="_blank" rel="noreferrer">
+                Open it on GitHub
+              </a>
+            </Button>
+          </>
         ) : unready ? (
           <TicketForm key={unready.visit} task={task} unready={unready} canEnd onAnswered={onAnswered} />
         ) : data.help ? (

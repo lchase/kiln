@@ -88,6 +88,13 @@ describe('the Tasks page', () => {
     expect(groups(markup).get('Needs you')).toContain('Approve the plan?')
   })
 
+  it('puts a pull request that waits only for your merge under Needs you, and says so', () => {
+    const markup = page([task(1, 'in_review', { pullRequest: 'https://github.com/me/app/pull/3', turn: { who: 'you', why: '', canMerge: true } })])
+    expect([...groups(markup).keys()]).toEqual(['Needs you'])
+    expect(groups(markup).get('Needs you')).toContain('You can merge the pull request')
+    expect(markup).toMatch(/text-human[^>]*>1 needs you</)
+  })
+
   it("shows each source's daily limit in the line under the title, even with no tasks", () => {
     const source = { name: 'github', title: 'GitHub issues', addedToday: 6, newTasksPerDay: 15, held: 0 } as SourceStatus
     const limited = (more: Partial<SourceStatus> = {}) => renderToStaticMarkup(<TasksPage tasks={[]} sources={[{ ...source, ...more }]} />)
