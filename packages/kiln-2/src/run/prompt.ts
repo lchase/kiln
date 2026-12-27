@@ -76,7 +76,8 @@ export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, histor
         `Leave your changes in this folder. The same stage goes on with the answer.`,
     stage.outputs && `## What to produce\n\n${stage.outputs}`,
     stage.files &&
-      `## Files to hand over\n\n${stage.files}\n\nPut them in \`${HANDOVER}/\` at the top of this folder, with names that say what they show. ` +
+      `## Files to hand over\n\n${stage.files}\n\nPut them in \`${HANDOVER}/\` at the top of the worktree, with names that say what they show. Kiln looks in no other folder. ` +
+        `This gives its full path, wherever you are: \`echo "$(git rev-parse --show-toplevel)/${HANDOVER}"\`. ` +
         `Kiln takes them from there, and they don't become part of the change.`,
     stage.ticket &&
       `## A ticket that isn't ready\n\nPut each thing that is missing in \`${stage.ticket.missing.text}\`, in one short sentence that says what to add. Only list what would stop the work. ` +

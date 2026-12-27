@@ -14,12 +14,13 @@ mkdirSync(path.join(worktree, 'src'))
 writeFileSync(path.join(worktree, 'src', 'main.ts'), 'one\ntwo\n')
 symlinkSync('/etc/hosts', path.join(worktree, 'src', 'hosts'))
 
-const claims = (raw: RawCheck, output: Record<string, unknown>, more: { changed?: string[]; handedOver?: string[]; history?: object[] } = {}) =>
+const claims = (raw: RawCheck, output: Record<string, unknown>, more: { changed?: string[]; handedOver?: string[]; misplaced?: string[]; history?: object[] } = {}) =>
   falseClaims({ checks: [parseCheck(raw)] } as WorkStage, output, {
     ticket: 'Fix the export\n- [ ] It saves a **CSV\n  file**, named `export.csv`.',
     worktree,
     changed: () => Promise.resolve(more.changed ?? []),
     handedOver: () => more.handedOver ?? [],
+    misplaced: () => Promise.resolve(more.misplaced ?? []),
     history: (more.history ?? []) as HistoryEntry[],
   })
 
@@ -78,7 +79,7 @@ describe('quoted', () => {
   const ticket = (...texts: string[]) => ({ ticket: { criteria: texts.map((text) => ({ text })) } })
   const quoted = (output: Record<string, unknown>) =>
     falseClaims({ checks: [{ kind: 'quoted', field: { text: 'ticket.criteria.text', output: 'ticket', path: ['criteria', 'text'] } }] } as unknown as WorkStage, output, {
-      ticket: 'Fix the export\n- [ ] It saves a **CSV\n  file**, named `export.csv`.', worktree, changed: async () => [], handedOver: () => [], history: [],
+      ticket: 'Fix the export\n- [ ] It saves a **CSV\n  file**, named `export.csv`.', worktree, changed: async () => [], handedOver: () => [], misplaced: () => Promise.resolve([]), history: [],
     })
 
   it('takes the words of the ticket, whatever their layout', async () => {
@@ -96,6 +97,16 @@ it('looks for files among those that were handed over', async () => {
   const output = { proof: { entries: [{ files: ['a.png', '.kiln-files/b.png'] }, { files: ['c.png'] }] } }
   expect(await claims({ handedOver: 'proof.entries.files' }, output, { handedOver: ['a.png', 'b.png'] })).toEqual([
     'proof.entries.files has "c.png", but there is no such file in .kiln-files/.',
+  ])
+})
+
+it('says where a file to hand over is when it is in the wrong folder', async () => {
+  const output = { proof: { files: ['a.png', 'app/.kiln-files/b.png', 'c.png'] } }
+  const misplaced = ['app/.kiln-files/a.png', 'app/.kiln-files/b.png']
+  expect(await claims({ handedOver: 'proof.files' }, output, { misplaced })).toEqual([
+    expect.stringContaining('It is at "app/.kiln-files/a.png". Move it to .kiln-files/ at the top'),
+    expect.stringContaining('It is at "app/.kiln-files/b.png". Move it to .kiln-files/ at the top'),
+    'proof.files has "c.png", but there is no such file in .kiln-files/.',
   ])
 })
 

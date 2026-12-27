@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { BRANCH_PREFIX } from '../settings.js'
-import { changedFiles, clearAll, commitAll, mergeInto, moveTo, readAuthor, restoreGitFile, SAFE_GIT, tryMerge, type Author } from './commit.js'
+import { changedFiles, clearAll, commitAll, mergeInto, misplacedFiles, moveTo, readAuthor, restoreGitFile, SAFE_GIT, tryMerge, type Author } from './commit.js'
 import { stopProcessesWith } from './process-tree.js'
 import { changedFilesBetween, diffOf } from './diff.js'
 import { findOldCode, putBack, type OldCode } from './new-tests.js'
@@ -140,6 +140,11 @@ export class Repositories {
   /** The files in a worktree that differ from the commit `since`. */
   async changes(repo: string, worktree: string, since: string): Promise<string[]> {
     return changedFiles(this.#copyOf(repo), worktree, since)
+  }
+
+  /** The files to hand over that aren't at the top of a worktree. */
+  async misplaced(repo: string, worktree: string): Promise<string[]> {
+    return misplacedFiles(this.#copyOf(repo), worktree)
   }
 
   /** What happened to the tests between two commits. It never throws, because the work is done by then. */

@@ -5,6 +5,9 @@ import type { StageFile } from '../task.js'
 /** Where an agent leaves files that aren't part of the change, at the top of its worktree. */
 export const HANDOVER = '.kiln-files'
 
+/** Whether a file is in such a folder, also when an agent made it further down by mistake. */
+export const isHandover = (name: string): boolean => name.split('/').includes(HANDOVER)
+
 const MAX_FILES = 100
 const MAX_FILE_MB = 10
 const MAX_ALL_MB = 50

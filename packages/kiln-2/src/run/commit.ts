@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { promisify } from 'node:util'
+import { HANDOVER, isHandover } from './files.js'
 import { stopProcessesWith } from './process-tree.js'
 
 /*
@@ -15,6 +16,9 @@ import { stopProcessesWith } from './process-tree.js'
 const NO_SETTINGS = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0' }
 const SAFE = ['core.hooksPath=/dev/null', 'core.fsmonitor=false', 'core.attributesFile=/dev/null', 'commit.gpgSign=false', 'gc.auto=0', 'maintenance.auto=false']
 export const SAFE_GIT = { env: NO_SETTINGS, args: SAFE.flatMap((setting) => ['-c', setting]) }
+
+/** Every folder for files to hand over, at any depth. */
+const HANDOVERS = [`:(top,glob)**/${HANDOVER}`, `:(top,glob)**/${HANDOVER}/**`]
 
 export interface Author {
   name: string
@@ -59,7 +63,8 @@ export function restoreGitFile(copy: string, worktree: string): void {
   writeFileSync(file, text, { flag: 'wx' })
 }
 
-/** Commits everything that changed in the worktree. Gives the branch's newest commit, also when nothing changed. */
+/** Commits everything that changed in the worktree, and deletes new files that were only to be handed over. Gives the
+ * branch's newest commit, also when nothing changed. */
 export async function commitAll(copy: string, worktree: string, message: string, author: Author): Promise<string> {
   const gitDir = gitDirOf(copy, worktree)
   const place = `--git-dir=${gitDir}`
@@ -81,6 +86,9 @@ export async function commitAll(copy: string, worktree: string, message: string,
     }
   }
   const list = async (...args: string[]) => (await git('ls-files', '-z', ...args)).split('\0').filter(Boolean)
+
+  // Kiln took those at the top already. Any others are in a folder where it doesn't look, and are no part of the change.
+  await git('clean', '--quiet', '-ffd', '--', ...HANDOVERS)
 
   // Git lists a repository that it doesn't know yet as a folder, and one that it knows with this mode.
   const unknown = (await list('--others', '--exclude-standard')).filter((name) => name.endsWith('/'))
@@ -160,7 +168,7 @@ async function gitIn(copy: string, worktree: string, ...args: string[]): Promise
   return stdout.trim()
 }
 
-/** The files that differ from the commit `since`, new and deleted ones too. */
+/** The files that differ from the commit `since`, new and deleted ones too, but not new ones that are only handed over. */
 export async function changedFiles(copy: string, worktree: string, since: string): Promise<string[]> {
   const place = [`--git-dir=${gitDirOf(copy, worktree)}`, `--work-tree=${worktree}`]
   const list = async (...args: string[]) => {
@@ -169,7 +177,13 @@ export async function changedFiles(copy: string, worktree: string, since: string
     return stdout.split('\0').filter(Boolean)
   }
   const known = await list('diff', '--name-only', '--no-renames', '--ignore-submodules=all', '-z', since, '--')
-  return [...known, ...(await list('ls-files', '-z', '--others', '--exclude-standard'))]
+  return [...known, ...(await list('ls-files', '-z', '--others', '--exclude-standard')).filter((name) => !isHandover(name))]
+}
+
+/** New files to hand over that an agent put in a folder further down, where Kiln doesn't take them. */
+export async function misplacedFiles(copy: string, worktree: string): Promise<string[]> {
+  const names = await gitIn(copy, worktree, 'ls-files', '-z', '--others', '--', ...HANDOVERS)
+  return names.split('\0').filter((name) => name !== '' && !name.startsWith(`${HANDOVER}/`))
 }
 
 /** Kiln can have been stopped while git worked. Agents can't write there, so a lock is never one of theirs. */

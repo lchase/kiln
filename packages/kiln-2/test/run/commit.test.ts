@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { commitAll, restoreGitFile } from '../../src/run/commit.js'
+import { changedFiles, commitAll, misplacedFiles, restoreGitFile } from '../../src/run/commit.js'
 
 const AUTHOR = { name: 'Ann', email: 'ann@example.com' }
 
@@ -52,6 +52,21 @@ describe('commits of what an agent wrote', () => {
     await commit()
     expect(git(copy, 'ls-tree', '--name-only', '-r', 'kiln2/1').split('\n')).toEqual(['.gitignore', 'src/new.ts'])
     expect(await commit()).toBe(git(copy, 'rev-parse', 'kiln2/1'))
+  })
+
+  it('leaves out files to hand over, in whatever folder they are', async () => {
+    const before = git(copy, 'rev-parse', 'kiln2/1')
+    for (const name of ['.kiln-files/top.png', 'app/.kiln-files/a.png', 'app/src/.kiln-files/deep/b.mjs']) write(name, 'x\n')
+    expect((await misplacedFiles(copy, worktree)).sort()).toEqual(['app/.kiln-files/a.png', 'app/src/.kiln-files/deep/b.mjs'])
+    expect(await changedFiles(copy, worktree, before)).toEqual([])
+    expect(await commit()).toBe(before)
+    expect(existsSync(path.join(worktree, 'app', '.kiln-files'))).toBe(false)
+
+    write('app/.kiln-files/a.png', 'x\n')
+    write('app/new.ts', 'x\n')
+    expect(await changedFiles(copy, worktree, before)).toEqual(['app/new.ts'])
+    expect(git(copy, 'show', '--format=', '--name-only', await commit())).toBe('app/new.ts')
+    expect(existsSync(path.join(worktree, 'app', '.kiln-files'))).toBe(false)
   })
 
   it.each([
