@@ -282,7 +282,9 @@ describe('TaskRunner with several outputs and files', () => {
     const runs = path.join(k.home, 'tasks', String(id), 'runs')
     const sessions = path.join(runs, readdirSync(runs)[0]!, 'sessions')
     mkdirSync(sessions)
-    writeFileSync(path.join(sessions, 'work.jsonl'), '{"type":"system","subtype":"init","model":"claude-opus","claude_code_version":"2.1.0"}\n')
+    writeFileSync(path.join(sessions, 'work.jsonl'), '{"type":"system","subtype":"init","model":"claude-opus","claude_code_version":"2.1.0"}\n{"type":"assistant","message":{"content":[{"type":"text","text":"Uses ghp_abcdefghijklmnopqrstuvwxyz"}]}}\n')
+    expect(k.runner.activityOf(k.store.get(id)!, 'build#1')).toMatchObject({ phase: 'working', lines: [{ text: 'Uses [redacted]', isSaid: true }] })
+    expect(k.runner.activityOf(k.store.get(id)!, 'build#2')).toBeUndefined()
     writeFileSync(path.join(k.worktree(id), 'release'), '')
     await k.runner.idle()
 

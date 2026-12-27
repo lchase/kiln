@@ -1,7 +1,7 @@
 // How tasks read on the page. No React in here, so tests can call it directly.
 import {
-  ANSWERED, checkLabel, nameLabel, needsYou, type HistoryEntry, type MainNews, type SourceStatus, type StageFile, type StageSummary, type Task, type TaskDetails, type TaskState, type TaskSummary,
-  type Usage,
+  ANSWERED, checkLabel, isFinal, nameLabel, needsYou, type HistoryEntry, type MainNews, type SourceStatus, type StageFile, type StageSummary, type Task, type TaskDetails, type TaskState, type TaskSummary,
+  type Usage, type VisitActivity,
   newTestsLabel,
 } from '../../src/task.js'
 
@@ -280,14 +280,14 @@ export function pathOf({ stages, history, task }: TaskDetails, now: Date): PathS
   ]
 }
 
-/** The step to show first: the one that needs you, or else the last one that has something to show. */
+/** The step to show first: the one that needs you, or the one at work, or else the last one that has something to show. */
 export function stepToShow(steps: PathStep[], details: TaskDetails): PathStep | undefined {
   const { history, help } = details
   const wanted = openApproval(details)?.about ?? openQuestion(details)?.visit ?? openTicket(details)?.visit ?? help?.visit
   // A visit to a group has no step of its own, only the visits inside it.
   const within = wanted && (steps.find(({ key }) => key === wanted) ?? steps.findLast(({ key }) => key.startsWith(`${wanted}/`)))
   const hasResult = ({ key }: PathStep) => history.some((entry) => (entry.type === 'visit.finished' || entry.type === 'visit.failed') && entry.visit === key)
-  return within || (steps.findLast(hasResult) ?? steps.find(({ state }) => state !== 'later'))
+  return within || steps.find(({ key, state }) => state === 'now' && history.some((entry) => entry.type === 'visit.started' && entry.visit === key)) || (steps.findLast(hasResult) ?? steps.find(({ state }) => state !== 'later'))
 }
 
 /** What happened during one step, apart from its start, its end and what it produced. */
@@ -295,6 +295,14 @@ export const eventsOf = (history: HistoryEntry[], key: string): HistoryEntry[] =
   history.filter((entry) => 'visit' in entry && entry.visit === key && !SHOWN_ELSEWHERE.includes(entry.type))
 
 const SHOWN_ELSEWHERE: HistoryEntry['type'][] = ['visit.started', 'visit.finished', 'checks.started', 'checks.finished']
+
+/** One line on what is going on in a running stage. */
+export function phaseLabel({ phase, lastAt }: VisitActivity, now: Date): string {
+  if (phase === 'setup') return "The repository's own setup runs first, before the agent starts."
+  if (phase === 'starting' || !lastAt) return 'The agent is being started.'
+  const quiet = now.getTime() - Date.parse(lastAt)
+  return quiet < 60_000 ? 'The agent is at work.' : `The agent is at work, but nothing new has come from it for ${durationLabel(quiet)}. A long command can take a while.`
+}
 
 export const TABS = ['review', 'stages', 'ticket', 'history', 'details'] as const
 export type Tab = (typeof TABS)[number]
@@ -357,6 +365,33 @@ export function mainLabel({ branch, commits, conflicts }: MainNews): { title: st
   const title = `${branch} has ${commits === 1 ? '1 new commit' : `${commits} new commits`} since this work was done`
   if (conflicts.length > 0) return { title, text: `What is new conflicts with it in ${listLabel(conflicts)}. If you approve now, the work goes back to fit both together, and you are asked again.` }
   return { title, text: 'If you approve now, Kiln merges what is new first and runs the checks again. If those fail, the work goes back and you are asked again.' }
+}
+
+/** A reason in words, and below an empty line what a command printed. */
+export function reasonParts(reason: string): { words: string; printed?: string } {
+  const [words = '', ...rest] = reason.split('\n\n')
+  const printed = rest.join('\n\n').trim()
+  return printed ? { words, printed } : { words }
+}
+
+/** The history without lines that a later one makes useless: once something has ended, that says it all. */
+export function historyLines(history: HistoryEntry[]): HistoryEntry[] {
+  const hasEnded = (visit: string, ends: HistoryEntry['type'][]) => history.some((other) => 'visit' in other && other.visit === visit && ends.includes(other.type))
+  return history.filter((entry) => {
+    if (entry.type === 'visit.started') return entry.because !== undefined || !hasEnded(entry.visit, ['visit.finished', 'visit.failed', 'visit.refused', 'question.asked', 'ticket.unready'])
+    if (entry.type === 'checks.started') return !hasEnded(entry.visit, ['checks.finished', 'checks.failed'])
+    return describeEntry(entry) !== undefined
+  })
+}
+
+/** Tasks that still have something ahead of them, and those that are over. */
+export function splitTasks(tasks: TaskSummary[]): { open: TaskSummary[]; over: TaskSummary[] } {
+  const rank = ({ state }: TaskSummary) => (needsYou(state) ? 0 : state === 'running' ? 1 : 2)
+  return {
+    // What needs you comes first. The rest keeps its order.
+    open: tasks.filter(({ state }) => !isFinal(state)).sort((a, b) => rank(a) - rank(b)),
+    over: tasks.filter(({ state }) => isFinal(state)),
+  }
 }
 
 /** One line of the task's history: who, and what happened. Undefined for what another line already says. */

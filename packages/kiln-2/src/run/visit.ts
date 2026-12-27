@@ -17,9 +17,9 @@ const AGENT_TOOL = 'Task'
 export const MAX_HELPERS = 8
 /** Whether the stage uses any skill, also when that is only the one that starts it. */
 export const mayStartAgents = (stage: WorkStage): boolean => stage.lead !== undefined || stage.skills.length > 0
-const STEP = 'work'
+export const STEP = 'work'
 const OUTPUT = 'output'
-const SETUP = 'setup'
+export const SETUP = 'setup'
 /** What a stage without a defined output gives. */
 export const TEXT = 'text'
 

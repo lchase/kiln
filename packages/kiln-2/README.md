@@ -100,12 +100,14 @@ process died, for example because the computer restarted, fails its task with th
 
 - **Inbox** has everything that waits for you: approvals, questions from agents, tickets that lack something, and tasks
   that failed or are stuck. The number beside it says how many there are.
-- **Tasks** lists all tasks, newest first, with what each has cost so far. You add one here.
+- **Tasks** lists the tasks that aren't finished, those that need you first, and below them the finished ones with their
+  pull requests. It also shows what each has cost so far. You add one here.
 - **A task's own page** has what needs you at the top, and these tabs below it:
   - *Review*: once files were changed, what you need to judge the work: the proof for each criterion, what reviews found,
     the checks, [how risky it looks](FACTORY.md#the-risk-label), and every changed file. It opens first when
     [finished work](FACTORY.md#reviewing-finished-work) waits for your approval.
-  - *Stages*: each stage so far and the ones to come. Pick one to read what it produced, open its files and see how
+  - *Stages*: each stage so far and the ones to come. While one runs, you see [what its agent is
+    doing](#watching-an-agent). Pick one to read what it produced, open its files and see how
     the repository's checks went, and whether [the new tests fail without the change](FACTORY.md#when-new-tests-show-nothing),
     as they should. An approval also names tests that the change
     [removed or skipped](FACTORY.md#when-the-change-touches-the-tests).
@@ -114,6 +116,17 @@ process died, for example because the computer restarted, fails its task with th
   - *Run details*: the models and tool versions that each stage really ran with, how many agents it started itself, the
     branch, and the version of the factory.
 - **Sources** shows whether Kiln can read your GitHub issues, and which ones it left out and why.
+
+### Watching an agent
+
+While a stage runs, its page shows what the agent says, the files it reads and changes, and the commands it runs, a few
+seconds after they happen. Open a command to see the end of what it printed. "helper" marks what was done by an agent that
+this one started itself. When nothing new has come for a minute, the page says for how long. That is normal during a long
+command, but it can also mean that the agent hangs. **Cancel task** stops it.
+
+Once the stage has ended, the same list is under "What the agent did". It holds the newest 500 lines. The whole record
+is in `tasks/<number>/runs/` in [Kiln's home folder](#kilns-home-folder). Passwords and tokens are taken out of what the
+page shows, but not out of that record.
 
 ## Settings
 
