@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { PlusIcon } from 'lucide-react'
 import type { TaskSummary } from '../../src/task.js'
 import { PageHeader } from '@/components/page-header'
 import { Badge } from '@/components/ui/badge'
@@ -12,7 +13,9 @@ import { costLabel, pullRequestLabel, sourceLabel, splitTasks, stateLabel, state
 
 const newTask = (
   <Button asChild>
-    <Link href="/tasks/new">New task</Link>
+    <Link href="/tasks/new">
+      <PlusIcon /> New task
+    </Link>
   </Button>
 )
 
@@ -103,22 +106,25 @@ function TaskList({ title, tasks }: { title: string; tasks: TaskSummary[] }) {
       </ul>
       <Card className="overflow-hidden py-0 max-md:hidden">
         <CardContent className="px-0">
-          <Table className="min-w-3xl">
+          <Table className="min-w-3xl table-fixed">
             <TableHeader>
               <TableRow>
-                {['Task', 'Source', 'Status', 'Where it is', 'Added'].map((name) => (
-                  <TableHead key={name}>{name}</TableHead>
-                ))}
-                <TableHead className="text-right">Cost</TableHead>
+                {/* Fixed widths, so that the columns of both tables line up. */}
+                <TableHead>Task</TableHead>
+                <TableHead className="w-[21%]">Source</TableHead>
+                <TableHead className="w-28">Status</TableHead>
+                <TableHead className="w-[17%]">Where it is</TableHead>
+                <TableHead className="w-24">Added</TableHead>
+                <TableHead className="w-24 text-right">Cost</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {tasks.map((task) => (
                 <TableRow key={task.id}>
-                  <TableCell className="w-2/5">
+                  <TableCell>
                     <TaskName task={task} />
                   </TableCell>
-                  <TableCell>{sourceLabel(task)}</TableCell>
+                  <TableCell className="wrap-anywhere">{sourceLabel(task)}</TableCell>
                   <TableCell>
                     <Badge variant={stateTone(task.state)}>{stateLabel(task.state)}</Badge>
                   </TableCell>

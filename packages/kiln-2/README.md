@@ -297,8 +297,14 @@ It can run next to today's Kiln. The two share no code and no data:
 
 Node.js >= 22.13, for its built-in SQLite. Node 22 prints a warning that SQLite is experimental.
 
+## The page's parts
+
+The page is built from [shadcn/ui](https://ui.shadcn.com) parts, which are in `ui/components/ui/`. Use those instead of the
+browser's own select, checkbox, fold-out or dialog, which look different in each browser and ignore the theme. A test checks
+this. To add a part, run `npx shadcn@latest add <name>` in `packages/kiln-2`. Icons come from `lucide-react`.
+
 ## Themes
 
-The page uses shadcn/ui and Tailwind. Each file in `ui/themes/` is one theme and shows up in the theme picker under its
+The page uses Tailwind. Each file in `ui/themes/` is one theme and shows up in the theme picker under its
 file name. To add one, copy a file, rename its `[data-theme='…']`, and change the values. Tests check that it sets every
 value and that text is readable on it. Components use the named values, such as `bg-card`, and never a fixed color.

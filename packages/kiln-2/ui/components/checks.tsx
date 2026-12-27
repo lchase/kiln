@@ -1,6 +1,8 @@
 import { checkLabel, checksOf, newTestsLabel, testChangesOf, type CheckResult, type HistoryEntry, type NewTests, type TestLine } from '../../src/task.js'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import type { ReactNode } from 'react'
+import { Fold } from '@/components/fold'
+import { Printed } from '@/components/printed'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 
 /** How the repository's own commands went. The output of those that failed is open. */
@@ -9,15 +11,18 @@ export function CheckList({ results }: { results: CheckResult[] }) {
     <ul className="flex flex-col gap-2">
       {results.map((result) => (
         <li key={result.command} className="min-w-0">
-          <details open={result.exitCode !== 0} className="rounded-md border px-3 py-2 text-sm">
-            <summary className="cursor-pointer">
-              <code className="font-mono text-xs wrap-anywhere">{result.command}</code>{' '}
-              <Badge variant={result.exitCode === 0 ? 'pass' : 'destructive'}>{checkLabel(result)}</Badge>
-            </summary>
-            <pre className="mt-2 max-h-96 overflow-auto font-mono text-xs wrap-anywhere whitespace-pre-wrap" tabIndex={0}>
-              {result.output || 'It printed nothing.'}
-            </pre>
-          </details>
+          <Fold
+            isFramed
+            startsOpen={result.exitCode !== 0}
+            title={
+              <>
+                <code className="font-mono text-xs">{result.command}</code>
+                <Badge variant={result.exitCode === 0 ? 'pass' : 'destructive'}>{checkLabel(result)}</Badge>
+              </>
+            }
+          >
+            <Printed text={result.output} className="rounded-t-none border-t" />
+          </Fold>
         </li>
       ))}
     </ul>
@@ -41,14 +46,16 @@ export function NewTestsResult({ newTests }: { newTests: NewTests }) {
       <AlertDescription className="flex flex-col gap-2">
         <p className="wrap-anywhere">{newTestsLabel(newTests)}</p>
         {results.map(({ command, output, exitCode }) => (
-          <details key={command} className="w-full min-w-0">
-            <summary className="cursor-pointer wrap-anywhere">
-              <code className="font-mono text-xs">{command}</code> without this change: {checkLabel({ command, output, exitCode })}
-            </summary>
-            <pre className="mt-2 max-h-96 overflow-auto font-mono text-xs wrap-anywhere whitespace-pre-wrap text-foreground" tabIndex={0}>
-              {output || 'It printed nothing.'}
-            </pre>
-          </details>
+          <Fold
+            key={command}
+            title={
+              <span>
+                <code className="font-mono text-xs">{command}</code> without this change: {checkLabel({ command, output, exitCode })}
+              </span>
+            }
+          >
+            <Printed text={output} className="mt-2" />
+          </Fold>
         ))}
       </AlertDescription>
     </Alert>

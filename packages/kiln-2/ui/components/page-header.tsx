@@ -1,4 +1,7 @@
 import type { ReactNode } from 'react'
+import { ArrowLeftIcon } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Link } from '@/lib/router'
 
 export function PageHeader({ title, above, children, actions }: { title: string; above?: ReactNode; children?: ReactNode; actions?: ReactNode }) {
   return (
@@ -10,5 +13,15 @@ export function PageHeader({ title, above, children, actions }: { title: string;
       </div>
       <div className="flex flex-wrap items-center gap-2">{actions}</div>
     </header>
+  )
+}
+
+export function BackLink() {
+  return (
+    <Button asChild variant="ghost" size="sm" className="-ml-2.5 self-start">
+      <Link href="/">
+        <ArrowLeftIcon /> Tasks
+      </Link>
+    </Button>
   )
 }

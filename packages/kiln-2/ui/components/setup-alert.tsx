@@ -1,4 +1,5 @@
 import type { SetupProblem } from '../../src/task.js'
+import { Printed } from '@/components/printed'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 
 /** Why no task starts on this computer, and what to do about it. */
@@ -11,7 +12,7 @@ export function SetupAlert({ problems }: { problems: SetupProblem[] }) {
         {problems.map(({ problem, fix }) => (
           <div key={problem} className="flex min-w-0 flex-col gap-2">
             <p>{problem}</p>
-            {fix && <pre className="rounded-md bg-muted p-3 font-mono text-xs wrap-anywhere whitespace-pre-wrap text-foreground">{fix}</pre>}
+            {fix && <Printed text={fix} />}
           </div>
         ))}
         <p>Kiln looks again every minute.</p>

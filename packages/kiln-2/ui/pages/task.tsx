@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { CheckIcon, CircleDotIcon, CircleIcon, LoaderCircleIcon, XIcon, type LucideIcon } from 'lucide-react'
 import { isFinal, needsHelp, type HistoryEntry, type Task, type TaskDetails, type TaskSummary } from '../../src/task.js'
 import { sourcesFor } from '../../src/review.js'
 import { LiveActivity, PastActivity } from '@/components/activity'
@@ -7,7 +8,8 @@ import { CancelButton } from '@/components/cancel-button'
 import { CheckList, ChecksForApproval, NewTestsResult } from '@/components/checks'
 import { HelpForm } from '@/components/help-form'
 import { Markdown } from '@/components/markdown'
-import { PageHeader } from '@/components/page-header'
+import { Loading } from '@/components/loading'
+import { BackLink, PageHeader } from '@/components/page-header'
 import { reviewFor, ReviewGlance, ReviewTab } from '@/components/review'
 import { Reason } from '@/components/reason'
 import { ReplyForm } from '@/components/reply-form'
@@ -20,7 +22,6 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useChanges, useNow, useTask } from '@/lib/api'
-import { Link } from '@/lib/router'
 import {
   costLabel, describeEntry, durationLabel, eventsOf, filesOf, historyLines, openApproval, openQuestion, openTicket, outputsOf, pathOf, pullRequestLabel, ranWith, sourceLabel,
   stateLabel, stateTone, stepToShow, TABS, tabIn, tokensLabel, visitLabel, whenLabel, type PathStep, type Tab,
@@ -44,9 +45,7 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
       <PageHeader
         title={summary.title}
         above={
-          <Link href="/" className="text-sm hover:underline">
-            ← Tasks
-          </Link>
+          <BackLink />
         }
         actions={!isFinal(summary.state) && !data?.help && <CancelButton id={summary.id} />}
       >
@@ -122,7 +121,8 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
-      {data && <TaskTabs key={isReview ? approval.visit : 'task'} details={data} summary={summary} now={now} about={isReview ? approval.about : undefined} isReview={isReview} picked={picked} onPick={isReview ? pick : undefined} />}
+      {!data && !error && <Loading />}
+      {data && <TaskTabs key={isReview ? `tabs ${approval.visit}` : 'task'} details={data} summary={summary} now={now} about={isReview ? approval.about : undefined} isReview={isReview} picked={picked} onPick={isReview ? pick : undefined} />}
     </>
   )
 }
@@ -170,14 +170,17 @@ function TaskTabs({ details, summary, now, isReview, about, picked, onPick }: Ta
     setTab(tabIn(search) ?? first)
   }
   return (
-    <Tabs value={tab} onValueChange={show}>
-      <TabsList aria-label="About this task">
-        {tabs.map((name) => (
-          <TabsTrigger key={name} value={name}>
-            {TAB_NAMES[name]}
-          </TabsTrigger>
-        ))}
-      </TabsList>
+    <Tabs value={tab} onValueChange={show} className="gap-4">
+      {/* On a phone the names don't fit, so they scroll. */}
+      <div className="overflow-x-auto border-b pb-0.5">
+        <TabsList variant="line" aria-label="About this task">
+          {tabs.map((name) => (
+            <TabsTrigger key={name} value={name}>
+              {TAB_NAMES[name]}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </div>
       <TabsContent value="review">
         <ReviewTab details={details} about={about} picked={picked} onPick={onPick} />
       </TabsContent>
@@ -218,11 +221,11 @@ function Outcome({ task: { state, reason } }: { task: Pick<Task, 'state' | 'reas
   )
 }
 
-const DOTS: Record<PathStep['state'], string> = {
-  done: 'bg-pass',
-  now: 'bg-primary ring-4 ring-primary/30',
-  failed: 'bg-destructive',
-  later: 'border-2 border-input',
+const STEP_ICONS: Record<PathStep['state'], { icon: LucideIcon; color: string }> = {
+  done: { icon: CheckIcon, color: 'text-pass' },
+  now: { icon: LoaderCircleIcon, color: 'text-live' },
+  failed: { icon: XIcon, color: 'text-destructive' },
+  later: { icon: CircleIcon, color: 'text-muted-foreground opacity-60' },
 }
 const STEP_NAMES: Record<PathStep['state'], string> = { done: 'done', now: 'now', failed: 'did not finish', later: 'not yet' }
 
@@ -235,13 +238,13 @@ function Stages({ details, now }: { details: TaskDetails; now: Date }) {
   if (!open) return <p className="text-sm text-muted-foreground">{details.task.state === 'queued' ? 'It waits for its turn. You can follow its stages here once it starts.' : 'No stage has started.'}</p>
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-[16rem_minmax(0,1fr)]">
-      <Path steps={steps} open={open.key} onOpen={setPicked} />
+      <Path steps={steps} open={open.key} isRunning={details.task.state === 'running'} onOpen={setPicked} />
       <StepCard key={open.key} step={open} details={details} now={now} />
     </div>
   )
 }
 
-function Path({ steps, open, onOpen }: { steps: PathStep[]; open: string; onOpen: (key: string) => void }) {
+function Path({ steps, open, isRunning, onOpen }: { steps: PathStep[]; open: string; isRunning: boolean; onOpen: (key: string) => void }) {
   const list = useRef<HTMLOListElement>(null)
   // On a phone the path is one row, wider than the screen. `scrollIntoView` would move the whole page too.
   useEffect(() => {
@@ -252,28 +255,32 @@ function Path({ steps, open, onOpen }: { steps: PathStep[]; open: string; onOpen
     <ol ref={list} aria-label="Path" className="relative flex min-w-0 gap-1 overflow-x-auto p-1 lg:flex-col lg:overflow-visible">
       {steps.map((step) => (
         <li key={step.key} className="shrink-0">
-          <button
-            type="button"
+          <Button
+            variant="ghost"
             disabled={step.state === 'later'}
             aria-current={step.key === open ? 'step' : undefined}
             onClick={() => onOpen(step.key)}
-            className={cn(
-              'flex w-full cursor-pointer gap-3 rounded-md px-3 py-2 text-left text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 enabled:hover:bg-accent disabled:cursor-default',
-              step.key === open && 'bg-accent',
-            )}
+            className={cn('h-auto w-full items-start justify-start gap-3 text-left whitespace-normal disabled:opacity-100', step.key === open && 'bg-accent dark:bg-accent')}
           >
-            <span className={cn('mt-1 size-3 shrink-0 rounded-full', DOTS[step.state])} />
+            <StepIcon state={step.state} isRunning={isRunning} />
             <span className="flex min-w-0 flex-col">
               <span className={cn('font-semibold wrap-anywhere', step.state === 'later' && 'text-muted-foreground')}>
                 {step.name} <span className="sr-only">{STEP_NAMES[step.state]}</span>
               </span>
               <span className="text-xs text-muted-foreground">{step.detail}</span>
             </span>
-          </button>
+          </Button>
         </li>
       ))}
     </ol>
   )
+}
+
+function StepIcon({ state, isRunning }: { state: PathStep['state']; isRunning: boolean }) {
+  // One that waits for you isn't at work.
+  if (state === 'now' && !isRunning) return <CircleDotIcon aria-hidden className="mt-0.5 text-changes" />
+  const { icon: Icon, color } = STEP_ICONS[state]
+  return <Icon aria-hidden className={cn('mt-0.5', color, state === 'now' && 'animate-spin motion-reduce:animate-none')} />
 }
 
 function StepCard({ step, details: { task, history }, now }: { step: PathStep; details: TaskDetails; now: Date }) {

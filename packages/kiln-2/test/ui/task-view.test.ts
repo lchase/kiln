@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { HistoryEntry, StageSummary, Task, TaskDetails, TaskSummary } from '../../src/task.js'
-import { costLabel, describeEntry, durationLabel, filesOf, isPicture, eventsOf, listLabel, mainLabel, openApproval, openQuestion, outputsOf, pathOf, pullRequestLabel, sizeLabel, sourceLabel, stepToShow, tabIn, totals, triesOf, visitLabel, whenLabel, whyClosed, openTicket, ranWith, historyLines, phaseLabel, reasonParts, splitTasks } from '../../ui/lib/task-view.js'
+import { costLabel, describeEntry, durationLabel, filesOf, isPicture, eventsOf, listLabel, mainLabel, openApproval, openQuestion, outputsOf, pathOf, pullRequestLabel, sizeLabel, sourceLabel, stepToShow, tabIn, totals, triesOf, visitLabel, waitLabel, whenLabel, whyClosed, openTicket, ranWith, historyLines, phaseLabel, reasonParts, splitTasks } from '../../ui/lib/task-view.js'
 
 const NOW = new Date(2026, 11, 23, 14, 30)
 const at = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000).toISOString()
@@ -49,6 +49,10 @@ describe('labels', () => {
 
   it('keeps durations short', () => {
     expect([4_400, 65_000, 3_660_000, 90_000_000, -5].map(durationLabel)).toEqual(['4s', '1m 5s', '1h 1m', '1d 1h', '0s'])
+  })
+
+  it('says how long something waited, without seconds', () => {
+    expect([4_400, 65_000, 3_660_000, 90_000_000].map(waitLabel)).toEqual(['under a minute', '1m', '1h 1m', '1d 1h'])
   })
 })
 

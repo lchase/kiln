@@ -1,9 +1,11 @@
 import { useState } from 'react'
+import { ArrowLeftIcon } from 'lucide-react'
 import { sourcesFor } from '../../src/review.js'
 import { needsHelp, needsYou, type TaskDetails, type TaskSummary } from '../../src/task.js'
 import { AnswerForm } from '@/components/answer-form'
 import { ChecksForApproval } from '@/components/checks'
 import { HelpForm } from '@/components/help-form'
+import { Loading } from '@/components/loading'
 import { PageHeader } from '@/components/page-header'
 import { reviewFor, ReviewGlance } from '@/components/review'
 import { Reason } from '@/components/reason'
@@ -15,14 +17,15 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
+import { Item } from '@/components/ui/item'
 import { useChanges, useNow, useTask } from '@/lib/api'
 import { Link } from '@/lib/router'
-import { durationLabel, openApproval, openQuestion, openTicket, outputsOf, reasonParts, sourceLabel, stateLabel, whyClosed } from '@/lib/task-view'
+import { openApproval, openQuestion, openTicket, outputsOf, reasonParts, sourceLabel, stateLabel, waitLabel, whyClosed } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
 
 /** Everything that waits for you, the longest wait first, with one of them open. */
 export function InboxPage({ tasks }: { tasks: TaskSummary[] }) {
-  const now = useNow()
+  const now = useNow(10_000)
   // Where each task stood when it was answered here. Until Kiln reports it moved on, it would still look unanswered.
   const [answered, setAnswered] = useState<ReadonlyMap<number, number>>(new Map())
   const waiting = tasks
@@ -33,10 +36,17 @@ export function InboxPage({ tasks }: { tasks: TaskSummary[] }) {
   const [openId, setOpenId] = useState<number>()
   if (openId === undefined && waiting[0]) setOpenId(waiting[0].id)
   const open = tasks.find(({ id }) => id === openId)
+  // On a phone there is room for the list or for the open one, not for both.
+  const [isReading, setReading] = useState(false)
+  const show = (next: boolean) => {
+    setReading(next)
+    window.scrollTo(0, 0)
+  }
 
   const leave = (task: TaskSummary) => {
     setAnswered(new Map([...answered, [task.id, task.position]]))
     setOpenId(waiting.find(({ id }) => id !== task.id)?.id)
+    show(false)
   }
 
   return (
@@ -54,34 +64,40 @@ export function InboxPage({ tasks }: { tasks: TaskSummary[] }) {
       )}
       {open && (
         <div className="grid items-start gap-5 lg:grid-cols-[20rem_1fr]">
-          <ul aria-label="Waiting on you" className="flex min-w-0 flex-col gap-2">
+          <ul aria-label="Waiting on you" className={cn('flex min-w-0 flex-col gap-2', isReading && 'max-lg:hidden')}>
             {waiting.map((task) => (
               <li key={task.id}>
-                <button
-                  type="button"
-                  aria-pressed={task.id === openId}
-                  onClick={() => setOpenId(task.id)}
-                  className={cn(
-                    'flex w-full cursor-pointer flex-col gap-1 rounded-lg border bg-card p-4 text-left text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
-                    task.id === openId && 'border-primary ring-1 ring-primary',
-                  )}
-                >
-                  <span className="flex justify-between gap-3 text-xs">
-                    <span className={cn('line-clamp-2 min-w-0 font-semibold wrap-anywhere', needsHelp(task.state) ? 'text-destructive' : 'text-changes')}>
-                      {needsHelp(task.state) && `${stateLabel(task.state)}: `}
-                      {task.reason && reasonParts(task.reason).words}
+                <Item asChild variant="outline" className={cn('w-full flex-col flex-nowrap items-stretch gap-1 bg-card text-left hover:bg-accent/50', task.id === openId && 'lg:border-primary lg:ring-1 lg:ring-primary')}>
+                  <button
+                    type="button"
+                    aria-pressed={task.id === openId}
+                    onClick={() => {
+                      setOpenId(task.id)
+                      show(true)
+                    }}
+                  >
+                    <span className="flex justify-between gap-3 text-xs">
+                      <span className={cn('line-clamp-2 min-w-0 font-semibold wrap-anywhere', needsHelp(task.state) ? 'text-destructive' : 'text-changes')}>
+                        {needsHelp(task.state) && `${stateLabel(task.state)}: `}
+                        {task.reason && reasonParts(task.reason).words}
+                      </span>
+                      <span className="shrink-0 text-muted-foreground">{waitedFor(task, now)}</span>
                     </span>
-                    <span className="shrink-0 text-muted-foreground">{waitedFor(task, now)}</span>
-                  </span>
-                  <span className="font-semibold wrap-anywhere">{task.title}</span>
-                  <span className="text-xs text-muted-foreground">
-                    {task.repo} · {sourceLabel(task)}
-                  </span>
-                </button>
+                    <span className="font-semibold wrap-anywhere">{task.title}</span>
+                    <span className="text-xs text-muted-foreground">
+                      {task.repo} · {sourceLabel(task)}
+                    </span>
+                  </button>
+                </Item>
               </li>
             ))}
           </ul>
-          <Question key={open.id} task={open} now={now} onAnswered={() => leave(open)} />
+          <div className={cn('flex min-w-0 flex-col gap-3', !isReading && 'max-lg:hidden')}>
+            <Button variant="ghost" size="sm" className="-ml-2.5 self-start lg:hidden" onClick={() => show(false)}>
+              <ArrowLeftIcon /> All that needs you
+            </Button>
+            <Question key={open.id} task={open} now={now} onAnswered={() => leave(open)} />
+          </div>
         </div>
       )}
     </>
@@ -109,7 +125,7 @@ const HELP_TITLES: Partial<Record<TaskSummary['state'], string>> = { stuck: 'Thi
 const UNREADY_TITLE = "This ticket isn't ready"
 
 /** Nothing changes on a task while it waits, so its last change is when it asked. */
-const waitedFor = (task: TaskSummary, now: Date) => durationLabel(now.getTime() - Date.parse(task.updatedAt))
+const waitedFor = (task: TaskSummary, now: Date) => waitLabel(now.getTime() - Date.parse(task.updatedAt))
 
 function Question({ task, now, onAnswered }: { task: TaskSummary; now: Date; onAnswered: () => void }) {
   const { data, error } = useTask(task.id, task.position)
@@ -121,7 +137,7 @@ function Question({ task, now, onAnswered }: { task: TaskSummary; now: Date; onA
       </Alert>
     )
   }
-  if (!data) return null
+  if (!data) return <Loading />
 
   const approval = openApproval(data)
   const asked = openQuestion(data)
