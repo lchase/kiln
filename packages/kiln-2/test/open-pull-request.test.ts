@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canBeReady, commentsForKiln, isForYou, stepsToMerge, threadsOf, turnOf } from '../src/open-pull-request.js'
+import { canBeReady, commentsForKiln, isForYou, nextRound, ROUND_QUESTION, stepsToMerge, threadsOf, turnOf } from '../src/open-pull-request.js'
 import type { HistoryEntry, Task } from '../src/task.js'
 
 const PULL = 'https://github.com/me/app/pull/7'
@@ -101,13 +101,61 @@ describe('comments that Kiln answers', () => {
   })
 
   it('are open again when their round was dropped, and when what was fixed is said again', () => {
-    const ids = (...events: object[]) => commentsForKiln(historyOf(...events)).open.map(({ id }) => id)
+    const ids = (...events: object[]) => commentsForKiln(historyOf(...events)).ofBots.map(({ id }) => id)
     expect(ids(copilot(1), round('stopped', { comment: 1, fixed: true, reply: 'x' }))).toEqual([1])
     expect(ids(copilot(1), round('pushed', { comment: 1, fixed: true, reply: 'x' }))).toEqual([])
     const [first, again] = [copilot(1, { text: 'Bad name' }), copilot(2, { text: 'bad  name' })]
     expect(ids(first, round('pushed', { comment: 1, fixed: true, reply: 'x' }), again)).toEqual([2])
     expect(ids(first, round('unchanged', { comment: 1, fixed: false, reply: 'x' }), again)).toEqual([])
     expect(ids(first, round('unchanged', { comment: 1, fixed: false, reply: 'x' }), { ...again, file: 'b.ts' })).toEqual([2])
+  })
+})
+
+describe('comments of people that Kiln works on', () => {
+  const [started, asked] = [{ type: 'round.started', round: 1, commit: 'aaa', comments: [1], needsApproval: true }, { type: 'round.asked', round: 1, commit: 'aaa', answers: [] }]
+  const done = (...answers: object[]) => ({ type: 'round.finished', round: 1, commit: 'bbb', result: 'pushed', answers })
+  const agreed = [started, done({ comment: 1, fixed: true, reply: 'x' }), { type: 'pull_request.replied', comment: 1 }]
+  const reply = onLine(50, 'lawrence', { replyTo: 1, byKiln: true })
+  const next = (...events: object[]) => nextRound(historyOf(...events)).comments.map(({ id }) => id)
+  const maria = (id: number, more: object = {}) => onLine(id, 'maria', { forKiln: true, ...more })
+
+  it('are only those of people who may write, and not the ones that you answered', () => {
+    expect(next(maria(1), onLine(2, 'stranger'), maria(3), onLine(4, 'lawrence', { replyTo: 3 }))).toEqual([1])
+    expect(next(onLine(2, 'stranger'), maria(3, { replyTo: 2 }))).toEqual([2])
+    expect(next(comment(1, 'maria', { forKiln: true }), comment(2, 'lawrence'), comment(3, 'maria', { forKiln: true }))).toEqual([3])
+  })
+
+  it('come after what needs no approval', () => {
+    const all = [maria(1), onLine(2, 'Copilot', { isBot: true, forKiln: true })]
+    expect(nextRound(historyOf(...all))).toMatchObject({ comments: [{ id: 2 }] })
+    expect(nextRound(historyOf(...all)).needsApproval).toBeUndefined()
+    expect(nextRound(historyOf(failed, maria(1)))).toMatchObject({ failed: [{ name: 'test' }], comments: [] })
+    // A person in a bot's thread reads the answer too.
+    expect(nextRound(historyOf(all[1]!, maria(3, { replyTo: 2 })))).toMatchObject({ comments: [{ id: 2 }], needsApproval: true })
+  })
+
+  it('go to nobody but you while they wait for you, and when you kept them', () => {
+    expect(turnOf({ ...task, state: 'waiting' }, historyOf(passed, maria(1), started, asked))).toEqual({ who: 'you', why: ROUND_QUESTION })
+    expect(threadsOf(historyOf(maria(1), started, done()))).toMatchObject([{ state: 'open' }])
+    expect(next(maria(1), started, done())).toEqual([])
+    expect(threadsOf(historyOf(maria(1), started, done(), onLine(2, 'lawrence', { replyTo: 1 })))).toMatchObject([{ state: 'answered' }])
+  })
+
+  it('come to you when the reviewer writes again, but not when they resolve it', () => {
+    const again = maria(60, { replyTo: 1 })
+    expect(threadsOf(historyOf(maria(1), ...agreed, reply))).toMatchObject([{ state: 'answered' }])
+    expect(threadsOf(historyOf(maria(1), ...agreed, reply, again))).toMatchObject([{ state: 'open', hasReturned: true }])
+    expect(next(maria(1), ...agreed, reply, again)).toEqual([])
+    expect(threadsOf(historyOf(maria(1), ...agreed, reply, again, { type: 'pull_request.threads', resolved: [1] }))).toMatchObject([{ state: 'resolved' }])
+    // Kiln resolves a bot's thread itself, so that says nothing here.
+    expect(threadsOf(historyOf(onLine(1, 'Copilot', { isBot: true, forKiln: true }), ...agreed, reply, again, { type: 'pull_request.threads', resolved: [1] }))).toMatchObject([{ hasReturned: true }])
+  })
+
+  it('leave it to the reviewer to look again, once they have an answer', () => {
+    const asks = { ...review('maria', 'changes requested', 'Add docs.'), forKiln: true }
+    const replied = [started, { ...done({ comment: 1, fixed: false, reply: 'x' }), commit: 'aaa', result: 'unchanged' }, { type: 'pull_request.replied', comment: 1 }]
+    expect(next(asks)).toEqual([1])
+    expect(turnOf(task, historyOf(passed, asks, ...replied, comment(9, 'lawrence', { byKiln: true })))).toMatchObject({ who: 'reviewer' })
   })
 })
 

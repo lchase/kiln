@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ArrowLeftIcon } from 'lucide-react'
 import { allStages, sourcesFor } from '../../src/review.js'
-import { isForYou, isReadyAsked, READY_QUESTION, turnOf } from '../../src/open-pull-request.js'
+import { isForYou, isReadyAsked, isRoundAsked, READY_QUESTION, ROUND_QUESTION, threadsOf, turnOf } from '../../src/open-pull-request.js'
 import { needsHelp, pullRequestChecks, type TaskDetails, type TaskSummary } from '../../src/task.js'
 import { AnswerForm } from '@/components/answer-form'
 import { ChecksForApproval, FailedChecks } from '@/components/checks'
@@ -12,6 +12,8 @@ import { reviewFor, ReviewGlance } from '@/components/review'
 import { Reason } from '@/components/reason'
 import { ReadyForm } from '@/components/ready-form'
 import { ReplyForm } from '@/components/reply-form'
+import { RoundForm } from '@/components/round-form'
+import { Said } from '@/components/said'
 import { StageFiles } from '@/components/stage-files'
 import { StageOutput } from '@/components/stage-output'
 import { TicketForm } from '@/components/ticket-form'
@@ -22,7 +24,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/u
 import { Item } from '@/components/ui/item'
 import { useChanges, useNow, useTask } from '@/lib/api'
 import { Link } from '@/lib/router'
-import { CAN_MERGE, openApproval, openQuestion, openTicket, outputsOf, reasonParts, sourceLabel, stateLabel, waitLabel, whyClosed } from '@/lib/task-view'
+import { asksLabel, CAN_MERGE, openApproval, openQuestion, openTicket, outputsOf, sourceLabel, stateLabel, waitLabel, whyClosed } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
 
 /** The page's answer: how many tasks need you. It is the size of a control, not of the metadata around it. */
@@ -87,7 +89,7 @@ export function InboxPage({ tasks }: { tasks: TaskSummary[] }) {
                     <span className="flex justify-between gap-3 text-xs">
                       <span className={cn('line-clamp-2 min-w-0 font-semibold wrap-anywhere', needsHelp(task.state) ? 'text-destructive' : 'text-changes')}>
                         {needsHelp(task.state) && `${stateLabel(task.state)}: `}
-                        {task.turn?.canMerge ? CAN_MERGE : task.reason && reasonParts(task.reason).words}
+                        {asksLabel(task)}
                       </span>
                       <span className="shrink-0 text-muted-foreground">{waitedFor(task, now)}</span>
                     </span>
@@ -108,6 +110,33 @@ export function InboxPage({ tasks }: { tasks: TaskSummary[] }) {
           </div>
         </div>
       )}
+    </>
+  )
+}
+
+/** The threads in which a reviewer wrote again after Kiln's answer. */
+function Returned({ details: { history } }: { details: TaskDetails }) {
+  return (
+    <>
+      <p className="text-sm">Kiln doesn't argue with people, so this one is yours. Answer on GitHub, or push a change yourself. It leaves the Inbox once you have replied or the thread is resolved.</p>
+      <ul className="flex flex-col gap-4">
+        {threadsOf(history)
+          .filter(({ hasReturned }) => hasReturned)
+          .map(({ file, line, url, comments }) => (
+            <li key={comments[0]?.id} className="flex min-w-0 flex-col gap-3 border-t pt-4 text-sm">
+              <code className="font-mono text-xs wrap-anywhere">
+                {file}
+                {line !== undefined && `:${line}`}
+              </code>
+              <Said comments={comments} />
+              <Button asChild variant="outline" className="self-start">
+                <a href={url} target="_blank" rel="noreferrer">
+                  Answer on GitHub
+                </a>
+              </Button>
+            </li>
+          ))}
+      </ul>
     </>
   )
 }
@@ -151,16 +180,17 @@ function Question({ task, now, onAnswered }: { task: TaskSummary; now: Date; onA
   const asked = openQuestion(data)
   const unready = openTicket(data)
   const isReady = isReadyAsked(data.task, data.history)
-  const { canMerge } = turnOf(data.task, data.history) ?? {}
+  const isRound = isRoundAsked(data.task, data.history)
+  const { canMerge, hasReturned, why } = turnOf(data.task, data.history) ?? {}
   return (
     <Card className="min-w-0">
       <CardHeader>
-        <CardTitle className="text-base leading-snug wrap-anywhere">{(approval ?? asked)?.question ?? (isReady ? READY_QUESTION : canMerge ? CAN_MERGE : unready ? UNREADY_TITLE : data.help ? HELP_TITLES[data.task.state] : 'This no longer needs you')}</CardTitle>
+        <CardTitle className="text-base leading-snug wrap-anywhere">{(approval ?? asked)?.question ?? (isReady ? READY_QUESTION : isRound ? ROUND_QUESTION : hasReturned ? why : canMerge ? CAN_MERGE : unready ? UNREADY_TITLE : data.help ? HELP_TITLES[data.task.state] : 'This no longer needs you')}</CardTitle>
         <CardDescription>
           <Link href={`/tasks/${task.id}`} className="underline underline-offset-4">
             {task.title}
           </Link>
-          {(approval || asked || unready || isReady || canMerge || data.help) && ` · waiting for ${waitedFor(task, now)}`}
+          {(approval || asked || unready || isReady || isRound || hasReturned || canMerge || data.help) && ` · waiting for ${waitedFor(task, now)}`}
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-5">
@@ -183,6 +213,13 @@ function Question({ task, now, onAnswered }: { task: TaskSummary; now: Date; onA
           <ReplyForm key={asked.visit} taskId={task.id} asked={asked} canEnd onAnswered={onAnswered} />
         ) : isReady ? (
           <ReadyForm key={data.task.position} details={data} canEnd onAnswered={onAnswered} />
+        ) : isRound ? (
+          <>
+            <p className="text-sm">Kiln worked on what people said about the pull request. Nothing is on GitHub until you agree.</p>
+            <RoundForm key={data.task.position} details={data} onAnswered={onAnswered} />
+          </>
+        ) : hasReturned ? (
+          <Returned details={data} />
         ) : canMerge ? (
           <>
             <p className="text-sm">It is approved, GitHub's checks have passed, and no thread waits for an answer. Merge it on GitHub, and Kiln finishes the task.</p>

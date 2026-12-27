@@ -4,9 +4,11 @@ For a failed check, find out why it failed, and fix the cause in this change. Lo
 in `.github/workflows`, and run the same command here when you can. When it passes here, look for what is different there, such as
 a version, a time zone or the order of the tests.
 
-For a comment, read the code first and find out whether it is right. The bot sees only part of the repository, and is often wrong.
+For a comment, read the code first and find out whether it is right. A bot sees only part of the repository, and is often wrong. A
+person often knows more than the code shows, so take what they say seriously, but don't agree just to be polite.
 Fix what is a real problem in this change. Decline a comment that is wrong, that asks for more than the ticket does, or that is
-only a matter of taste where the code already follows the repository's own style.
+only a matter of taste where the code already follows the repository's own style. When a person asks a question, answer it and change
+nothing.
 
 Fix everything at once, because your change is pushed only once. Change nothing else. When a review sent the work back, fix
 every P0 and P1 finding, or say in your summary why it is wrong.

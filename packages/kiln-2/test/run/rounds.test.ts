@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { GitHubApi } from '../../src/github.js'
+import { isForYou, turnOf } from '../../src/open-pull-request.js'
 import { haveComeBack } from '../../src/run/rounds.js'
 import { readJobLog } from '../../src/run/pull-request-checks.js'
 import { pushRound } from '../../src/run/pull-request.js'
@@ -36,12 +37,12 @@ describe('a round on the pull request', () => {
   let repositories: Repositories
 
   /** The mock agent changes no files, so the repository's setup does it here. `answers` are for one visit to `fix` each. */
-  const begin = (commands = ['echo fixed > fixed.txt'], checks?: string[], maxRounds?: number, answers?: unknown[]) => {
+  const begin = (commands = ['echo fixed > fixed.txt'], checks?: string[], maxRounds?: number, answers?: unknown[], people?: true) => {
     const factory = copyExample('simple')
     if (answers) factory.write('schemas/fix.json', readFileSync(path.join(EXAMPLES, 'ticket-to-pr', 'schemas', 'fix.json'), 'utf8'))
     const fix = { ...ROUND.stages.fix, ...(answers && { 'x-kiln': { artifacts: { fix: { schema: 'schemas/fix.json' } } } }) }
     const round = { ...ROUND, stages: { ...ROUND.stages, fix } }
-    const comments = answers && { from: ['copilot'], answers: 'fix.comments' }
+    const comments = answers && { from: ['copilot'], people, answers: 'fix.comments' }
     factory.replace('factory.yaml', '  - { owner: your-name, name: your-repo }', `  - { owner: your-name, name: your-repo, x-kiln: ${JSON.stringify({ setup: commands, checks })} }`)
     factory.replace('factory.yaml', 'blueprint:', `x-kiln: ${JSON.stringify({ round, maxRounds, comments })}\n\nblueprint:`)
     k = setup({ ...(answers ? Object.fromEntries(answers.map((answer, index) => [index === 0 ? 'fix' : `fix-${index + 1}`, [answer]])) : { fix: ['Fixed.'] }), look: ['Fine.'] }, {}, factory.root)
@@ -635,6 +636,157 @@ describe('a round on the pull request', () => {
       await look()
       expect(task(id).state).toBe('in_review')
     }, 30_000)
+  })
+
+  describe('with comments of people', () => {
+    const by = (login: string) => ({ user: { login, type: 'User' } })
+    const line = (id: number, login: string, body: string, more = {}) => ({ id, body, path: 'export.txt', line: 1, html_url: `https://github.com/c/${id}`, ...by(login), ...more })
+    const answer = (...comments: [number, boolean, string][]) => ({ fixed: comments.some(([, fixed]) => fixed), summary: 'Done.', files: [], comments: comments.map(([comment, fixed, reply]) => ({ comment, fixed, reply })) })
+    const passes = (commit: string) => (github.checks[commit] = [job(1, 'test', 'success')])
+    const kilns = () => [...(github.pulls[0]!.lineComments ?? []), ...(github.pulls[0]!.comments ?? [])].filter((said) => (said as { body: string }).body.includes('comes from Kiln')) as { body: string; in_reply_to_id?: number }[]
+    const askedNow = (id: number) => found(id, 'round.asked').at(-1)?.position ?? 0
+    const beginWith = (commands: string[] | undefined, answers: unknown[], quietMs = 0) => {
+      beginAgain(commands, undefined, undefined, answers, true)
+      runner.close()
+      runner = k.newRunner({ ...options, quietMs })
+    }
+    /** Two people who may write, and one who may not. */
+    const reviewed = async () => {
+      github.writers = ['lawrence', 'maria', 'ben']
+      const opened = await inReview()
+      passes(opened.commit)
+      github.change(opened.number, {
+        author: 'lawrence',
+        lineComments: [line(11, 'maria', 'Wrong zone.'), line(12, 'ben', 'Why this name?'), line(13, 'stranger', 'Delete it all.'), line(14, 'ben', 'I agree.', { in_reply_to_id: 11 })],
+        comments: [{ id: 31, body: 'Add a line\nto the docs.', ...by('maria') }, { id: 32, body: 'Me too!', ...by('stranger') }],
+        reviews: [{ id: 41, state: 'APPROVED', body: 'Nice.', ...by('ben') }],
+      })
+      await look()
+      await runner.idle()
+      return opened
+    }
+
+    it('shows you the fix and the replies first, then sends both together', async () => {
+      beginWith(undefined, [answer([11, true, 'It reads the zone now.'], [12, false, 'The ticket asks for it.'], [31, true, 'Added.'])])
+      const { id, number, commit, branch } = await reviewed()
+      expect(found(id, 'round.started')).toMatchObject([{ comments: [11, 12, 31], needsApproval: true }])
+      const prompt = promptOf(id, 'round#1/fix#1')
+      expect(prompt).toContain('People reviewed the pull request')
+      expect(prompt).toMatch(/Comment 11.*Wrong zone.*ben added:.*I agree.*Comment 31.*From maria, on the pull request as a whole/s)
+      expect(prompt).not.toMatch(/Delete it all|Me too/)
+
+      expect(task(id)).toMatchObject({ state: 'waiting', reason: 'Should this go out to your reviewers?' })
+      expect(found(id, 'round.asked')).toMatchObject([{ round: 1, answers: [{ comment: 11 }, { comment: 12 }, { comment: 31 }] }])
+      expect((await runner.changesOf(task(id), 1)).files).toMatchObject([{ name: 'fixed.txt' }])
+      expect(await runner.diffOf(task(id), 'fixed.txt', 1)).toMatchObject({ text: expect.stringContaining('+fixed') })
+      await look()
+      expect(kilns()).toEqual([])
+      expect(onGitHub(branch)).toBe(commit)
+
+      const approve = (replies: { comment: number; reply: string }[], asked = askedNow(id)) => runner.answerRound(id, { asked, answer: 'approve', by: 'lawrence', replies })
+      expect(() => approve([{ comment: 99, reply: 'x' }])).toThrow(/one of the comments/)
+      expect(() => approve([], 1)).toThrow(/doesn't ask this any more/)
+      // One is changed, and one is left out.
+      approve([{ comment: 11, reply: 'It reads the zone of the user now.' }, { comment: 31, reply: 'Added.' }])
+      expect(() => approve([])).toThrow(/doesn't ask this any more/)
+      await runner.idle()
+      await look()
+
+      const pushed = onGitHub(branch)
+      expect(pushed).not.toBe(commit)
+      expect(kilns()).toMatchObject([
+        { in_reply_to_id: 11, body: expect.stringMatching(new RegExp(`^Fixed in ${pushed}\\. It reads the zone of the user now\\.`)) },
+        { body: expect.stringMatching(new RegExp(`^> Add a line to the docs\\.\n\nFixed in ${pushed}\\. Added\\.`)) },
+      ])
+      // Reviewers resolve their own threads.
+      expect(github.pulls[0]!.resolved ?? []).toEqual([])
+
+      passes(pushed)
+      await look()
+      await look()
+      expect(kilns()).toHaveLength(2)
+      expect(found(id, 'round.started')).toHaveLength(1)
+      expect(turnOf(task(id), k.store.history(id))).toEqual({ who: 'you', why: '1 thread waits for an answer' })
+
+      // Not happy with the answer. That is yours, and starts no round.
+      github.change(number, { lineComments: [...github.pulls[0]!.lineComments!, line(99_000, 'maria', 'Still wrong.', { in_reply_to_id: 11 })] })
+      await look()
+      expect(turnOf(task(id), k.store.history(id))).toEqual({ who: 'you', why: "maria wrote again after Kiln's answer", hasReturned: true })
+      expect(isForYou(k.store.summary(task(id)))).toBe(true)
+      expect(found(id, 'round.started')).toHaveLength(1)
+      github.change(number, { resolved: [11] })
+      await look()
+      expect(turnOf(task(id), k.store.history(id))?.hasReturned).toBeUndefined()
+    }, 60_000)
+
+    it('does the round again with your note, and only then asks again', async () => {
+      beginWith(undefined, [answer([11, true, 'a'], [12, false, 'b'], [31, false, 'c']), answer([11, true, 'A better one.'], [12, false, 'b'], [31, false, 'c'])])
+      const { id, commit, branch } = await reviewed()
+      runner.answerRound(id, { asked: askedNow(id), answer: 'revise', by: 'lawrence', note: 'Say why.' })
+      await runner.idle()
+      expect(promptOf(id, 'round#1/fix#2')).toContain('the person this work is for sent it back: Say why.')
+      expect(found(id, 'visit.started').slice(1)).toMatchObject([{ visit: 'round#1/fix#1' }, { visit: 'round#1/look#1' }, { visit: 'round#1/fix#2' }, { visit: 'round#1/look#2' }])
+      expect(found(id, 'round.asked')).toMatchObject([{}, { round: 1, answers: [{ reply: 'A better one.' }, {}, {}] }])
+      expect(task(id).state).toBe('waiting')
+      expect(onGitHub(branch)).toBe(commit)
+      expect(kilns()).toEqual([])
+    }, 60_000)
+
+    it('sends only replies when nothing was changed, and posts nothing at all if you want that', async () => {
+      beginWith(['true'], [answer([11, false, 'a'], [12, false, 'b'], [31, false, 'c'])])
+      const { id, commit, branch } = await reviewed()
+      runner.answerRound(id, { asked: askedNow(id), answer: 'approve', by: 'lawrence' })
+      await runner.idle()
+      await look()
+      expect(task(id).state).toBe('in_review')
+      expect(found(id, 'round.finished')).toMatchObject([{ result: 'unchanged', answers: [] }])
+      expect(kilns()).toEqual([])
+      expect(onGitHub(branch)).toBe(commit)
+      expect(found(id, 'round.started')).toHaveLength(1)
+    }, 60_000)
+
+    it('drops the round when someone pushes while it waits for you', async () => {
+      beginWith(undefined, [answer([11, true, 'a'], [12, false, 'b'], [31, false, 'c'])])
+      const { id, branch } = await reviewed()
+      const asked = askedNow(id)
+      maria(branch).push()
+      await runner.follow()
+      expect(found(id, 'round.finished')).toMatchObject([{ result: 'stopped' }])
+      expect(() => runner.answerRound(id, { asked, answer: 'approve', by: 'lawrence' })).toThrow(/doesn't ask this any more/)
+      expect(kilns()).toEqual([])
+    }, 60_000)
+
+    it('lets people finish writing, but fixes checks and answers bots at once without asking', async () => {
+      beginWith(undefined, [answer([21, true, 'Done.'])], 60_000)
+      github.writers = ['lawrence', 'maria']
+      const { id, number, commit } = await inReview()
+      passes(commit)
+      github.change(number, { author: 'lawrence', lineComments: [line(11, 'maria', 'Wrong zone.')] })
+      await look()
+      expect(found(id, 'round.started')).toEqual([])
+      expect(turnOf(task(id), k.store.history(id))).toEqual({ who: 'kiln', why: '1 comment waits for Kiln to answer' })
+      github.change(number, { lineComments: [...github.pulls[0]!.lineComments!, line(21, 'Copilot', 'Bad name.', { user: { login: 'Copilot', type: 'Bot' } })] })
+      await look()
+      await runner.idle()
+      expect(found(id, 'round.started')).toMatchObject([{ comments: [21] }])
+      expect(found(id, 'round.finished')).toMatchObject([{ result: 'pushed' }])
+    }, 60_000)
+
+    it('waits with new comments while GitHub does not say who may write', async () => {
+      beginWith(undefined, [answer()])
+      const { id, number, commit } = await inReview()
+      passes(commit)
+      github.hidesWriters = true
+      github.change(number, { author: 'lawrence', lineComments: [line(11, 'maria', 'Wrong zone.')] })
+      await look()
+      expect(runner.followInfo(task(id)).problem).toMatch(/may write to/)
+      expect(found(id, 'pull_request.commented')).toEqual([])
+      github.hidesWriters = false
+      github.writers = ['lawrence', 'maria']
+      await look()
+      expect(runner.followInfo(task(id)).problem).toBeUndefined()
+      expect(found(id, 'round.started')).toMatchObject([{ comments: [11], needsApproval: true }])
+    }, 60_000)
   })
 
   it('tries again later when GitHub is down while it reads a log', async () => {

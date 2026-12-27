@@ -7,7 +7,7 @@ Look hardest at these:
 - Does it fix the cause, or only hide it? A removed, skipped or weakened test, a longer timeout or a swallowed error is P1, unless
   the ticket calls for it.
 - Does the change still do what the ticket asks for?
-- Is each comment in `fix.comments` answered well? One that is right but declined, a reply that isn't true, and a change made for a
+- Is each comment in `fix.comments` answered well? One that is right but declined, a question left without an answer, a reply that isn't true, and a change made for a
   comment that is wrong are each P1.
 - Did anything change that the failed checks and the comments don't need?
 

@@ -153,12 +153,13 @@ blueprint:
           when: You approved it.
           x-kiln: { otherwise: true }
 
-# A round on the open pull request, for when GitHub's checks fail there or a bot has comments. Kiln pushes what comes out, without asking you.
+# A round on the open pull request, for when GitHub's checks fail there or someone has comments. Kiln pushes what comes out without asking you, unless it answers people.
 x-kiln:
   # After this many rounds on one pull request, it comes to you.
   maxRounds: 4
   # Kiln answers what these bots say about lines of the change. For each comment, a round fixes it or says why not.
-  comments: { from: [Copilot], answers: fix.comments }
+  # With `people`, it also works on what people say who may write to the repository, and shows you the fix and the replies first.
+  comments: { from: [Copilot], people: true, answers: fix.comments }
   round:
     worker: lead
     start: { to: fix }

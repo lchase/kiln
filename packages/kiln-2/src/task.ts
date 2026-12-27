@@ -289,11 +289,15 @@ export type TaskEvent =
   /** All of GitHub's checks on this commit have ended. Empty when GitHub ran none for a while. */
   | { type: 'pull_request.checked'; commit: string; checks: PullRequestCheck[] }
   /** Kiln works on the open pull request again, from this commit on. Its visits have names such as `round#1/fix#1`. */
-  | { type: 'round.started'; round: number; commit: string; /** The comments that it answers. */ comments?: number[] }
+  | { type: 'round.started'; round: number; commit: string; /** What it answers. */ comments?: number[]; /** Nothing of it leaves Kiln until you agree, because it answers people. */ needsApproval?: true }
+  /** The round is ready, with these replies to people. Kiln waits until you have looked at them. */
+  | { type: 'round.asked'; round: number; commit: string; answers: CommentAnswer[] }
+  /** `answers` are the replies to post, as you left them. With `revise`, the round's stages start again with your note. */
+  | { type: 'round.answered'; round: number; answer: 'approve' | 'revise'; by: string; note?: string; answers?: CommentAnswer[] }
   /** `commit` is what the pull request has now. `stopped`: someone else changed the pull request meanwhile, or you took it
    * over, so what the round did is dropped. `size` and `testChanges` are only about this round. */
   | { type: 'round.finished'; round: number; commit: string; result: 'pushed' | 'unchanged' | 'stopped'; size?: ChangeSize; testChanges?: TestChanges; answers?: CommentAnswer[] }
-  /** Kiln replied to this comment on GitHub, and marked its thread as resolved. */
+  /** Kiln replied to this comment on GitHub. It also marked a bot's thread as resolved, but never a person's. */
   | { type: 'pull_request.replied'; comment: number }
   /** Kiln asks whether the draft is ready for review, as it is with this commit. */
   | { type: 'pull_request.ready_asked'; commit: string }
@@ -304,10 +308,10 @@ export type TaskEvent =
   /** You work on the pull request yourself. Kiln only looks at it until you hand it back. */
   | { type: 'pull_request.taken_over'; by: string }
   | { type: 'pull_request.handed_back'; by: string }
-  | { type: 'pull_request.reviewed'; id: number; by: string; isBot?: true; verdict: 'approved' | 'changes requested' | 'commented'; text: string; url: string }
+  | { type: 'pull_request.reviewed'; id: number; by: string; isBot?: true; forKiln?: true; verdict: 'approved' | 'changes requested' | 'commented'; text: string; url: string }
   /** With `file`, it is about a line of the change. `replyTo` is the comment that it answers. */
-  /** `forKiln`: from a bot that the factory has Kiln answer. */
-  | { type: 'pull_request.commented'; id: number; by: string; isBot?: true; forKiln?: true; text: string; url: string; file?: string; line?: number; replyTo?: number }
+  /** `forKiln`: from a bot that the factory has Kiln answer, or a person who may write to the repository. `byKiln`: its own reply, posted as you. */
+  | { type: 'pull_request.commented'; id: number; by: string; isBot?: true; forKiln?: true; byKiln?: true; text: string; url: string; file?: string; line?: number; replyTo?: number }
   | { type: 'pull_request.merged'; by?: string; commit?: string }
   /** Without a merge. */
   | { type: 'pull_request.closed' }

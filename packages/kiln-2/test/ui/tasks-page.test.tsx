@@ -94,4 +94,10 @@ describe('the Tasks page', () => {
     expect(groups(markup).get('Needs you')).toContain('You can merge the pull request')
     expect(markup).toMatch(/text-human[^>]*>1 needs you</)
   })
+
+  it('names the reviewer who wrote again after an answer of Kiln', () => {
+    const why = 'maria wrote again after an answer'
+    const markup = page([task(1, 'in_review', { pullRequest: 'https://github.com/me/app/pull/3', turn: { who: 'you', why, hasReturned: true } })])
+    expect(groups(markup).get('Needs you')).toContain(why)
+  })
 })

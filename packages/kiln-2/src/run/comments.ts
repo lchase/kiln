@@ -43,10 +43,18 @@ export function answersOf(comments: AnsweredComments, history: HistoryEntry[], r
 /** Tells Kiln's own reply from others, also when it stopped before it could note that it had replied. */
 const markOf = (comment: number) => `<!-- kiln2: answer to ${comment} -->`
 
+/** Whether Kiln wrote it, as far as its hidden mark says. */
+export const isOfKiln = (body: string | null) => body?.includes('<!-- kiln2: answer to ') === true
+
+/** How much of a comment is quoted above its answer. */
+const QUOTE_CHARS = 200
+
 /** The reply as it goes out. It is posted as you, so it says where it comes from. */
-export function replyText({ comment, fixed, reply, commit, isRepeat }: Reply): string {
+export function replyText({ comment, fixed, reply, commit, isRepeat, quote }: Reply): string {
   const answer = `${fixed ? `Fixed in ${commit}. ` : ''}${calm(reply.trim())}`
-  return `${isRepeat ? `The same was said before, and this was the answer: ${answer}` : answer}\n\n_This reply comes from Kiln, not from a person._\n${markOf(comment)}`
+  const start = quote?.replace(/\s+/g, ' ').trim() ?? ''
+  const quoted = start && `> ${calm(start.length > QUOTE_CHARS ? `${start.slice(0, QUOTE_CHARS)}…` : start)}\n\n`
+  return `${quoted}${isRepeat ? `The same was said before, and this was the answer: ${answer}` : answer}\n\n_This reply comes from Kiln, not from a person._\n${markOf(comment)}`
 }
 
 export interface GitHubThread {
@@ -91,23 +99,27 @@ export async function readThreads(github: GitHubApi, repo: string, pull: number,
   }
 }
 
-/** The comments that already have Kiln's reply. */
-export async function readReplied(github: GitHubApi, repo: string, pull: number, signal: AbortSignal): Promise<Set<number>> {
-  const said = await github.askAll<{ body: string | null; in_reply_to_id?: number }>(`/repos/${repo}/pulls/${pull}/comments?sort=created`, signal)
-  return new Set(said.flatMap(({ body, in_reply_to_id: to }) => (to !== undefined && body?.includes(markOf(to)) ? [to] : [])))
+/** Which of these comments already have Kiln's reply. */
+export async function readReplied(github: GitHubApi, repo: string, pull: number, replies: Reply[], signal: AbortSignal): Promise<Set<number>> {
+  type Said = { body: string | null }
+  const onLines = await github.askAll<Said>(`/repos/${repo}/pulls/${pull}/comments?sort=created`, signal)
+  const others = replies.some(({ quote }) => quote !== undefined) ? await github.askAll<Said>(`/repos/${repo}/issues/${pull}/comments?sort=created`, signal) : []
+  return new Set(replies.flatMap(({ comment, quote }) => ((quote === undefined ? onLines : others).some(({ body }) => body?.includes(markOf(comment))) ? [comment] : [])))
 }
 
-/** Replies in the comment's thread and marks it as resolved. It can be done again after a stop, and then says nothing twice. */
+/** Replies in the comment's thread, and marks it as resolved unless it is a person's. It can be done again after a stop, and then says nothing twice. */
 export async function sendReply(github: GitHubApi, repo: string, pull: number, reply: Reply, threads: GitHubThread[], replied: Set<number>): Promise<void> {
-  const target = `/repos/${repo}/pulls/${pull}/comments`
+  // GitHub has no threads for what is about the pull request as a whole.
+  const target = reply.quote === undefined ? `/repos/${repo}/pulls/${pull}/comments/${reply.comment}/replies` : `/repos/${repo}/issues/${pull}/comments`
   // Not stopped halfway, because then nobody would know whether it is there.
   const whole = new AbortController().signal
   try {
     if (!replied.has(reply.comment)) {
-      const posted = await orNone(github.ask(`${target}/${reply.comment}/replies`, whole, { method: 'POST', body: { body: replyText(reply) } }))
+      const posted = await orNone(github.ask(target, whole, { method: 'POST', body: { body: replyText(reply) } }))
       // The comment was deleted.
       if (!posted) return
     }
+    if (reply.toPerson) return
     const thread = threads.find(({ comment }) => comment === reply.comment)
     if (thread && !thread.isResolved) await github.askGraph(RESOLVE, { id: thread.id }, whole)
   } catch (err) {

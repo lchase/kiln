@@ -80,7 +80,7 @@ export function readBlueprint(source: YamlSource, files: FactoryFiles, workers: 
   const at = ['x-kiln']
   kilnKeys.push(at)
   const mistakes = checkSchema('additions', source, source.value['x-kiln'], at)
-  const { round: raw, maxRounds = MAX_ROUNDS, comments: rawComments } = (source.value['x-kiln'] ?? {}) as { round?: RawScope & { extends?: unknown }; maxRounds?: number; comments?: { from: string[]; answers: string } }
+  const { round: raw, maxRounds = MAX_ROUNDS, comments: rawComments } = (source.value['x-kiln'] ?? {}) as { round?: RawScope & { extends?: unknown }; maxRounds?: number; comments?: RawComments }
   if (mistakes.length === 0) mistakes.push(...checkSchema('blueprint', source, raw, [...at, ROUND]))
   problems.push(...mistakes)
   if (mistakes.length > 0 || !raw) return { workflow, problems, notYet, kilnKeys }
@@ -93,6 +93,12 @@ export function readBlueprint(source: YamlSource, files: FactoryFiles, workers: 
   const round = rounds.read(raw, [...at, ROUND], ROUND_ENTRY)
   const comments = rawComments && rounds.comments(rawComments, [...at, 'comments'])
   return { workflow, round, maxRounds, comments, problems: [...problems, ...rounds.problems], notYet: [...notYet, ...rounds.notYet], kilnKeys: [...kilnKeys, ...rounds.kilnKeys] }
+}
+
+interface RawComments {
+  from: string[]
+  people?: boolean
+  answers: string
 }
 
 class BlueprintReader {
@@ -136,13 +142,13 @@ class BlueprintReader {
   }
 
   /** Only after `read`, because a stage of these answers them. */
-  comments({ from, answers }: { from: string[]; answers: string }, at: Path): AnsweredComments | undefined {
+  comments({ from, people = false, answers }: RawComments, at: Path): AnsweredComments | undefined {
     const path = [...at, 'answers']
     try {
       const field = parseField(answers)
       const parts: [string, string[]][] = [['comment', ['string', 'integer']], ['fixed', ['boolean']], ['reply', ['string']]]
       const isRight = parts.every(([name, types]) => this.#checkField({ ...field, path: [...field.path, name], text: `${answers}.${name}` }, types, this.outputs, path, 'no stage of the round'))
-      return isRight ? { from, answers: field } : undefined
+      return isRight ? { from, people, answers: field } : undefined
     } catch (err) {
       this.#problem(path, (err as Error).message)
       return undefined

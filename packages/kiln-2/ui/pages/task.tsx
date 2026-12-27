@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { CheckIcon, CircleDotIcon, CircleIcon, LoaderCircleIcon, XIcon, type LucideIcon } from 'lucide-react'
 import { isFinal, isTakenOver, needsHelp, openRound, pullRequestChecks, type HistoryEntry, type Task, type TaskDetails, type TaskSummary } from '../../src/task.js'
 import { allStages, sourcesFor } from '../../src/review.js'
-import { isReadyAsked, READY_QUESTION } from '../../src/open-pull-request.js'
+import { isReadyAsked, isRoundAsked, READY_QUESTION, ROUND_QUESTION } from '../../src/open-pull-request.js'
 import { LiveActivity, PastActivity } from '@/components/activity'
 import { AnswerForm } from '@/components/answer-form'
 import { CancelButton } from '@/components/cancel-button'
@@ -16,6 +16,7 @@ import { reviewFor, ReviewGlance, ReviewTab } from '@/components/review'
 import { Reason } from '@/components/reason'
 import { ReadyForm } from '@/components/ready-form'
 import { ReplyForm } from '@/components/reply-form'
+import { RoundForm } from '@/components/round-form'
 import { StageFiles } from '@/components/stage-files'
 import { StageOutput } from '@/components/stage-output'
 import { TakeOverButton } from '@/components/take-over-button'
@@ -42,7 +43,7 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
   // The findings to send back, for the approval that is open.
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
   const pick = (key: string) => setPicked((before) => new Set(before.has(key) ? [...before].filter((other) => other !== key) : [...before, key]))
-  const stage = summary.visit && !isFinal(summary.state) && summary.state !== 'in_review' && !data?.help?.startsRound && !(data && isReadyAsked(data.task, data.history)) ? ` · ${visitLabel(summary.visit)}` : ''
+  const stage = summary.visit && !isFinal(summary.state) && summary.state !== 'in_review' && !data?.help?.startsRound && !(data && (isReadyAsked(data.task, data.history) || isRoundAsked(data.task, data.history))) ? ` · ${visitLabel(summary.visit)}` : ''
 
   return (
     <>
@@ -105,6 +106,17 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
           </CardHeader>
           <CardContent>
             <ReadyForm key={data.task.position} details={data} hideRounds />
+          </CardContent>
+        </Card>
+      )}
+      {data && isRoundAsked(data.task, data.history) && (
+        <Card>
+          <CardHeader>
+            <CardTitle>{ROUND_QUESTION}</CardTitle>
+            <CardDescription>Kiln worked on what people said about the pull request. Nothing is on GitHub until you agree.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <RoundForm key={data.task.position} details={data} />
           </CardContent>
         </Card>
       )}

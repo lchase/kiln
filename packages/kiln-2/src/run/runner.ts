@@ -22,7 +22,7 @@ import { questionsIn, stagePrompt } from './prompt.js'
 import { Follower, idsOf, pullNumber, whatIsLeft } from './follow.js'
 import { answersOf, wrongAnswers } from './comments.js'
 import { markReady } from './ready.js'
-import { commentsForKiln, isReadyAsked, statusOf } from '../open-pull-request.js'
+import { isReadyAsked, isRoundAsked, nextRound, ROUND_QUESTION, roundAsked, statusOf } from '../open-pull-request.js'
 import { openPullRequest, pushRound, whyNoPullRequest } from './pull-request.js'
 import { Repositories } from './repos.js'
 import { countRounds } from './rounds.js'
@@ -46,6 +46,8 @@ export interface RunnerOptions {
   checkSetup?: () => Promise<SetupProblem[]>
   /** How often the backup check runs. */
   checkEveryMs?: number
+  /** How long people get to finish their comments on a pull request before a round starts on them. */
+  quietMs?: number
   /** Runs a repository's own commands on this computer beside the mock agent, which has no sandbox. Only tests set it. */
   commandsHere?: boolean
   /** Starts yak. Only tests set it. */
@@ -59,6 +61,16 @@ export interface ApprovalAnswer {
   /** Who gave it. */
   by: string
   note?: string
+}
+
+export interface RoundAnswer {
+  /** The position of the question in the history. */
+  asked: number
+  answer: 'approve' | 'revise'
+  by: string
+  note?: string
+  /** The replies to post, as you left them. Those that are missing stay with you. */
+  replies?: { comment: number; reply: string }[]
 }
 
 export interface Reply {
@@ -92,6 +104,11 @@ export class RetryRefusedError extends Error {
 /** Work with unproven criteria was approved without a word on why. */
 export class ReasonNeededError extends Error {
   override name = 'ReasonNeededError'
+}
+
+/** A reply to a comment that the round isn't about, or one without words. */
+export class WrongReplyError extends Error {
+  override name = 'WrongReplyError'
 }
 
 /** The approval, question or ticket can't be answered, or no longer. */
@@ -146,6 +163,7 @@ export class TaskRunner {
       stopRound: (task, round, change) => this.#stopRound(task, round, change),
       onQueued: () => this.wake(),
       checkEveryMs: opts.checkEveryMs,
+      quietMs: opts.quietMs,
     })
     this.#limit = opts.tasksAtOnce ?? 3
     this.#checkSetup = opts.checkSetup ?? (async () => checkSandbox(checkpointsFor(this.#library.refresh(opts.factoryDir).factory?.repositories ?? [], opts.sandbox)))
@@ -194,16 +212,16 @@ export class TaskRunner {
     return { type: typeOf(name, content), content }
   }
 
-  /** What the task changed so far. */
-  async changesOf(task: Task): Promise<TaskChanges> {
-    const range = this.#rangeOf(task)
+  /** What the task changed so far, or only what one round on its pull request did. */
+  async changesOf(task: Task, round?: number): Promise<TaskChanges> {
+    const range = this.#rangeOf(task, round)
     const files = range ? await this.#repositories.filesBetween(task.repo, ...range) : []
     return { files, risk: riskOf(files) }
   }
 
   /** The changed lines of one file. Undefined when the task didn't change it. */
-  async diffOf(task: Task, name: string): Promise<FileDiff | undefined> {
-    const range = this.#rangeOf(task)
+  async diffOf(task: Task, name: string, round?: number): Promise<FileDiff | undefined> {
+    const range = this.#rangeOf(task, round)
     if (!range) return undefined
     const file = (await this.#repositories.filesBetween(task.repo, ...range)).find((changed) => changed.name === name)
     if (!file) return undefined
@@ -219,10 +237,15 @@ export class TaskRunner {
     return readActivity(runDir, { setup: SETUP, agent: STEP }, (text) => this.#store.clean(text))
   }
 
-  /** From where the task started to its newest commit. */
-  #rangeOf(task: Task): [string, string] | undefined {
-    const newest = lastCommit(this.#store.history(task.id), task)
-    return task.baseCommit && newest && newest !== task.baseCommit ? [task.baseCommit, newest] : undefined
+  /** From where the task or the round started to its newest commit. */
+  #rangeOf(task: Task, round?: number): [string, string] | undefined {
+    const history = this.#store.history(task.id)
+    const started = history.find((entry) => entry.type === 'round.started' && entry.round === round)
+    if (round !== undefined && started?.type !== 'round.started') return undefined
+    const end = history.findIndex((entry) => entry.type === 'round.finished' && entry.round === round)
+    const from = started?.type === 'round.started' ? started.commit : task.baseCommit
+    const newest = lastCommit(end === -1 ? history : history.slice(0, end + 1), task)
+    return from && newest && newest !== from ? [from, newest] : undefined
   }
 
   /** What is new on the main branch, for a task that waits. */
@@ -351,6 +374,25 @@ export class TaskRunner {
     this.#store.record(id, { state: 'in_review', events })
   }
 
+  /** Saves what you say to a round that answers people. Kiln then pushes and replies, or has the round's stages do it again. */
+  answerRound(id: number, { asked, answer, by, note, replies = [] }: RoundAnswer): void {
+    // Nothing here waits, so no other answer can come in between.
+    const task = this.#store.get(id)
+    const history = this.#store.history(id)
+    const question = roundAsked(history)
+    if (!task || !isRoundAsked(task, history) || question?.type !== 'round.asked' || question.position !== asked) {
+      throw new ApprovalClosedError(`task ${id} doesn't ask this any more. Look at it again`)
+    }
+    const texts = new Map(replies.map(({ comment, reply }) => [comment, reply.trim()]))
+    const answers = question.answers.flatMap((drafted) => {
+      const reply = texts.get(drafted.comment)
+      return reply ? [{ ...drafted, reply }] : []
+    })
+    if (answer === 'approve' && answers.length !== texts.size) throw new WrongReplyError('each reply needs a text and one of the comments that this round answers')
+    this.#store.record(id, { events: [{ type: 'round.answered', round: question.round, answer, by, note, answers: answer === 'approve' ? answers : undefined }], state: 'queued' })
+    this.wake()
+  }
+
   #askedForReady(id: number): Task {
     const task = this.#store.get(id)
     if (!task || !isReadyAsked(task, this.#store.history(id))) throw new ApprovalClosedError(`task ${id} doesn't ask whether its pull request is ready any more. Look at it again`)
@@ -477,7 +519,8 @@ export class TaskRunner {
       const commit = lastCommit(history, task)
       if (!commit) throw new RetryRefusedError(`task ${id} has no commit to go on from`)
       const round = history.filter(({ type }) => type === 'round.started').length + 1
-      events.push(rounds === undefined ? { type: 'retried', by, note } : { type: 'rounds.added', rounds, by, note }, { type: 'round.started', round, commit, comments: idsOf(commentsForKiln(history).open) })
+      const { comments, needsApproval } = nextRound(history)
+      events.push(rounds === undefined ? { type: 'retried', by, note } : { type: 'rounds.added', rounds, by, note }, { type: 'round.started', round, commit, comments: idsOf(comments), needsApproval })
     } else if (rounds !== undefined) {
       if (!help?.canAddRounds || visit === undefined) throw new RetryRefusedError(`task ${id} isn't stuck at a limit`)
       events.push({ type: 'rounds.added', visit, rounds, by, note })
@@ -898,15 +941,24 @@ export class TaskRunner {
     const { round, commit: from } = open
     const commit = lastCommit(history, task) ?? from
     const settings = this.#factoryOf(task)?.comments
-    const given = settings && open.comments ? answersOf(settings, history, round) : undefined
+    const drafted = settings && open.comments ? answersOf(settings, history, round) : undefined
+    const approved = roundAsked(history)
+    if (open.needsApproval && !(approved?.type === 'round.answered' && approved.answer === 'approve')) {
+      this.#store.record(id, { events: [{ type: 'round.asked', round, commit, answers: drafted ?? [] }], state: 'waiting', reason: ROUND_QUESTION })
+      return
+    }
+    // What you left out stays with you.
+    const given = approved?.type === 'round.answered' ? (approved.answers ?? []) : drafted
     if (commit === from) {
       const failed = ownFailures(pullRequestChecks(history, open.position))
-      const unanswered = (open.comments?.length ?? 0) - (given?.length ?? 0)
+      const unanswered = open.needsApproval ? 0 : (open.comments?.length ?? 0) - (given?.length ?? 0)
       const events: TaskEvent[] = [{ type: 'round.finished', round, commit, result: 'unchanged', answers: given }]
       const left = whatIsLeft(failed, unanswered, ' still')
       // Every comment was declined, and Kiln says why on GitHub.
-      if (given && left === '') this.#store.record(id, { events, state: 'in_review' })
-      else this.#store.record(id, { events, state: 'stuck', reason: `Round ${round} on the pull request changed nothing${left && `, so ${left}`}` })
+      if (given && left === '') {
+        this.#store.record(id, { events, state: 'in_review' })
+        void this.#follower.look()
+      } else this.#store.record(id, { events, state: 'stuck', reason: `Round ${round} on the pull request changed nothing${left && `, so ${left}`}` })
       return
     }
     const result = await pushRound(this.#github, this.#repositories, { repo, pull: pullNumber(task), from, commit }, signal)
@@ -916,6 +968,8 @@ export class TaskRunner {
     if (this.#closed) return
     // Someone else's commit counts. The next look at the pull request goes on from there.
     this.#store.record(id, { events: [{ type: 'round.finished', round, commit: isPushed ? commit : from, result, size, testChanges, answers: isPushed ? given : undefined }], state: 'in_review' })
+    // The replies name this commit, so they go out right after it.
+    if (isPushed && given?.length) void this.#follower.look()
   }
 
   /** What the repository names to set it up and check it. */
