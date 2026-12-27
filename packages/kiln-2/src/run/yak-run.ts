@@ -13,6 +13,8 @@ interface Launch {
   input: Record<string, string>
   /** Starts yak. Only tests set it. */
   command?: [string, ...string[]]
+  /** Told about everything that happens, at once. After a restart, also about what happened before it. */
+  onEvent?: (event: JournalEnvelope) => void
 }
 
 /**
@@ -30,7 +32,10 @@ export async function followYak(ref: RunRef, launch: Launch, signal: AbortSignal
 
   const events: JournalEnvelope[] = []
   try {
-    for await (const { event } of followRun(ref, { until: exited })) events.push(event)
+    for await (const { event } of followRun(ref, { until: exited })) {
+      events.push(event)
+      launch.onEvent?.(event)
+    }
   } finally {
     signal.removeEventListener('abort', stop)
     await stopping

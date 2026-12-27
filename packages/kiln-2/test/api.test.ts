@@ -190,6 +190,14 @@ describe('/api/tasks', () => {
     await call('', { repo: REPO, title: 'After', text: '' })
     const messages = await tasksUntil(({ id, state }) => id === 2 && state === 'waiting')
     expect(messages.slice(1).flat().map(({ id }) => id)).not.toContain(1)
+
+    // Which check runs is in no history, and still reaches the page, and so does its end.
+    kiln.store.setCurrentCheck(1, { visit: 'plan#1', command: 'npm test', place: { number: 1, of: 2 }, startedAt: '2026-12-27T10:00:00.000Z' })
+    await tasksUntil(({ id, currentCheck }) => id === 1 && currentCheck?.command === 'npm test')
+    kiln.store.setCurrentCheck(1, undefined)
+    const all = await tasksUntil(() => text.trimEnd().split('\n\n').length >= messages.length + 2)
+    expect(all.at(-1)).toMatchObject([{ id: 1 }])
+    expect(all.at(-1)[0]).not.toHaveProperty('currentCheck')
     await reader.cancel()
   })
 

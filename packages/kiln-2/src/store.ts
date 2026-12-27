@@ -1,7 +1,7 @@
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import type { Redactor } from './redact.js'
 import { turnOf } from './open-pull-request.js'
-import { isFinal, type HistoryEntry, type HistoryEvent, type NewTask, type PlanLimits, type Progress, type Task, type TaskEvent, type TaskState, type TaskSummary } from './task.js'
+import { isFinal, type HistoryEntry, type HistoryEvent, type NewTask, type PlanLimits, type Progress, type CurrentCheck, type Task, type TaskEvent, type TaskState, type TaskSummary } from './task.js'
 
 export * from './task.js'
 
@@ -150,6 +150,7 @@ const isUniqueViolation = (err: unknown) => (err as { errcode?: number }).errcod
 export class TaskStore {
   private readonly db: DatabaseSync
   private readonly listeners = new Set<() => void>()
+  private readonly checking = new Map<number, CurrentCheck>()
 
   constructor(
     file: string,
@@ -264,6 +265,18 @@ export class TaskStore {
     return task
   }
 
+  /** Shows which command checks the task now, or that none does. Only kept in memory, and no part of the history. */
+  setCurrentCheck(id: number, check: CurrentCheck | undefined): void {
+    if (check) this.checking.set(id, this.redactor.json(check))
+    else if (!this.checking.delete(id)) return
+    this.changed()
+  }
+
+  /** By task. A new command is a new object. */
+  currentChecks(): ReadonlyMap<number, CurrentCheck> {
+    return this.checking
+  }
+
   get(id: number): Task | undefined {
     const row = this.db.prepare('SELECT * FROM tasks WHERE id = ?').get(id)
     return row && toTask(row)
@@ -295,10 +308,12 @@ export class TaskStore {
     const cost = this.db
       .prepare("SELECT SUM(data ->> '$.usage.tokens') AS tokens, SUM(data ->> '$.usage.usd') AS usd FROM history WHERE task_id = ?")
       .get(task.id)
+    const currentCheck = this.checking.get(task.id)
     const turn = turnOf({ ...task, text }, task.pullRequest ? this.history(task.id) : [])
     return {
       ...task,
       ...(turn ? { turn } : {}),
+      ...(currentCheck ? { currentCheck } : {}),
       ...(last ? { visit: last.visit as string } : {}),
       usage: { tokens: Number(cost?.tokens ?? 0), ...(cost?.usd != null ? { usd: cost.usd as number } : {}) },
     }

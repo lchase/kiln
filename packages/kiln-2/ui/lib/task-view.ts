@@ -1,6 +1,6 @@
 // How tasks read on the page. No React in here, so tests can call it directly.
 import {
-  ANSWERED, checkLabel, openRound, isFinal, nameLabel, needsYou, isPaused, ownFailures, pullRequestChecks, TAKEN_OVER, type HistoryEntry, type MainNews, type PlanLimit, type PlanPause, type PlanWindow, type PullRequestCheck, type SourceStatus, type StageFile, type StageSummary, type Task, type TestChanges, type TaskDetails, type TaskState, type TaskSummary,
+  ANSWERED, checkLabel, openRound, isFinal, nameLabel, needsYou, isPaused, ownFailures, pullRequestChecks, TAKEN_OVER, type HistoryEntry, type MainNews, type PlanLimit, type PlanPause, type PlanWindow, type PullRequestCheck, type CurrentCheck, type SourceStatus, type StageFile, type StageSummary, type Task, type TestChanges, type TaskDetails, type TaskState, type TaskSummary,
   type Usage, type VisitActivity,
   newTestsLabel,
 } from '../../src/task.js'
@@ -135,6 +135,12 @@ export function durationLabel(ms: number): string {
 
 /** How long something has waited. Seconds would only be restless. */
 export const waitLabel = (ms: number) => (ms < 60_000 ? 'under a minute' : durationLabel(ms).replace(/ \d+s$/, ''))
+
+/** What Kiln checks at the moment, such as `Check 2 of 3`. The command and its time come after it. */
+export function currentCheckLabel({ place, onOldCode }: CurrentCheck): string {
+  const what = place ? `Check ${place.number} of ${place.of}` : 'Setup for the checks'
+  return onOldCode ? `${what} on the old code` : what
+}
 
 export interface Totals {
   running: number

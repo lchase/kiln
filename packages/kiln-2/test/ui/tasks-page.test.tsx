@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
+import { CheckInProgress } from '@/components/checks'
 import { TasksPage } from '@/pages/tasks'
 import type { PlanWindow, SourceStatus, TaskState, TaskSummary } from '../../src/task.js'
 
@@ -118,5 +119,14 @@ describe('the Tasks page', () => {
     const why = 'maria wrote again after an answer'
     const markup = page([task(1, 'in_review', { pullRequest: 'https://github.com/me/app/pull/3', turn: { who: 'you', why, hasReturned: true } })])
     expect(groups(markup).get('Needs you')).toContain(why)
+  })
+
+  it('says which check runs, how far it is and for how long', () => {
+    const currentCheck = { visit: 'build#1', command: 'npm test', place: { number: 2, of: 3 }, startedAt: new Date(Date.now() - 190_000).toISOString() }
+    const plain = (markup: string) => markup.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+    expect(plain(page([task(1, 'running', { visit: 'build#1', currentCheck })]))).toContain('build Check 2 of 3: npm test , 3m')
+    expect(plain(page([task(1, 'running', { visit: 'build#1', currentCheck: { ...currentCheck, onOldCode: true } })]))).toContain('Check 2 of 3 on the old code: npm test')
+    const onTask = renderToStaticMarkup(<CheckInProgress check={{ ...currentCheck, onOldCode: true }} now={new Date(Date.parse(currentCheck.startedAt) + 192_000)} />)
+    expect(plain(onTask)).toMatch(/Check 2 of 3 on the old code npm test 3m 12s .*fail without the change/)
   })
 })
