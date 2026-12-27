@@ -10,6 +10,7 @@ const alertVariants = cva(
       variant: {
         default: "text-card-foreground",
         changes: "border-changes/40 *:data-[slot=alert-title]:text-changes",
+        human: "border-human/40 *:data-[slot=alert-title]:text-human",
         destructive:
           "border-destructive/40 *:data-[slot=alert-title]:text-destructive",
       },

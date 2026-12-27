@@ -11,12 +11,12 @@ const heading = (className: string) =>
   }
 
 const components: Components = {
-  h1: heading('text-lg'),
+  h1: heading('text-base'),
   h2: heading('text-base'),
-  h3: heading('text-sm'),
-  h4: heading('text-sm'),
-  h5: heading('text-sm'),
-  h6: heading('text-sm'),
+  h3: heading(''),
+  h4: heading(''),
+  h5: heading(''),
+  h6: heading(''),
   // As in GitHub's comments, a line break in the text is one on the page.
   p: ({ children }) => <p className="whitespace-pre-line">{children}</p>,
   ul: ({ children }) => <ul className="flex list-disc flex-col gap-1 pl-5">{children}</ul>,
@@ -48,12 +48,12 @@ const components: Components = {
 }
 
 /**
- * Text that an agent or a ticket wrote in markdown. It can come from anyone, so HTML in it stays visible as text,
+ * Text that an agent or a ticket wrote in markdown, as reading text. It can come from anyone, so HTML in it stays visible as text,
  * a link says where it goes, and nothing loads from elsewhere.
  */
 export function Markdown({ text, className }: { text: string; className?: string }) {
   return (
-    <div className={cn('flex min-w-0 flex-col gap-2 text-sm wrap-anywhere', className)}>
+    <div className={cn('flex min-w-0 flex-col gap-2 text-[15px] leading-6 max-w-[70ch] wrap-anywhere', className)}>
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
         {text}
       </ReactMarkdown>

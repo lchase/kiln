@@ -6,15 +6,15 @@ import {
 } from '../../src/task.js'
 import type { Actor, Thread } from '../../src/open-pull-request.js'
 
-export type Tone = 'outline' | 'live' | 'pass' | 'changes' | 'destructive'
+export type Tone = 'outline' | 'live' | 'pass' | 'changes' | 'human' | 'destructive'
 
 const STATES: Record<TaskState, { label: string; tone: Tone }> = {
   queued: { label: 'Queued', tone: 'outline' },
   running: { label: 'Running', tone: 'live' },
-  waiting: { label: 'Needs you', tone: 'changes' },
+  waiting: { label: 'Needs you', tone: 'human' },
   stuck: { label: 'Stuck', tone: 'destructive' },
   in_review: { label: 'In review', tone: 'live' },
-  done: { label: 'Done', tone: 'pass' },
+  done: { label: 'Done', tone: 'outline' },
   rejected: { label: 'Rejected', tone: 'outline' },
   failed: { label: 'Failed', tone: 'destructive' },
   cancelled: { label: 'Cancelled', tone: 'outline' },
@@ -24,14 +24,14 @@ export const stateTone = (state: TaskState) => STATES[state].tone
 
 /** Who acts next on a pull request, as a name and as a title. */
 export const ACTORS: Record<Actor, { label: string; next: string; tone: Tone }> = {
-  you: { label: 'You', next: "You're next on the pull request", tone: 'changes' },
+  you: { label: 'You', next: "You're next on the pull request", tone: 'human' },
   kiln: { label: 'Kiln', next: 'Kiln works on the pull request', tone: 'live' },
   checks: { label: 'Checks', next: "The pull request waits for GitHub's checks", tone: 'outline' },
   reviewer: { label: 'Reviewer', next: 'The pull request waits for a reviewer', tone: 'outline' },
 }
 
 export const THREAD_STATES: Record<Thread['state'], { label: string; tone: Tone }> = {
-  open: { label: 'Waits for you', tone: 'changes' },
+  open: { label: 'Waits for you', tone: 'human' },
   changed: { label: 'New commit since', tone: 'outline' },
   answered: { label: 'Answered', tone: 'pass' },
   quiet: { label: 'No answer needed', tone: 'outline' },

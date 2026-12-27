@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { PlusIcon } from 'lucide-react'
 import type { SourceStatus, TaskSummary } from '../../src/task.js'
 import { PageHeader } from '@/components/page-header'
@@ -16,7 +16,7 @@ import { cn } from '@/lib/utils'
 const newTask = (
   <Button asChild>
     <Link href="/tasks/new">
-      <PlusIcon /> New task
+      <PlusIcon aria-hidden /> New task
     </Link>
   </Button>
 )
@@ -47,21 +47,21 @@ export function TasksPage({ tasks, sources }: { tasks: TaskSummary[]; sources: S
   )
 }
 
-function Totals({ tasks }: { tasks: TaskSummary[] }) {
+export function Totals({ tasks }: { tasks: TaskSummary[] }) {
   const { running, queued, waiting, usage } = totals(tasks)
-  const tiles = [
-    ['Running', running],
-    ['Queued', queued],
-    ['Waiting on you', waiting],
-    ['Spent so far', costLabel(usage)],
+  const tiles: { label: string; value: ReactNode; className?: string }[] = [
+    { label: 'Running', value: running },
+    { label: 'Queued', value: queued },
+    { label: 'Waiting on you', value: waiting, className: waiting > 0 ? 'text-human' : undefined },
+    { label: 'Spent so far', value: costLabel(usage) },
   ]
   return (
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-      {tiles.map(([label, value]) => (
+      {tiles.map(({ label, value, className }) => (
         <Card key={label} className="gap-1 py-4">
           <CardHeader className="gap-1 px-4">
             <CardDescription>{label}</CardDescription>
-            <CardTitle className="text-2xl">{value}</CardTitle>
+            <CardTitle className={cn('text-2xl tabular-nums', className)}>{value}</CardTitle>
           </CardHeader>
         </Card>
       ))}
@@ -118,10 +118,10 @@ function TaskList({ title, tasks }: { title: string; tasks: TaskSummary[] }) {
   const now = useNow(60_000)
   return (
     <section className="flex flex-col gap-3">
-      <h2 className="font-semibold">{title}</h2>
+      <h2 className="text-base font-semibold">{title}</h2>
       <ul className="flex flex-col gap-2 md:hidden">
         {tasks.map((task) => (
-          <li key={task.id} className="flex flex-col gap-2 rounded-lg border bg-card p-4 text-sm">
+          <li key={task.id} className="flex flex-col gap-2 rounded-md border bg-card p-4 text-sm">
             <TaskName task={task} />
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
               <Badge variant={stateTone(task.state)}>{stateLabel(task.state)}</Badge>

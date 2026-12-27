@@ -53,13 +53,13 @@ export function HelpForm({ details, hideTries = false, onHelped }: HelpFormProps
     <div className="flex flex-col gap-5">
       {!hideTries && history.some(({ type }) => type === 'round.started') && (
         <section className="flex flex-col gap-3">
-          <h3 className="text-sm font-semibold">Rounds so far</h3>
+          <h3 className="text-base font-semibold">Rounds so far</h3>
           <RoundList details={details} />
         </section>
       )}
       {!hideTries && tries.length > 0 && (
         <section className="flex flex-col gap-3">
-          <h3 className="text-sm font-semibold">What was tried</h3>
+          <h3 className="text-base font-semibold">What was tried</h3>
           {tries.map((attempt) =>
             'failure' in attempt ? (
               <div key={attempt.visit} className="text-sm wrap-anywhere">
