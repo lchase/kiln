@@ -286,7 +286,7 @@ describe('the task page', () => {
     expect(eventsOf(planned, 'plan#1/ok').map(({ type }) => type)).toEqual(['approval.opened'])
   })
 
-  it('reads the tab from the address, and falls back to the stages', () => {
-    expect(['?tab=history', '?tab=nonsense', ''].map(tabIn)).toEqual(['history', 'stages', 'stages'])
+  it('reads the tab from the address', () => {
+    expect(['?tab=history', '?tab=nonsense', ''].map(tabIn)).toEqual(['history', undefined, undefined])
   })
 })

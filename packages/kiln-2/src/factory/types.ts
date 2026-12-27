@@ -1,6 +1,7 @@
 import type { Check, Field } from './checks.js'
 import type { Problem } from './problem.js'
 import type { Rule } from './rules.js'
+import type { ReviewSources } from '../review.js'
 
 export type JsonSchema = Record<string, unknown>
 
@@ -103,6 +104,8 @@ export interface Gate {
   when?: string
   prompt: string
   outputs: string
+  /** For an approval of finished work: where the stages left what it is judged by. */
+  review?: ReviewSources
 }
 
 /** Something a stage must produce, with the schema it is checked against. */

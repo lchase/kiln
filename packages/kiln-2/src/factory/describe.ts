@@ -33,7 +33,7 @@ function describeGroup(group: Group, indent: string): string[] {
           : stage.kind === 'group'
             ? [`led by ${stage.group.worker}`, ...(stage.group.parallel ? ['all at once'] : [])]
             : ['shared blueprint']
-      details.push(...stage.gates.map(({ name }) => `asks for approval: ${name}`))
+      details.push(...stage.gates.map(({ name, review }) => `asks for approval${review ? ' of finished work' : ''}: ${name}`))
       return [
         ...describeRoutes(`${stage.name} (${details.join(', ')})`, stage.to, indent),
         ...(stage.kind === 'group' ? describeGroup(stage.group, `${indent}  `) : []),

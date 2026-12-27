@@ -103,6 +103,11 @@ blueprint:
         work_ok:
           prompt: Is this ready to become a pull request?
           outputs: Approve, or say what to change.
+          x-kiln:
+            review:
+              criteria: ticket.criteria
+              proof: proof.entries
+              findings: [correctness.findings, security.findings]
       to:
         - stage: delivery
           when: You asked for changes.

@@ -1,9 +1,9 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { startServer, type RunningServer } from '../src/server.js'
 import { Intake } from '../src/sources/intake.js'
-import { REPO, setup } from './run/setup.js'
+import { FAKE_YAK, REPO, setup, until } from './run/setup.js'
 
 describe('/api/tasks', () => {
   let kiln: ReturnType<typeof setup>
@@ -48,6 +48,23 @@ describe('/api/tasks', () => {
     expect(await call('', { repo: 'other/repo', file })).toMatchObject({ status: 422 })
     expect((await call('', { repo: REPO, file: { name: 'a.md' } })).status).toBe(400)
     expect(kiln.store.list()).toHaveLength(1)
+  })
+
+  it('gives what a task changed, one file at a time', async () => {
+    const file = path.join(kiln.factoryDir, 'factory.yaml')
+    writeFileSync(file, readFileSync(file, 'utf8').replace('start: { to: plan }', 'start: { to: build }'))
+    kiln.runner = kiln.newRunner({ command: FAKE_YAK })
+    await server.close()
+    server = await startServer({ port: 0, uiDir: kiln.home, api: { store: kiln.store, runner: kiln.runner, user: 'lawrence' } })
+    expect((await call('', { repo: REPO, title: 'Fix export', text: '' })).status).toBe(201)
+    await until(() => existsSync(path.join(kiln.worktree(1), 'child.pid')))
+    writeFileSync(path.join(kiln.worktree(1), 'release'), '')
+    await kiln.runner.idle()
+    const { files, risk } = (await call('/1/changes')).body
+    expect(risk.level).toBe('low')
+    expect(files.length).toBeGreaterThan(0)
+    expect((await call(`/1/changes?file=${encodeURIComponent(files[0].name)}`)).body.text).toMatch(/^@@ /)
+    expect((await call('/1/changes?file=../config.json')).status).toBe(404)
   })
 
   it('answers an approval once, also from two windows at the same time', async () => {

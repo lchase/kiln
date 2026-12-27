@@ -1,17 +1,20 @@
 import { useState } from 'react'
-import { needsHelp, needsYou, type TaskSummary } from '../../src/task.js'
+import { sourcesFor } from '../../src/review.js'
+import { needsHelp, needsYou, type TaskDetails, type TaskSummary } from '../../src/task.js'
 import { AnswerForm } from '@/components/answer-form'
 import { ChecksForApproval } from '@/components/checks'
 import { HelpForm } from '@/components/help-form'
 import { PageHeader } from '@/components/page-header'
+import { reviewFor, ReviewGlance } from '@/components/review'
 import { ReplyForm } from '@/components/reply-form'
 import { StageFiles } from '@/components/stage-files'
 import { StageOutput } from '@/components/stage-output'
 import { TicketForm } from '@/components/ticket-form'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
-import { useNow, useTask } from '@/lib/api'
+import { useChanges, useNow, useTask } from '@/lib/api'
 import { Link } from '@/lib/router'
 import { durationLabel, openApproval, openQuestion, openTicket, outputsOf, sourceLabel, stateLabel, whyClosed } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
@@ -84,6 +87,22 @@ export function InboxPage({ tasks }: { tasks: TaskSummary[] }) {
   )
 }
 
+/** Finished work in short. The task's page has all of it. */
+function ReviewToAnswer({ details, approval, onAnswered }: { details: TaskDetails; approval: string; onAnswered: () => void }) {
+  const { task, history } = details
+  const review = reviewFor(details, approval)
+  const changes = useChanges(task.id, task.position)
+  return (
+    <>
+      <ReviewGlance review={review} history={history} changes={changes} />
+      <Button asChild variant="outline" className="self-start">
+        <Link href={`/tasks/${task.id}`}>See the proof, findings and changes</Link>
+      </Button>
+      <AnswerForm key={approval} taskId={task.id} approval={approval} unproven={review.unproven} onAnswered={onAnswered} />
+    </>
+  )
+}
+
 const HELP_TITLES: Partial<Record<TaskSummary['state'], string>> = { stuck: 'This task is stuck', failed: 'This task failed' }
 
 const UNREADY_TITLE = "This ticket isn't ready"
@@ -124,8 +143,14 @@ function Question({ task, now, onAnswered }: { task: TaskSummary; now: Date; onA
               <StageOutput key={output.name} {...output} />
             ))}
             <StageFiles taskId={task.id} history={data.history} visit={approval.about} />
-            <ChecksForApproval history={data.history} />
-            <AnswerForm key={approval.visit} taskId={task.id} approval={approval.visit} onAnswered={onAnswered} />
+            {sourcesFor(data.stages, approval.visit) ? (
+              <ReviewToAnswer details={data} approval={approval.visit} onAnswered={onAnswered} />
+            ) : (
+              <>
+                <ChecksForApproval history={data.history} />
+                <AnswerForm key={approval.visit} taskId={task.id} approval={approval.visit} onAnswered={onAnswered} />
+              </>
+            )}
           </>
         ) : asked ? (
           <ReplyForm key={asked.visit} taskId={task.id} asked={asked} canEnd onAnswered={onAnswered} />

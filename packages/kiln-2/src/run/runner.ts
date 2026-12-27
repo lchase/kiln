@@ -6,7 +6,9 @@ import { formatProblem } from '../factory/problem.js'
 import type { Factory, Group } from '../factory/types.js'
 import { GitHubApi } from '../github.js'
 import { toolVersions } from '../versions.js'
-import { ANSWERED, isFinal, type Answer, needsHelp, type FactorySummary, type Help, type HistoryEntry, type NewTests, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskEvent, type TaskStore } from '../store.js'
+import { ANSWERED, isFinal, type Answer, needsHelp, type FactorySummary, type FileDiff, type Help, type HistoryEntry, type NewTests, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskChanges, type TaskEvent, type TaskStore } from '../store.js'
+import { reviewOf, sourcesFor } from '../review.js'
+import { riskOf } from '../risk.js'
 import { describePullRequest } from './description.js'
 import { falseClaims } from './facts.js'
 import { collectFiles, handedOver, HANDOVER, typeOf } from './files.js'
@@ -81,6 +83,11 @@ export class RetryRefusedError extends Error {
 }
 
 /** The approval, question or ticket can't be answered, or no longer. */
+/** Work with unproven criteria was approved without a word on why. */
+export class ReasonNeededError extends Error {
+  override name = 'ReasonNeededError'
+}
+
 export class ApprovalClosedError extends Error {
   override name = 'ApprovalClosedError'
 }
@@ -156,6 +163,29 @@ export class TaskRunner {
     if (!existsSync(file)) return undefined
     const content = readFileSync(file)
     return { type: typeOf(name, content), content }
+  }
+
+  /** What the task changed so far. */
+  async changesOf(task: Task): Promise<TaskChanges> {
+    const range = this.#rangeOf(task)
+    const files = range ? await this.#repositories.filesBetween(task.repo, ...range) : []
+    return { files, risk: riskOf(files) }
+  }
+
+  /** The changed lines of one file. Undefined when the task didn't change it. */
+  async diffOf(task: Task, name: string): Promise<FileDiff | undefined> {
+    const range = this.#rangeOf(task)
+    if (!range) return undefined
+    const file = (await this.#repositories.filesBetween(task.repo, ...range)).find((changed) => changed.name === name)
+    if (!file) return undefined
+    const diff = await this.#repositories.diffOf(task.repo, ...range, file)
+    return { ...diff, text: this.#store.clean(diff.text) }
+  }
+
+  /** From where the task started to its newest commit. */
+  #rangeOf(task: Task): [string, string] | undefined {
+    const newest = this.#store.history(task.id).findLast((entry) => entry.type === 'visit.finished' && entry.commit !== undefined)
+    return task.baseCommit && newest?.type === 'visit.finished' && newest.commit ? [task.baseCommit, newest.commit] : undefined
   }
 
   /** The newest valid factory. Throws when it can't run a task for this repository. */
@@ -249,6 +279,9 @@ export class TaskRunner {
     const task = this.#store.get(id)
     if (task?.state !== 'waiting') throw new ApprovalClosedError(`task ${id} is ${task?.state ?? 'gone'}, so it has no open approval`)
     if (!isOpened(history, approval)) throw new ApprovalClosedError(`task ${id} has no approval "${approval}"`)
+    const sources = answer === 'approve' && !note ? sourcesFor(this.stagesOf(task), approval) : undefined
+    const unproven = sources ? reviewOf(history, sources).unproven : []
+    if (unproven.length > 0) throw new ReasonNeededError(`Say in the note why you approve this without proof for: ${unproven.map(({ text }) => text).join('; ')}`)
 
     this.#store.record(id, {
       events: [{ type: 'approval.answered', visit: approval, answer, by, note }],
@@ -698,7 +731,7 @@ function summarizeGroup(group: Group): StageSummary[] {
   return stagesInOrder(group).flatMap((stage) => {
     if (stage.kind === 'shared') return []
     const { name, displayName, gates } = stage
-    const approvals = gates.map((gate) => ({ name: gate.name, question: gate.prompt }))
+    const approvals = gates.map((gate) => ({ name: gate.name, question: gate.prompt, review: gate.review }))
     if (stage.kind === 'work') return [{ name, displayName, worker: stage.worker, approvals }]
     return [{ name, displayName, worker: stage.group.worker, approvals, stages: summarizeGroup(stage.group), parallel: stage.group.parallel || undefined }]
   })

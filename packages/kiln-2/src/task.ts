@@ -1,5 +1,7 @@
 // What the server and the page both know about tasks. Nothing here may need Node.js.
 
+import type { ReviewSources } from './review.js'
+
 export type TaskState =
   | 'queued'
   | 'running'
@@ -105,6 +107,36 @@ export interface NewTests {
   reason?: string
 }
 
+export interface ChangedFile {
+  name: string
+  /** Its old name, when it was renamed. */
+  before?: string
+  status: 'added' | 'changed' | 'deleted' | 'renamed'
+  added: number
+  removed: number
+  /** It isn't text, so there are no lines to show. */
+  isBinary?: true
+  isTest: boolean
+}
+
+export interface FileDiff {
+  text: string
+  /** It was too long to give all of it. */
+  isCut?: true
+}
+
+/** How closely to look at a change. Only a label. */
+export interface Risk {
+  level: 'low' | 'medium' | 'high'
+  reasons: string[]
+}
+
+/** What a task changed so far. */
+export interface TaskChanges {
+  files: ChangedFile[]
+  risk: Risk
+}
+
 /** A line in a test file. Without `line`, it is about the whole file. */
 export interface TestLine {
   file: string
@@ -187,7 +219,8 @@ export interface StageSummary {
   name: string
   displayName?: string
   worker: string
-  approvals: { name: string; question: string }[]
+  /** With `review`, the approval is about finished work. */
+  approvals: { name: string; question: string; review?: ReviewSources }[]
   /** The stages inside, when it is a group. Its worker leads them. */
   stages?: StageSummary[]
   /** The stages inside run at the same time. */

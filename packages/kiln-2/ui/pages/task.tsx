@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { isFinal, needsHelp, type HistoryEntry, type Task, type TaskDetails, type TaskSummary } from '../../src/task.js'
+import { sourcesFor } from '../../src/review.js'
 import { AnswerForm } from '@/components/answer-form'
 import { CancelButton } from '@/components/cancel-button'
 import { CheckList, ChecksForApproval, NewTestsResult } from '@/components/checks'
 import { HelpForm } from '@/components/help-form'
 import { Markdown } from '@/components/markdown'
 import { PageHeader } from '@/components/page-header'
+import { reviewFor, ReviewGlance, ReviewTab } from '@/components/review'
 import { ReplyForm } from '@/components/reply-form'
 import { StageFiles } from '@/components/stage-files'
 import { StageOutput } from '@/components/stage-output'
@@ -14,7 +16,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { useNow, useTask } from '@/lib/api'
+import { useChanges, useNow, useTask } from '@/lib/api'
 import { Link } from '@/lib/router'
 import {
   costLabel, describeEntry, durationLabel, eventsOf, filesOf, openApproval, openQuestion, openTicket, outputsOf, pathOf, pullRequestLabel, ranWith, sourceLabel,
@@ -28,6 +30,10 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
   const approval = data && openApproval(data)
   const asked = data && openQuestion(data)
   const unready = data && openTicket(data)
+  const isReview = approval !== undefined && data !== undefined && sourcesFor(data.stages, approval.visit) !== undefined
+  // The findings to send back, for the approval that is open.
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
+  const pick = (key: string) => setPicked((before) => new Set(before.has(key) ? [...before].filter((other) => other !== key) : [...before, key]))
   const stage = summary.visit && !isFinal(summary.state) ? ` · ${visitLabel(summary.visit)}` : ''
 
   return (
@@ -61,7 +67,8 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
         <span>added {whenLabel(summary.createdAt, now)}</span>
       </PageHeader>
       <Outcome task={summary} />
-      {approval && (
+      {approval && isReview && <ReviewCard key={approval.visit} details={data} approval={approval} picked={picked} />}
+      {approval && !isReview && (
         <Card>
           <CardHeader>
             <CardTitle>{approval.question}</CardTitle>
@@ -112,30 +119,65 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
-      {data && <TaskTabs details={data} summary={summary} now={now} />}
+      {data && <TaskTabs key={isReview ? approval.visit : 'task'} details={data} summary={summary} now={now} about={isReview ? approval.about : undefined} isReview={isReview} picked={picked} onPick={isReview ? pick : undefined} />}
     </>
   )
 }
 
-const TAB_NAMES: Record<Tab, string> = { stages: 'Stages', ticket: 'Ticket', history: 'History', details: 'Run details' }
+function ReviewCard({ details, approval, picked }: { details: TaskDetails; approval: { visit: string; question: string }; picked: ReadonlySet<string> }) {
+  const { task, history } = details
+  const review = reviewFor(details, approval.visit)
+  const changes = useChanges(task.id, task.position)
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{approval.question}</CardTitle>
+        <CardDescription>The Review tab below has all of it. Nothing runs until you answer.</CardDescription>
+      </CardHeader>
+      <CardContent className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-2">
+        <ReviewGlance review={review} history={history} changes={changes} />
+        <AnswerForm taskId={task.id} approval={approval.visit} unproven={review.unproven} picked={review.findings.filter(({ key, isOpen }) => isOpen && picked.has(key))} />
+      </CardContent>
+    </Card>
+  )
+}
 
-function TaskTabs({ details, summary, now }: { details: TaskDetails; summary: TaskSummary; now: Date }) {
-  const [tab, setTab] = useState(() => tabIn(location.search))
+const TAB_NAMES: Record<Tab, string> = { review: 'Review', stages: 'Stages', ticket: 'Ticket', history: 'History', details: 'Run details' }
+
+interface TaskTabsProps {
+  details: TaskDetails
+  summary: TaskSummary
+  now: Date
+  /** Finished work waits for you, so its review comes first. */
+  isReview: boolean
+  about?: string
+  picked: ReadonlySet<string>
+  onPick?: (key: string) => void
+}
+
+function TaskTabs({ details, summary, now, isReview, about, picked, onPick }: TaskTabsProps) {
+  const first: Tab = isReview ? 'review' : 'stages'
+  const [chosen, setTab] = useState(() => tabIn(location.search) ?? first)
+  const tabs = TABS.filter((name) => name !== 'review' || details.history.some((entry) => entry.type === 'visit.finished' && entry.commit !== undefined))
+  const tab = tabs.includes(chosen) ? chosen : 'stages'
   // In the address, so that a reload or a shared link opens the same one.
   const show = (next: string) => {
-    const search = next === 'stages' ? '' : `?tab=${next}`
+    const search = next === first ? '' : `?tab=${next}`
     history.replaceState(null, '', `${location.pathname}${search}`)
-    setTab(tabIn(search))
+    setTab(tabIn(search) ?? first)
   }
   return (
     <Tabs value={tab} onValueChange={show}>
       <TabsList aria-label="About this task">
-        {TABS.map((name) => (
+        {tabs.map((name) => (
           <TabsTrigger key={name} value={name}>
             {TAB_NAMES[name]}
           </TabsTrigger>
         ))}
       </TabsList>
+      <TabsContent value="review">
+        <ReviewTab details={details} about={about} picked={picked} onPick={onPick} />
+      </TabsContent>
       <TabsContent value="stages">
         <Stages details={details} now={now} />
       </TabsContent>

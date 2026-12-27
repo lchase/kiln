@@ -3,6 +3,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeF
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { reviewOf, sourcesFor } from '../../src/review.js'
 import { copyExample } from '../factory/helpers.js'
 import { REPO, setup } from './setup.js'
 
@@ -56,7 +57,7 @@ async function run(answers: Record<string, unknown[]>) {
     const started = history.find((entry) => entry.type === 'visit.started' && entry.visit === visit)
     return readFileSync(path.join(k!.home, 'tasks', String(id), 'visits', `${started?.type === 'visit.started' ? started.runId : visit}.json`), 'utf8')
   }
-  return { task: k.store.get(id)!, promptOf, visits: history.flatMap((entry) => (entry.type === 'visit.started' ? [entry.visit.replace('delivery#1/', '')] : [])) }
+  return { id, history, task: k.store.get(id)!, promptOf, visits: history.flatMap((entry) => (entry.type === 'visit.started' ? [entry.visit.replace('delivery#1/', '')] : [])) }
 }
 
 describe('the ticket-to-pr example', () => {
@@ -79,6 +80,22 @@ describe('the ticket-to-pr example', () => {
   it('sends the work back when a criterion is not met, and not when it only could not be shown', async () => {
     const t = await run({ review: [review()], 'review-2': [review()], proof: [proof('failed')], 'proof-2': [proof('not_evidenced')] })
     expect(t.visits).toEqual(['check_ticket#1', 'build#1', 'review#1', 'proof#1', 'build#2', 'review#2', 'proof#2', 'finish#1'])
+  }, 30_000)
+
+  it('has a review of the work, and asks for a reason to approve what is not proven', async () => {
+    const t = await run({ review: [review({ findings: [{ ...FINDING, severity: 'P2' }] })], proof: [proof('not_evidenced')] })
+    const sources = sourcesFor(k!.runner.stagesOf(t.task), 'finish#1/ship')!
+    expect(reviewOf(t.history, sources)).toMatchObject({
+      criteria: [{ id: 'saves', status: 'unproven', shows: 'It did.' }],
+      findings: [{ isOpen: true, file: 'README.md', line: 1, severity: 'P2' }],
+      reading: { value: built.reading },
+      isReviewOld: false,
+    })
+    const answer = { approval: 'finish#1/ship', answer: 'approve', by: 'lawrence' } as const
+    expect(() => k!.runner.answer(t.id, answer)).toThrow(/without proof for: use \{\{ braces/)
+    k!.runner.answer(t.id, { ...answer, note: 'I looked myself.' })
+    await k!.runner.idle()
+    expect(k!.store.get(t.id)!.state).toBe('done')
   }, 30_000)
 
   it('asks a reviewer again who names a line that is not there', async () => {

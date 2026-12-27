@@ -32,6 +32,8 @@ The [ticket-to-pr](examples/ticket-to-pr) example takes a ticket through these s
 Proof is left out when the review says that nobody who uses the software could notice the change. Its reason is kept, and is in
 the description that you approve.
 
+The approval has [its own review page](#reviewing-finished-work), with all of this in one place.
+
 To use it, copy the folder and change `repositories` in its `factory.yaml` to
 [what your repository needs](#what-each-repository-needs). Two things to know:
 
@@ -99,6 +101,7 @@ Kiln adds these keys under `x-kiln`, so the file still passes the spec's own sch
 | `runChecks` | A stage            | `false` leaves out [the repository's checks](#what-each-repository-needs) after this stage        |
 | `checks`    | A stage            | Claims in its answer that Kiln looks into itself. See below                                       |
 | `maxQuestions` | A stage         | How many questions its agents may ask you in one task. 3 without it, and 0 for none               |
+| `review`    | An approval        | Makes it an approval of finished work, with a page to review it on. [See below](#reviewing-finished-work) |
 
 A rule compares one required field with a number, `true`, `false`, or text in quotes. On a stage it can read that
 stage's outputs, and on a group the outputs of the stages inside it. For an approval it reads `<approval>.answer`: `approve`,
@@ -311,6 +314,58 @@ An answer can have the right shape and still be wrong. Under `checks`, a stage l
 A field is written as `<output>.<field>`, and goes through lists by itself. The agent is told about the checks before it
 starts. A false claim goes back to the same stage with the reason, and its files stay as they are. After two corrections
 the stage fails. A correction doesn't count as a round.
+
+## Reviewing finished work
+
+An approval of finished work can say where the stages left what you judge it by:
+
+```yaml
+gates:
+  ship:
+    prompt: Should this become a pull request?
+    outputs: Approve, or say what to change.
+    x-kiln:
+      review:
+        criteria: ticket.criteria
+        proof: proof.entries
+        noProof: review.users_notice_why
+        findings: [review.findings]
+        reading: reading
+```
+
+Each one can be left out, but `proof` needs `criteria`, and `noProof` needs `proof`:
+
+| In `review` | What it names |
+| ----------- | ------------- |
+| `criteria` | The list of acceptance criteria, each with `id` and `text` |
+| `proof` | The list of what shows that they are met, each with `criterion` (the id) and `shows`. It can have `files`, and `status`: `proven`, `failed` or anything else for not proven. Without `status`, it counts as proven |
+| `noProof` | A field that says why there is no proof, for when your workflow leaves the proof out |
+| `findings` | The lists of what reviews found, each with `file` and `problem`. They can have `line`, `severity`, `lens` and `fix` |
+| `reading` | The output that says how the ticket was read, and what the agent filled in itself |
+
+The task's page then opens on a **Review** tab. From top to bottom it shows each criterion with its proof, how the ticket was
+read, the findings, what the last stage wrote, how the work was checked, and every changed file. Findings are also shown beside the line they are about.
+Tick the ones you want fixed, and Send back puts them in your note.
+
+- **Approving needs a reason** when a criterion isn't proven, also from a script. When a stage gave the reason in `noProof`,
+  that is enough.
+- Proof of an older version doesn't count. When a stage changed the code after it, the criterion is shown as not proven.
+- A finding is open when the newest review has it. One that only an earlier review had is shown as not found again, which
+  doesn't prove that it was fixed.
+
+### The risk label
+
+Kiln also says whether a change is low, medium or high risk, and why. The rules are part of Kiln, so no agent can change
+them. It is only a label: it approves nothing, and stops nothing.
+
+| Label | When |
+| ----- | ---- |
+| High | More than 800 changed lines or 30 files, or a file whose path names logins and access, payments, secrets and encryption, or stored data |
+| Medium | More than 200 changed lines or 10 files, or a file that sets how the software is built or deployed, or what it depends on |
+| Low | Anything else |
+
+Tests, lock files and documents don't count towards the size. The rules look only at names and size, so a small change to a
+file with a harmless name is low, whatever it does.
 
 ## Going back
 

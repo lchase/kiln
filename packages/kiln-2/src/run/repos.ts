@@ -5,9 +5,10 @@ import { promisify } from 'node:util'
 import { BRANCH_PREFIX } from '../settings.js'
 import { changedFiles, commitAll, readAuthor, restoreGitFile, SAFE_GIT, type Author } from './commit.js'
 import { stopProcessesWith } from './process-tree.js'
+import { changedFilesBetween, diffOf } from './diff.js'
 import { findOldCode, putBack, type OldCode } from './new-tests.js'
 import { testChanges } from './test-changes.js'
-import type { NewTests, TestChanges } from '../task.js'
+import type { ChangedFile, FileDiff, NewTests, TestChanges } from '../task.js'
 
 export interface Worktree {
   path: string
@@ -68,15 +69,24 @@ export class Repositories {
   /** What happened to the tests between two commits. It never throws, because the work is done by then. */
   async testChanges(repo: string, base: string, commit: string, commands?: string[]): Promise<TestChanges | undefined> {
     try {
-      return await testChanges((args) => runGit(this.#copyOf(repo), args, undefined, SAFE_GIT.env), base, commit, commands)
+      return await testChanges(this.#reader(repo), base, commit, commands)
     } catch (err) {
       return { removed: [], skipped: [], checkFiles: [], problem: err instanceof Error ? err.message : String(err) }
     }
   }
 
+  /** The files that differ between two commits. */
+  async filesBetween(repo: string, base: string, commit: string): Promise<ChangedFile[]> {
+    return changedFilesBetween(this.#reader(repo), base, commit)
+  }
+
+  async diffOf(repo: string, base: string, commit: string, file: ChangedFile): Promise<FileDiff> {
+    return diffOf(this.#reader(repo), base, commit, file)
+  }
+
   /** What to put back to try the new tests on the old code, or the result when there is nothing to try. */
   async oldCode(repo: string, base: string, commit: string): Promise<OldCode | NewTests | undefined> {
-    return findOldCode((args) => runGit(this.#copyOf(repo), args, undefined, SAFE_GIT.env), base, commit)
+    return findOldCode(this.#reader(repo), base, commit)
   }
 
   /** Makes a copy of a commit with the code as it was at `base`. One that was cut off is made anew. */
@@ -119,6 +129,9 @@ export class Repositories {
       throw new PushRefusedError(err instanceof Error ? err.message : String(err))
     }
   }
+
+  /** Git in Kiln's own copy, with nothing that a repository could make it start. */
+  readonly #reader = (repo: string) => (args: string[]) => runGit(this.#copyOf(repo), args, undefined, SAFE_GIT.env)
 
   readonly #copyOf = (repo: string) => path.join(this.dir, `${repo}.git`)
 
