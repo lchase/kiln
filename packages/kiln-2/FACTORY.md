@@ -39,8 +39,9 @@ To use it, copy the folder and change `repositories` in its `factory.yaml` to
 
 - `implement` and `tdd` are from [mattpocock/skills](https://github.com/mattpocock/skills), and `smart-review` and
   `show-evidence` from [lchase/kiln](https://github.com/lchase/kiln). `imports/` has the commit of each.
-- Screenshots need a browser in the repository's checkpoint. Without one, Proof marks those criteria as not evidenced, and the
-  work goes on to you.
+- Screenshots need a browser in the image that agents start from. [Languages and tools](README.md#languages-and-tools) has the
+  command. Agents get `playwright-core` from npm to drive it, so `registry.npmjs.org` has to be under `allow`, also when your
+  project doesn't use npm. Without a browser, Proof marks those criteria as not evidenced, and the work goes on to you.
 
 ## What is in the folder
 
@@ -125,7 +126,7 @@ repositories:
 
 | Key | What it does |
 | --- | ------------ |
-| `checkpoint` | The shuru checkpoint that its agents start from, with its languages and tools. Used instead of the one in `config.json` |
+| `checkpoint` | The shuru checkpoint that its agents start from, [with its languages and tools](README.md#languages-and-tools). Used instead of the one in `config.json` |
 | `allow` | The websites that its agents and commands may reach, together with those in `config.json`. Put a website there only when every repository needs it |
 | `setup` | Commands that prepare a fresh copy of the files, such as `npm ci` |
 | `checks` | Commands that show whether the work is right. Every agent is told to have them pass, and then Kiln finds out itself |
