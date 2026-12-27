@@ -1,0 +1,8 @@
+Show for each acceptance criterion whether it is met, by running the software as it is now. Each criterion is a claim. Cover all
+of them, also when there are more than the skill allows.
+
+- Put all you make in the folder for files to hand over: screenshots, recordings, output and the scripts too. Change nothing else,
+  also where the skill says to add a script, a dependency or a line in `.gitignore`.
+- Stop every server that you started.
+- `verdict` is `failed` when you saw a criterion not being met. When you only couldn't show one, for example because there is no
+  browser here, mark it `not_evidenced`, say why, and leave the verdict at `passed`.

@@ -1,0 +1,98 @@
+# From a ticket to a draft pull request, with skills: is the ticket ready, build, review, proof, and your approval.
+schemaVersion: "0.2.0"
+name: Ticket to pull request
+repositories:
+  - owner: your-name
+    name: your-repo
+    # What your repository needs to be installed and checked. These are for a project with npm.
+    x-kiln:
+      allow: [registry.npmjs.org]
+      setup: [npm ci]
+      checks: [npm test]
+workerDefaults:
+  model: sonnet
+
+blueprint:
+  worker: lead
+  start: { to: check_ticket }
+  stages:
+    check_ticket:
+      worker: planner
+      prompt: { file: stages/check-ticket.md }
+      x-kiln:
+        skills: []
+        artifacts: { ticket: { schema: schemas/ticket.json } }
+        ticket: { criteria: ticket.criteria.text, missing: ticket.missing }
+      to: delivery
+
+    delivery:
+      worker: delivery-lead
+      start: { to: build }
+      stages:
+        # Kiln runs the repository's checks after this one, and sends the work back when they fail.
+        build:
+          worker: builder
+          prompt: { file: stages/build.md }
+          outputs: The change, with its tests. Say what you changed, how you read the ticket, and every gap you filled yourself.
+          x-kiln:
+            skill: implement
+            skills: [tdd]
+            artifacts:
+              change: { schema: schemas/change.json }
+              reading: { schema: schemas/reading.json }
+          to: review
+        review:
+          worker: reviewer
+          prompt: { file: stages/review.md }
+          x-kiln:
+            skill: smart-review
+            skills: []
+            artifacts: { review: { schema: schemas/review.json } }
+            checks:
+              - { exists: review.findings.file, line: review.findings.line }
+          to:
+            - stage: build
+              when: The review found P0 or P1 problems.
+              x-kiln: { if: review.verdict == 'changes', maxVisits: 3 }
+            - stage: end
+              when: Nobody who uses the software could notice the change, so there is nothing to show.
+              x-kiln: { if: review.users_notice == false }
+            - stage: proof
+              when: Anything else.
+              x-kiln: { otherwise: true }
+        proof:
+          worker: prover
+          prompt: { file: stages/proof.md }
+          x-kiln:
+            skill: show-evidence
+            skills: []
+            files: What shows that each criterion is met, such as a screenshot or the output of a command, and the script that made it.
+            artifacts: { proof: { schema: schemas/proof.json } }
+            checks:
+              - { every: ticket.criteria.id, in: proof.entries.criterion }
+              - { handedOver: proof.entries.files }
+          to:
+            - stage: build
+              when: A criterion isn't met when the software runs.
+              x-kiln: { if: proof.verdict == 'failed', maxVisits: 2 }
+            - stage: end
+              when: Anything else.
+              x-kiln: { otherwise: true }
+      to: finish
+
+    finish:
+      displayName: Pull request
+      worker: lead
+      prompt: { file: stages/finish.md }
+      x-kiln: { skills: [] }
+      gates:
+        ship:
+          prompt: Should this become a pull request?
+          outputs: Approve, or say what to change.
+      to:
+        - stage: delivery
+          when: You asked for changes.
+          x-kiln: { if: ship.answer == 'revise', maxVisits: 5 }
+        - stage: end
+          when: You approved it.
+          x-kiln: { otherwise: true }

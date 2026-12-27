@@ -8,7 +8,7 @@ import type { Factory } from '../../src/factory/types.js'
 export const EXAMPLES = path.join(import.meta.dirname, '..', '..', 'examples')
 
 /** A copy of an example factory to break. */
-export function copyExample(name: 'simple' | 'delivery') {
+export function copyExample(name: 'simple' | 'delivery' | 'ticket-to-pr') {
   const root = path.join(mkdtempSync(path.join(tmpdir(), 'kiln2-factory-')), name)
   cpSync(path.join(EXAMPLES, name), root, { recursive: true })
   const file = (relative: string) => path.join(root, relative)

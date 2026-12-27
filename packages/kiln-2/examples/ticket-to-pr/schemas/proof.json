@@ -1,0 +1,22 @@
+{
+  "type": "object",
+  "required": ["verdict", "entries"],
+  "additionalProperties": false,
+  "properties": {
+    "verdict": { "description": "\"failed\" sends the work back to be fixed.", "enum": ["passed", "failed"] },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["criterion", "status", "shows", "files"],
+        "additionalProperties": false,
+        "properties": {
+          "criterion": { "description": "The id of the criterion.", "type": "string" },
+          "status": { "enum": ["proven", "failed", "not_evidenced"] },
+          "shows": { "description": "What can be seen in the files, or why there is nothing to see.", "type": "string", "minLength": 1 },
+          "files": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    }
+  }
+}

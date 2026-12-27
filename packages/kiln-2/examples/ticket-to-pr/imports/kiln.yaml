@@ -1,0 +1,3 @@
+source: lchase/kiln@db6b89d26eba27b2a14bcea487095e333ce48e8c
+path: packages/kiln/skills
+skills: { include: [smart-review, show-evidence] }

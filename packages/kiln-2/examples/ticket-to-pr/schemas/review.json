@@ -1,0 +1,28 @@
+{
+  "type": "object",
+  "required": ["verdict", "users_notice", "users_notice_why", "findings", "report"],
+  "additionalProperties": false,
+  "properties": {
+    "verdict": { "description": "\"changes\" sends the work back to be fixed.", "enum": ["pass", "changes"] },
+    "users_notice": { "description": "Whether anyone who uses the software could notice this change.", "type": "boolean" },
+    "users_notice_why": { "description": "One sentence on why. Without a visible change, nothing is proven later, and this is the reason shown.", "type": "string", "minLength": 1 },
+    "findings": {
+      "description": "Every finding in the report.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["severity", "lens", "file", "line", "problem", "fix"],
+        "additionalProperties": false,
+        "properties": {
+          "severity": { "enum": ["P0", "P1", "P2", "P3"] },
+          "lens": { "description": "Which reviewer found it, such as correctness.", "type": "string" },
+          "file": { "description": "A file that is there now. For something that is missing, the closest place to it.", "type": "string" },
+          "line": { "type": "integer", "minimum": 1 },
+          "problem": { "description": "What is wrong and what it leads to. Say so when it is unproven.", "type": "string", "minLength": 1 },
+          "fix": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "report": { "description": "The whole report, as markdown.", "type": "string", "minLength": 1 }
+  }
+}
