@@ -1,6 +1,7 @@
 import type { Group, Route, Stage, WorkStage } from '../factory/types.js'
 import type { Rule, RuleValue } from '../factory/rules.js'
-import { checkLabel, checksOf, NEW_TESTS, type HistoryEntry, type NewTests } from '../task.js'
+import { ROUND } from '../factory/blueprint.js'
+import { checkLabel, checksOf, NEW_TESTS, openRound, type HistoryEntry, type NewTests } from '../task.js'
 import { missingIn } from './facts.js'
 import { failureId } from './same-failure.js'
 
@@ -70,15 +71,19 @@ export type NextStep =
  * Works out what comes next, which is one step except inside a parallel group, by replaying a task's history over its workflow.
  * The same history always gives the same answer, and nothing else is
  * remembered, so a restart needs no recovery of its own. `hasChecks` when the repository names commands that check it.
+ * `round` is what a round on the open pull request goes through instead.
  */
-export function nextSteps(workflow: Group, history: HistoryEntry[], hasChecks = false): NextStep[] {
-  const steps = walk(workflow, '', 1, history, {}, { hasChecks, aside: false })
+export function nextSteps(workflow: Group, history: HistoryEntry[], hasChecks = false, round?: Group): NextStep[] {
+  const mode = { hasChecks, aside: false }
+  const open = openRound(history)
+  if (open && !round) throw new Error('the factory has no stages for a round on the pull request')
+  const steps = open && round ? walk(round, `${ROUND}#${open.round}/`, 1, history, {}, mode, 'checks_failed') : walk(workflow, '', 1, history, {}, mode)
   return steps.length > 0 ? steps : [{ type: 'done' }]
 }
 
 /** The one that matters most. What waits for you can wait until the agents next to it are done. */
-export function nextStep(workflow: Group, history: HistoryEntry[], hasChecks = false): NextStep {
-  const steps = nextSteps(workflow, history, hasChecks)
+export function nextStep(workflow: Group, history: HistoryEntry[], hasChecks = false, round?: Group): NextStep {
+  const steps = nextSteps(workflow, history, hasChecks, round)
   return steps.find(isWork) ?? steps.find(({ type }) => type === 'failed') ?? steps[0]!
 }
 
@@ -100,8 +105,8 @@ interface Mode {
   aside: boolean
 }
 
-/** Follows one visit to a group. Empty when it has reached the group's end. */
-function walk(group: Group, prefix: string, round: number, history: HistoryEntry[], entered: Arrival, mode: Mode): NextStep[] {
+/** Follows one visit to a group. Empty when it has reached the group's end. `why` is the reason for a round, for its rules. */
+function walk(group: Group, prefix: string, round: number, history: HistoryEntry[], entered: Arrival, mode: Mode, why?: 'checks_failed'): NextStep[] {
   const { hasChecks, aside } = mode
   if (group.parallel) {
     // Each stage goes its own way, as if it were alone in the group.
@@ -118,7 +123,7 @@ function walk(group: Group, prefix: string, round: number, history: HistoryEntry
   const order = stagesInOrder(group).map(({ name }) => name)
   let arrival = entered
 
-  let next = choose(group.start, { entry: { reason: entered.sentBack?.from === MAIN ? 'main_moved' : round === 1 ? 'new' : 'changes_requested' } }, taken, 'start', ['entry'])
+  let next = choose(group.start, { entry: { reason: why ?? (entered.sentBack?.from === MAIN ? 'main_moved' : round === 1 ? 'new' : 'changes_requested') } }, taken, 'start', ['entry'])
   let from: string | undefined
   for (;;) {
     if ('stuck' in next) return [{ type: 'stuck', reason: next.stuck, visit: from, atLimit: next.atLimit }]

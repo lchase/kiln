@@ -33,6 +33,10 @@ const GATE_ANSWER = objectOf('answer', ['approve', 'revise'])
 const NEW_TESTS_SCHEMA = objectOf('result', NEW_TESTS_RESULTS)
 /** Why a group was entered, for the rules on its `start`. */
 const GROUP_ENTRY = objectOf('reason', ['new', 'changes_requested', 'main_moved'])
+const ROUND_ENTRY = objectOf('reason', ['checks_failed'])
+
+/** What the names of a round's visits start with, such as `round#1/fix#1`. */
+export const ROUND = 'round'
 
 // These shapes are certain once `factory.yaml` has passed the spec's schema.
 type RawEdges = string | { stage: string; when: string; 'x-kiln'?: unknown }[]
@@ -54,6 +58,7 @@ interface RawStage extends Partial<RawScope> {
 
 export interface BlueprintResult {
   workflow: Group
+  round?: Group
   problems: Problem[]
   notYet: Problem[]
   /** Where an `x-kiln` key was expected and read. */
@@ -63,8 +68,26 @@ export interface BlueprintResult {
 /** Reads the inline blueprint in a `factory.yaml` that already passed the spec's schema. */
 export function readBlueprint(source: YamlSource, files: FactoryFiles, workers: Worker[], allSkillsKnown: boolean): BlueprintResult {
   const reader = new BlueprintReader(source, files, workers, allSkillsKnown)
-  const workflow = reader.read(source.value.blueprint as RawScope)
-  return { workflow, problems: reader.problems, notYet: reader.notYet, kilnKeys: reader.kilnKeys }
+  const blueprint = source.value.blueprint as RawScope
+  const workflow = reader.read(blueprint, ['blueprint'], GROUP_ENTRY)
+  const { problems, notYet, kilnKeys } = reader
+  if (source.value['x-kiln'] === undefined) return { workflow, problems, notYet, kilnKeys }
+
+  const at = ['x-kiln']
+  kilnKeys.push(at)
+  const mistakes = checkSchema('additions', source, source.value['x-kiln'], at)
+  const raw = (source.value['x-kiln'] as { round: RawScope & { extends?: unknown } } | null)?.round
+  if (mistakes.length === 0) mistakes.push(...checkSchema('blueprint', source, raw, [...at, ROUND]))
+  problems.push(...mistakes)
+  if (mistakes.length > 0 || !raw) return { workflow, problems, notYet, kilnKeys }
+  if (raw.extends !== undefined) {
+    notYet.push(source.problem([...at, ROUND, 'extends'], "Kiln can't use shared blueprints yet"))
+    return { workflow, problems, notYet, kilnKeys }
+  }
+  if (Object.hasOwn(blueprint.stages, ROUND)) problems.push(source.problem(['blueprint', 'stages', ROUND], 'needs another name, because the factory has rounds under x-kiln'))
+  const rounds = new BlueprintReader(source, files, workers, allSkillsKnown, reader.outputs)
+  const round = rounds.read(raw, [...at, ROUND], ROUND_ENTRY)
+  return { workflow, round, problems: [...problems, ...rounds.problems], notYet: [...notYet, ...rounds.notYet], kilnKeys: [...kilnKeys, ...rounds.kilnKeys] }
 }
 
 class BlueprintReader {
@@ -75,7 +98,7 @@ class BlueprintReader {
   /** For each worker that leads a group, the workers that lead groups inside it. */
   readonly #leads = new Map<string, Set<string>>()
   /** Every output of the blueprint, by name. */
-  readonly #outputs = new Map<string, JsonSchema[]>()
+  readonly outputs = new Map<string, JsonSchema[]>()
   /** Fields of other stages' outputs, which may be read later than the check that names them. */
   readonly #sources: { field: Field; at: Path }[] = []
   /** Whole outputs that an approval shows. */
@@ -88,20 +111,22 @@ class BlueprintReader {
     readonly workers: Worker[],
     /** False when a skill can be missing here because of a mistake that is reported already. */
     readonly allSkillsKnown: boolean,
+    /** What is there already when this blueprint starts. Its own outputs win. */
+    readonly before: Map<string, JsonSchema[]> = new Map(),
   ) {
     // With two of them, which is a mistake of its own, neither is the one to compare with.
     const foremen = workers.filter(({ role }) => role === 'foreman')
     this.#foreman = foremen.length === 1 ? foremen[0]?.name : undefined
   }
 
-  read(blueprint: RawScope): Group {
-    const at = ['blueprint']
+  read(blueprint: RawScope, at: Path, entry: JsonSchema): Group {
     if (this.#foreman !== undefined && !isShared(blueprint.worker) && blueprint.worker !== this.#foreman) {
       this.#problem([...at, 'worker'], `must be the foreman, "${this.#foreman}"`)
     }
-    const workflow = this.#group(blueprint, at, true)
-    for (const { field, at } of this.#sources) this.#checkField(field, ['string', 'integer'], this.#outputs, at)
-    for (const { name, at } of this.#read) if (!this.#outputs.has(name)) this.#problem(at, `no stage produces "${name}"`)
+    const workflow = this.#group(blueprint, at, true, entry)
+    const all = new Map([...this.before, ...this.outputs])
+    for (const { field, at } of this.#sources) this.#checkField(field, ['string', 'integer'], all, at, 'no stage')
+    for (const { name, at } of this.#read) if (!all.has(name)) this.#problem(at, `no stage produces "${name}"`)
     return workflow
   }
 
@@ -113,15 +138,15 @@ class BlueprintReader {
     this.notYet.push(this.source.problem(at, message))
   }
 
-  #group(raw: RawScope, at: Path, isRoot: boolean): Group {
+  #group(raw: RawScope, at: Path, isRoot: boolean, entry = GROUP_ENTRY): Group {
     this.#checkWorker(raw.worker, [...at, 'worker'], isRoot)
     const names = Object.keys(raw.stages)
 
     const parallel = this.#kilnKey<{ parallel?: boolean }>('group', (raw as RawStage)['x-kiln'], at)?.parallel ?? false
 
     const startAt = [...at, 'start', 'to']
-    const start = this.#routes(raw.start.to, startAt, names, false, new Map([['entry', [GROUP_ENTRY]]]))
-    const stages = names.map((name) => this.#stage(name, raw.stages[name]!, [...at, 'stages', name], names, raw.worker))
+    const start = this.#routes(raw.start.to, startAt, names, false, new Map([['entry', [entry]]]))
+    const stages = names.map((name) => this.#stage(name, raw.stages[name]!, [...at, 'stages', name], names, raw.worker, isRoot))
 
     if (parallel) {
       // Every stage runs, so a route with a condition would be ignored.
@@ -152,7 +177,7 @@ class BlueprintReader {
     return { worker: raw.worker, start, stages, parallel }
   }
 
-  #stage(name: string, raw: RawStage, at: Path, siblings: string[], leader: string): Stage {
+  #stage(name: string, raw: RawStage, at: Path, siblings: string[], leader: string, isTop: boolean): Stage {
     if (this.#stageNames.has(name)) this.#problem(at, 'another group already has a stage with this name')
     this.#stageNames.add(name)
 
@@ -177,7 +202,7 @@ class BlueprintReader {
     }
 
     const worker = raw.worker ?? ''
-    this.#checkWorker(worker, [...at, 'worker'], at.length === 3)
+    this.#checkWorker(worker, [...at, 'worker'], isTop)
     const kiln = this.#kilnKey<StageKeys>('stage', raw['x-kiln'], at)
     const artifacts = this.#artifacts(kiln, at)
     for (const artifact of artifacts) {
@@ -187,7 +212,7 @@ class BlueprintReader {
         this.#problem([...at, 'x-kiln', 'artifacts', artifact.name], 'needs another name, because an agent asks you something under this one')
       }
       addOutput(outputs, artifact)
-      addOutput(this.#outputs, artifact)
+      addOutput(this.outputs, artifact)
     }
     const prompt = this.#prompt(raw.prompt, [...at, 'prompt'])
     const ticket = this.#ticket(kiln, artifacts, at)
@@ -337,11 +362,11 @@ class BlueprintReader {
     })
   }
 
-  #checkField(field: Field, types: string[], outputs: Map<string, JsonSchema[]>, at: Path): boolean {
+  #checkField(field: Field, types: string[], outputs: Map<string, JsonSchema[]>, at: Path, who = 'this stage never'): boolean {
     const schemas = outputs.get(field.output) ?? []
     const problem =
       schemas.length === 0
-        ? `${outputs === this.#outputs ? 'no stage' : 'this stage never'} produces "${field.output}"${outputs.size > 0 ? `. It can use: ${[...outputs.keys()].join(', ')}` : ''}`
+        ? `${who} produces "${field.output}"${outputs.size > 0 ? `. It can use: ${[...outputs.keys()].join(', ')}` : ''}`
         : schemas.length > 1
           ? `${schemas.length} stages produce "${field.output}", so the check can't tell which one is meant`
           : fieldMismatch(field, schemas[0]!, types)

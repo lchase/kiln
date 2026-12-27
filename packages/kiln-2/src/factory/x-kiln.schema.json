@@ -3,6 +3,18 @@
   "$id": "x-kiln.schema.json",
   "title": "Kiln's additions to Open Factory Spec 0.2.0, under the key x-kiln",
   "$defs": {
+    "factory": {
+      "description": "At the top of factory.yaml.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "round": {
+          "description": "What a task goes through when its open pull request needs more work. It is written like `blueprint`. Kiln pushes what comes out.",
+          "type": "object"
+        }
+      }
+    },
     "repository": {
       "description": "On an entry of `repositories` in factory.yaml: what work on this repository needs.",
       "type": "object",

@@ -173,10 +173,10 @@ export class Repositories {
   }
 
   /**
-   * Makes a new branch with this commit in the repository at `url`, or throws `PushRefusedError`. It never changes a
-   * branch that is there already. `header` gives access, and no other program's arguments or files ever hold it.
+   * Makes a new branch with this commit in the repository at `url`, or moves the one that is at the commit `from`.
+   * Throws `PushRefusedError` when the branch is anywhere else. `header` gives access, and no other program's arguments or files ever hold it.
    */
-  async push(repo: string, commit: string, branch: string, { url, header }: { url: string; header: string }, signal: AbortSignal): Promise<void> {
+  async push(repo: string, commit: string, branch: string, { url, header }: { url: string; header: string }, signal: AbortSignal, from = ''): Promise<void> {
     const ref = `refs/heads/${branch}`
     const settings = [
       // Your hooks can't stop to ask anything, and your own login must not stand in for Kiln's.
@@ -187,7 +187,7 @@ export class Repositories {
     const before = Number(process.env.GIT_CONFIG_COUNT) || 0
     const env = Object.fromEntries(settings.flatMap(([key, value], index) => [[`GIT_CONFIG_KEY_${before + index}`, key], [`GIT_CONFIG_VALUE_${before + index}`, value]]))
     // An empty lease means that the branch must not exist yet.
-    const args = ['push', '--quiet', '--no-signed', '--no-follow-tags', '--no-recurse-submodules', `--force-with-lease=${ref}:`, url, `${commit}:${ref}`]
+    const args = ['push', '--quiet', '--no-signed', '--no-follow-tags', '--no-recurse-submodules', `--force-with-lease=${ref}:${from}`, url, `${commit}:${ref}`]
     try {
       await runGit(this.#copyOf(repo), args, signal, { ...env, GIT_CONFIG_COUNT: String(before + settings.length), GIT_ASKPASS: '' })
     } catch (err) {

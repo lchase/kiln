@@ -14,6 +14,8 @@ export interface Factory {
   workers: Worker[]
   /** Missing when the factory has no blueprint, or takes it from a shared one. */
   workflow?: Group
+  /** What a task goes through when its open pull request needs more work. Without it, Kiln only takes note. */
+  round?: Group
   /** Valid parts of the spec that this factory uses and Kiln can't run yet. A task must not start while there are any. */
   notYet: Problem[]
 }

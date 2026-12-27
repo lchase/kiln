@@ -14,6 +14,24 @@ const group = (name: string, start: string, stages: Stage[], routes: Route[], ga
 })
 const workflow = (start: string, ...stages: Stage[]): Group => ({ worker: 'lead', parallel: false, start: to(start), stages })
 
+it('goes through the stages of a round, each round from the start', () => {
+  const main = workflow('build', work('build', to('end')))
+  const round: Group = { ...workflow('fix', work('fix', to('look')), work('look', to('end'))), start: [when('fix', "entry.reason == 'checks_failed'"), otherwise('look')] }
+  const events: object[] = [{ type: 'visit.started', visit: 'build#1', runId: 'r' }, { type: 'visit.finished', visit: 'build#1', output: {} }]
+  const next = (...more: object[]) => {
+    events.push(...more)
+    const step = nextStep(main, events.map((event, index) => ({ position: index + 1, taskId: 1, at: '', ...event }) as HistoryEntry), false, round)
+    return 'visit' in step ? step.visit : step.type
+  }
+  const done = (visit: string) => [{ type: 'visit.started', visit, runId: 'r' }, { type: 'visit.finished', visit, output: {} }]
+  expect(next()).toBe('done')
+  expect(next({ type: 'round.started', round: 1, commit: 'a' })).toBe('round#1/fix#1')
+  expect(next(...done('round#1/fix#1'))).toBe('round#1/look#1')
+  expect(next(...done('round#1/look#1'))).toBe('done')
+  expect(next({ type: 'round.finished', round: 1, commit: 'b', result: 'pushed' })).toBe('done')
+  expect(next({ type: 'round.started', round: 2, commit: 'b' })).toBe('round#2/fix#1')
+})
+
 /** Plays a workflow to where it stops. Stages give their outputs, and approvals their answers, one after the other. */
 function play(flow: Group, outputs: Record<string, object[]>, answers: Answer[] = []) {
   const history: HistoryEntry[] = []

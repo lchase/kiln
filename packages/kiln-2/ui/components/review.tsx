@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { TriangleAlertIcon } from 'lucide-react'
 import { nameLabel, type HistoryEntry, type TaskChanges, type TaskDetails } from '../../src/task.js'
-import { reviewOf, sourcesFor, type Criterion, type Finding, type Review } from '../../src/review.js'
+import { allStages, reviewOf, sourcesFor, type Criterion, type Finding, type Review } from '../../src/review.js'
 import { Changes } from '@/components/changes'
 import { ChecksForApproval } from '@/components/checks'
 import { Markdown } from '@/components/markdown'
@@ -18,7 +18,7 @@ import { isPicture, outputsOf, visitLabel, type Tone } from '@/lib/task-view'
 import { criteriaLabel, findingPlace, findingsLabel, glanceOf } from '@/lib/review-view'
 
 /** What the stages left for a review. Empty for a factory that names no place for it. */
-export const reviewFor = ({ stages, history }: TaskDetails, approval?: string): Review => reviewOf(history, sourcesFor(stages, approval) ?? {})
+export const reviewFor = (details: TaskDetails, approval?: string): Review => reviewOf(details.history, sourcesFor(allStages(details), approval) ?? {})
 
 /** The whole review in a few lines, for beside the answer. */
 export function ReviewGlance({ review, history, changes }: { review: Review; history: HistoryEntry[]; changes: Loaded<TaskChanges> }) {

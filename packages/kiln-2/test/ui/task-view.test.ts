@@ -12,6 +12,7 @@ describe('labels', () => {
     expect(visitLabel('delivery#1/build#2')).toBe('delivery / build, try 2')
     expect(visitLabel('delivery#2/build#1')).toBe('delivery, try 2 / build')
     expect(visitLabel('plan#1/plan_ok')).toBe('plan / plan ok')
+    expect(visitLabel('round#2/fix#1')).toBe('round 2 / fix')
   })
 
   it('names the source with its key', () => {
@@ -84,6 +85,23 @@ describe('pathOf', () => {
     expect(path('running', started, finished, opened, answered('approve'), entry({ type: 'visit.started', visit: 'build#1' }, -1))).toEqual([
       'Plan: done, planner · 2m 0s', 'Plan ok: done, approved by lawrence', 'Build it: now, builder · 1m 0s, running',
     ])
+  })
+
+  it('shows the rounds on the pull request, each under its number', () => {
+    const work = (name: string): StageSummary => ({ name, worker: 'w', approvals: [] })
+    const round: StageSummary = { name: 'round', worker: 'w', approvals: [], stages: [work('fix'), work('look')] }
+    const at = (visit: string) => entry({ type: 'visit.started', visit })
+    const starts = (number: number) => entry({ type: 'round.started', round: number, commit: 'a' })
+    const ends = (number: number) => entry({ type: 'round.finished', round: number, commit: 'b', result: 'pushed' })
+    const names = (state: Task['state'], ...history: HistoryEntry[]) =>
+      pathOf({ stages: [work('build')], round, history, task: { state, pullRequest: 'https://github.com/a/b/pull/1' } as Task }, NOW).map(({ name }) => name)
+
+    expect(names('in_review', at('build#1'))).toEqual(['Build'])
+    expect(names('queued', at('build#1'), starts(1))).toEqual(['Build', 'Round 1: Fix', 'Round 1: Look'])
+    const first = [at('build#1'), starts(1), at('round#1/fix#1'), at('round#1/look#1'), at('round#1/fix#2')]
+    expect(names('running', ...first)).toEqual(['Build', 'Round 1: Fix', 'Round 1: Look', 'Round 1: Fix, try 2', 'Round 1: Look'])
+    expect(names('running', ...first, ends(1), starts(2), at('round#2/fix#1')).slice(3)).toEqual(['Round 1: Fix, try 2', 'Round 2: Fix', 'Round 2: Look'])
+    expect(pathOf({ stages: [work('build')], round, history: [], task: { state: 'running' } as Task }, NOW)).toHaveLength(1)
   })
 
   it('shows every round, and what still lies ahead', () => {

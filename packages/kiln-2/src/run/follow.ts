@@ -1,6 +1,7 @@
 import { type Answers, type GitHubApi, orNone } from '../github.js'
 import { SourceDownError } from '../sources/source.js'
-import type { FollowInfo, HistoryEntry, PullRequestCheck, Task, TaskChange, TaskEvent, TaskStore } from '../store.js'
+import { isFinal, openRound, type FollowInfo, type HistoryEntry, type PullRequestCheck, type Task, type TaskChange, type TaskEvent, type TaskStore } from '../store.js'
+import { findChecks, lookIntoFailures, type FoundCheck } from './pull-request-checks.js'
 import { lastCommit } from './pull-request.js'
 
 const CHECK_EVERY_MS = 60_000
@@ -9,6 +10,10 @@ const CHECK_SELDOM_MS = 10 * 60_000
 const DAY_MS = 24 * 60 * 60 * 1000
 /** Times on GitHub are in whole seconds, so something newer can carry the same one. */
 const SETTLED_MS = 5000
+/** How long GitHub can still show the commit from before a push. */
+const LAG_MS = 2 * 60_000
+/** How many rounds a pull request gets before it comes to you. You can allow more, one at a time. */
+export const MAX_ROUNDS = 4
 
 /** The parts of GitHub's answers that Kiln uses. */
 interface User {
@@ -22,6 +27,7 @@ interface PullRequest {
   merge_commit_sha: string | null
   updated_at: string
   head: { sha: string }
+  base: { ref: string }
 }
 interface Review {
   id: number
@@ -42,23 +48,17 @@ interface LineComment extends Comment {
   original_line?: number | null
   in_reply_to_id?: number
 }
-interface CheckRun {
-  name: string
-  status: string
-  conclusion: string | null
-  html_url: string | null
-}
-interface CommitStatus {
-  context: string
-  state: string
-  target_url: string | null
-}
-
 export interface FollowerOptions {
   store: TaskStore
   github: GitHubApi
   /** Moves the task to what its pull request has now. Undefined when it is there already. */
   takeOver: (task: Task, pull: number, signal: AbortSignal) => Promise<TaskChange | undefined>
+  /** Whether the task's factory says what a round on the pull request goes through. */
+  hasRounds: (task: Task) => boolean
+  /** Ends this round and all that runs for it, and saves this change with it. */
+  stopRound: (task: Task, round: number, change: TaskChange) => Promise<void>
+  /** Called after a task was queued for a round. */
+  onQueued: () => void
   checkEveryMs?: number
 }
 
@@ -73,8 +73,9 @@ interface Known {
 }
 
 /**
- * Looks at the pull request of every task in review, about once a minute. What it finds goes into the task's history,
+ * Looks at every open pull request of a task, about once a minute. What it finds goes into the task's history,
  * and it only adds what isn't there yet. So a look can be cut off anywhere, and the next one adds the rest.
+ * When checks failed, it starts a round, in which agents fix them.
  */
 export class Follower {
   readonly #opts: FollowerOptions
@@ -122,7 +123,9 @@ export class Follower {
   async #lookAtAll(): Promise<void> {
     const { signal } = this.#closed
     if (signal.aborted) return
-    const tasks = this.#opts.store.inState('in_review')
+    const { store } = this.#opts
+    const inRounds = (['queued', 'running', 'waiting', 'stuck', 'failed'] as const).flatMap((state) => store.inState(state).filter((task) => task.pullRequest !== undefined))
+    const tasks = [...store.inState('in_review'), ...inRounds]
     for (const id of this.#known.keys()) if (!tasks.some((task) => task.id === id)) this.#known.delete(id)
     const lookedAt = ({ id }: Task) => this.info(id).lookedAt ?? ''
     // When GitHub's limit ends a round early, the next one starts with those that were left out.
@@ -153,8 +156,8 @@ export class Follower {
   }
 
   async #lookAt(task: Task, known: Known, signal: AbortSignal): Promise<void> {
-    const { github, takeOver } = this.#opts
-    const pull = Number(task.pullRequest?.split('/').at(-1))
+    const { github, store, takeOver, stopRound, hasRounds, onQueued } = this.#opts
+    const pull = pullNumber(task)
     const repo = `/repos/${task.repo}`
     const found = await orNone(github.ask<PullRequest>(`${repo}/pulls/${pull}`, signal, { known: known.answers }))
     if (!found) throw new Error(`GitHub doesn't show this pull request any more. Check that your GitHub token may still read ${task.repo}.`)
@@ -165,22 +168,38 @@ export class Follower {
       if (Date.now() - Date.parse(found.updated_at) > SETTLED_MS) known.read = found.updated_at
     }
 
-    if (found.merged) {
-      const merged: TaskEvent = { type: 'pull_request.merged', by: found.merged_by?.login, commit: found.merge_commit_sha ?? undefined }
-      this.#record(task, () => ({ events: [merged], state: 'done' }), signal)
-      return
+    const head = found.head.sha
+    /** Whatever a round did so far is dropped, because the pull request isn't what it started from any more. */
+    const end = async (change: TaskChange) => {
+      const open = openRound(store.history(task.id))
+      if (!open) return this.#record(task, () => change, signal)
+      const stopped: TaskEvent = { type: 'round.finished', round: open.round, commit: open.commit, result: 'stopped' }
+      await stopRound(task, open.round, { ...change, events: [stopped, ...(change.events ?? [])] })
     }
-    if (found.state === 'closed') {
-      this.#record(task, () => ({ events: [{ type: 'pull_request.closed' }], state: 'cancelled', reason: 'The pull request was closed without being merged.' }), signal)
-      return
-    }
+    if (found.merged) return end({ events: [{ type: 'pull_request.merged', by: found.merged_by?.login, commit: found.merge_commit_sha ?? undefined }], state: 'done' })
+    if (found.state === 'closed') return end({ events: [{ type: 'pull_request.closed' }], state: 'cancelled', reason: 'The pull request was closed without being merged.' })
 
-    if (found.head.sha !== lastCommit(this.#opts.store.history(task.id), task)) {
+    const history = store.history(task.id)
+    const open = openRound(history)
+    if (open) {
+      if (head === open.commit || head === lastCommit(history, task)) return
+      await end({ state: 'in_review' })
+      if (signal.aborted) return
+    } else if (isBeforePush(history, head)) return
+
+    if (head !== lastCommit(store.history(task.id), task)) {
       const change = await takeOver(task, pull, signal)
-      if (change) this.#record(task, () => change, signal)
+      if (change) this.#record(task, () => ({ ...change, state: 'in_review' }), signal)
     }
-    const checks = await this.#readChecks(repo, found.head.sha, known, signal)
-    if (checks) this.#record(task, (history) => ({ events: isNews(history, found.head.sha, checks) ? [{ type: 'pull_request.checked', commit: found.head.sha, checks }] : [] }), signal)
+    const checks = await this.#endedChecks(task.repo, head, known, signal)
+    if (!checks || !isNews(store.history(task.id), head, checks)) return
+    const isWorkedOn = hasRounds(task)
+    const kept = isWorkedOn ? await lookIntoFailures(github, task.repo, checks, found.base.ref, signal) : checks.flatMap(({ name, result, url }) => (result ? [{ name, result, url }] : []))
+    this.#record(task, (now) => {
+      const { events = [], ...change } = isWorkedOn ? react(now, head, kept) : {}
+      return { ...change, events: [{ type: 'pull_request.checked', commit: head, checks: kept }, ...events] }
+    }, signal)
+    onQueued()
   }
 
   /** Saves what is new, unless the task has been ended meanwhile. */
@@ -189,7 +208,8 @@ export class Follower {
     if (signal.aborted) return
     const { store } = this.#opts
     // Nothing here waits, so the task can't change in between.
-    if (store.get(id)?.state !== 'in_review') return
+    const task = store.get(id)
+    if (!task || isFinal(task.state)) return
     const news = change(store.history(id))
     if (news.state !== undefined || news.events?.length) store.record(id, news)
   }
@@ -221,27 +241,46 @@ export class Follower {
     }
   }
 
-  /** How GitHub's checks on a commit ended. Undefined while one still runs, or more may start. */
-  async #readChecks(repo: string, commit: string, known: Known, signal: AbortSignal): Promise<PullRequestCheck[] | undefined> {
-    const { github } = this.#opts
-    const runs: CheckRun[] = []
-    for (let page = 1; ; page++) {
-      const answer = await github.ask<{ total_count: number; check_runs: CheckRun[] }>(`${repo}/commits/${commit}/check-runs?per_page=100&page=${page}`, signal, { known: known.answers })
-      runs.push(...answer.check_runs)
-      if (answer.check_runs.length === 0 || runs.length >= answer.total_count) break
-    }
-    const { statuses } = await github.ask<{ statuses: CommitStatus[] }>(`${repo}/commits/${commit}/status?per_page=100`, signal, { known: known.answers })
-    const isOver = runs.every(({ status }) => status === 'completed') && statuses.every(({ state }) => state !== 'pending')
-    const checks = [
-      ...runs.map(({ name, conclusion, html_url: url }): PullRequestCheck => ({ name, result: RESULTS[conclusion ?? ''] ?? 'failed', url: url ?? undefined })),
-      ...statuses.map(({ context, state, target_url: url }): PullRequestCheck => ({ name: context, result: state === 'success' ? 'passed' : 'failed', url: url ?? undefined })),
-    ].sort((a, b) => a.name.localeCompare(b.name))
+  /** GitHub's checks on a commit once all have ended. Undefined while one still runs, or more may start. */
+  async #endedChecks(repo: string, commit: string, known: Known, signal: AbortSignal): Promise<FoundCheck[] | undefined> {
+    const checks = await findChecks(this.#opts.github, repo, commit, signal, known.answers)
     // A job that waits for another one only shows up once that has ended. So they must look the same twice.
-    const ended = isOver && checks.length > 0 ? resultsOf(commit, checks) : undefined
+    const ended = checks.length > 0 && checks.every(({ result }) => result !== undefined) ? resultsOf(commit, checks) : undefined
     const isSettled = ended !== undefined && ended === known.ended
     known.ended = ended
     return isSettled ? checks : undefined
   }
+}
+
+/** What to do about checks that have all ended: nothing, a round, or to tell you. */
+function react(history: HistoryEntry[], commit: string, checks: PullRequestCheck[]): TaskChange {
+  const failed = checks.filter(({ result }) => result === 'failed')
+  const ours = failed.filter(({ alsoOnMain }) => !alsoOnMain)
+  if (failed.length === 0) return { state: 'in_review' }
+  if (ours.length === 0) {
+    const [fails, it] = failed.length === 1 ? ['fails', 'it'] : ['fail', 'them']
+    return { state: 'in_review', reason: `${namesOf(failed)} ${fails} on the main branch too, so this change isn't the reason. Kiln leaves ${it} alone.` }
+  }
+  if (ours.every(({ log }) => log === undefined)) {
+    return { state: 'stuck', reason: ours.map(({ name, problem, url }) => [`Kiln can't find out why GitHub's check "${name}" failed.`, problem, url].filter(Boolean).join(' ')).join('\n') }
+  }
+  const count = history.filter(({ type }) => type === 'round.started').length
+  if (count >= MAX_ROUNDS) {
+    return { state: 'stuck', reason: `Kiln worked on this pull request in ${count} rounds, which is the limit, and ${ours.length === 1 ? 'this check still fails' : 'these checks still fail'}: ${namesOf(ours)}` }
+  }
+  return { state: 'queued', events: [{ type: 'round.started', round: count + 1, commit }] }
+}
+
+export const namesOf = (checks: PullRequestCheck[]) => checks.map(({ name }) => name).join(', ')
+
+/** The number at the end of a pull request's address. */
+export const pullNumber = ({ pullRequest }: Task) => Number(pullRequest?.split('/').at(-1))
+
+/** Whether this is what the pull request had until Kiln pushed to it just now. */
+function isBeforePush(history: HistoryEntry[], head: string): boolean {
+  const pushed = history.findLast((entry) => entry.type === 'round.finished')
+  if (pushed?.type !== 'round.finished' || pushed.result !== 'pushed' || pushed.commit === head || Date.now() - Date.parse(pushed.at) > LAG_MS) return false
+  return history.some((entry) => entry.type === 'round.started' && entry.round === pushed.round && entry.commit === head)
 }
 
 type Talk = Extract<TaskEvent, { type: 'pull_request.reviewed' | 'pull_request.commented' }>
@@ -255,8 +294,6 @@ const VERDICTS: Record<string, Extract<Talk, { verdict: unknown }>['verdict'] | 
   COMMENTED: 'commented',
 }
 
-const RESULTS: Record<string, PullRequestCheck['result'] | undefined> = { success: 'passed', neutral: 'skipped', skipped: 'skipped' }
-
 const said = ({ id, user, body, html_url: url }: Comment) => ({
   id,
   // GitHub shows accounts that are gone under this name.
@@ -266,10 +303,10 @@ const said = ({ id, user, body, html_url: url }: Comment) => ({
   url,
 })
 
-const resultsOf = (commit: string, checks: PullRequestCheck[]) => JSON.stringify([commit, checks.map(({ name, result }) => [name, result])])
+const resultsOf = (commit: string, checks: Pick<FoundCheck, 'name' | 'result'>[]) => JSON.stringify([commit, checks.map(({ name, result }) => [name, result])])
 
 /** Whether these results differ from the last ones in the history. */
-function isNews(history: HistoryEntry[], commit: string, checks: PullRequestCheck[]): boolean {
+function isNews(history: HistoryEntry[], commit: string, checks: FoundCheck[]): boolean {
   const last = history.findLast((entry) => entry.type === 'pull_request.checked')
   return last?.type !== 'pull_request.checked' || resultsOf(last.commit, last.checks) !== resultsOf(commit, checks)
 }

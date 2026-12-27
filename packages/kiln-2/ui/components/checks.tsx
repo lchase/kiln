@@ -1,4 +1,4 @@
-import { checkLabel, checksOf, newTestsLabel, testChangesOf, type CheckResult, type HistoryEntry, type NewTests, type TestLine } from '../../src/task.js'
+import { checkLabel, checksOf, newTestsLabel, testChangesOf, type CheckResult, type HistoryEntry, type NewTests, type PullRequestCheck, type TestChanges, type TestLine } from '../../src/task.js'
 import type { ReactNode } from 'react'
 import { Fold } from '@/components/fold'
 import { Printed } from '@/components/printed'
@@ -62,31 +62,58 @@ export function NewTestsResult({ newTests }: { newTests: NewTests }) {
   )
 }
 
+/** GitHub's checks that failed, each with its link and what Kiln found out about it. */
+export function FailedChecks({ checks }: { checks: PullRequestCheck[] }) {
+  const failed = checks.filter(({ result }) => result === 'failed')
+  return (
+    <ul className="flex w-full flex-col gap-2 text-sm">
+      {failed.map(({ name, url, log, problem, alsoOnMain }) => (
+        <li key={`${name} ${url}`} className="flex min-w-0 flex-col items-start gap-1 text-foreground">
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="font-semibold wrap-anywhere">{name}</span>
+            {alsoOnMain && <Badge variant="outline">Fails on the main branch too</Badge>}
+            {url && (
+              <a href={url} target="_blank" rel="noreferrer" className="underline underline-offset-4">
+                Open the check
+              </a>
+            )}
+          </span>
+          {problem && <span className="text-muted-foreground wrap-anywhere">{problem}</span>}
+          {log !== undefined && (
+            <Fold title="The end of its log">
+              <Printed text={log} fromEnd className="mt-2" />
+            </Fold>
+          )}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 /** For an approval: whether Kiln itself saw the newest change pass. Shows nothing while nothing has changed. */
 export function ChecksForApproval({ history }: { history: HistoryEntry[] }) {
+  const changes = testChangesOf(history)
   return (
     <>
       <ChecksThatRan history={history} />
-      <ChangedTests history={history} />
+      {changes && <ChangedTests changes={changes} />}
     </>
   )
 }
 
 /** Tests that were removed, changed or switched off, and files that decide what is checked. A pass can be due to these. */
-function ChangedTests({ history }: { history: HistoryEntry[] }) {
-  const changes = testChangesOf(history)
-  if (!changes) return null
+export function ChangedTests({ changes, what = 'This change' }: { changes: TestChanges; what?: string }) {
   if (changes.problem) {
     return (
       <Alert variant="changes">
         <AlertTitle>Tests not looked at</AlertTitle>
-        <AlertDescription className="wrap-anywhere">Kiln couldn't find out whether this change removed or skipped tests: {changes.problem}</AlertDescription>
+        <AlertDescription className="wrap-anywhere">Kiln couldn't find out whether {what.charAt(0).toLowerCase() + what.slice(1)} removed or skipped tests: {changes.problem}</AlertDescription>
       </Alert>
     )
   }
   return (
     <Alert variant="changes">
-      <AlertTitle>This change touches how it is tested</AlertTitle>
+      <AlertTitle>{what} touches how it is tested</AlertTitle>
       <AlertDescription className="flex flex-col gap-3">
         <p>It can be fair, but look at these before you trust a pass.</p>
         <Places title="Test lines that were removed or changed" count={changes.removed.length}>

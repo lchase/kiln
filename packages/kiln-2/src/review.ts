@@ -1,5 +1,5 @@
 // What an approval of finished work is judged by. The page and the server both use it, so it imports only types.
-import type { HistoryEntry, StageSummary } from './task.js'
+import type { HistoryEntry, StageSummary, TaskDetails } from './task.js'
 
 /** Where a factory's stages leave what the review screen shows, as fields such as `ticket.criteria`. */
 export interface ReviewSources {
@@ -52,6 +52,9 @@ export interface Review {
 
 type Finished = Extract<HistoryEntry, { type: 'visit.finished' }>
 type Item = Record<string, unknown>
+
+/** All stages that a task can go through, with those of a round on its pull request. */
+export const allStages = ({ stages, round }: Pick<TaskDetails, 'stages' | 'round'>): StageSummary[] => (round ? [...stages, round] : stages)
 
 /** The sources for one approval, by its place in the workflow, or the first there are. */
 export function sourcesFor(stages: StageSummary[], approval?: string): ReviewSources | undefined {

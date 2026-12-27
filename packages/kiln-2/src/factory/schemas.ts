@@ -11,12 +11,15 @@ import type { Path, YamlSource } from './yaml-source.js'
 const ajv = new Ajv2020({ allErrors: true, strict: false, verbose: true })
 ajv.addSchema(commonSchema, 'common.schema.json')
 ajv.addSchema(importSchema, 'import.schema.json')
+ajv.addSchema(factorySchema, 'factory.schema.json')
 ajv.addSchema(kilnSchema)
 
 const validators = {
-  factory: ajv.compile(factorySchema),
+  factory: ajv.compile({ $ref: 'factory.schema.json' }),
+  blueprint: ajv.compile({ $ref: 'factory.schema.json#/$defs/blueprint' }),
   worker: ajv.compile(workerSchema),
   import: ajv.compile({ $ref: 'import.schema.json' }),
+  additions: ajv.compile({ $ref: 'x-kiln.schema.json#/$defs/factory' }),
   repository: ajv.compile({ $ref: 'x-kiln.schema.json#/$defs/repository' }),
   route: ajv.compile({ $ref: 'x-kiln.schema.json#/$defs/route' }),
   stage: ajv.compile({ $ref: 'x-kiln.schema.json#/$defs/stage' }),

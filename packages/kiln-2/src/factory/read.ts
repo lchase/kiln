@@ -85,6 +85,7 @@ function read(files: FactoryFiles, problems: Problem[], find: FindImport | undef
 
   const blueprint = source.value.blueprint as Record<string, unknown> | undefined
   let workflow: Factory['workflow']
+  let round: Factory['round']
   if (!blueprint) {
     notYet.push({ file: FACTORY, message: "has no blueprint, and Kiln can't run a factory without one yet" })
   } else if (blueprint.extends !== undefined) {
@@ -93,7 +94,7 @@ function read(files: FactoryFiles, problems: Problem[], find: FindImport | undef
     const result = readBlueprint(source, files, workers, own.complete && imported.complete && complete)
     problems.push(...result.problems)
     notYet.push(...result.notYet)
-    workflow = result.workflow
+    ;({ workflow, round } = result)
     kilnKeys = [...kilnKeys, ...result.kilnKeys]
   }
   problems.push(...misplacedKilnKeys(source, kilnKeys))
@@ -108,6 +109,7 @@ function read(files: FactoryFiles, problems: Problem[], find: FindImport | undef
     repositories: repositories.map(({ owner, name, codeForge, 'x-kiln': needs }) => ({ owner, name, codeForge, ...needs })),
     workers: workers.map((worker) => ({ ...worker, model: worker.model ?? defaults.model })),
     workflow,
+    round,
     notYet,
   }
 }
@@ -264,7 +266,7 @@ function misplacedKilnKeys(source: YamlSource, expected: Path[]): Problem[] {
     return Object.entries(value).flatMap(([key, child]) => {
       const path = [...at, key]
       if (key !== 'x-kiln') return walk(child, path)
-      return known.has(path.join('\0')) ? [] : [source.problem(path, 'does nothing here. It belongs on a stage, on a route in a list, or on a repository')]
+      return known.has(path.join('\0')) ? walk(child, path) : [source.problem(path, 'does nothing here. It belongs at the top of the file, on a stage, on a route in a list, or on a repository')]
     })
   }
   return walk(source.value, [])

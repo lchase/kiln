@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { CheckIcon, CircleDotIcon, CircleIcon, LoaderCircleIcon, XIcon, type LucideIcon } from 'lucide-react'
-import { isFinal, needsHelp, type HistoryEntry, type Task, type TaskDetails, type TaskSummary } from '../../src/task.js'
-import { sourcesFor } from '../../src/review.js'
+import { isFinal, needsHelp, openRound, pullRequestChecks, type HistoryEntry, type Task, type TaskDetails, type TaskSummary } from '../../src/task.js'
+import { allStages, sourcesFor } from '../../src/review.js'
 import { LiveActivity, PastActivity } from '@/components/activity'
 import { AnswerForm } from '@/components/answer-form'
 import { CancelButton } from '@/components/cancel-button'
-import { CheckList, ChecksForApproval, NewTestsResult } from '@/components/checks'
+import { ChangedTests, CheckList, ChecksForApproval, FailedChecks, NewTestsResult } from '@/components/checks'
 import { HelpForm } from '@/components/help-form'
 import { Markdown } from '@/components/markdown'
 import { Loading } from '@/components/loading'
@@ -34,11 +34,11 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
   const approval = data && openApproval(data)
   const asked = data && openQuestion(data)
   const unready = data && openTicket(data)
-  const isReview = approval !== undefined && data !== undefined && sourcesFor(data.stages, approval.visit) !== undefined
+  const isReview = approval !== undefined && data !== undefined && sourcesFor(allStages(data), approval.visit) !== undefined
   // The findings to send back, for the approval that is open.
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
   const pick = (key: string) => setPicked((before) => new Set(before.has(key) ? [...before].filter((other) => other !== key) : [...before, key]))
-  const stage = summary.visit && !isFinal(summary.state) && summary.state !== 'in_review' ? ` · ${visitLabel(summary.visit)}` : ''
+  const stage = summary.visit && !isFinal(summary.state) && summary.state !== 'in_review' && !data?.help?.startsRound ? ` · ${visitLabel(summary.visit)}` : ''
 
   return (
     <>
@@ -47,7 +47,7 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
         above={
           <BackLink />
         }
-        actions={!isFinal(summary.state) && !data?.help && <CancelButton id={summary.id} isInReview={summary.state === 'in_review'} />}
+        actions={!isFinal(summary.state) && !data?.help && <CancelButton id={summary.id} isInReview={summary.pullRequest !== undefined} />}
       >
         <Badge variant={stateTone(summary.state)}>
           {stateLabel(summary.state)}
@@ -69,7 +69,8 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
         <span>added {whenLabel(summary.createdAt, now)}</span>
       </PageHeader>
       <Outcome task={summary} />
-      {summary.state === 'in_review' && <InReview id={summary.id} now={now} />}
+      {summary.state === 'in_review' && <InReview task={summary} history={data?.history ?? []} now={now} />}
+      {data && <TestsInRounds history={data.history} />}
       {approval && isReview && <ReviewCard key={approval.visit} details={data} approval={approval} picked={picked} />}
       {approval && !isReview && (
         <Card>
@@ -112,6 +113,11 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
             <CardDescription>Nothing runs until you decide.</CardDescription>
           </CardHeader>
           <CardContent>
+            {data.help.startsRound && (
+              <div className="mb-5">
+                <FailedChecks checks={pullRequestChecks(data.history)} />
+              </div>
+            )}
             <HelpForm key={data.task.position} details={data} hideTries />
           </CardContent>
         </Card>
@@ -129,13 +135,20 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
 }
 
 /** What Kiln waits for, once the pull request is open. */
-function InReview({ id, now }: { id: number; now: Date }) {
+function InReview({ task: { id, reason }, history, now }: { task: TaskSummary; history: HistoryEntry[]; now: Date }) {
   const { data } = useFollowInfo(id)
+  const checks = pullRequestChecks(history)
   return (
-    <Alert variant={data?.problem ? 'destructive' : 'default'}>
+    <Alert variant={data?.problem ? 'destructive' : reason ? 'changes' : 'default'}>
       <AlertTitle>{data?.problem ? "Kiln can't follow the pull request now" : 'The pull request is open'}</AlertTitle>
       <AlertDescription>
         {data?.problem && <p>{data.problem} It tries again by itself.</p>}
+        {reason && (
+          <>
+            <p className="wrap-anywhere">{reason}</p>
+            <FailedChecks checks={checks} />
+          </>
+        )}
         <p>
           Merge it on GitHub to finish this task, or close it to end the task. Kiln looks about once a minute
           {data?.lookedAt && `, last at ${whenLabel(data.lookedAt, now)}`}.
@@ -143,6 +156,11 @@ function InReview({ id, now }: { id: number; now: Date }) {
       </AlertDescription>
     </Alert>
   )
+}
+
+/** Kiln pushes a round without asking you, so what it did to the tests has to show without an approval. */
+function TestsInRounds({ history }: { history: HistoryEntry[] }) {
+  return history.map((entry) => entry.type === 'round.finished' && entry.testChanges && <ChangedTests key={entry.round} changes={entry.testChanges} what={`Round ${entry.round}`} />)
 }
 
 function ReviewCard({ details, approval, picked }: { details: TaskDetails; approval: { visit: string; question: string }; picked: ReadonlySet<string> }) {
@@ -222,8 +240,8 @@ function TaskTabs({ details, summary, now, isReview, about, picked, onPick }: Ta
 }
 
 function Outcome({ task: { state, reason } }: { task: Pick<Task, 'state' | 'reason'> }) {
-  // An open question has its own form.
-  if (!reason || state === 'waiting') return null
+  // An open question has its own form, and an open pull request its own box.
+  if (!reason || state === 'waiting' || state === 'in_review') return null
   const titles: Partial<Record<Task['state'], string>> = {
     failed: 'Why it failed',
     stuck: 'Why it is stuck',
@@ -310,6 +328,10 @@ function StepCard({ step, details: { task, history }, now }: { step: PathStep; d
   // One that waits for its checks has ended already.
   const isAtWork = started && step.state === 'now' && task.state === 'running' && !history.some((entry) => entry.type === 'visit.finished' && entry.visit === step.key)
   const hasFailed = history.some((entry) => entry.type === 'visit.failed' && entry.visit === step.key)
+  // The first stage of a round shows what the round is for.
+  const round = history.findLast((entry) => entry.type === 'round.started' && step.key.startsWith(`round#${entry.round}/`))
+  const firstOfRound = round && history.find((entry) => entry.type === 'visit.started' && entry.position > round.position)
+  const startsRound = firstOfRound?.type === 'visit.started' && firstOfRound.visit === step.key
   const isEmpty = !isAtWork && !hasFailed && outputs.length === 0 && events.length === 0 && filesOf(history, step.key).length === 0
   return (
     <Card className="min-w-0 gap-4">
@@ -318,6 +340,12 @@ function StepCard({ step, details: { task, history }, now }: { step: PathStep; d
         <CardDescription>{step.detail}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-5">
+        {round && startsRound && (
+          <section className="flex flex-col gap-2">
+            <h3 className="text-sm font-semibold">What failed on GitHub</h3>
+            <FailedChecks checks={pullRequestChecks(history, round.position)} />
+          </section>
+        )}
         {isEmpty && <p className="text-sm text-muted-foreground">{step.state === 'now' ? 'Nothing to show yet.' : 'It left nothing to show.'}</p>}
         {isAtWork && <LiveActivity taskId={task.id} visit={step.key} now={now} />}
         {events.length > 0 && <Events entries={events} now={now} />}

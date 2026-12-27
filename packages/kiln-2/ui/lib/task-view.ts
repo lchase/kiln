@@ -1,6 +1,6 @@
 // How tasks read on the page. No React in here, so tests can call it directly.
 import {
-  ANSWERED, checkLabel, isFinal, nameLabel, needsYou, type HistoryEntry, type MainNews, type PullRequestCheck, type SourceStatus, type StageFile, type StageSummary, type Task, type TaskDetails, type TaskState, type TaskSummary,
+  ANSWERED, checkLabel, openRound, isFinal, nameLabel, needsYou, type HistoryEntry, type MainNews, type PullRequestCheck, type SourceStatus, type StageFile, type StageSummary, type Task, type TaskDetails, type TaskState, type TaskSummary,
   type Usage, type VisitActivity,
   newTestsLabel,
 } from '../../src/task.js'
@@ -21,9 +21,13 @@ const STATES: Record<TaskState, { label: string; tone: Tone }> = {
 export const stateLabel = (state: TaskState) => STATES[state].label
 export const stateTone = (state: TaskState) => STATES[state].tone
 
-/** `delivery#1/build#2` reads as `delivery / build, try 2`. */
+/** What a round's visits start with, such as `round#2/fix#1`. */
+const IN_ROUND = /^round#(\d+)\//
+
+/** `delivery#1/build#2` reads as `delivery / build, try 2`, and `round#2/fix#1` as `round 2 / fix`. */
 export function visitLabel(visit: string): string {
   return visit
+    .replace(IN_ROUND, 'round $1/')
     .split('/')
     .map((part) => {
       const [id = '', count] = part.split('#')
@@ -255,8 +259,10 @@ function placesIn(stages: StageSummary[], prefix = '', beside?: string): Place[]
 }
 
 /** Everywhere the task has been, in order and with every round, then what still lies ahead if nothing is sent back. */
-export function pathOf({ stages, history, task }: TaskDetails, now: Date): PathStep[] {
-  const places = placesIn(stages)
+export function pathOf({ stages, round, history, task }: TaskDetails, now: Date): PathStep[] {
+  const open = round && openRound(history)
+  const inRounds = round ? placesIn([round]) : []
+  const places = [...placesIn(stages), ...inRounds]
   const placeOf = (visit: string) => places.findIndex(({ path }) => path === placeName(visit))
   const stepAt = (place: Place, visit: string) =>
     'stage' in place ? stageStep(place.stage, visit, history, task, now) : approvalStep(place.approval, visit, history, task)
@@ -269,18 +275,24 @@ export function pathOf({ stages, history, task }: TaskDetails, now: Date): PathS
     const group = last.split('/').slice(0, beside.split('/').length).join('/')
     return been.some((visit) => placeName(visit) === path && visit.startsWith(`${group}/`))
   }
-  const ahead = task.state === 'done' || task.state === 'in_review' ? [] : places.slice(last === undefined ? 0 : placeOf(last) + 1).filter((place) => !isOver(place))
-  const tries = new Map<Place, number>()
+  const isRoundNew = open !== undefined && !last?.startsWith(`round#${open.round}/`)
+  // Once the pull request is open, only an open round has something ahead.
+  const toCome = open ? places.slice(isRoundNew ? places.length - inRounds.length : placeOf(last!) + 1) : task.pullRequest ? [] : places.slice(last === undefined ? 0 : placeOf(last) + 1, places.length - inRounds.length)
+  const ahead = task.state === 'done' ? [] : toCome.filter((place) => isRoundNew || !isOver(place))
+  const tries = new Map<string, number>()
+  const inRound = (step: PathStep, number: number | string | undefined) => (number === undefined ? step : { ...step, name: `Round ${number}: ${step.name}` })
   return [
     ...been.flatMap((visit) => {
       const place = places[placeOf(visit)]
       if (!place) return []
-      const count = (tries.get(place) ?? 0) + 1
-      tries.set(place, count)
-      const step = stepAt(place, visit)
+      const number = IN_ROUND.exec(visit)?.[1]
+      const here = `${number ?? ''} ${place.path}`
+      const count = (tries.get(here) ?? 0) + 1
+      tries.set(here, count)
+      const step = inRound(stepAt(place, visit), number)
       return [count > 1 ? { ...step, name: `${step.name}, try ${count}` } : step]
     }),
-    ...ahead.map((place) => stepAt(place, `${place.path} ahead`)),
+    ...ahead.map((place) => inRound(stepAt(place, `${place.path} ahead`), open?.round)),
   ]
 }
 
@@ -453,6 +465,13 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
     }
     case 'pull_request.checked':
       return { who: 'GitHub', text: `${pullRequestChecksLabel(entry.checks)} On commit ${entry.commit.slice(0, 7)}.` }
+    case 'round.started':
+      return { who: 'Kiln', text: `Started round ${entry.round} on the pull request, from commit ${entry.commit.slice(0, 7)}.` }
+    case 'round.finished': {
+      if (entry.result === 'stopped') return { who: 'Kiln', text: `Stopped round ${entry.round}, because the pull request changed or is over. What it did so far is dropped.` }
+      if (entry.result === 'unchanged') return { who: 'Kiln', text: `Round ${entry.round} changed nothing.` }
+      return { who: 'Kiln', text: `Pushed round ${entry.round} as commit ${entry.commit.slice(0, 7)}.${entry.testChanges ? ' It touches how the change is tested.' : ''}` }
+    }
     case 'pull_request.reviewed': {
       const did = { approved: 'Approved the pull request', 'changes requested': 'Asked for changes', commented: 'Reviewed the pull request' }[entry.verdict]
       return { who: entry.by, text: entry.text ? `${did}: ${shorten(entry.text)}` : `${did}.` }
@@ -468,7 +487,7 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
       return undefined
     case 'state': {
       // The pull request has a line of its own.
-      if (entry.to === 'in_review' || (entry.from === 'in_review' && entry.to === 'done')) return undefined
+      if ((entry.to === 'in_review' && !entry.reason) || (entry.from === 'in_review' && entry.to === 'done')) return undefined
       if (entry.to === 'waiting' || entry.to === 'rejected' || entry.to === 'queued') return undefined
       // A failed stage has its own line. A failure outside any stage has only this one.
       const reason = entry.reason ? ` ${entry.reason}` : ''
@@ -491,7 +510,7 @@ function pullRequestChecksLabel(checks: PullRequestCheck[]): string {
   const passed = checks.filter(({ result }) => result === 'passed').length
   if (failed.length === 0 && passed === 0) return 'Every check was skipped.'
   if (failed.length === 0) return passed === 1 ? 'The check passed.' : `All ${passed} checks passed.`
-  const names = failed.map(({ name }) => name).join(', ')
+  const names = failed.map(({ name, alsoOnMain }) => (alsoOnMain ? `${name} (on the main branch too)` : name)).join(', ')
   return `${failed.length === 1 ? '1 check' : `${failed.length} checks`} failed: ${names}.${passed > 0 ? ` ${passed} passed.` : ''}`
 }
 

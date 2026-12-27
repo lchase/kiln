@@ -89,6 +89,7 @@ const MIGRATIONS = [
 /** What a task's source should be told. A task that ended without a result takes its last status back. */
 const PROGRESS_NOW = `
   CASE
+    WHEN state IN ('running', 'queued') AND pull_request IS NOT NULL THEN 'in review'
     WHEN state = 'running' OR (state = 'queued' AND factory_version IS NOT NULL) THEN 'started'
     WHEN state IN ('waiting', 'stuck', 'failed') THEN 'needs you'
     WHEN state = 'in_review' THEN 'in review'
