@@ -63,6 +63,50 @@ describe("the repository's checks", () => {
     expect(t.task().reason).toBe('Is this plan right?')
   }, 30_000)
 
+  describe('with a test runner that Kiln knows', () => {
+    const modules = path.join(import.meta.dirname, '..', '..', '..', '..', 'node_modules')
+    /** Each test file writes down that it ran, and with which code. */
+    const test = (name: string, body: string) => `import { appendFileSync } from "node:fs"; import { expect, it } from "vitest"; import { value } from "../code.js"; appendFileSync("../../ran", "${name} " + value + "\\n"); it("works", () => { ${body} })`
+    const files = (body: string, more = '') => [
+      `ln -sfn ${modules} node_modules`,
+      make(`printf 'node_modules\n' > .gitignore; echo 'export const value = 2' > code.js; echo '{"type":"module","scripts":{"test":"vitest run"}}' > package.json; printf '%s\n' '${test('new', body)}' > test/new.test.js; ${more}`),
+    ]
+    const ran = (dir: string) => readFileSync(path.join(dir, 'ran'), 'utf8').trim().split('\n')
+    /** A repository that has a test already, so that the task only adds one. */
+    const start = async (body: string, more = '') => {
+      const factory = copyExample('simple')
+      factory.replace('factory.yaml', '  - { owner: your-name, name: your-repo }', `  - { owner: your-name, name: your-repo, x-kiln: ${JSON.stringify({ setup: files(body, more), checks: ['npm test'] })} }`)
+      k = setup({ plan: [{ steps: ['a'] }], build: ['Built.'] }, { commandsHere: true }, factory.root)
+      const before = { 'code.js': 'export const value = 1\n', 'test/old.test.js': test('old', 'expect(value).toBeGreaterThan(0)'), 'package.json': '{"type":"module","scripts":{"test":"vitest run"}}\n', '.gitignore': 'node_modules\n' }
+      for (const [name, text] of Object.entries(before)) writeFileSync(path.join(k.repo, name), text)
+      k.git('add', '-A')
+      k.git('commit', '--quiet', '-m', 'code')
+      const id = k.add()
+      k.runner.wake()
+      await k.runner.idle()
+      return { newTests: newTests(k.store.history(id)), ran: ran(path.join(k.home, 'tasks', String(id))) }
+    }
+
+    it('run only the new tests on the old code', async () => {
+      const t = await start('expect(value).toBe(2)')
+      expect(t.newTests).toMatchObject({ result: 'proven', results: [{ command: 'npm test -- test/new.test.js --coverage.enabled=false', exitCode: 1, output: expect.stringContaining('expected 1 to be 2') }] })
+      // The whole run, the new test by itself, then the same on the old code.
+      expect([...t.ran.slice(0, 2).sort(), ...t.ran.slice(2)]).toEqual(['new 2', 'old 2', 'new 2', 'new 1'])
+    }, 60_000)
+
+    it('need no whole run either when they prove nothing', async () => {
+      const t = await start('expect(value).toBeGreaterThan(0)')
+      expect(t.newTests).toMatchObject({ result: 'unproven', results: [{ exitCode: 0 }] })
+      expect(t.ran).not.toContain('old 1')
+    }, 60_000)
+
+    it('run whole after all when another changed file could make an old test fail', async () => {
+      const t = await start('expect(value).toBeGreaterThan(0)', 'echo 1 > test/helper.js')
+      expect(t.newTests).toMatchObject({ result: 'unproven', results: [{ command: 'npm test' }] })
+      expect(t.ran).toContain('old 1')
+    }, 60_000)
+  })
+
   it('let a route send the work back when the new tests prove nothing', async () => {
     const route = `to:
         - { stage: plan, when: Add a test that fails without it., x-kiln: { if: newTests.result == 'unproven', maxVisits: 1 } }

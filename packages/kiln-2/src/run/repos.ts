@@ -6,6 +6,7 @@ import { BRANCH_PREFIX } from '../settings.js'
 import { changedFiles, clearAll, commitAll, mergeInto, misplacedFiles, moveTo, readAuthor, restoreGitFile, SAFE_GIT, tryMerge, type Author } from './commit.js'
 import { stopProcessesWith } from './process-tree.js'
 import { changedFilesBetween, diffOf } from './diff.js'
+import { narrow, type Narrowed } from './narrow.js'
 import { findOldCode, putBack, type OldCode } from './new-tests.js'
 import { testChanges } from './test-changes.js'
 import type { ChangedFile, FileDiff, MainNews, NewTests, TestChanges } from '../task.js'
@@ -168,6 +169,19 @@ export class Repositories {
   /** What to put back to try the new tests on the old code, or the result when there is nothing to try. */
   async oldCode(repo: string, base: string, commit: string): Promise<OldCode | NewTests | undefined> {
     return findOldCode(this.#reader(repo), base, commit)
+  }
+
+  /** Makes each command run only these test files. Undefined for one where Kiln can't tell how. */
+  async narrow(repo: string, commit: string, checks: string[], files: string[]): Promise<(Narrowed | undefined)[]> {
+    const git = this.#reader(repo)
+    const names = (await git([...SAFE_GIT.args, 'ls-tree', '-r', '-z', '--name-only', commit])).split('\0').filter((name) => path.posix.basename(name) === 'package.json')
+    const texts = new Map<string, Promise<string>>()
+    const read = async (name: string) => {
+      if (!names.includes(name)) return undefined
+      if (!texts.has(name)) texts.set(name, git([...SAFE_GIT.args, 'cat-file', 'blob', `${commit}:${name}`]))
+      return texts.get(name)
+    }
+    return Promise.all(checks.map((check) => narrow(check, files, read, names.map((name) => path.posix.dirname(name)))))
   }
 
   /** Makes a copy of a commit with the code as it was at `base`. One that was cut off is made anew. */

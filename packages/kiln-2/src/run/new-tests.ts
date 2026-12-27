@@ -1,6 +1,6 @@
 import type { CheckResult, NewTests } from '../task.js'
 import { SAFE_GIT } from './commit.js'
-import { isCheckFile, isMixedFile, isSnapshot, isTestFile } from './test-changes.js'
+import { isCheckFile, isMixedFile, isNamedTest, isSnapshot, isTestFile } from './test-changes.js'
 
 /*
  * A new test shows something only when it fails without the change. So Kiln runs the tests once more, on the task's
@@ -21,6 +21,11 @@ export interface OldCode {
   added: string[]
   /** Files that it changed or deleted. */
   changed: string[]
+  /** The files with tests that it added or changed. */
+  tests: string[]
+  /** It also changed other files that stay as they are now, such as a helper for tests, a snapshot or a package. On the old
+   * code, tests that the task never touched can fail because of those. */
+  keepsOthers: boolean
 }
 
 type Git = (args: string[]) => Promise<string>
@@ -29,12 +34,16 @@ type Git = (args: string[]) => Promise<string>
  * when the task changed neither. */
 export async function findOldCode(git: Git, base: string, commit: string): Promise<OldCode | NewTests | undefined> {
   const diff = (...args: string[]) => git([...SAFE_GIT.args, 'diff', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all', '-z', ...args, base, commit, '--'])
-  const old: OldCode = { added: [], changed: [] }
+  const old: OldCode = { added: [], changed: [], tests: [], keepsOthers: false }
   const parts = (await diff('--name-status', '--no-renames')).split('\0')
   for (let i = 0; i + 1 < parts.length; i += 2) {
     const [status, name] = [parts[i]!, parts[i + 1]!]
     // A Rust file can hold both, and then its tests can't be tried without its code.
-    if ((isTestFile(name) && !isMixedFile(name)) || isCheckFile(name) || PACKAGES.test(name) || DOCS.test(name)) continue
+    if ((isTestFile(name) && !isMixedFile(name)) || isCheckFile(name) || PACKAGES.test(name) || DOCS.test(name)) {
+      if (!isNamedTest(name)) old.keepsOthers ||= !DOCS.test(name) || isTestFile(name)
+      else if (status !== 'D') old.tests.push(name)
+      continue
+    }
     ;(status === 'A' ? old.added : old.changed).push(name)
   }
   const hasCode = old.added.length + old.changed.length > 0
