@@ -32,6 +32,8 @@ export interface CommandLaunch {
   subdir?: string
   /** Provider-specific image or checkpoint. Omitted means the provider's default. */
   image?: string
+  /** The only hosts the command may reach. Omitted or empty means no network. */
+  allowedDomains?: string[]
   /** Per-item data from a `map` step. */
   env?: Record<string, string>
 }

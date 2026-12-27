@@ -448,6 +448,17 @@ describe('microvmRunCommand', () => {
     expect(f.vm.stop).toHaveBeenCalledTimes(1)
   })
 
+  it('reaches only the hosts it is given, and still gets no credential', async () => {
+    const f = fakeVm()
+    await collect(microvmRunCommand({ cwd: root, run: 'npm ci', allowedDomains: ['registry.npmjs.org'] }, f.start as never))
+    expect(f.start.mock.calls[0]![0]).toMatchObject({ allowNet: true, allowHosts: ['registry.npmjs.org'] })
+    expect(f.start.mock.calls[0]![0].secrets).toBeUndefined()
+
+    const none = fakeVm()
+    await collect(microvmRunCommand({ cwd: root, run: 'ls', allowedDomains: [] }, none.start as never))
+    expect(none.start.mock.calls[0]![0].allowNet).toBeUndefined()
+  })
+
   it('uses the given checkpoint, subdirectory and per-item env', async () => {
     const f = fakeVm()
     const child = microvmRunCommand(

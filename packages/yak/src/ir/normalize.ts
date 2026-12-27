@@ -10,6 +10,7 @@ const rawCommandSchema = z.object({
   capture: z.array(z.enum(['stdout', 'stderr', 'exitCode'])).optional(),
   sandbox: rawSandboxSchema.optional(),
   image: z.string().min(1).optional(),
+  allowedDomains: z.array(z.string()).optional(),
 })
 
 const rawTransformSchema = z.object({
@@ -141,6 +142,7 @@ function normalizeStep(raw: RawStep): Step {
       ...(raw.command.cwd !== undefined ? { cwd: raw.command.cwd } : {}),
       ...(raw.command.sandbox !== undefined ? { sandbox: raw.command.sandbox } : {}),
       ...(raw.command.image !== undefined ? { image: raw.command.image } : {}),
+      ...(raw.command.allowedDomains !== undefined ? { allowedDomains: raw.command.allowedDomains } : {}),
       ...(raw.skipIf !== undefined ? { skipIf: raw.skipIf } : {}),
       ...(raw.finally !== undefined ? { finally: raw.finally } : {}),
     }
