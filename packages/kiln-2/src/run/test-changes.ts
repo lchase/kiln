@@ -52,6 +52,8 @@ const MAX_TEXT = 200
 
 export const isMixedFile = (name: string) => MIXED.test(name)
 export const isSnapshot = (name: string) => SNAPSHOT.test(name)
+/** A file that holds tests by its own name, and not only by its folder, where helpers are too. */
+export const isNamedTest = (name: string) => TEST_NAME.test(name) && !SNAPSHOT.test(name)
 export const isCheckFile = (name: string) => CHECK_FILES.some((pattern) => pattern.test(name))
 export const isTestFile = (name: string) => TEST_FOLDER.test(name) || TEST_NAME.test(name) || MIXED.test(name) || SNAPSHOT.test(name)
 const isTestLine = (text: string) => !COMMENT.test(text) && (ASSERTS.test(text) || DECLARES.some((pattern) => pattern.test(text)))

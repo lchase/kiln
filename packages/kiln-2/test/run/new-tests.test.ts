@@ -35,10 +35,16 @@ describe('the old code', () => {
       { 'src/a.ts': 'old', 'src/gone.ts': 'gone', 'src/[b].ts': 'old', 'src/b.ts': 'same', 'package.json': '{}', 'src/a.test.ts': 'old' },
       { 'src/a.ts': 'new', 'src/gone.ts': undefined, 'src/[b].ts': 'new', 'src/deep/new file.ts': 'new', 'package.json': '{"a":1}', 'vitest.config.ts': 'x', 'src/a.test.ts': 'old\nnew', 'README.md': 'y' },
     )
-    expect(old).toEqual({ added: ['src/deep/new file.ts'], changed: ['src/[b].ts', 'src/a.ts', 'src/gone.ts'] })
+    expect(old).toEqual({ added: ['src/deep/new file.ts'], changed: ['src/[b].ts', 'src/a.ts', 'src/gone.ts'], tests: ['src/a.test.ts'], keepsOthers: true })
     await putBack(run, base, old as OldCode)
     const read = (name: string) => (existsSync(path.join(repo, name)) ? readFileSync(path.join(repo, name), 'utf8') : undefined)
     expect(['src/a.ts', 'src/gone.ts', 'src/[b].ts', 'src/b.ts', 'src/deep/new file.ts', 'package.json', 'src/a.test.ts', 'vitest.config.ts'].map(read)).toEqual(['old', 'gone', 'old', 'same', undefined, '{"a":1}', 'old\nnew', 'x'])
+  })
+
+  it('knows the files with tests from other files that stay', async () => {
+    const keeps = async (after: Files) => (await change({ 'a.ts': 'old', 'test/old.test.ts': 'x' }, { 'a.ts': 'new', 'test/a.test.ts': 'one\ntwo\nthree', ...after })).old
+    expect(await keeps({ 'test/old.test.ts': undefined, 'README.md': 'y' })).toMatchObject({ tests: ['test/a.test.ts'], keepsOthers: false })
+    for (const name of ['test/helper.ts', 'test/__snapshots__/a.test.ts.snap', 'package.json', 'vitest.config.ts']) expect(await keeps({ [name]: 'x' })).toMatchObject({ tests: ['test/a.test.ts'], keepsOthers: true })
   })
 
   it('is not needed when no test is new, or nothing but tests', async () => {

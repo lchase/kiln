@@ -182,7 +182,8 @@ sent back for it. It is there to show you where to look.
 
 A new test that also passes without the change doesn't show that the change works. So once all checks pass, Kiln makes another
 fresh copy with the code put back as it was before the task, and the task's tests left in. It runs `setup` and the checks there
-once more, up to the last one that runs tests. At least one of those must fail. The approval and the pull request say how it went:
+once more, up to the last one that runs tests, with [only the new and changed test files](#which-tests-run-on-the-old-code) where
+it can. At least one of those must fail. The approval and the pull request say how it went:
 
 | `newTests.result` | What it means |
 | ----------------- | ------------- |
@@ -209,7 +210,20 @@ to:
   as a README don't count as code.
 - Any failure counts, also when the old code lacks something that the test imports. Open the output to see why it failed.
 - Tests that are in the same file as the code, as in Rust, can't be tried this way.
-- It takes about as long as the checks themselves, once more.
+
+#### Which tests run on the old code
+
+Running every test again can take minutes, to learn something about a few files. So Kiln adds the names of the new and changed
+test files to the command, such as `npm test -w app -- test/export.test.ts`. There is nothing to set up. Kiln works it out from
+the check and the scripts in `package.json`:
+
+- It knows Vitest, Jest and Playwright, called directly or by a script of npm, yarn or pnpm. The runner has to be the last command
+  of the script, as in `npm run build && vitest run`.
+- The same command first has to pass with the change. This takes a few seconds, and shows that Kiln named the files correctly.
+- A check that Kiln doesn't fully understand runs whole. This goes for other runners, for scripts with `;` or `|`, and for a
+  command that already picks some of the tests or has `--coverage`. It then takes about as long as the check itself, once more.
+- When the few tests pass on the old code, and the task also changed a test helper, a snapshot, a package or a test setting, the
+  checks run whole after all. A test that the task didn't touch can fail because of such a file, and that counts too.
 
 All of it is optional. It is in the factory, not in the repository, so an agent can't give itself more websites or change its
 own checks. A task keeps the settings it started with. `kiln2 check` shows them, and `kiln2 setup` looks for every checkpoint.

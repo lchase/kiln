@@ -16,7 +16,7 @@ import { falseClaims, leftConflicts } from './facts.js'
 import { collectFiles, handedOver, typeOf } from './files.js'
 import { Imports } from './imports.js'
 import { runChecks, type ChecksOptions } from './checks.js'
-import { judge, runsTests } from './new-tests.js'
+import { judge, runsTests, type OldCode } from './new-tests.js'
 import { isWork, nextStep, nextSteps, stagesInOrder, type CheckStep, type NextStep, type SyncStep, type WorkStep } from './next.js'
 import { questionsIn, stagePrompt } from './prompt.js'
 import { Follower, idsOf, pullNumber, whatIsLeft } from './follow.js'
@@ -972,7 +972,7 @@ export class TaskRunner {
       const results = await runChecks({ ...options, onCheck: show() })
       if (this.#closed) return undefined
       const havePassed = results !== 'cancelled' && results.every(({ exitCode }) => exitCode === 0)
-      const newTests = havePassed ? await this.#tryNewTests(task, history, { ...options, folder: oldFolder, taskDir: path.join(taskDir, 'old-code'), onCheck: show(true) }, step.runId !== undefined) : undefined
+      const newTests = havePassed ? await this.#tryNewTests(task, history, { ...options, folder: oldFolder, onCheck: show(true) }, { folder, onCheck: show() }, step.runId !== undefined) : undefined
       if (results === 'cancelled' || newTests === 'cancelled') {
         clear()
         return 'cancelled'
@@ -998,7 +998,7 @@ export class TaskRunner {
   }
 
   /** Runs the tests on the old code, now that they pass on the new one. Not being able to is no reason to stop the task. */
-  async #tryNewTests({ repo, baseCommit }: Task, history: HistoryEntry[], options: ChecksOptions, isResumed: boolean): Promise<NewTests | 'cancelled' | undefined> {
+  async #tryNewTests({ repo, baseCommit }: Task, history: HistoryEntry[], options: ChecksOptions, newCode: Pick<ChecksOptions, 'folder' | 'onCheck'>, isResumed: boolean): Promise<NewTests | 'cancelled' | undefined> {
     const { checks, setup, folder, taskDir, runId, signal } = options
     const commit = lastCommit(history, { baseCommit })
     if (!baseCommit || !commit || commit === baseCommit) return undefined
@@ -1007,18 +1007,51 @@ export class TaskRunner {
       if (!old || 'result' in old) return old
       const last = checks.findLastIndex(runsTests)
       if (last === -1) return { result: 'unknown', reason: "None of the repository's checks looks like it runs tests." }
-      const isStarted = existsSync(runDirFor({ cwd: folder, runId, runsDir: path.join(taskDir, 'runs') }))
-      if (!isStarted) await this.#repositories.createOldCopy(repo, folder, commit, baseCommit, old, signal)
-      if (this.#closed) return undefined
       // The tests may need what an earlier check made, such as a build.
-      const results = await runChecks({ ...options, checks: checks.slice(0, last + 1) })
-      return results === 'cancelled' ? results : judge(results, setup)
+      const whole = checks.slice(0, last + 1)
+      const onOldCode = async (name: string, these: string[]) => {
+        const dir = path.join(taskDir, name)
+        const isStarted = existsSync(runDirFor({ cwd: folder, runId, runsDir: path.join(dir, 'runs') }))
+        if (!isStarted) await this.#repositories.createOldCopy(repo, folder, commit, baseCommit, old, signal)
+        return this.#closed ? undefined : runChecks({ ...options, checks: these, taskDir: dir })
+      }
+      const few = await this.#fewerTests(repo, commit, old, whole, { ...options, ...newCode })
+      if (few === 'cancelled' || this.#closed) return few === 'cancelled' ? few : undefined
+      if (few) {
+        const results = await onOldCode('old-code', few)
+        if (!results || results === 'cancelled') return results
+        const newTests = judge(results, setup)
+        // The whole run could still fail in a test that the task didn't touch.
+        if (newTests.result !== 'unproven' || !old.keepsOthers) return newTests
+      }
+      const results = await onOldCode(few ? 'old-code-whole' : 'old-code', whole)
+      return !results || results === 'cancelled' ? results : judge(results, setup)
     } catch (err) {
       if (signal.aborted) return 'cancelled'
       // Cut off while Kiln was away, so all of it starts over.
       if (isResumed) throw err
       return { result: 'unknown', reason: err instanceof Error ? err.message : String(err) }
     }
+  }
+
+  /**
+   * The same checks with only the new and changed tests in them. They run on the new code first, where they have to pass.
+   * Otherwise a failure on the old code could come from how Kiln named the files. One that doesn't pass stays whole.
+   * Undefined when this leaves nothing out.
+   */
+  async #fewerTests(repo: string, commit: string, { tests }: OldCode, whole: string[], options: ChecksOptions): Promise<string[] | 'cancelled' | undefined> {
+    const narrowed = await this.#repositories.narrow(repo, commit, whole.filter(runsTests), tests)
+    const isUseful = () => narrowed.some((each) => each && each.files.length > 0)
+    if (!isUseful()) return undefined
+    // This copy is set up already.
+    const tried = await runChecks({ ...options, setup: undefined, checks: narrowed.flatMap((each) => (each ? [each.command] : [])), taskDir: path.join(options.taskDir, 'few-tests') })
+    if (tried === 'cancelled') return tried
+    const passed = new Set(tried.flatMap(({ command, exitCode }) => (exitCode === 0 ? [command] : [])))
+    narrowed.forEach((each, index) => {
+      if (each && !passed.has(each.command)) narrowed[index] = undefined
+    })
+    if (!isUseful()) return undefined
+    return whole.map((check) => (runsTests(check) ? (narrowed.shift()?.command ?? check) : check))
   }
 
   /** Opens the pull request, or says why there is none. */
