@@ -13,6 +13,7 @@ import { Link, usePath } from '@/lib/router'
 import { hasProblem } from '@/lib/task-view'
 import { InboxPage } from '@/pages/inbox'
 import { NewTaskPage } from '@/pages/new-task'
+import { PlanPage } from '@/pages/plan'
 import { SourcesPage } from '@/pages/sources'
 import { TaskPage } from '@/pages/task'
 import { TasksPage } from '@/pages/tasks'
@@ -72,6 +73,9 @@ function Page({ path, tasks, sources, windows }: PageProps) {
   if (path === '/inbox') return tasks ? <InboxPage tasks={tasks} /> : <Loading />
   if (path === '/sources') return <SourcesPage {...sources} />
   if (path === '/tasks/new') return <NewTaskPage />
+
+  const plan = Number(/^\/plans\/(\d+)$/.exec(path)?.[1])
+  if (plan) return <PlanPage key={plan} id={plan} />
 
   const id = Number(/^\/tasks\/(\d+)$/.exec(path)?.[1])
   // Until Kiln has sent the tasks, this one may exist.

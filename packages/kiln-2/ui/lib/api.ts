@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import type { AddedPlan, FolderFile, TicketPlanDetails, TicketPlanSummary } from '../../src/plan.js'
 import type { AddedFile, Answer, FactorySummary, FileDiff, FollowInfo, MainNews, PlanLimits, SetupProblem, SourceStatus, Task, TaskChanges, TaskDetails, TaskSummary, VisitActivity } from '../../src/task.js'
 
 /** Asks Kiln, and throws with its own explanation when it refuses. */
@@ -20,6 +21,8 @@ const post = <T>(target: string, body: object) =>
 
 export const addTask = (task: { repo: string; title: string; text: string }) => post<{ task: Task }>('tasks', task)
 export const addFile = (repo: string, file: { name: string; text: string }) => post<AddedFile>('tasks', { repo, file })
+export const addFolder = (repo: string, folder: string, files: FolderFile[]) => post<AddedPlan>('plans', { repo, folder, files })
+export const removePlan = (id: number) => post(`plans/${id}/remove`, {})
 export const answerApproval = (id: number, answer: { approval: string; answer: Answer; note: string }) => post(`tasks/${id}/answer`, answer)
 export const replyToQuestion = (id: number, reply: { question: string; answer: string }) => post(`tasks/${id}/reply`, reply)
 export const acceptTicket = (id: number, ticket: { visit: string; note: string }) => post(`tasks/${id}/accept-ticket`, ticket)
@@ -122,6 +125,9 @@ export const useFollowInfo = (id: number) => usePolled<FollowInfo>(`tasks/${id}/
 export const useSources = () => usePolled<{ sources: SourceStatus[] }>('sources')
 /** The limits of your Claude plan. Nothing with an API key. */
 export const useLimits = () => usePolled<PlanLimits>('limits')
+/** Tickets that were handed over together, oldest first. */
+export const usePlans = () => usePolled<{ plans: TicketPlanSummary[] }>('plans')
+export const usePlan = (id: number) => usePolled<TicketPlanDetails>(`plans/${id}`)
 export const useSetup = () => usePolled<{ problems: SetupProblem[] }>('setup')
 
 /** `position` is the task's latest history entry. A new one loads it again. */

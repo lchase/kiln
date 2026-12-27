@@ -3,11 +3,15 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Ajv2020, type JSONSchemaType } from 'ajv/dist/2020.js'
 import { ApprovalClosedError, ReasonNeededError, RetryRefusedError, WrongReplyError, type TaskRunner } from './run/runner.js'
 import { waitsFor } from './run/blockers.js'
+import type { FolderFile, TicketPlanDetails, TicketPlanSummary } from './plan.js'
+import { addTicketFolder } from './sources/folder.js'
 import { addIssueFile } from './sources/markdown.js'
 import type { Intake } from './sources/intake.js'
 import { MAX_ADDED_ROUNDS, type Answer, type CurrentCheck, type TaskDetails, type TaskStore } from './store.js'
 
 const MAX_BODY_BYTES = 1024 * 1024
+/** For a whole folder of tickets. */
+const MAX_FOLDER_BYTES = 8 * MAX_BODY_BYTES
 
 interface NewTaskBody {
   repo: string
@@ -47,6 +51,27 @@ const NEW_FILE: JSONSchemaType<NewFileBody> = {
   },
 }
 const isNewFile = new Ajv2020().compile(NEW_FILE)
+
+interface NewFolderBody {
+  repo: string
+  folder: string
+  files: FolderFile[]
+}
+
+const NEW_FOLDER: JSONSchemaType<NewFolderBody> = {
+  type: 'object',
+  required: ['repo', 'folder', 'files'],
+  additionalProperties: false,
+  properties: {
+    repo: { type: 'string', minLength: 1 },
+    folder: { type: 'string', maxLength: 255 },
+    files: {
+      type: 'array',
+      items: { type: 'object', required: ['name', 'text'], additionalProperties: false, properties: { name: { type: 'string', minLength: 1, maxLength: 1000 }, text: { type: 'string' } } },
+    },
+  },
+}
+const isNewFolder = new Ajv2020().compile(NEW_FOLDER)
 
 interface AnswerBody {
   approval: string
@@ -172,6 +197,7 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
     if (!runner) return error(409, NOT_SET_UP)
     return runner.goOn() ? { status: 200, body: runner.planLimits() } : error(409, 'Nothing is paused')
   }
+  if (collection === 'plans' && rest.length === 0) return handlePlans(req, idText, action, store, runner)
   if (collection !== 'tasks' || rest.length > 0) return error(404, 'Not found')
 
   if (req.method === 'POST') {
@@ -323,6 +349,46 @@ function readFactory(runner: TaskRunner | undefined): ApiAnswer {
   }
 }
 
+async function handlePlans(req: IncomingMessage, id: string | undefined, action: string | undefined, store: TaskStore, runner: TaskRunner | undefined): Promise<ApiAnswer> {
+  if (req.method !== 'GET' && req.method !== 'POST') return error(405, 'Method not allowed')
+  if (req.method === 'POST' && !isJson(req)) return error(415, 'Send JSON')
+  if (id === undefined) {
+    if (req.method === 'POST') return addPlan(await readJson(req, MAX_FOLDER_BYTES), store, runner)
+    const plans = store.plans().map(({ id, repo, title, createdAt, tickets }): TicketPlanSummary => ({ id, repo, title, createdAt, tickets: tickets.length }))
+    return { status: 200, body: { plans } }
+  }
+
+  const plan = /^\d{1,15}$/.test(id) ? store.plan(Number(id)) : undefined
+  if (!plan) return error(404, `There is no plan ${id}`)
+  if (action === undefined && req.method === 'GET') {
+    const tasks: TicketPlanDetails['tasks'] = {}
+    for (const key of new Set(plan.tickets.flatMap((ticket) => [ticket.key, ...ticket.blockedBy]))) {
+      const task = store.byKey(key)
+      if (task) tasks[key] = { id: task.id, title: task.title, state: task.state }
+    }
+    return { status: 200, body: { plan, tasks } satisfies TicketPlanDetails }
+  }
+  if (action === 'remove' && req.method === 'POST') {
+    store.removePlan(plan.id)
+    return { status: 200, body: {} }
+  }
+  return error(404, 'Not found')
+}
+
+function addPlan(body: unknown, store: TaskStore, runner: TaskRunner | undefined): ApiAnswer {
+  if (body instanceof BadBody) return body.answer
+  if (!isNewFolder(body)) return error(400, 'A plan needs "repo", the name of its "folder", and "files", each with "name" and "text"')
+  if (!runner) return error(409, NOT_SET_UP)
+  try {
+    // Throws when the factory doesn't have the repository.
+    runner.factoryFor(body.repo)
+    const added = addTicketFolder(body.repo, { name: body.folder, files: body.files }, store)
+    return { status: added.result === 'added' ? 201 : 200, body: added }
+  } catch (err) {
+    return error(422, err instanceof Error ? err.message : String(err))
+  }
+}
+
 function addTask(body: unknown, store: TaskStore, runner: TaskRunner | undefined): ApiAnswer {
   if (body instanceof BadBody) return body.answer
   const isFile = isNewFile(body)
@@ -373,14 +439,14 @@ class BadBody {
   constructor(readonly answer: ApiAnswer) {}
 }
 
-async function readJson(req: IncomingMessage): Promise<unknown> {
+async function readJson(req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<unknown> {
   const chunks: Buffer[] = []
   let size = 0
   for await (const chunk of req as AsyncIterable<Buffer>) {
     size += chunk.length
-    if (size <= MAX_BODY_BYTES) chunks.push(chunk)
+    if (size <= maxBytes) chunks.push(chunk)
   }
-  if (size > MAX_BODY_BYTES) return new BadBody(error(413, 'That is too long'))
+  if (size > maxBytes) return new BadBody(error(413, 'That is too long'))
   try {
     return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown
   } catch {

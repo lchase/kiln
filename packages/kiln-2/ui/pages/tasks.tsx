@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
-import { CheckIcon, GitPullRequestIcon, InboxIcon, LoaderCircleIcon, PlusIcon, TicketIcon, type LucideIcon } from 'lucide-react'
+import { CheckIcon, GitPullRequestIcon, InboxIcon, ListTreeIcon, LoaderCircleIcon, PlusIcon, TicketIcon, type LucideIcon } from 'lucide-react'
+import type { TicketPlanSummary } from '../../src/plan.js'
 import type { PlanWindow, SourceStatus, StageSummary, TaskState, TaskSummary } from '../../src/task.js'
 import { PageHeader } from '@/components/page-header'
 import { Badge } from '@/components/ui/badge'
@@ -7,9 +8,9 @@ import { Button } from '@/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Progress } from '@/components/ui/progress'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { useFactory, useNow } from '@/lib/api'
+import { useFactory, useNow, usePlans } from '@/lib/api'
 import { Link } from '@/lib/router'
-import { ACTORS, asksLabel, costLabel, groupTasks, issueLabel, limitLabel, pullRequestLabel, currentCheckLabel, stateTone, taskLabel, totals, visitLabel, waitLabel, whenLabel, windowLabel, workerOf } from '@/lib/task-view'
+import { ACTORS, asksLabel, costLabel, groupTasks, issueLabel, limitLabel, pullRequestLabel, currentCheckLabel, stateTone, taskLabel, ticketCount, totals, visitLabel, waitLabel, whenLabel, windowLabel, workerOf } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
 
 const newTask = (
@@ -24,6 +25,7 @@ export function TasksPage({ tasks, sources, windows = [] }: { tasks: TaskSummary
   const groups = groupTasks(tasks)
   // Only for the worker of each running stage. New tasks run on this version, so older ones may show another worker.
   const stages = useFactory().data?.stages ?? []
+  const plans = usePlans().data?.plans ?? []
   return (
     <>
       <PageHeader title="Tasks" actions={newTask}>
@@ -31,7 +33,8 @@ export function TasksPage({ tasks, sources, windows = [] }: { tasks: TaskSummary
         <DailyLimits sources={sources} />
         <PlanUse windows={windows} />
       </PageHeader>
-      {tasks.length === 0 ? (
+      {plans.length > 0 && <Plans plans={plans} />}
+      {tasks.length === 0 && plans.length === 0 ? (
         <Empty className="border">
           <EmptyHeader>
             <EmptyTitle>No tasks yet</EmptyTitle>
@@ -161,6 +164,33 @@ const GROUPS: Record<Group, { title: string; icon: LucideIcon; quiet: TaskState;
       { head: 'Cost', className: 'w-24', isNumber: true, cell: (task) => (task.usage.tokens > 0 ? costLabel(task.usage) : undefined) },
     ],
   },
+}
+
+/** Tickets that were handed over together, newest first. */
+function Plans({ plans }: { plans: TicketPlanSummary[] }) {
+  const now = useNow(60_000)
+  return (
+    <section className="flex flex-col gap-3">
+      <h2 className="flex items-center gap-2 text-base font-semibold">
+        <ListTreeIcon aria-hidden className="size-4" />
+        Plans
+      </h2>
+      <ul className="flex flex-col divide-y rounded-md bg-muted/50">
+        {plans.toReversed().map(({ id, title, repo, tickets, createdAt }) => (
+          <li key={id} className="flex flex-col gap-1 p-4 text-sm md:px-2 md:py-3">
+            <Link href={`/plans/${id}`} className="font-semibold wrap-anywhere hover:underline">
+              {title}
+            </Link>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+              <span className="wrap-anywhere">{repo}</span>
+              <span>{ticketCount(tickets)}, none started</span>
+              <span>Added {whenLabel(createdAt, now)}</span>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
 }
 
 /** A table, or on a phone a list, on one soft surface. Finished tasks show the newest first, and more on request. */

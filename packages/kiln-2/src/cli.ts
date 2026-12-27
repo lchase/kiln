@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -9,6 +9,7 @@ import { readConfig } from './config.js'
 import { describeFactory } from './factory/describe.js'
 import { formatProblem } from './factory/problem.js'
 import { readFactory } from './factory/read.js'
+import { isRead, isTicketFolder, type AddedPlan } from './plan.js'
 import { createRedactor } from './redact.js'
 import { Imports } from './run/imports.js'
 import { checkpointsFor, checkSandbox } from './run/sandbox.js'
@@ -22,13 +23,14 @@ import { TaskStore, type AddedFile, type FactorySummary } from './store.js'
 const USAGE = `Usage: kiln2 serve [--port ${DEFAULT_PORT}]
        kiln2 setup
        kiln2 check <factory folder>
-       kiln2 add <file.md> [--repo <owner/name>] [--port ${DEFAULT_PORT}]
+       kiln2 add <file.md or folder> [--repo <owner/name>] [--port ${DEFAULT_PORT}]
 
 setup checks that agents can run in their sandbox on this computer, and says how to fix what is missing.
 
 check reads a factory, lists its workers, stages and paths, and reports mistakes with their file and line.
 
-add makes a task from a markdown file, in the Kiln that is running. It needs --repo when the factory has several.
+add makes a task from a markdown file, or a plan from a folder of them, in the Kiln that is running. It needs --repo
+when the factory has several.
 
 Data is kept in $KILN2_HOME, or ~/.kiln2.`
 
@@ -90,7 +92,8 @@ async function check(folder: string, home: string): Promise<void> {
 }
 
 async function add(file: string, port: number, repo?: string): Promise<void> {
-  const text = readFileSync(file, 'utf8')
+  const isFolder = statSync(file).isDirectory()
+  const text = isFolder ? '' : readFileSync(file, 'utf8')
   const base = `http://127.0.0.1:${port}`
   const ask = async <T>(target: string, body?: object): Promise<T> => {
     const init = body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }
@@ -111,6 +114,17 @@ async function add(file: string, port: number, repo?: string): Promise<void> {
     if (repositories.length !== 1) throw new Error(`Name the repository with --repo. The factory has:\n${repositories.join('\n')}`)
     repo = repositories[0]
   }
+  if (isFolder) {
+    const { plan, result } = await ask<AddedPlan>('plans', { repo, ...readFolder(file) })
+    const said = {
+      added: `Added plan ${plan.id}: ${plan.title}`,
+      changed: `Plan ${plan.id} now has what the files say: ${plan.title}`,
+      'already added': `This folder is already plan ${plan.id}, and nothing in it has changed: ${plan.title}`,
+    }
+    const left = plan.leftOut.length > 0 ? `\nLeft out, because they aren't tickets: ${plan.leftOut.join(', ')}` : ''
+    console.log(`${said[result]}\nTickets: ${plan.tickets.length}. Nothing has started.${left}\n${base}/plans/${plan.id}`)
+    return
+  }
   const { task, result } = await ask<AddedFile>('tasks', { repo, file: { name: path.basename(file), text } })
   const said = {
     added: `Added task ${task.id}: ${task.title}${task.blockedBy.length > 0 ? `\n${task.reason}` : ''}`,
@@ -118,6 +132,20 @@ async function add(file: string, port: number, repo?: string): Promise<void> {
     'already added': `This file is already task ${task.id}, so nothing was added: ${task.title}`,
   }
   console.log(`${said[result]}\n${base}/tasks/${task.id}`)
+}
+
+function readFolder(folder: string): { folder: string; files: { name: string; text: string }[] } {
+  const inside = (name: string) => readdirSync(path.join(folder, name), { withFileTypes: true })
+  const names = inside('.').flatMap((entry) => {
+    if (entry.isFile()) return [entry.name]
+    return entry.isDirectory() && isTicketFolder(entry.name) ? inside(entry.name).filter((file) => file.isFile()).map((file) => `${entry.name}/${file.name}`) : []
+  })
+  const full = path.resolve(folder)
+  const name = path.basename(full)
+  return {
+    folder: isTicketFolder(name) ? path.basename(path.dirname(full)) : name,
+    files: names.filter(isRead).map((file) => ({ name: file, text: readFileSync(path.join(folder, file), 'utf8') })),
+  }
 }
 
 async function setup(): Promise<void> {

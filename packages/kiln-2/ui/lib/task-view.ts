@@ -87,6 +87,8 @@ export const tokensLabel = (tokens: number) => (tokens < 1000 ? String(tokens) :
 const clock = (at: Date) => at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
 /** The time for today, and the day for anything older. */
+export const ticketCount = (count: number): string => (count === 1 ? '1 ticket' : `${count} tickets`)
+
 export function whenLabel(iso: string, now: Date): string {
   const at = new Date(iso)
   const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate())

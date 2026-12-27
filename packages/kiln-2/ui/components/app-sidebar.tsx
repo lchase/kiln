@@ -30,7 +30,7 @@ export function AppSidebar({ path, waiting, troubled }: AppSidebarProps) {
             <nav aria-label="Main">
               <SidebarMenu>
                 <NavItem href="/inbox" icon={InboxIcon} label="Inbox" isActive={path === '/inbox'} count={waiting} tone="human" counted="waiting" />
-                <NavItem href="/" icon={ListTodoIcon} label="Tasks" isActive={path === '/' || path.startsWith('/tasks')} />
+                <NavItem href="/" icon={ListTodoIcon} label="Tasks" isActive={path === '/' || path.startsWith('/tasks') || path.startsWith('/plans')} />
                 <NavItem href="/sources" icon={PlugIcon} label="Sources" isActive={path === '/sources'} count={troubled} tone="destructive" counted="with a problem" />
               </SidebarMenu>
             </nav>
