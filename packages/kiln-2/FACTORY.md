@@ -13,6 +13,48 @@ node packages/kiln-2/dist/cli.js check packages/kiln-2/examples/delivery
 `check` lists the workers, stages and paths. It also names anything Kiln can't run yet, and reports each mistake with
 its file and line.
 
+## What is in the folder
+
+```
+factory.yaml               The repositories, the default model, and the blueprint: which stage comes after which
+workers/<name>/worker.md   Who does the work. Settings between two --- lines, then the prompt
+stages/                    Prompts of stages that are too long for factory.yaml
+schemas/                   JSON Schema files for what stages produce
+skills/                    Skills for every worker
+imports/                   Skills from other repositories
+```
+
+`factory.yaml` and a `worker.md` for each worker are needed. The rest depends on your stages. `stages/` and `schemas/` are
+only the names that the examples use.
+
+A **worker** is a kind of agent, with a prompt that fits every stage it does, such as "You write code that fits the codebase
+you are in". `model` in its settings wins over the one under `workerDefaults` in `factory.yaml`. Both take what Claude Code
+takes, such as `opus` or a full model name. The task page shows the model that really ran.
+
+A **stage** is one step for one worker, with a prompt for just that step. A **group** is a stage that holds other stages. A
+**gate** is an approval: once its stage is done, the task waits for you.
+
+## What an agent is told
+
+Each stage starts a new agent that remembers nothing of earlier ones. Kiln gives it:
+
+- The worker's prompt, the stage's prompt and what the stage has to produce.
+- The ticket.
+- The newest output of every earlier stage, your notes, and your answers to questions.
+- Why the work came back, when it did.
+- Kiln's own rules, such as to never commit or push.
+
+Claude Code itself also reads the `CLAUDE.md` and project settings of the repository that it works on. It reads nothing from
+your own `~/.claude`.
+
+## When you change the factory
+
+Kiln reads the folder again whenever a task starts, so it needs no restart. A task keeps the version that it started with, with
+all its prompts, schemas and skills. If the changed folder has a mistake, new tasks run on the last version without one, and
+the New task page shows the mistake. So you can improve a stage while other tasks are running.
+
+## Keys that Kiln adds
+
 Kiln adds these keys under `x-kiln`, so the file still passes the spec's own schema:
 
 | Key         | Where              | What it does                                                                                      |
@@ -58,11 +100,18 @@ ended. That suits several reviews of one change.
 
 ## Skills
 
-A skill is a folder with a `SKILL.md`, as Claude Code uses them. Kiln finds skills in three places:
+A skill is a folder with a `SKILL.md`, as Claude Code uses them. In short: skills live in your factory, a task keeps a copy
+of them from when it starts, and each stage's agents see only the ones meant for that stage.
 
-- `skills/<name>/` is for every worker.
-- `workers/<worker>/skills/<name>/` is for one worker, and is used instead of a shared one with the same name.
-- `imports/<any name>.yaml` takes them from a repository on GitHub, for every worker:
+### Where skills live
+
+| Place                             | Who has it                                                   |
+| --------------------------------- | ------------------------------------------------------------ |
+| `skills/<name>/`                  | Every worker                                                 |
+| `workers/<worker>/skills/<name>/` | Only that worker, instead of a shared one with the same name |
+| `imports/<any name>.yaml`         | Every worker. It takes skills from a repository on GitHub    |
+
+An import looks like this:
 
 ```yaml
 source: owner/repo@0123456789abcdef0123456789abcdef01234567
@@ -72,6 +121,17 @@ skills:
   exclude: [review-old]
 ```
 
+The source needs a full commit. A branch or a tag is refused, because it can change without you. To update, write another
+commit. Kiln fetches each commit once, with your own git login.
+
+### When they are copied
+
+When a task starts, Kiln keeps a copy of the whole factory for it, with all its skills and the imported ones. The task uses
+that copy to its end. So a changed skill or import counts for tasks that start later, and a task that has started no longer
+needs the other repository.
+
+### What a stage's agents see
+
 A stage names the skill that starts it and the others that it may use:
 
 ```yaml
@@ -80,16 +140,27 @@ x-kiln:
   skills: [tdd]
 ```
 
+| In the stage                           | What its agents can use                                                                    |
+| -------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `skill: implement` and `skills: [tdd]` | They start with `implement`, and can use `tdd`                                             |
+| `skill: implement` and `skills: []`    | They start with `implement`, and can use no other                                          |
+| Only `skill: implement`                | They start with `implement`, and can use **every** other skill of the worker               |
+| Neither                                | **Every** skill of the worker                                                              |
+| Only `skills: []`                      | None                                                                                       |
+
+"Every skill of the worker" includes the shared and the imported ones.
+
+- They never see any other skill: not those in the repository that they work on, and not your own in `~/.claude`.
 - The stage starts with its `skill` as if you had typed `/implement`, so it can also be one that only a person may start.
-- Its agents see no other skills, not even those in the repository that they work on. `skills: []` means none.
-- The source needs a full commit. A branch or a tag is refused, because it can change without you. To update, write
-  another commit.
-- Kiln fetches a commit once, with your own git login. A skill that it can't find is a mistake, like any other in the
-  factory.
-- A task keeps the skills that it started with, and no longer needs the other repository.
-- An agent with skills can start others, as many skills do to keep their work apart or to be faster. At most 8 run at a
-  time, in the same sandbox, and they can't start more. The stage waits for them, and its cost includes theirs.
+- Two skills with the same name in `skills/` and `imports/` are a mistake, because Kiln can't know which one you mean.
+- `check` shows each stage's skills. A skill that Kiln can't find is a mistake, like any other in the factory.
 - Kiln's rules come first. A skill can't commit or push, even if it says so.
+
+### Skills that start agents
+
+Many skills start agents of their own, to keep work apart or to be faster. An agent in a stage with any skill can do that.
+At most 8 run at a time, in the same sandbox, and they can't start more. The stage waits for them, and its cost includes
+theirs.
 
 ## Checking the ticket
 

@@ -10,7 +10,18 @@ npm start -w @lchase/kiln-2
 
 This serves http://127.0.0.1:4200. Pass `-- --port <number>` to use another port.
 
-A [factory folder](FACTORY.md) says which workers exist and which stages a task goes through.
+You add a ticket, and Kiln takes it through the stages of your workflow. An agent does the work of each stage, and Kiln
+stops to ask you where you want a say. In the end it opens a draft pull request.
+
+| To find out | Read |
+| ----------- | ---- |
+| How to run a first task, and answer it | [Running a task](#running-a-task) |
+| What each page shows | [The pages](#the-pages) |
+| Every setting, command and folder | [Settings](#settings), [commands](#commands), [Kiln's home folder](#kilns-home-folder) |
+| How to describe your workers, stages and approvals | [Factory folders](FACTORY.md) |
+| How to give stages skills | [Skills](FACTORY.md#skills) |
+| What agents can and can't do on your computer | [The sandbox](#the-sandbox) |
+| Where work can come from | [GitHub issues](#taking-in-github-issues), [markdown files](#adding-a-markdown-file) |
 
 ## Running a task
 
@@ -18,7 +29,7 @@ Agents work in a [sandbox](#the-sandbox), which needs a Mac with Apple Silicon. 
 says what is missing on yours, with the commands to fix it. Until then, tasks stay in the queue and every page says why.
 
 > [!WARNING]
-> This is new and hardly tried with real agents. Use a throwaway repository.
+> This is new and has done few real tasks yet. Look closely at what it makes before you merge it.
 
 1. Copy [`examples/simple`](examples/simple) somewhere and put your repository in its `factory.yaml`.
 2. Create `~/.kiln2/config.json`, then start Kiln:
@@ -54,8 +65,8 @@ says what is missing on yours, with the commands to fix it. Until then, tasks st
    ```
 
    The next stage starts at once, or as soon as a place is free when `tasksAtOnce` tasks are already running, and it is
-   given your note. `revise` sends the work back, and `reject` ends the task. Both need a note that says why. Only the first answer counts, and it is saved
-   with your user name on this computer.
+   given your note. `revise` sends the work back, and `reject` ends the task. Both need a note that says why. Only the first
+   answer counts, and it is saved with your user name on this computer.
 
 5. An agent that can't decide something stops with one question and two or three answers to pick from. Pick one or write
    your own. Nothing runs until then, and the same stage goes on from the files it already changed. A question uses up no
@@ -75,16 +86,80 @@ says what is missing on yours, with the commands to fix it. Until then, tasks st
      -d '{"position": 12, "note": "The tests need Node 22.", "rounds": 2}'
    ```
 
-   Without `rounds`, the stage is done again. An agent that failed may have left changes behind, and the next one is told
-   to look at them first.
+   Without `rounds`, the stage is done again. An agent that failed may have left changes behind, and the
+   next one is told to look at them first. To end a task from a script, send `{}` to `/api/tasks/1/cancel`.
 
 7. Once every stage is done, Kiln [opens a draft pull request](#the-pull-request).
-
-Each task gets a folder, `~/.kiln2/tasks/<id>`, with its git worktree and its runs.
 
 You can stop and start Kiln at any time. Agents at work carry on without it, and it picks everything up again when it
 starts. It also compares its tasks with what is running once a minute, in case it missed something. A stage whose
 process died, for example because the computer restarted, fails its task with that reason, and you can go on from there.
+
+## The pages
+
+- **Inbox** has everything that waits for you: approvals, questions from agents, tickets that lack something, and tasks
+  that failed or are stuck. The number beside it says how many there are.
+- **Tasks** lists all tasks, newest first, with what each has cost so far. You add one here.
+- **A task's own page** has what needs you at the top, and four tabs below it:
+  - *Stages*: each stage so far and the ones to come. Pick one to read what it produced and open its files.
+  - *Ticket*: the text that the agents work from.
+  - *History*: everything that happened, with who did it and when.
+  - *Run details*: the models and tool versions that each stage really ran with, how many agents it started itself, the
+    branch, and the version of the factory.
+- **Sources** shows whether Kiln can read your GitHub issues, and which ones it left out and why.
+
+## Settings
+
+They are in `config.json` in [Kiln's home folder](#kilns-home-folder). Restart Kiln after a change. A name that it doesn't
+know is an error, so a typing mistake can't go unnoticed.
+
+| Setting | What it does | Without it |
+| ------- | ------------ | ---------- |
+| `factory` | Your [factory folder](FACTORY.md). A relative path starts at Kiln's home folder | Kiln starts, but takes no tasks |
+| `tasksAtOnce` | How many tasks may run at the same time | 3 |
+| `repos` | Where to fetch a repository from, by `owner/name`: a URL or a folder | GitHub |
+| `sandbox.checkpoint` | The system that agents [start from](#the-sandbox) | `kiln-agent` |
+| `sandbox.allow` | The websites that agents may reach besides Claude | None |
+| `sources.github.label` | The label that marks an [issue](#taking-in-github-issues) as ready | Issues are left alone |
+| `sources.github.newTasksPerDay` | The most issues to take in within 24 hours | 10 |
+| `sources.github.statusLabels` | The labels that show a task's status on its issue | Kiln writes nothing to issues |
+| `adapter` | `mock` replays prepared answers, at no cost | `claude-code` |
+
+Kiln also reads these from its environment:
+
+| Variable | What it is for |
+| -------- | -------------- |
+| `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` | Pays for the agents. `claude setup-token` prints the first. It is needed even when you are signed in to Claude Code |
+| `GH_TOKEN` or `GITHUB_TOKEN` | Kiln's access to GitHub. Without one, it uses the login of the GitHub CLI |
+| `KILN2_HOME` | Another home folder than `~/.kiln2` |
+
+What a stage may use, such as its model and skills, is in the factory and not here.
+
+## Commands
+
+Start each with `node packages/kiln-2/dist/cli.js`:
+
+| Command | What it does |
+| ------- | ------------ |
+| `serve [--port <number>]` | Runs Kiln and its pages. `npm start` does the same |
+| `setup` | Says what is missing on this computer for the sandbox, and how to fix it |
+| `check <factory folder>` | Lists a factory's workers, stages, skills and paths, and reports mistakes with their file and line |
+| `add <file.md> [--repo <owner/name>]` | Makes a task from a [markdown file](#adding-a-markdown-file), in the Kiln that is running |
+
+## Kiln's home folder
+
+`~/.kiln2` has everything that Kiln keeps:
+
+| In it | What it is |
+| ----- | ---------- |
+| `config.json` | Your [settings](#settings). The only file here that you write |
+| `kiln.db` | All tasks and their history |
+| `factories/` | A copy of each version of your factory, so that a task can finish on the one it started with |
+| `imports/` | Skills from other repositories, by commit |
+| `repos/` | Kiln's own copies of your repositories |
+| `tasks/<id>/` | One task: its git worktree, its runs, and the files that its stages handed over |
+
+Secrets are removed from what goes into the history. Kiln doesn't delete old tasks yet.
 
 ## The sandbox
 
