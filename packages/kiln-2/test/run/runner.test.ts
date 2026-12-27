@@ -215,7 +215,8 @@ describe('TaskRunner with loops', () => {
   }, 20_000)
 
   it('stops as stuck at the limit, and stays so after a restart', async () => {
-    const k = kiln({ ...answers, 'test-2': [tests(2)] }, {}, copyRunnableDelivery().root)
+    const failing = (output: string) => [{ failed: 2, output }]
+    const k = kiln({ ...answers, 'test-2': failing('b'), 'test-3': failing('c'), 'test-4': failing('d') }, {}, copyRunnableDelivery().root)
     const id = k.add()
     k.runner.wake()
     await k.runner.idle()
@@ -227,6 +228,20 @@ describe('TaskRunner with loops', () => {
     await next.idle()
     expect(k.store.get(id)).toMatchObject({ state: 'stuck' })
     expect(await next.cancel(id)).toBe(true)
+  }, 20_000)
+
+  it('stops earlier when the same failure comes back, until you allow another round', async () => {
+    const k = kiln({ ...answers, 'test-2': [tests(2)] }, {}, copyRunnableDelivery().root)
+    const id = k.add()
+    k.runner.wake()
+    await k.runner.idle()
+    const task = k.store.get(id)!
+    expect(task).toMatchObject({ state: 'stuck', reason: expect.stringContaining('exactly the same problem again') })
+    expect(visits(k, id).at(-1)).toBe('delivery#1/test#3')
+    k.runner.retry(id, { position: task.position, by: 'lawrence', rounds: 1, note: 'Look at the time zone.' })
+    await k.runner.idle()
+    expect(visits(k, id).at(-1)).toBe('delivery#1/test#4')
+    expect(promptOf(k, id, 'delivery#1/build#4')).toContain('Look at the time zone.')
   }, 20_000)
 })
 

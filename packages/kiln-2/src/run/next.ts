@@ -2,6 +2,7 @@ import type { Group, Route, Stage, WorkStage } from '../factory/types.js'
 import type { Rule, RuleValue } from '../factory/rules.js'
 import type { HistoryEntry } from '../store.js'
 import { missingIn } from './facts.js'
+import { failureId } from './same-failure.js'
 
 /** A question the task waits on. */
 export interface Approval {
@@ -53,7 +54,7 @@ export type NextStep =
   | { type: 'unready'; visit: string; missing: string[]; opened: boolean }
   /** `opened` is false until the approval is in the history. */
   | { type: 'waiting'; approval: Approval; opened: boolean }
-  /** No route may be taken from this visit. Without `visit`, from a group's start. */
+  /** No route may be taken from this visit. Without `visit`, from a group's start. `atLimit` when you can allow more rounds. */
   | { type: 'stuck'; reason: string; visit?: string; atLimit: boolean }
   | { type: 'done' }
 
@@ -93,7 +94,7 @@ function walk(group: Group, prefix: string, round: number, history: HistoryEntry
   const order = stagesInOrder(group).map(({ name }) => name)
   let arrival = entered
 
-  let next = choose(group.start, { entry: { reason: round === 1 ? 'new' : 'changes_requested' } }, taken, 'start')
+  let next = choose(group.start, { entry: { reason: round === 1 ? 'new' : 'changes_requested' } }, taken, 'start', ['entry'])
   let from: string | undefined
   for (;;) {
     if ('stuck' in next) return [{ type: 'stuck', reason: next.stuck, visit: from, atLimit: next.atLimit }]
@@ -165,7 +166,7 @@ function walk(group: Group, prefix: string, round: number, history: HistoryEntry
     // Without a route for it, the same stage does it again. You decide each time, so that has no limit.
     const added = roundsAdded(visit, history)
     const hasRoute = stage.to.some(({ rule }) => rule?.output === sentBackBy)
-    next = sentBackBy && !hasRoute ? { to: stage.name } : choose(stage.to, outputs, taken, stage.name, added?.rounds)
+    next = sentBackBy && !hasRoute ? { to: stage.name } : choose(stage.to, outputs, taken, stage.name, stage.gates.map(({ name }) => name), added?.rounds)
     if (added?.note) arrival.note = added.note
     // On round two the stages after this one were visited before too, but for them the work moves on.
     if ('to' in next && visits.has(next.to) && order.indexOf(next.to) <= order.indexOf(stage.name)) arrival.sentBack = { from: visit, reason: note ?? next.when ?? '' }
@@ -216,23 +217,45 @@ function outputsOf(visit: string, history: HistoryEntry[]): Outputs {
 
 type Choice = { to: string; when?: string } | { stuck: string; atLimit: boolean }
 
-/** How often each route was taken, and the rounds you added to its limit. */
-type Taken = Map<Route, { count: number; added: number }>
+interface Use {
+  count: number
+  /** The rounds you added to its limit. */
+  added: number
+  /** The rounds you allowed although the failure was the same. */
+  free: number
+  /** What it was taken for the last time, unless the stage took another route since. */
+  failure?: string
+}
 
-/** Takes the first route that applies. One that is used up never gives way to the next. */
-function choose(routes: Route[], outputs: Outputs, taken: Taken, from: string, addNow = 0): Choice {
+/** How each route was used. */
+type Taken = Map<Route, Use>
+
+/** Takes the first route that applies. One that is used up never gives way to the next. `decided` names what isn't an
+ * agent's output, such as your answers. */
+function choose(routes: Route[], outputs: Outputs, taken: Taken, from: string, decided: string[], addNow = 0): Choice {
   const isPlain = routes.length === 1 && routes[0]?.when === undefined
   const route = isPlain ? routes[0] : routes.find(({ rule, otherwise }) => (rule ? holds(rule, outputs) : otherwise))
   if (!route) return { stuck: `None of the routes from "${from}" applies`, atLimit: false }
 
-  const { count, added: before } = taken.get(route) ?? { count: 0, added: 0 }
-  const added = before + addNow
-  if (route.maxVisits !== undefined && count >= route.maxVisits + added) {
+  const { rule, maxVisits } = route
+  const { count, added: before, free: freeBefore, failure: last } = taken.get(route) ?? { count: 0, added: 0, free: 0 }
+  const added = maxVisits !== undefined && addNow > 0 ? Math.max(before, count + addNow - maxVisits) : before
+  const free = freeBefore + addNow
+  if (maxVisits !== undefined && count >= maxVisits + added) {
     const times = count === 1 ? 'once' : `${count} times`
     const stuck = `"${from}" already sent the work to "${route.to}" ${times}, which is the limit, and would again: ${route.when}`
     return { stuck, atLimit: true }
   }
-  taken.set(route, { count: count + 1, added })
+  // Only a loop has a limit. Without one, the route leads on.
+  const failure = rule && maxVisits !== undefined && !decided.includes(rule.output) ? failureId(outputs[rule.output], rule.field) : undefined
+  if (failure !== undefined && failure === last && free === 0) {
+    return { stuck: `"${from}" found exactly the same problem again after "${route.to}" worked on it, so another round may not help: ${route.when}`, atLimit: true }
+  }
+  for (const other of routes) {
+    const use = taken.get(other)
+    if (use) use.failure = undefined
+  }
+  taken.set(route, { count: count + 1, added, free: Math.max(0, free - 1), failure })
   return { to: route.to, when: route.when }
 }
 
