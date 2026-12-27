@@ -35,12 +35,15 @@ export const THREAD_STATES: Record<Thread['state'], { label: string; tone: Tone 
   changed: { label: 'New commit since', tone: 'outline' },
   answered: { label: 'Answered', tone: 'pass' },
   quiet: { label: 'No answer needed', tone: 'outline' },
+  kiln: { label: 'Waits for Kiln', tone: 'live' },
+  resolved: { label: 'Resolved', tone: 'pass' },
 }
 
 export function threadsLabel(threads: Thread[]): string {
   if (threads.length === 0) return 'Nobody has commented yet.'
-  const open = threads.filter(({ state }) => state === 'open').length
-  return `${threads.length === 1 ? '1 thread' : `${threads.length} threads`}, ${open === 0 ? 'none' : open} waiting for an answer. Kiln doesn't answer them yet.`
+  const [forYou, forKiln] = (['open', 'kiln'] as const).map((state) => threads.filter((thread) => thread.state === state).length)
+  const waiting = [forYou ? `${forYou} waiting for you` : '', forKiln ? `${forKiln} waiting for Kiln` : ''].filter(Boolean)
+  return `${threads.length === 1 ? '1 thread' : `${threads.length} threads`}, ${waiting.join(' and ') || 'none waiting for an answer'}.`
 }
 
 /** What a round's visits start with, such as `round#2/fix#1`. */
@@ -277,6 +280,8 @@ export interface RoundView {
   /** The visit that says the most about it: the last one that changed something, or else the last one. */
   visit?: string
   testChanges?: TestChanges
+  /** What it said to each comment. */
+  answers: { comment: number; file?: string; line?: number; url?: string; by?: string; said: string; fixed: boolean; reply: string }[]
 }
 
 /** The rounds on the pull request, oldest first. */
@@ -292,10 +297,18 @@ export function roundsOf({ task, history }: Pick<TaskDetails, 'task' | 'history'
     const end = finished?.type === 'round.finished' ? finished : undefined
     const visits = history.flatMap((entry) => (entry.type === 'visit.finished' && entry.visit.startsWith(`round#${round}/`) ? [entry] : []))
     const isPushed = end?.result === 'pushed'
+    const comments = started.comments?.length ?? 0
+    const reasons = [failed.length > 0 && `${failed.map(({ name }) => name).join(', ')} failed`, comments > 0 && (comments === 1 ? '1 comment to answer' : `${comments} comments to answer`)].filter((reason) => reason !== false)
+    const answers = (end?.answers ?? []).map((answer) => {
+      const about = history.find((entry) => entry.type === 'pull_request.commented' && entry.file !== undefined && entry.id === answer.comment)
+      const { file, line, url, by, text = '' } = about?.type === 'pull_request.commented' ? about : {}
+      return { ...answer, file, line, url, by, said: text }
+    })
     return [
       {
         round,
-        reason: failed.length > 0 ? `${failed.map(({ name }) => name).join(', ')} failed` : helped ? `${helped.by} asked for it` : 'Not known',
+        answers,
+        reason: reasons.length > 0 ? listLabel(reasons) : helped ? `${helped.by} asked for it` : 'Not known',
         note: helped?.note,
         change: isPushed ? changeLabel(end) : 'Nothing was pushed.',
         link: isPushed ? `${task.pullRequest?.replace(/\/pull\/\d+$/, '')}/compare/${commit}...${end.commit}` : undefined,
@@ -314,7 +327,7 @@ const changeLabel = ({ commit, size }: RoundFinished) =>
 
 function roundResult(end: RoundFinished | undefined, { state }: Task, history: HistoryEntry[]): string {
   if (!end) return isFinal(state) ? 'The task ended before it was done.' : needsYou(state) ? 'It stopped before it was done.' : "It isn't done yet."
-  if (end.result === 'unchanged') return 'It changed nothing.'
+  if (end.result === 'unchanged') return end.answers ? 'It changed nothing, and answered the comments.' : 'It changed nothing.'
   if (end.result === 'stopped') return 'It was dropped, because the pull request changed or was taken over.'
   // Up to the next change, by whoever made it.
   const next = history.find((entry) => entry.position > end.position && (entry.type === 'round.started' || entry.type === 'pull_request.pushed'))
@@ -595,6 +608,10 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
       if (entry.result === 'unchanged') return { who: 'Kiln', text: `Round ${entry.round} changed nothing.` }
       return { who: 'Kiln', text: `Pushed round ${entry.round} as commit ${entry.commit.slice(0, 7)}.${entry.testChanges ? ' It touches how the change is tested.' : ''}` }
     }
+    case 'pull_request.replied':
+      return { who: 'Kiln', text: "Answered a bot's comment on GitHub, and marked its thread as resolved." }
+    case 'pull_request.threads':
+      return undefined
     case 'pull_request.taken_over':
       return { who: entry.by, text: 'Took over the pull request. Kiln leaves its branch and comments alone.' }
     case 'pull_request.handed_back':

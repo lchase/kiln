@@ -44,6 +44,8 @@ export interface FakePullRequest {
   checks?: FakeCheck[]
   statuses?: { context: string; state: string }[]
   author?: string
+  /** The first comments of the threads that are resolved. */
+  resolved?: number[]
 }
 
 /** The few GitHub questions that Kiln asks, answered from memory in GitHub's own shapes. */
@@ -64,6 +66,8 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
     onOpened: () => {},
     /** Refuses every push, with these words. */
     refusesPush: undefined as string | undefined,
+    /** Refuses to mark a thread as resolved. */
+    refusesResolve: false,
     /** Where its repositories are, for `git`. */
     root: mkdtempSync(path.join(tmpdir(), 'kiln2-github-')),
     /** Puts a repository there. */
@@ -134,6 +138,12 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
     })
   }
 
+  const textOf = async (req: IncomingMessage) => {
+    let text = ''
+    for await (const chunk of req) text += String(chunk)
+    return text
+  }
+
   const answer = async (url: URL): Promise<unknown> => {
     const [, , owner, name, kind, id, more] = url.pathname.split('/').map(decodeURIComponent)
     const repo = `${owner}/${name}`
@@ -201,6 +211,36 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
     return { status: 201, body: pullToJson(repo, opened) }
   }
 
+  type FakeComment = { id: number; body: string; in_reply_to_id?: number }
+  const linesOf = (pull: FakePullRequest) => said(pull.lineComments) as FakeComment[]
+
+  /** Replies to a comment on a line, as the account that the token belongs to. */
+  const reply = async (number: number, comment: number, req: IncomingMessage) => {
+    const pull = github.pulls.find((candidate) => candidate.number === number)
+    if (!pull || !linesOf(pull).some(({ id, in_reply_to_id }) => id === comment && in_reply_to_id === undefined)) return undefined
+    const { body } = JSON.parse(await textOf(req)) as { body: string }
+    const id = 9000 + (pull.lineComments?.length ?? 0)
+    const said = { id, body, in_reply_to_id: comment, path: 'export.txt', user: { login: 'lawrence', type: 'User' } }
+    github.change(number, { lineComments: [...(pull.lineComments ?? []), said] })
+    return said
+  }
+
+  /** The two things that Kiln asks GraphQL. */
+  const graph = async (req: IncomingMessage) => {
+    const { query, variables } = JSON.parse(await textOf(req)) as { query: string; variables: { id?: string; pull?: number } }
+    if (query.startsWith('query')) {
+      const pull = github.pulls.find(({ number }) => number === variables.pull)!
+      const nodes = linesOf(pull).filter(({ in_reply_to_id }) => in_reply_to_id === undefined).map(({ id }) => ({ id: `${pull.number}/${id}`, isResolved: pull.resolved?.includes(id) ?? false, comments: { nodes: [{ fullDatabaseId: String(id) }] } }))
+      return { data: { repository: { pullRequest: { reviewThreads: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } } }
+    }
+    if (github.refusesResolve) return { data: null, errors: [{ type: 'FORBIDDEN', message: 'Resource not accessible by personal access token' }] }
+    const [number, comment] = variables.id!.split('/').map(Number)
+    const pull = github.pulls.find((candidate) => candidate.number === number)!
+    pull.resolved = [...(pull.resolved ?? []), comment!]
+    github.written.push(`resolve ${comment}`)
+    return { data: { resolveReviewThread: { thread: { id: variables.id } } } }
+  }
+
   /** `git fetch` is open to all, and `git push` needs the token. */
   const serveGit = (req: IncomingMessage, res: ServerResponse, url: URL) => {
     const isPush = `${url.pathname}${url.search}`.includes('git-receive-pack')
@@ -230,12 +270,13 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost')
-    if (!url.pathname.startsWith('/repos/')) return serveGit(req, res, url)
+    if (!url.pathname.startsWith('/repos/') && url.pathname !== '/graphql') return serveGit(req, res, url)
     github.asked.push(url.pathname)
     const send = (status: number, body: unknown, headers: Record<string, string> = {}) =>
       res.writeHead(status, { 'content-type': 'application/json', ...headers }).end(typeof body === 'string' ? body : JSON.stringify(body))
     if (github.broken) return void send(github.broken.status, github.broken.body ?? { message: 'broken' }, github.broken.headers)
     if (req.headers.authorization !== `Bearer ${github.token}`) return void send(401, { message: 'Bad credentials' })
+    if (url.pathname === '/graphql') return void send(200, await graph(req))
     const job = /\/actions\/jobs\/(\d+)\/logs$/.exec(url.pathname)?.[1]
     if (job !== undefined) {
       const log = github.logs[Number(job)]
@@ -249,7 +290,8 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
       if (github.losesAnswer) return void res.destroy()
       return void send(status, body)
     }
-    const body = req.method === 'GET' ? await answer(url) : await write(req, url)
+    const [, pull, comment] = /\/pulls\/(\d+)\/comments\/(\d+)\/replies$/.exec(url.pathname) ?? []
+    const body = comment !== undefined ? await reply(Number(pull), Number(comment), req) : req.method === 'GET' ? await answer(url) : await write(req, url)
     if (body === undefined) return void send(404, { message: 'Not Found' })
     const etag = `"${createHash('sha1').update(JSON.stringify(body)).digest('hex')}"`
     const isKnown = req.headers['if-none-match'] === etag

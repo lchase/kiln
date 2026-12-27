@@ -147,7 +147,7 @@ const BREAK = '\u200B'
  * An agent wrote this text, and Kiln posts it as you. So it must not notify people, or close and link other issues,
  * which GitHub does for `@name`, `#12` and an issue's address. In code, GitHub does neither.
  */
-function calm(text: string): string {
+export function calm(text: string): string {
   return text
     .split(CODE)
     .map((part, index) =>

@@ -1,5 +1,5 @@
-Review only what this round has changed, not the whole pull request. That was reviewed before. The failed checks are what it has to
-fix, and the builder's `fix` is the claim to check. Don't change any files, and don't make another worktree, because git is
+Review only what this round has changed, not the whole pull request. That was reviewed before. The failed checks and
+the comments are what it is about, and the builder's `fix` is the claim to check. Don't change any files, and don't make another worktree, because git is
 read-only here.
 
 Look hardest at these:
@@ -7,7 +7,9 @@ Look hardest at these:
 - Does it fix the cause, or only hide it? A removed, skipped or weakened test, a longer timeout or a swallowed error is P1, unless
   the ticket calls for it.
 - Does the change still do what the ticket asks for?
-- Did anything change that the failed checks don't need?
+- Is each comment in `fix.comments` answered well? One that is right but declined, a reply that isn't true, and a change made for a
+  comment that is wrong are each P1.
+- Did anything change that the failed checks and the comments don't need?
 
 Then turn your report into `review`:
 

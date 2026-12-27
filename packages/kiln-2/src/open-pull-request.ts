@@ -1,5 +1,5 @@
 // What an open pull request still needs, and from whom. The page and the server both use it, so nothing here may need Node.js.
-import { isFinal, isTakenOver, lastCommit, needsYou, openRound, ownFailures, type HistoryEntry, type Task } from './task.js'
+import { type CommentAnswer, isFinal, isTakenOver, lastCommit, needsYou, openRound, ownFailures, type HistoryEntry, type Task } from './task.js'
 
 type Commented = Extract<HistoryEntry, { type: 'pull_request.commented' }>
 type Reviewed = Extract<HistoryEntry, { type: 'pull_request.reviewed' }>
@@ -29,8 +29,8 @@ export interface Thread {
   /** Where it is on GitHub: its newest comment. */
   url: string
   comments: (Commented | Reviewed)[]
-  /** `changed`: the pull request got a new commit since. `answered`: you or Kiln have the last word. `quiet`: nothing in it asks for an answer. */
-  state: 'open' | 'changed' | 'answered' | 'quiet'
+  /** `changed`: the pull request got a new commit since. `answered`: you or Kiln have the last word. `quiet`: nothing in it asks for an answer. `kiln`: Kiln answers it. */
+  state: 'open' | 'changed' | 'answered' | 'quiet' | 'kiln' | 'resolved'
   /** The first commit after it, when it is `changed`. */
   commit?: string
 }
@@ -68,16 +68,57 @@ export function threadsOf(history: HistoryEntry[]): Thread[] {
     const commit = commitAfter(history, last.position)
     return { ...place, url, comments, state: commit ? 'changed' : 'open', commit }
   }
-  const lines = [...onLines.values()].map((comments) => {
+  const status = history.findLast((entry) => entry.type === 'pull_request.threads')
+  const resolved = new Set(status?.type === 'pull_request.threads' ? status.resolved : [])
+  const replied = new Set(history.flatMap((entry) => (entry.type === 'pull_request.replied' ? [entry.comment] : [])))
+  const lines = [...onLines].map(([first, comments]): Thread => {
     // A look can find several at once, and not in this order.
     comments.sort((a, b) => a.id - b.id)
     const { file, line } = comments[0]!
+    const url = comments.at(-1)!.url
+    if (resolved.has(first)) return { file, line, url, comments, state: 'resolved' }
+    // Once a person says something in it, it is no longer only for Kiln.
+    if (comments.every((entry) => entry.type === 'pull_request.commented' && entry.forKiln)) return { file, line, url, comments, state: replied.has(first) ? 'answered' : 'kiln' }
     return toThread(comments, comments.at(-1), { file, line })
   })
   // Bots only report there, such as how much the tests cover.
   const asks = onAll.filter((entry) => !entry.isBot && !(entry.type === 'pull_request.reviewed' && entry.verdict === 'approved'))
   return onAll.length > 0 ? [...lines, toThread(onAll, asks.at(-1), {})] : lines
 }
+
+export interface Reply extends CommentAnswer {
+  /** What the pull request had once it was fixed. */
+  commit: string
+  /** It says the same as an earlier comment that was declined, so it gets the same answer. */
+  isRepeat?: true
+}
+
+/** What bots said that Kiln still has to deal with: the comments for a next round, and the replies that are ready to go out. */
+export function commentsForKiln(history: HistoryEntry[]): { open: Commented[]; replies: Reply[] } {
+  const answers = new Map<number, Reply>()
+  for (const entry of history) {
+    if (entry.type !== 'round.finished' || entry.result === 'stopped') continue
+    for (const answer of entry.answers ?? []) answers.set(answer.comment, { ...answer, commit: entry.commit })
+  }
+  const all = history.filter((entry) => entry.type === 'pull_request.commented')
+  const same = new Map(all.flatMap((entry) => (answers.get(entry.id)?.fixed === false && entry.file !== undefined ? [[whatItSays(entry), answers.get(entry.id)!] as const] : [])))
+  const isReplied = new Set(history.flatMap((entry) => (entry.type === 'pull_request.replied' ? [entry.comment] : [])))
+
+  // With Kiln's reply in it, a thread is no longer `kiln`, but it may still have to be marked as resolved.
+  const replies = [...answers.values()].filter(({ comment }) => !isReplied.has(comment))
+  const open: Commented[] = []
+  for (const { state, comments } of threadsOf(history)) {
+    const [first] = comments
+    if (state !== 'kiln' || first?.type !== 'pull_request.commented' || answers.has(first.id) || isReplied.has(first.id)) continue
+    const before = same.get(whatItSays(first))
+    if (before) replies.push({ ...before, comment: first.id, isRepeat: true })
+    else open.push(first)
+  }
+  return { open, replies }
+}
+
+/** Copilot says the same again after a push, also when its comment was resolved. */
+const whatItSays = ({ file, text }: Commented) => `${file} ${text.replace(/\s+/g, ' ').trim().toLowerCase()}`
 
 export interface Verdict {
   by: string
@@ -133,13 +174,16 @@ function reviewStep(history: HistoryEntry[]): MergeStep {
 
 /** What has to be so before it can be merged, in the order to look at it. */
 export function stepsToMerge(task: Pick<Task, 'baseCommit'>, history: HistoryEntry[]): MergeStep[] {
+  const steps = [checksStep(task, history)]
   const threads = threadsOf(history)
   const open = threads.filter(({ state }) => state === 'open').length
   const review = reviewStep(history)
-  const answers: MergeStep[] = threads.length === 0 ? [] : [open > 0 ? { who: 'you', text: `${count(open, 'thread waits', 'threads wait')} for an answer` } : { text: 'No thread waits for an answer' }]
+  const ofKiln = threads.filter(({ state }) => state === 'kiln').length
+  if (ofKiln > 0) steps.push({ who: 'kiln', text: `${count(ofKiln, 'comment waits', 'comments wait')} for Kiln to answer` })
+  const answers: MergeStep[] = open === 0 && (ofKiln > 0 || threads.length === 0) ? [] : [open > 0 ? { who: 'you', text: `${count(open, 'thread waits', 'threads wait')} for an answer` } : { text: 'No thread waits for an answer' }]
   const draft: MergeStep = statusOf(history).draft ? { who: 'you', text: 'It is still a draft' } : { text: 'It is ready for review' }
   // Nobody is asked to review a draft.
-  return [checksStep(task, history), ...answers, ...(review.who === 'you' ? [review, draft] : [draft, review])]
+  return [...steps, ...answers, ...(review.who === 'you' ? [review, draft] : [draft, review])]
 }
 
 /** Who has to act next on the task's pull request. Undefined while there is none, or when it is over. */

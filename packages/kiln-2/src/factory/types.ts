@@ -18,8 +18,17 @@ export interface Factory {
   round?: Group
   /** How many rounds one pull request gets before it comes to you. Set when there is a `round`. */
   maxRounds?: number
+  /** Whose comments on the pull request Kiln answers itself. */
+  comments?: AnsweredComments
   /** Valid parts of the spec that this factory uses and Kiln can't run yet. A task must not start while there are any. */
   notYet: Problem[]
+}
+
+export interface AnsweredComments {
+  /** The bots, by their names on GitHub. */
+  from: string[]
+  /** Where a round leaves its answers: a list, each with `comment`, `fixed` and `reply`. */
+  answers: Field
 }
 
 export interface Repository {

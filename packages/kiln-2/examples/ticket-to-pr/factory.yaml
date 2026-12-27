@@ -153,10 +153,12 @@ blueprint:
           when: You approved it.
           x-kiln: { otherwise: true }
 
-# A round on the open pull request, for when GitHub's checks fail there. Kiln pushes what comes out, without asking you.
+# A round on the open pull request, for when GitHub's checks fail there or a bot has comments. Kiln pushes what comes out, without asking you.
 x-kiln:
   # After this many rounds on one pull request, it comes to you.
   maxRounds: 4
+  # Kiln answers what these bots say about lines of the change. For each comment, a round fixes it or says why not.
+  comments: { from: [Copilot], answers: fix.comments }
   round:
     worker: lead
     start: { to: fix }
@@ -165,13 +167,13 @@ x-kiln:
       fix:
         worker: builder
         prompt: { file: stages/fix.md }
-        outputs: The fix. Say why each check failed, and what you changed.
+        outputs: The fix. Say why each check failed, what you changed, and what you answer to each comment.
         x-kiln:
           skills: [tdd]
           artifacts: { fix: { schema: schemas/fix.json } }
         to:
           - stage: end
-            when: The failure has nothing to do with this change, so nothing was changed.
+            when: There was nothing to fix, so nothing was changed.
             x-kiln: { if: fix.fixed == false }
           - stage: review
             when: Anything else.

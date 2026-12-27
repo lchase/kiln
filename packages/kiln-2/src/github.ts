@@ -7,6 +7,9 @@ const TIMEOUT_MS = 20_000
 const LONG_TIMEOUT_MS = 60_000
 /** The most that GitHub puts on one page. */
 const PAGE = 100
+const GRAPHQL = '/graphql'
+/** It resets every hour, and doesn't say here when. */
+const LIMIT_WAIT_MS = 10 * 60_000
 
 /** GitHub answered, but not with what Kiln asked for. */
 export class RefusedError extends Error {
@@ -90,7 +93,8 @@ export class GitHubApi {
     } catch {
       throw new SourceDownError("GitHub can't be reached. Check your connection, or https://www.githubstatus.com.")
     }
-    this.#noteLimit(res.headers)
+    // GraphQL has a limit of its own.
+    if (target !== GRAPHQL) this.#noteLimit(res.headers)
     if (before && res.status === 304) return before.body as T
     if (res.ok) {
       const etag = res.headers.get('etag')
@@ -98,6 +102,14 @@ export class GitHubApi {
       return body as T
     }
     throw this.#refusal(res, body)
+  }
+
+  /** For what only GitHub's GraphQL interface can do. It answers 200 also when it refuses. */
+  async askGraph<T>(query: string, variables: object, signal: AbortSignal): Promise<T> {
+    const { data, errors = [] } = await this.ask<{ data?: T; errors?: { type?: string; message: string }[] }>(GRAPHQL, signal, { method: 'POST', body: { query, variables } })
+    if (errors.some(({ type }) => type === 'RATE_LIMITED')) throw new SourceDownError('GitHub takes no more requests for now, because its limit is used up.', new Date(Date.now() + LIMIT_WAIT_MS))
+    if (errors.length > 0 || !data) throw new RefusedError(422, `GitHub refused: ${errors.map(({ message }) => message).join('. ') || 'it gave no answer'}`)
+    return data
   }
 
   /** The end of a text, such as a log, which can be far too long to keep. */
