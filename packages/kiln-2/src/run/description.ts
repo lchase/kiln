@@ -76,8 +76,8 @@ function show(output: Record<string, unknown>): string {
 
 /** Any value as nested lists: what is in a list gets a bullet, and what has a name gets that in front. */
 function layOut(value: unknown): string {
-  if (Array.isArray(value)) return value.length === 0 ? 'None' : value.map((item) => bullet(layOut(item))).join('\n')
-  if (typeof value === 'object' && value !== null) {
+  if (Array.isArray(value)) return value.length === 0 ? 'None' : value.map((item) => bullet(isRecord(item) ? layOutItem(item) : layOut(item))).join('\n')
+  if (isRecord(value)) {
     const entries = Object.entries(value)
     if (entries.length === 0) return 'None'
     return entries
@@ -91,6 +91,34 @@ function layOut(value: unknown): string {
   // Before it is indented, because `calm` finds a code block by its first column.
   return typeof value === 'string' ? calm(value) : String(value)
 }
+
+/** What fits beside other facts on one line. */
+const FACT_LENGTH = 60
+
+/** One of several things, such as a finding. It has its bullet already, so its facts share lines and longer parts get their own. */
+function layOutItem(item: Record<string, unknown>): string {
+  const parts: string[] = []
+  let facts: string[] = []
+  const endLine = () => {
+    if (facts.length > 0) parts.push(facts.join(' · '))
+    facts = []
+  }
+  for (const [name, value] of Object.entries(item)) {
+    const label = `**${calm(nameLabel(name))}:**`
+    const text = layOut(value)
+    const isBlock = text.includes('\n') || text.startsWith('- ')
+    if (!isBlock && text.length <= FACT_LENGTH) {
+      facts.push(`${label} ${text}`)
+      continue
+    }
+    endLine()
+    parts.push(isBlock ? `${label}\n\n${text}` : `${label} ${text}`)
+  }
+  endLine()
+  return parts.length > 0 ? parts.join('\n\n') : 'None'
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /** Further lines belong to the bullet only when they are indented as far as its text. */
 const bullet = (text: string) => `- ${text.replace(/\n(?=[^\n])/g, '\n  ')}`

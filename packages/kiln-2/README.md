@@ -217,7 +217,7 @@ without a pull request and says why.
 - Kiln uses its own access to GitHub, the same as for [issues](#taking-in-github-issues). It needs write access to
   contents and pull requests, and also to workflows if tasks change those. Agents never get it.
 - The description starts with what the last stage wrote, so a last stage can be there to write it. What the other stages
-  produced can be opened below it.
+  produced can be opened below it. A list of things with several facts each, such as findings, gets one bullet per thing.
 - A pull request for a GitHub issue closes it when it is merged. Issues and people that an agent names are not linked, so
   that nobody is notified and no other issue is closed.
 - If GitHub refuses the branch or can't be reached, the task fails with the reason, and you can try again. However often

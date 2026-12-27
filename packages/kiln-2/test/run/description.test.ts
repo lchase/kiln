@@ -56,6 +56,20 @@ it('lays a plan out as lists, with the same care for names and numbers in it', (
   expect(body).not.toMatch(/@ann|#7/)
 })
 
+it('gives each finding one bullet, with its facts on one line', () => {
+  const problem = 'A callout with an unknown type loses its first line, so the text that the writer put there is gone.'
+  const findings = [
+    { severity: 'P2', file: 'src/callouts.ts', line: 12, problem, fix: 'Keep the line.' },
+    { severity: 'P2', file: 'src/@ann.ts', line: 3, problem: 'Two things:\n\n- one\n- two', files: ['a.png', 'b.png'] },
+  ]
+  const { body } = describeIt([finished('delivery#1/build#1', { findings }), finished('finish#1', { text: 'Done.' })])
+  expect(body.replaceAll('\u200B', '')).toContain(
+    `**Findings**\n\n- **Severity:** P2 · **File:** src/callouts.ts · **Line:** 12\n\n  **Problem:** ${problem}\n\n  **Fix:** Keep the line.\n` +
+      '- **Severity:** P2 · **File:** src/@ann.ts · **Line:** 3\n\n  **Problem:**\n\n  Two things:\n\n  - one\n  - two\n\n  **Files:**\n\n  - a.png\n  - b.png',
+  )
+  expect(body).not.toMatch(/- - |@ann/)
+})
+
 it('says how the checks went, or that there were none', () => {
   const changed = { ...finished('delivery#1/build#1', { text: 'Built.' }), commit: 'c1' } as HistoryEntry
   const results = [{ command: 'npm test', exitCode: 0, output: '' }]
