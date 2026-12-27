@@ -101,8 +101,9 @@ process died, for example because the computer restarted, fails its task with th
   that failed or are stuck. The number beside it says how many there are.
 - **Tasks** lists all tasks, newest first, with what each has cost so far. You add one here.
 - **A task's own page** has what needs you at the top, and four tabs below it:
-  - *Stages*: each stage so far and the ones to come. Pick one to read what it produced, open its files and
-    see how the repository's checks went.
+  - *Stages*: each stage so far and the ones to come. Pick one to read what it produced, open its files and see how
+    the repository's checks went. An approval also names tests that the change
+    [removed or skipped](FACTORY.md#when-the-change-touches-the-tests).
   - *Ticket*: the text that the agents work from.
   - *History*: everything that happened, with who did it and when.
   - *Run details*: the models and tool versions that each stage really ran with, how many agents it started itself, the

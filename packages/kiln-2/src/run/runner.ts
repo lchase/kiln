@@ -574,7 +574,9 @@ export class TaskRunner {
     } else {
       const { output, usage, agent } = result
       const changed = commit !== lastCommit(history, task) ? commit : undefined
-      this.#store.record(id, { events: [{ type: 'visit.finished', visit, output, usage, agent, commit: changed, files: files.length > 0 ? files : undefined }] })
+      const testChanges = changed && task.baseCommit ? await this.#repositories.testChanges(repo, task.baseCommit, changed, [...(repository?.setup ?? []), ...(repository?.checks ?? [])]) : undefined
+      if (this.#closed) return undefined
+      this.#store.record(id, { events: [{ type: 'visit.finished', visit, output, usage, agent, commit: changed, files: files.length > 0 ? files : undefined, testChanges }] })
       if (aside) rmSync(worktree, { recursive: true, force: true })
     }
     return undefined
