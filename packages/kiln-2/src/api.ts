@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Ajv2020, type JSONSchemaType } from 'ajv/dist/2020.js'
 import { ApprovalClosedError, ReasonNeededError, RetryRefusedError, WrongReplyError, type TaskRunner } from './run/runner.js'
+import { waitsFor } from './run/blockers.js'
 import { addIssueFile } from './sources/markdown.js'
 import type { Intake } from './sources/intake.js'
 import { MAX_ADDED_ROUNDS, type Answer, type TaskDetails, type TaskStore } from './store.js'
@@ -176,7 +177,7 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
   const task = /^\d{1,15}$/.test(idText) ? store.get(Number(idText)) : undefined
   if (!task) return error(404, `There is no task ${idText}`)
   if (action === undefined && req.method === 'GET') {
-    const details: TaskDetails = { task, history: store.history(task.id), stages: runner?.stagesOf(task) ?? [], round: runner?.roundOf(task), help: runner?.helpFor(task) }
+    const details: TaskDetails = { task, history: store.history(task.id), stages: runner?.stagesOf(task) ?? [], round: runner?.roundOf(task), help: runner?.helpFor(task), waitsFor: waitsFor(task, (key) => store.byKey(key)) }
     return { status: 200, body: details }
   }
   if (action === 'changes' && req.method === 'GET') {

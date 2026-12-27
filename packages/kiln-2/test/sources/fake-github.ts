@@ -13,6 +13,7 @@ export interface FakeIssue {
   body?: string | null
   labels?: string[]
   state?: 'open' | 'closed'
+  stateReason?: string
   author?: string | null
   isPullRequest?: boolean
   updatedAt?: string
@@ -104,12 +105,13 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
     url: '',
     close: () => new Promise<void>((resolve) => void server.close(() => resolve())),
   }
-  const toJson = (repo: string, { number, title, body, labels = ['ready'], state = 'open', author = 'lawrence', isPullRequest, updatedAt }: FakeIssue) => ({
+  const toJson = (repo: string, { number, title, body, labels = ['ready'], state = 'open', author = 'lawrence', isPullRequest, updatedAt, stateReason }: FakeIssue) => ({
     number,
     title: title ?? `Issue ${number}`,
     body: body ?? null,
     html_url: `https://github.com/${repo}/${isPullRequest ? 'pull' : 'issues'}/${number}`,
     state,
+    state_reason: stateReason ?? (state === 'closed' ? 'completed' : null),
     created_at: new Date(Date.UTC(2026, 0, 1, 0, number)).toISOString(),
     updated_at: updatedAt ?? new Date(Date.UTC(2026, 0, 2, 0, number)).toISOString(),
     user: author === null ? null : { login: author },

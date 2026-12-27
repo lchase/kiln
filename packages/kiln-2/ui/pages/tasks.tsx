@@ -48,13 +48,14 @@ export function TasksPage({ tasks, sources }: { tasks: TaskSummary[]; sources: S
 
 /** How many tasks need you, run and wait to run, and what they cost. Zeros are left out. */
 export function Counts({ tasks }: { tasks: TaskSummary[] }) {
-  const { running, queued, waiting, usage } = totals(tasks)
+  const { running, queued, blocked, waiting, usage } = totals(tasks)
   const hasCost = usage.usd === undefined ? usage.tokens > 0 : usage.usd > 0
   return (
     <>
       {waiting > 0 && <span className="text-human">{waiting} needs you</span>}
       {running > 0 && <span>{running} running</span>}
       {queued > 0 && <span>{queued} queued</span>}
+      {blocked > 0 && <span>{blocked} blocked</span>}
       {hasCost && <span className="tabular-nums">{costLabel(usage)} spent</span>}
     </>
   )
@@ -261,6 +262,7 @@ function stageOf(task: TaskSummary): ReactNode | undefined {
       </span>
     )
   }
+  if (task.state === 'blocked') return task.reason && <span className="line-clamp-2 wrap-anywhere">{task.reason}</span>
   return task.state === 'running' && task.visit ? <span className="wrap-anywhere">{visitLabel(task.visit)}</span> : undefined
 }
 

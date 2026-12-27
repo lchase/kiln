@@ -5,6 +5,8 @@ import type { ReviewSources } from './review.js'
 
 export type TaskState =
   | 'queued'
+  /** It hasn't started, because it waits for other work. */
+  | 'blocked'
   | 'running'
   /** An approval or a question is open, or the ticket isn't ready. */
   | 'waiting'
@@ -37,7 +39,7 @@ export interface NewTask {
   /** Where it came from, to look at it there. */
   url?: string
   workflow: string
-  /** Dedupe keys of the tasks this one waits for. They may not exist yet. */
+  /** The keys of what this one waits for, written like `dedupeKey`. Kiln may have no task for some. */
   blockedBy?: string[]
 }
 
@@ -65,6 +67,30 @@ export interface Usage {
   tokens: number
   usd?: number
 }
+
+/** What a pull request took, saved when it is merged or closed. */
+export interface PullRequestOutcome {
+  rounds: number
+  /** Of the whole task. */
+  usage: Usage
+  /** How long agents worked, added up. */
+  workMs: number
+  /** From when Kiln opened it. */
+  openMs: number
+  /** From when the task was added. */
+  totalMs: number
+}
+
+/** Something that a task waits for. */
+export interface WaitsFor {
+  /** Such as `owner/repo#12`, or a file's name. */
+  name: string
+  /** Missing when Kiln doesn't do the work. */
+  task?: Pick<Task, 'id' | 'title' | 'state'>
+}
+
+/** A task's key without its source and without the mark that tells files with the same name apart. */
+export const keyLabel = (key: string): string => (key.startsWith('markdown:') ? key.slice(9).replace(/#\w+$/, '') : key.replace(/^[^:]+:/, ''))
 
 /** The tools that a visit was started with. */
 export interface ToolVersions {
@@ -313,9 +339,9 @@ export type TaskEvent =
   /** With `file`, it is about a line of the change. `replyTo` is the comment that it answers. */
   /** `forKiln`: from a bot that the factory has Kiln answer, or a person who may write to the repository. `byKiln`: its own reply, posted as you. */
   | { type: 'pull_request.commented'; id: number; by: string; isBot?: true; forKiln?: true; byKiln?: true; text: string; url: string; file?: string; line?: number; replyTo?: number }
-  | { type: 'pull_request.merged'; by?: string; commit?: string }
+  | { type: 'pull_request.merged'; by?: string; commit?: string; outcome?: PullRequestOutcome }
   /** Without a merge. */
-  | { type: 'pull_request.closed' }
+  | { type: 'pull_request.closed'; outcome?: PullRequestOutcome }
 
 export type HistoryEvent = { type: 'added' } | { type: 'state'; from: TaskState; to: TaskState; reason?: string } | TaskEvent
 
@@ -360,6 +386,8 @@ export interface Help {
   hasNextAgent: boolean
   /** Only when it is stuck at a limit, of a route or of its pull request. */
   canAddRounds: boolean
+  /** It hasn't started yet, and trying again starts it without what it waits for. */
+  startsAnyway?: true
   /** Its pull request is open, and trying again or adding rounds starts one on it. */
   startsRound?: true
 }
@@ -383,6 +411,8 @@ export interface TaskDetails {
   round?: StageSummary
   /** Only while it is stuck or failed. */
   help?: Help
+  /** Only until it starts. */
+  waitsFor?: WaitsFor[]
 }
 
 /** Something on this computer that keeps agents from starting. */

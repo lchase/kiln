@@ -11,6 +11,7 @@ export type Tone = 'outline' | 'live' | 'pass' | 'changes' | 'human' | 'destruct
 
 const STATES: Record<TaskState, { label: string; tone: Tone }> = {
   queued: { label: 'Queued', tone: 'outline' },
+  blocked: { label: 'Blocked', tone: 'outline' },
   running: { label: 'Running', tone: 'live' },
   waiting: { label: 'Needs you', tone: 'human' },
   stuck: { label: 'Stuck', tone: 'destructive' },
@@ -115,6 +116,7 @@ export const waitLabel = (ms: number) => (ms < 60_000 ? 'under a minute' : durat
 export interface Totals {
   running: number
   queued: number
+  blocked: number
   waiting: number
   usage: Usage
 }
@@ -125,6 +127,7 @@ export function totals(tasks: TaskSummary[]): Totals {
   return {
     running: count('running'),
     queued: count('queued'),
+    blocked: count('blocked'),
     waiting: tasks.filter(isForYou).length,
     usage: {
       tokens: tasks.reduce((sum, { usage }) => sum + usage.tokens, 0),
@@ -553,7 +556,7 @@ export function asksLabel({ turn, reason }: Pick<TaskSummary, 'turn' | 'reason'>
 
 /** Tasks by what they need: you, time to run, or nothing more. */
 export function groupTasks(tasks: TaskSummary[]): { needsYou: TaskSummary[]; running: TaskSummary[]; finished: TaskSummary[] } {
-  const rank = ({ state, turn }: TaskSummary) => (state === 'running' ? 0 : state === 'in_review' && turn?.who !== 'you' ? 2 : 1)
+  const rank = ({ state, turn }: TaskSummary) => (state === 'running' ? 0 : state === 'blocked' ? 3 : state === 'in_review' && turn?.who !== 'you' ? 2 : 1)
   return {
     // The longest wait first, as in the Inbox.
     needsYou: tasks.filter(isForYou).sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)),
@@ -680,6 +683,7 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
     case 'state': {
       // The pull request has a line of its own.
       if ((entry.to === 'in_review' && (!entry.reason || entry.reason === TAKEN_OVER)) || (entry.from === 'in_review' && entry.to === 'done')) return undefined
+      if (entry.from === 'blocked' && entry.to === 'queued') return { who: 'Kiln', text: 'Everything it waited for is done.' }
       if (entry.to === 'waiting' || entry.to === 'rejected' || entry.to === 'queued') return undefined
       // A failed stage has its own line. A failure outside any stage has only this one.
       const reason = entry.reason ? ` ${entry.reason}` : ''

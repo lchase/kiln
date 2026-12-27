@@ -506,8 +506,11 @@ skipped and why:
 
 - The author can't write to the repository. An issue tells an agent what to do, so it must come from someone who could
   change the code anyway. This also skips issues that a bot wrote.
-- It is blocked by an issue that is still open, either with GitHub's own link or with "Blocked by #12" in its text. Kiln
-  looks again every few minutes.
+- It says "Blocked by #12", and there is no such issue.
+- It is part of issues that wait for each other. The reason names the whole loop.
+
+Kiln looks at these again every few minutes. An issue that is blocked by another one is not skipped. It
+[waits in Kiln](#when-a-task-waits-for-another-one).
 
 An issue gets one task, ever. Closing it, or taking the label off and putting it back, doesn't start another.
 
@@ -527,7 +530,39 @@ node packages/kiln-2/dist/cli.js add .scratch/export/issues/01-fix-export.md --r
   file.
 - The same file makes one task. Kiln knows it by its repository, name and title. When its ticket wasn't ready, change the
   file and add it again, and Kiln checks it again.
-- A file that is "Blocked by" something is refused, because Kiln can't wait for other work yet. "None" is fine.
+- A file that is "Blocked by" other files [waits for their tasks](#when-a-task-waits-for-another-one). It can name them by file
+  name, title or number, such as `01`. Add the first ones first: a file is refused when Kiln has no task for what it names,
+  because nothing would tell Kiln when that is done. `#12` and `owner/repo#12` stand for the task of a GitHub issue. "None" is fine.
+- Numbers start again with every set of files, so `01` means a task that isn't over, or else the newest. Write the file name to be sure.
+
+## When a task waits for another one
+
+A ticket can say that other work has to be done first: a GitHub issue with GitHub's own "Blocked by" link or with
+"Blocked by #12" in its text, and a markdown file with "Blocked by: 01". Its task is then *Blocked*, and its page shows what it waits for.
+A blocked task takes none of the `tasksAtOnce` places, but it counts towards `newTasksPerDay`.
+
+It starts by itself within about a minute after the last of them is done, from the newest main branch. Done means:
+
+- **Kiln has a task for it**: that task is done, which with a pull request is when it is merged. Closing the issue isn't enough.
+- **Kiln has none**, such as for an issue without your label: the issue is closed as completed.
+
+Until it starts, Kiln keeps up with the issue: its title, its text and what blocks it. For a markdown file, change the file and add it again.
+
+It comes to your Inbox instead when waiting is no use:
+
+- The other task was rejected or cancelled, or its pull request was closed without a merge.
+- The issue it waits for was closed as not planned or as a duplicate.
+- Someone changed the issues so that they wait for each other. The reason names the loop.
+- Its own issue was closed, or lost your label.
+
+There you can **start it anyway** or end it. When the reason goes away, for example because someone did the work by hand and closed the
+issue as completed, the task goes on by itself.
+
+## What a pull request took
+
+When a pull request is merged or closed, Kiln saves how it ended, how many rounds it had, what the whole task cost, how long agents worked,
+and how long it took since it was opened and since the task was added. The task's *Pull request* tab shows it. A script finds it as `outcome`
+in the last entries of the task's history, at `/api/tasks/1`. Kiln doesn't follow the pull request of a task that you ended, so there is nothing for those.
 
 ## Next to today's Kiln
 

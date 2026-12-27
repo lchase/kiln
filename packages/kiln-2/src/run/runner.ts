@@ -26,6 +26,8 @@ import { isOnlyBehind, isReadyAsked, isRoundAsked, nextRound, ROUND_QUESTION, ro
 import { openPullRequest, pushRound, whyNoPullRequest } from './pull-request.js'
 import { Repositories } from './repos.js'
 import { countRounds, nextNumber } from './rounds.js'
+import { isHeldUp, lookAtBlockers } from './blockers.js'
+import type { Blocker } from '../sources/source.js'
 import { checkpointsFor, checkSandbox, sandboxFor, type SandboxConfig } from './sandbox.js'
 import { runVisit, SETUP, STEP } from './visit.js'
 
@@ -94,6 +96,16 @@ export interface Retry {
   note?: string
   /** Raises the limit it is stuck at by this many, instead of doing the last visit again. */
   rounds?: number
+}
+
+/** What a ticket says now about what comes before it. */
+export interface BlockersNow {
+  /** Why it can't wait like this. The rest then doesn't count. */
+  trouble?: string
+  /** Named as `blockedBy` does. */
+  blockers?: Blocker[]
+  title?: string
+  text?: string
 }
 
 const NOTHING_TO_MERGE = "GitHub says that this pull request doesn't fit the main branch any more, but Kiln found nothing new to merge there. It may only be slow to notice."
@@ -291,6 +303,7 @@ export class TaskRunner {
    */
   wake(): void {
     if (this.#closed) return
+    for (const task of this.#store.inState('blocked')) this.#reconsider(task, { blockers: task.blockedBy.map((key) => ({ key, state: 'open' })) })
     // Tasks that were running when Kiln stopped come first, and already have their place.
     for (const task of this.#store.inState('running')) if (!this.#active.has(task.id)) this.#begin(task)
     // Nothing new starts where agents can't be kept in their sandbox.
@@ -302,6 +315,29 @@ export class TaskRunner {
       if (this.#active.size >= this.#limit) return
       if (!this.#active.has(task.id)) this.#begin(task)
     }
+  }
+
+  /** Saves whether a task that hasn't started still has to wait. False when that is as before. */
+  #reconsider(task: Task, { trouble, blockers, title = task.title, text = task.text }: BlockersNow): boolean {
+    const change: TaskChange = trouble !== undefined ? { state: 'stuck', reason: trouble } : { title, text, ...lookAtBlockers(blockers ?? [], (key) => this.#store.byKey(key)) }
+    const isSame = change.state === task.state && change.reason === task.reason && title === task.title && text === task.text
+    if (!isSame) this.#store.record(task.id, change)
+    return !isSame
+  }
+
+  /** The tasks from this source that wait for other work. */
+  waitingForOthers(source: string): Task[] {
+    return [...this.#store.inState('blocked'), ...this.#store.inState('stuck').filter(isHeldUp)].filter((task) => task.source === source)
+  }
+
+  /** Takes over what the task's ticket says now. False when nothing changed, or the task has started meanwhile. */
+  changeBlockers(id: number, now: BlockersNow): boolean {
+    const task = this.#store.get(id)
+    if (!task || (task.state !== 'blocked' && !isHeldUp(task))) return false
+    const clean = (words?: string) => (words === undefined ? undefined : this.#store.clean(words))
+    const hasChanged = this.#reconsider(task, { ...now, trouble: clean(now.trouble), title: clean(now.title), text: clean(now.text) })
+    if (hasChanged) this.wake()
+    return hasChanged
   }
 
   /** What keeps tasks from starting on this computer, as of the last check. */
@@ -344,6 +380,7 @@ export class TaskRunner {
     const task = this.#store.get(id)
     if (!task || isFinal(task.state)) return false
     this.#store.record(id, CANCELLED)
+    this.wake()
     return true
   }
 
@@ -497,6 +534,7 @@ export class TaskRunner {
   /** What can be done for a stuck or failed task. */
   helpFor(task: Task): Help | undefined {
     if (!needsHelp(task.state)) return undefined
+    if (isHeldUp(task)) return { canRetry: true, hasNextAgent: true, canAddRounds: false, startsAnyway: true }
     const history = this.#store.history(task.id)
     if (task.pullRequest && !openRound(history)) {
       const maxRounds = this.#factoryOf(task)?.maxRounds
@@ -542,7 +580,7 @@ export class TaskRunner {
       }
       if (events.length === 0) events.push({ type: 'retried', visit, by, note })
     }
-    this.#store.record(id, { events, state: 'queued' })
+    this.#store.record(id, { events, state: 'queued', ...(help?.startsAnyway && { blockedBy: [] }) })
     this.wake()
   }
 
@@ -994,7 +1032,6 @@ export class TaskRunner {
   }
 
   async #prepare(task: Task, worktree: string, signal: AbortSignal): Promise<Task> {
-    if (task.blockedBy.length > 0) throw new Error("it waits for other tasks, which Kiln can't track yet")
     // The first look starts to fetch what is new.
     this.#library.refresh(this.#opts.factoryDir)
     await this.#imports.settled()

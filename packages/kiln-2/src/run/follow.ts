@@ -5,6 +5,7 @@ import { findChecks, lookIntoFailures, type FoundCheck } from './pull-request-ch
 import { canBeReady, commentsForKiln, isOnlyBehind, isReadyAsked, nextRound, READY_QUESTION, statusOf, threadsOf } from '../open-pull-request.js'
 import type { AnsweredComments } from '../factory/types.js'
 import { type GitHubThread, isAnswered, isOfKiln, readReplied, readThreads, sendReply } from './comments.js'
+import { outcomeOf } from './blockers.js'
 import { countRounds, haveComeBack, nextNumber } from './rounds.js'
 
 const CHECK_EVERY_MS = 60_000
@@ -193,12 +194,18 @@ export class Follower {
     /** Whatever a round did so far is dropped, because the pull request isn't what it started from any more. */
     const end = async (change: TaskChange) => {
       const open = openRound(store.history(task.id))
-      if (!open) return this.#record(task, () => change, signal)
+      if (!open) {
+        this.#record(task, () => change, signal)
+        return onQueued()
+      }
       const stopped: TaskEvent = { type: 'round.finished', round: open.round, commit: open.commit, result: 'stopped' }
       await stopRound(task, open.round, { ...change, events: [stopped, ...(change.events ?? [])] })
+      // Other tasks can wait for this one.
+      onQueued()
     }
-    if (found.merged) return end({ events: [{ type: 'pull_request.merged', by: found.merged_by?.login, commit: found.merge_commit_sha ?? undefined }], state: 'done' })
-    if (found.state === 'closed') return end({ events: [{ type: 'pull_request.closed' }], state: 'cancelled', reason: 'The pull request was closed without being merged.' })
+    const outcome = outcomeOf(store.history(task.id))
+    if (found.merged) return end({ events: [{ type: 'pull_request.merged', by: found.merged_by?.login, commit: found.merge_commit_sha ?? undefined, outcome }], state: 'done' })
+    if (found.state === 'closed') return end({ events: [{ type: 'pull_request.closed', outcome }], state: 'cancelled', reason: 'The pull request was closed without being merged.' })
 
     this.#record(task, (now) => ({ events: statusNews(now, found, lastCommit(now, store.get(task.id)!), rounds !== undefined) }), signal)
     await this.#answer(task, pull, known, signal)

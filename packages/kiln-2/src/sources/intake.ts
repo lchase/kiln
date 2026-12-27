@@ -1,11 +1,14 @@
 import type { TaskRunner } from '../run/runner.js'
 import type { SkippedItem, SourceStatus, TaskStore } from '../store.js'
 import { StatusUpdates } from './status-updates.js'
-import { SourceDownError, type ReadyItem, type Source } from './source.js'
+import { findLoop, loopLabel, lookAtBlockers } from '../run/blockers.js'
+import { SourceDownError, type Blocker, type ReadyItem, type Source } from './source.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 /** Looking at a skipped item takes a few questions, and sources limit how many Kiln may ask. */
 const LOOK_AGAIN_MS = 5 * 60_000
+/** Following a longer trail than this isn't worth the requests. */
+const MOST_BLOCKERS = 50
 
 export interface SourceSetup {
   source: Source
@@ -15,7 +18,7 @@ export interface SourceSetup {
 
 export interface IntakeOptions {
   store: TaskStore
-  runner: Pick<TaskRunner, 'factory' | 'factoryFor' | 'wake' | 'waitingForTicket' | 'changeTicket'>
+  runner: Pick<TaskRunner, 'factory' | 'factoryFor' | 'wake' | 'waitingForTicket' | 'changeTicket' | 'waitingForOthers' | 'changeBlockers'>
   sources: SourceSetup[]
   checkEveryMs?: number
 }
@@ -102,8 +105,8 @@ export class Intake {
     const { signal } = this.#closed
     const { repositories } = runner.factory()
     const { items, problems: listProblems } = await source.list(repositories, signal)
-    const problems = [...listProblems, ...(await this.#lookForChanges(watched, items))]
-    const fresh = signal.aborted ? [] : items.filter(({ key }) => !store.has(keyOf(source, key)))
+    const problems = [...listProblems, ...(await this.#lookForChanges(watched, items)), ...(await this.#lookAtWaiting(source))]
+    const fresh = signal.aborted ? [] : items.filter(({ key }) => !store.byKey(keyOf(source, key)))
     for (const key of skipped.keys()) if (!fresh.some((item) => item.key === key)) skipped.delete(key)
 
     let held = 0
@@ -158,15 +161,66 @@ export class Intake {
     const item = await source.read(key, this.#closed.signal)
     if (!item || this.#closed.signal.aborted) return undefined
     if (item.skip) return item.skip
-    // Until Kiln can wait for blockers, it leaves the item where it is.
-    const blocker = item.blockedBy.find(({ state }) => state !== 'done')
-    if (blocker) return blocker.state === 'open' ? `Blocked by ${blocker.key}, which is still open` : `Blocked by ${blocker.key}, which can't be found`
     const { repo, title, text, url } = item
     if (!repositories.includes(repo)) return `The factory doesn't list its repository, ${repo}`
 
-    store.add({ source: source.name, dedupeKey: keyOf(source, key), repo, title, text, url, workflow: runner.factoryFor(repo).name })
+    const blockers = item.blockedBy.map((blocker) => ({ ...blocker, key: keyOf(source, blocker.key) }))
+    const missing = blockers.find((blocker) => blocker.state === 'missing' && !store.byKey(blocker.key))
+    // Most likely a mistake in the text.
+    if (missing) return `Blocked by ${missing.key.slice(source.name.length + 1)}, which can't be found`
+    const loop = await this.#loopFrom(source, key, item.blockedBy)
+    if (this.#closed.signal.aborted) return undefined
+    if (loop) return loop
+
+    const workflow = runner.factoryFor(repo).name
+    const { blockedBy = [], ...change } = lookAtBlockers(blockers, (other) => store.byKey(other))
+    const { task, created } = store.add({ source: source.name, dedupeKey: keyOf(source, key), repo, title, text, url, workflow, blockedBy })
+    if (created && blockedBy.length > 0) store.record(task.id, change)
     runner.wake()
     return undefined
+  }
+
+  /** Looks again at what tasks from this source wait for. Gives what went wrong. */
+  async #lookAtWaiting(source: Source): Promise<string[]> {
+    const { runner } = this.#opts
+    const { signal } = this.#closed
+    const problems: string[] = []
+    for (const { id, dedupeKey } of runner.waitingForOthers(source.name)) {
+      if (signal.aborted) break
+      const key = dedupeKey.slice(source.name.length + 1)
+      try {
+        const item = await source.read(key, signal)
+        const loop = item && !item.skip && (await this.#loopFrom(source, key, item.blockedBy))
+        if (signal.aborted) break
+        const trouble = item ? item.skip || loop || undefined : `Its ticket is gone, closed, or no longer marked as ready`
+        runner.changeBlockers(id, trouble !== undefined || !item ? { trouble } : { title: item.title, text: item.text, blockers: item.blockedBy.map((blocker) => ({ ...blocker, key: keyOf(source, blocker.key) })) })
+      } catch (err) {
+        if (err instanceof SourceDownError) throw err
+        problems.push(`${key}: ${messageOf(err)}`)
+      }
+    }
+    return problems
+  }
+
+  /** Follows what blocks what, and names a round trip. Undefined when there is none. */
+  async #loopFrom(source: Source, start: string, blockers: Blocker[]): Promise<string | undefined> {
+    // Repository names can be written in more than one way.
+    const same = (key: string) => keyOf(source, key).toLowerCase()
+    const names = new Map([[same(start), keyOf(source, start)]])
+    const next = new Map<string, string[]>()
+    const open = [{ key: start, blockers }]
+    for (let at = open.shift(); at; at = open.shift()) {
+      const waits = at.blockers.filter(({ state }) => state === 'open')
+      next.set(same(at.key), waits.map(({ key }) => same(key)))
+      for (const { key } of waits) {
+        // One that has started waits for nothing any more.
+        if (names.has(same(key)) || names.size >= MOST_BLOCKERS || this.#opts.store.byKey(keyOf(source, key))?.factoryVersion) continue
+        names.set(same(key), keyOf(source, key))
+        open.push({ key, blockers: await source.blockersOf(key, this.#closed.signal) })
+      }
+    }
+    const loop = findLoop(same(start), next)
+    return loop && loopLabel(loop.map((key) => names.get(key) ?? key))
   }
 
   /** How much of the limit is used. A task no longer counts 24 hours after it was added. */

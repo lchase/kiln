@@ -1,5 +1,5 @@
 import { blockersInText } from './blockers.js'
-import { GitHubApi, mayWrite, orNone, RefusedError } from '../github.js'
+import { type Answers, GitHubApi, mayWrite, orNone, RefusedError } from '../github.js'
 import { PROGRESS, type Progress } from '../task.js'
 import type { Blocker, ReadyItem, ReadyList, Source, SourceItem, StatusReport } from './source.js'
 
@@ -12,6 +12,7 @@ interface Issue {
   body: string | null
   html_url: string
   state: string
+  state_reason?: string | null
   created_at: string
   updated_at: string
   user: { login: string } | null
@@ -36,6 +37,8 @@ export class GitHubIssues implements Source {
   readonly report?: StatusReport
   readonly #label: string
   readonly #github: GitHubApi
+  /** What GitHub said about single issues. Asking again is free while nothing changed. */
+  readonly #known: Answers = new Map()
 
   constructor({ label, statusLabels = {}, github = new GitHubApi() }: GitHubOptions) {
     this.ready = `Open issues with the label "${label}"`
@@ -81,6 +84,12 @@ export class GitHubIssues implements Source {
     return skip ? { ...item, skip } : { ...item, blockedBy: await this.#blockers(repo, issue, signal) }
   }
 
+  async blockersOf(key: string, signal: AbortSignal): Promise<Blocker[]> {
+    const [repo, number] = key.split('#') as [string, string]
+    const issue = await this.#issue(repo, number, signal)
+    return issue ? this.#blockers(repo, issue, signal) : []
+  }
+
   /** Leaves every label alone that isn't one of `statusLabels`. */
   async #showStatus(key: string, label: string | undefined, statusLabels: string[], signal: AbortSignal): Promise<void> {
     const [repo, number] = key.split('#') as [string, string]
@@ -118,7 +127,7 @@ export class GitHubIssues implements Source {
 
   /** GitHub's own links, and the ones that are only in the text. */
   async #blockers(repo: string, { number, body }: Issue, signal: AbortSignal): Promise<Blocker[]> {
-    const linked = await this.#github.ask<Issue[]>(`/repos/${repo}/issues/${number}/dependencies/blocked_by?per_page=${PAGE}`, signal)
+    const linked = await this.#github.ask<Issue[]>(`/repos/${repo}/issues/${number}/dependencies/blocked_by?per_page=${PAGE}`, signal, { known: this.#known })
     const blockers = new Map(linked.map((issue) => [keyFromUrl(issue.html_url), stateOf(issue)]))
     for (const key of blockersInText(body ?? '', repo)) {
       if (blockers.has(key)) continue
@@ -134,7 +143,7 @@ export class GitHubIssues implements Source {
   }
 
   #getOrNone<T>(target: string, signal: AbortSignal): Promise<T | undefined> {
-    return orNone(this.#github.ask<T>(target, signal))
+    return orNone(this.#github.ask<T>(target, signal, { known: this.#known }))
   }
 }
 
@@ -143,7 +152,10 @@ const labelNames = ({ labels }: Issue) => labels.map((label) => (typeof label ==
 
 const toItem = (repo: string, { number, title, html_url, updated_at }: Issue): ReadyItem => ({ key: `${repo}#${number}`, title, url: html_url, changedAt: updated_at })
 
-const stateOf = ({ state }: Issue): Blocker['state'] => (state === 'open' ? 'open' : 'done')
+function stateOf({ state, state_reason: reason }: Issue): Blocker['state'] {
+  if (state === 'open') return 'open'
+  return reason === 'not_planned' || reason === 'duplicate' ? 'dropped' : 'done'
+}
 
 /** `https://github.com/owner/repo/issues/12` is `owner/repo#12`. */
 const keyFromUrl = (url: string) => new URL(url).pathname.slice(1).replace(/\/(?:issues|pull)\//, '#')
