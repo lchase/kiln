@@ -184,6 +184,11 @@ describe.each([
     await intake.check()
     expect(store.list().map(({ title }) => title)).toEqual(['Issue 1', 'Issue 2'])
     expect(statusOf(intake)).toMatchObject({ held: 2, addedToday: 2, newTasksPerDay: 2 })
+    // A day after the oldest of the two, or of the newer one when only one is allowed now.
+    const [first, second] = store.list().map(({ createdAt }) => new Date(Date.parse(createdAt) + 24 * 60 * 60 * 1000).toISOString())
+    expect(statusOf(intake)?.nextAt).toBe(first)
+    expect(statusOf(intakeOf([[world.source, 1]]))?.nextAt).toBe(second)
+    expect(statusOf(intakeOf([[world.source, 3]]))?.nextAt).toBeUndefined()
     await intake.check()
     expect(store.list()).toHaveLength(2)
 
