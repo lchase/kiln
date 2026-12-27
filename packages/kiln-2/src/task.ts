@@ -137,6 +137,16 @@ export interface TaskChanges {
   risk: Risk
 }
 
+/** What is new on the main branch since the task last had it. */
+export interface MainNews {
+  /** The main branch's name. */
+  branch: string
+  /** 0 when nothing is new. */
+  commits: number
+  /** The files that would conflict. */
+  conflicts: string[]
+}
+
 /** A line in a test file. Without `line`, it is about the whole file. */
 export interface TestLine {
   file: string
@@ -190,6 +200,11 @@ export type TaskEvent =
   | { type: 'checks.finished'; visit: string; results: CheckResult[]; newTests?: NewTests }
   /** They couldn't be run, which says nothing about the work. */
   | { type: 'checks.failed'; visit: string; reason: string }
+  /** You approved, and nothing new was on the main branch since the task last had it. `visit` is the approval. */
+  | { type: 'main.unchanged'; visit: string }
+  /** You approved, and Kiln merged what was new on the main branch. `commit` is the task's newest since, and `base` the main
+   * branch's. The files under `conflicts` need work, and were committed as git left them. */
+  | { type: 'main.merged'; visit: string; commit: string; base: string; branch: string; conflicts?: string[] }
   /** You had a visit done again. Without `visit`, the task failed outside of any. */
   | { type: 'retried'; visit?: string; by: string; note?: string }
   /** The visit's route was at its limit, and you raised it. */

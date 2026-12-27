@@ -382,3 +382,22 @@ file with a harmless name is low, whatever it does.
 - Send back on an approval follows the route with a rule on that approval's answer. Without one, the same stage, or the
   whole group, does its work again. You decide each time, so that has no limit.
 - A rule on an output that wasn't made this time doesn't apply.
+
+### When the main branch moved while you were asked
+
+Other work can be merged while a task waits for you. So when you approve, Kiln first looks at the main branch:
+
+- **Nothing new**: the task goes on, and nothing extra runs.
+- **Something new**: Kiln merges it into the task's branch and runs the repository's checks again. If they pass, the task goes
+  on without asking you again.
+- **The checks fail, or files conflict**: the work goes back the way of Send back, and the agent is told what is wrong. You
+  approve the new version. It counts as a round of that route.
+
+Before you answer, the page says when the main branch has something new, and which files would conflict. Files with a conflict
+are committed with git's markers in them, and no stage can finish while one is left.
+
+This needs git 2.38 or newer. Kiln can only see that both changes still work together if the repository [names its checks](#what-each-repository-needs).
+Without them, a merge that has no conflict goes on unchecked. An approval inside a group whose stages run at the same time
+doesn't look at the main branch. The next one after the group does.
+
+To send this work somewhere else than other work, use `entry.reason == 'main_moved'` on the group's `start`.

@@ -30,6 +30,8 @@ function play(flow: Group, outputs: Record<string, object[]>, answers: Answer[] 
       add({ type: 'approval.opened', ...step.approval })
       const answer = answers.shift()
       add({ type: 'approval.answered', visit: step.approval.visit, answer, by: 'me', note: answer === 'revise' ? 'Do it better.' : undefined })
+    } else if (step.type === 'sync') {
+      add({ type: 'main.unchanged', visit: step.visit })
     } else {
       const visits = steps.flatMap((s) => (s.type === 'start' ? [s.visit] : s.type === 'waiting' ? [s.approval.visit] : []))
       return { visits, last: step, sentBack: steps.flatMap((s) => (s.type === 'start' && s.sentBack ? [[s.visit, s.sentBack.from, s.sentBack.reason]] : [])) }
@@ -37,6 +39,54 @@ function play(flow: Group, outputs: Record<string, object[]>, answers: Answer[] 
   }
 }
 const failed = (count: number) => ({ tests: { failed: count } })
+
+describe('the main branch, once you approved', () => {
+  const log = (...events: object[]) => events.map((event, index) => ({ position: index + 1, taskId: 1, at: '', ...event }) as HistoryEntry)
+  const started = (visit: string) => ({ type: 'visit.started', visit, runId: visit })
+  const finished = (visit: string, commit?: string) => ({ type: 'visit.finished', visit, output: {}, commit })
+  const approved = (visit: string) => ({ type: 'approval.answered', visit, answer: 'approve', by: 'me' })
+  const merged = (visit: string, conflicts?: string[]) => ({ type: 'main.merged', visit, commit: 'm', base: 'n', branch: 'main', conflicts })
+  const checked = (visit: string, exitCode: number) => ({ type: 'checks.finished', visit, results: [{ command: 'npm test', exitCode, output: 'Oh no' }] })
+  const delivery = group('delivery', 'build', [work('build', to('end'))], to('finish'))
+  const flow = workflow('delivery', delivery, work('finish', [when('delivery', "ship.answer == 'revise'", 5), otherwise('end')], [gate('ship')]))
+  const until = [started('delivery#1/build#1'), finished('delivery#1/build#1', 'c'), checked('delivery#1/build#1', 0), started('finish#1'), finished('finish#1'), approved('finish#1/ship')]
+  const next = (...events: object[]) => nextStep(flow, log(...until, ...events), true)
+
+  it('is looked at before the task goes on', () => {
+    expect(next()).toEqual({ type: 'sync', visit: 'finish#1/ship' })
+    expect(next({ type: 'main.unchanged', visit: 'finish#1/ship' })).toEqual({ type: 'done' })
+  })
+
+  it('has the checks run again when it moved, and then the task goes on without you', () => {
+    expect(next(merged('finish#1/ship'))).toEqual({ type: 'check', visit: 'finish#1/ship' })
+    expect(next(merged('finish#1/ship'), checked('finish#1/ship', 0))).toEqual({ type: 'done' })
+    // Without checks, or without work to check, there is nothing to wait for.
+    expect(nextStep(flow, log(...until, merged('finish#1/ship')))).toEqual({ type: 'done' })
+  })
+
+  it.each([
+    ['a conflict', [merged('finish#1/ship', ['src/a.ts'])], '- src/a.ts'],
+    ['a failing check', [merged('finish#1/ship'), checked('finish#1/ship', 1)], '`npm test`'],
+  ])('sends the work back the way of Send back after %s', (_, events, reason) => {
+    expect(next(...events)).toMatchObject({ type: 'start', visit: 'delivery#2/build#1', sentBack: { reason: expect.stringContaining(reason) } })
+    // What it leaves is always checked, also without a change, and then you are asked again.
+    const back = [...events, started('delivery#2/build#1'), finished('delivery#2/build#1')]
+    expect(next(...back)).toEqual({ type: 'check', visit: 'delivery#2/build#1' })
+    expect(next(...back, checked('delivery#2/build#1', 0), started('finish#2'), finished('finish#2'))).toMatchObject({ type: 'waiting', approval: { visit: 'finish#2/ship' } })
+  })
+
+  it('can be a reason of its own on the way into a group', () => {
+    const other = workflow('delivery', group('delivery', 'build', [work('build', to('end')), work('fit', to('end'))], to('finish')), flow.stages[1]!)
+    const inside = (other.stages[0] as GroupStage).group
+    inside.start = [when('fit', "entry.reason == 'main_moved'"), otherwise('build')]
+    expect(nextStep(other, log(...until, merged('finish#1/ship', ['a'])), true)).toMatchObject({ visit: 'delivery#2/fit#1' })
+  })
+
+  it("isn't looked at for a task that went on before Kiln did this", () => {
+    const plan = workflow('plan', work('plan', to('build'), [gate('ok')]), work('build', to('end')))
+    expect(nextStep(plan, log(started('plan#1'), finished('plan#1'), approved('plan#1/ok'), started('build#1'), finished('build#1')))).toEqual({ type: 'done' })
+  })
+})
 
 describe('a parallel group', () => {
   const reviews = group('reviews', 'a', [work('a', to('b')), work('b', to('end'), [gate('ok')])], to('end'))
@@ -242,7 +292,7 @@ describe('help from you', () => {
   it('passes on a note from when the task failed between visits, once', () => {
     const until = [{ type: 'retried', by: 'me', note: 'The repo is back.' }]
     expect(nextStep(flow, log(...until))).toMatchObject({ type: 'start', visit: 'work#1/build#1', note: 'The repo is back.' })
-    const later = [...until, started('work#1/build#1'), finished('work#1/build#1'), approved('work#1/build#1')]
+    const later = [...until, started('work#1/build#1'), finished('work#1/build#1'), approved('work#1/build#1'), { type: 'main.unchanged', visit: 'work#1/build#1/ok' }]
     expect(nextStep(flow, log(...later))).toMatchObject({ type: 'start', visit: 'work#1/test#1', note: undefined })
   })
 

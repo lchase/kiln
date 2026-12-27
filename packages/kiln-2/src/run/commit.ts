@@ -96,6 +96,48 @@ export async function commitAll(copy: string, worktree: string, message: string,
   return (await git('rev-parse', '--verify', 'HEAD')).trim()
 }
 
+/** What merging `theirs` into `ours` would leave. It touches no worktree and no branch. */
+export async function tryMerge(copy: string, ours: string, theirs: string): Promise<{ tree: string; conflicts: string[] }> {
+  const args = ['-C', copy, ...SAFE_GIT.args, 'merge-tree', '--write-tree', '-z', '--name-only', '--no-messages', '--allow-unrelated-histories', ours, theirs]
+  const read = (out: string) => {
+    const [tree = '', ...names] = out.split('\0').filter(Boolean)
+    return { tree, conflicts: [...new Set(names)] }
+  }
+  try {
+    return read((await promisify(execFile)('git', args, { env: { ...process.env, ...SAFE_GIT.env }, maxBuffer: 1 << 28 })).stdout)
+  } catch (err) {
+    const { code, stdout, stderr, message } = err as { code?: unknown; stdout?: string; stderr?: string; message: string }
+    // It ends like this when there are conflicts.
+    if (code === 1 && stdout) return read(stdout)
+    throw new Error(`git merge-tree failed: ${stderr?.trim() || message}`)
+  }
+}
+
+/** Merges `theirs` into `ours`, and puts the worktree and its branch there. Files that conflict are committed with git's
+ * markers in them. Done again after a stop, it starts over from `ours`. */
+export async function mergeInto(copy: string, worktree: string, { ours, theirs, message, author }: { ours: string; theirs: string; message: string; author: Author }): Promise<{ commit: string; conflicts: string[] }> {
+  const gitDir = gitDirOf(copy, worktree)
+  const place = `--git-dir=${gitDir}`
+  await clearLocks(gitDir, place)
+  restoreGitFile(copy, worktree)
+  const git = async (...args: string[]) => {
+    const who = { GIT_AUTHOR_NAME: author.name, GIT_AUTHOR_EMAIL: author.email, GIT_COMMITTER_NAME: author.name, GIT_COMMITTER_EMAIL: author.email }
+    const all = [place, `--work-tree=${worktree}`, ...SAFE_GIT.args, ...args]
+    try {
+      return (await promisify(execFile)('git', all, { cwd: worktree, env: { ...process.env, ...SAFE_GIT.env, ...who }, maxBuffer: 1 << 28 })).stdout.trim()
+    } catch (err) {
+      const { stderr, message } = err as { stderr?: string; message: string }
+      throw new Error(`git ${args[0]} failed: ${stderr?.trim() || message}`)
+    }
+  }
+  // Without work of its own, the task simply starts from the newest.
+  const isBehind = (await git('merge-base', ours, theirs)) === ours
+  const { tree, conflicts } = isBehind ? { tree: '', conflicts: [] } : await tryMerge(copy, ours, theirs)
+  const commit = isBehind ? theirs : await git('commit-tree', tree, '-p', ours, '-p', theirs, '-m', message)
+  await git('reset', '--quiet', '--hard', commit)
+  return { commit, conflicts }
+}
+
 /** The files that differ from the commit `since`, new and deleted ones too. */
 export async function changedFiles(copy: string, worktree: string, since: string): Promise<string[]> {
   const place = [`--git-dir=${gitDirOf(copy, worktree)}`, `--work-tree=${worktree}`]

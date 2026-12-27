@@ -162,6 +162,10 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
     const diff = await runner.diffOf(task, file)
     return diff ? { status: 200, body: diff } : error(404, `Task ${task.id} didn't change ${file}`)
   }
+  if (action === 'main' && req.method === 'GET') {
+    if (!runner) return error(409, NOT_SET_UP)
+    return { status: 200, body: { news: await runner.mainNews(task) } }
+  }
   if (action === 'cancel' && req.method === 'POST') {
     if (!runner) return error(409, NOT_SET_UP)
     if (await runner.cancel(task.id)) return { status: 200, body: { task: store.get(task.id) } }

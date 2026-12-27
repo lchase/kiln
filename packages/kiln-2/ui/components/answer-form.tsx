@@ -5,8 +5,9 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Textarea } from '@/components/ui/textarea'
-import { answerApproval } from '@/lib/api'
+import { answerApproval, useMainNews } from '@/lib/api'
 import { noteWith } from '@/lib/review-view'
+import { mainLabel } from '@/lib/task-view'
 
 interface AnswerFormProps {
   taskId: number
@@ -24,6 +25,9 @@ export function AnswerForm({ taskId, approval, unproven = [], picked = [], onAns
   const [note, setNote] = useState('')
   const [sending, setSending] = useState(false)
   const [problem, setProblem] = useState<string>()
+
+  const { data } = useMainNews(taskId)
+  const main = data?.news && mainLabel(data.news)
 
   const send = async (answer: Answer) => {
     const full = answer === 'revise' ? noteWith(note, picked) : note
@@ -54,6 +58,12 @@ export function AnswerForm({ taskId, approval, unproven = [], picked = [], onAns
           {unproven.length > 0 && ', and so does Approve while something is unproven'}.
         </FieldDescription>
       </Field>
+      {main && (
+        <Alert variant="changes">
+          <AlertTitle className="wrap-anywhere">{main.title}</AlertTitle>
+          <AlertDescription className="wrap-anywhere">{main.text}</AlertDescription>
+        </Alert>
+      )}
       {problem && (
         <Alert variant="destructive">
           <AlertTitle>Your answer wasn't saved</AlertTitle>

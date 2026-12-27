@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { HistoryEntry, StageSummary, Task, TaskDetails, TaskSummary } from '../../src/task.js'
-import { costLabel, describeEntry, durationLabel, filesOf, isPicture, eventsOf, listLabel, openApproval, openQuestion, outputsOf, pathOf, pullRequestLabel, sizeLabel, sourceLabel, stepToShow, tabIn, totals, triesOf, visitLabel, whenLabel, whyClosed, openTicket, ranWith } from '../../ui/lib/task-view.js'
+import { costLabel, describeEntry, durationLabel, filesOf, isPicture, eventsOf, listLabel, mainLabel, openApproval, openQuestion, outputsOf, pathOf, pullRequestLabel, sizeLabel, sourceLabel, stepToShow, tabIn, totals, triesOf, visitLabel, whenLabel, whyClosed, openTicket, ranWith } from '../../ui/lib/task-view.js'
 
 const NOW = new Date(2026, 11, 23, 14, 30)
 const at = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000).toISOString()
@@ -284,6 +284,12 @@ describe('the task page', () => {
   it('keeps with a step only what its state and its results do not say', () => {
     expect(eventsOf([...planned, entry({ type: 'visit.failed', visit: 'plan#1', reason: 'No.' })], 'plan#1').map(({ type }) => type)).toEqual(['visit.failed'])
     expect(eventsOf(planned, 'plan#1/ok').map(({ type }) => type)).toEqual(['approval.opened'])
+  })
+
+  it('says what approving does while the main branch has something new', () => {
+    expect(mainLabel({ branch: 'main', commits: 0, conflicts: [] })).toBeUndefined()
+    expect(mainLabel({ branch: 'main', commits: 1, conflicts: [] })).toEqual({ title: 'main has 1 new commit since this work was done', text: expect.stringContaining('merges what is new first') })
+    expect(mainLabel({ branch: 'main', commits: 2, conflicts: ['a.ts', 'b.ts'] })?.text).toContain('conflicts with it in a.ts and b.ts')
   })
 
   it('reads the tab from the address', () => {

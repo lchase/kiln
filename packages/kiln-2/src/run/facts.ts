@@ -99,6 +99,17 @@ function whyMissing(worktree: string, name: string, line?: number): string | und
   return line >= 1 && line <= lines ? undefined : `${quote(name)} has no line ${line}. It has ${lines}.`
 }
 
+/** The files that conflicted in the last merge and still have git's markers. */
+export function leftConflicts(worktree: string, history: HistoryEntry[]): string[] {
+  const merged = history.findLast((entry) => entry.type === 'main.merged')
+  const names = merged?.type === 'main.merged' ? (merged.conflicts ?? []) : []
+  return names.flatMap((name) => {
+    // One that is gone, or a link out of the worktree, has none.
+    if (whyMissing(worktree, name) !== undefined) return []
+    return /^(?:<{7}|>{7}) /m.test(readFileSync(path.join(worktree, name), 'utf8')) ? [`${quote(name)} still has conflict markers. Edit it so that both changes work together.`] : []
+  })
+}
+
 /** What an agent is told about a check, so that it gets it right the first time. */
 export function describeCheck(check: Check): string {
   const { text } = check.field

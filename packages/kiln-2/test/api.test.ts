@@ -65,6 +65,7 @@ describe('/api/tasks', () => {
     expect(files.length).toBeGreaterThan(0)
     expect((await call(`/1/changes?file=${encodeURIComponent(files[0].name)}`)).body.text).toMatch(/^@@ /)
     expect((await call('/1/changes?file=../config.json')).status).toBe(404)
+    expect((await call('/1/main')).body.news).toEqual({ branch: 'trunk', commits: 0, conflicts: [] })
   })
 
   it('answers an approval once, also from two windows at the same time', async () => {

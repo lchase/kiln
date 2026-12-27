@@ -3,12 +3,12 @@ import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { BRANCH_PREFIX } from '../settings.js'
-import { changedFiles, commitAll, readAuthor, restoreGitFile, SAFE_GIT, type Author } from './commit.js'
+import { changedFiles, commitAll, mergeInto, readAuthor, restoreGitFile, SAFE_GIT, tryMerge, type Author } from './commit.js'
 import { stopProcessesWith } from './process-tree.js'
 import { changedFilesBetween, diffOf } from './diff.js'
 import { findOldCode, putBack, type OldCode } from './new-tests.js'
 import { testChanges } from './test-changes.js'
-import type { ChangedFile, FileDiff, NewTests, TestChanges } from '../task.js'
+import type { ChangedFile, FileDiff, MainNews, NewTests, TestChanges } from '../task.js'
 
 export interface Worktree {
   path: string
@@ -30,6 +30,8 @@ export class Repositories {
   /** Work on one copy happens one step at a time, because git locks it. */
   readonly #queues = new Map<string, Promise<unknown>>()
   readonly #cleaned = new Set<string>()
+  /** When each was fetched last. */
+  readonly #fetched = new Map<string, number>()
   #author: Promise<Author> | undefined
 
   constructor(
@@ -38,22 +40,53 @@ export class Repositories {
     private readonly sources: Record<string, string> = {},
   ) {}
 
+  async #inTurn<T>(repo: string, work: () => Promise<T>): Promise<T> {
+    const before = this.#queues.get(repo) ?? Promise.resolve()
+    const result = before.catch(() => {}).then(work)
+    this.#queues.set(repo, result)
+    return result
+  }
+
+  async #newestMain(repo: string, signal?: AbortSignal, maxAge = 0): Promise<{ branch: string; commit: string }> {
+    const copy = this.#copyOf(repo)
+    const git = (...args: string[]) => runGit(copy, args, signal)
+    await this.#cleanUp(copy)
+    if (Date.now() - (this.#fetched.get(repo) ?? -Infinity) >= maxAge) await this.#fetch(repo, copy, git)
+    const ref = await git('symbolic-ref', 'refs/remotes/origin/HEAD')
+    return { branch: ref.replace('refs/remotes/origin/', ''), commit: await git('rev-parse', '--verify', `${ref}^{commit}`) }
+  }
+
+  async #commitsSince(repo: string, base: string, commit: string): Promise<number> {
+    return Number(await this.#reader(repo)(['rev-list', '--count', `${base}..${commit}`]))
+  }
+
   /** Fetches the repository and gives the task a new branch and worktree
    * from its default branch. */
   async createWorktree(repo: string, taskId: number, worktree: string, signal?: AbortSignal): Promise<Worktree> {
-    const before = this.#queues.get(repo) ?? Promise.resolve()
-    const result = before.catch(() => {}).then(() => this.#create(repo, taskId, worktree, signal))
-    this.#queues.set(repo, result)
-    return result
+    return this.#inTurn(repo, () => this.#create(repo, taskId, worktree, signal))
   }
 
   /** Gives a stage its own copy of the files as they are in this commit. One that is there already is kept, so the
    * same stage can go on in it. */
   async createCopy(repo: string, folder: string, commit: string, signal?: AbortSignal): Promise<void> {
-    const before = this.#queues.get(repo) ?? Promise.resolve()
-    const result = before.catch(() => {}).then(() => this.#addCopy(this.#copyOf(repo), folder, commit, signal))
-    this.#queues.set(repo, result)
-    await result
+    await this.#inTurn(repo, () => this.#addCopy(this.#copyOf(repo), folder, commit, signal))
+  }
+
+  /** Merges what is new on the main branch into a task's work. Undefined when nothing is. `base` is what it last had of it. */
+  async mergeMain(repo: string, worktree: string, base: string, ours: string, signal?: AbortSignal): Promise<{ commit: string; base: string; branch: string; conflicts: string[] } | undefined> {
+    return this.#inTurn(repo, async () => {
+      const { branch, commit: theirs } = await this.#newestMain(repo, signal)
+      if ((await this.#commitsSince(repo, base, theirs)) === 0) return undefined
+      const author = await (this.#author ??= readAuthor())
+      return { ...(await mergeInto(this.#copyOf(repo), worktree, { ours, theirs, message: `Merge ${branch}`, author })), base: theirs, branch }
+    })
+  }
+
+  /** What `mergeMain` would find. It changes nothing, and can be up to a minute old. */
+  async mainNews(repo: string, base: string, ours: string): Promise<MainNews> {
+    const { branch, commit: theirs } = await this.#inTurn(repo, () => this.#newestMain(repo, undefined, 60_000))
+    const commits = await this.#commitsSince(repo, base, theirs)
+    return { branch, commits, conflicts: commits === 0 ? [] : (await tryMerge(this.#copyOf(repo), ours, theirs)).conflicts }
   }
 
   /** Commits what a stage changed, in your name. Gives the branch's newest commit. */
@@ -207,6 +240,7 @@ export class Repositories {
     await git('config', 'remote.origin.pushurl', 'disabled://agents-do-not-push')
     await git('fetch', '--quiet', '--prune', 'origin')
     await git('remote', 'set-head', 'origin', '--auto')
+    this.#fetched.set(repo, Date.now())
   }
 
   /** Kiln can stop between making a worktree and saving that it did. That
