@@ -5,6 +5,8 @@ import { promisify } from 'node:util'
 import { BRANCH_PREFIX } from '../settings.js'
 import { changedFiles, commitAll, readAuthor, restoreGitFile, SAFE_GIT, type Author } from './commit.js'
 import { stopProcessesWith } from './process-tree.js'
+import { testChanges } from './test-changes.js'
+import type { TestChanges } from '../task.js'
 
 export interface Worktree {
   path: string
@@ -60,6 +62,15 @@ export class Repositories {
   /** The files in a worktree that differ from the commit `since`. */
   async changes(repo: string, worktree: string, since: string): Promise<string[]> {
     return changedFiles(this.#copyOf(repo), worktree, since)
+  }
+
+  /** What happened to the tests between two commits. It never throws, because the work is done by then. */
+  async testChanges(repo: string, base: string, commit: string, commands?: string[]): Promise<TestChanges | undefined> {
+    try {
+      return await testChanges((args) => runGit(this.#copyOf(repo), args, undefined, SAFE_GIT.env), base, commit, commands)
+    } catch (err) {
+      return { removed: [], skipped: [], checkFiles: [], problem: err instanceof Error ? err.message : String(err) }
+    }
   }
 
   /** Call it before an agent starts, in case the one before changed where the worktree belongs. */

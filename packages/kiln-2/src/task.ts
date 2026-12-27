@@ -91,6 +91,27 @@ export interface CheckResult {
   output: string
 }
 
+/** A line in a test file. Without `line`, it is about the whole file. */
+export interface TestLine {
+  file: string
+  line?: number
+  text?: string
+}
+
+/** What a task did to the tests that were there, and to what decides how they run. It can all be fair. */
+export interface TestChanges {
+  /** Tests and expectations that are gone or read differently now, by their old line. */
+  removed: TestLine[]
+  /** Tests that don't run any more, by their new line. */
+  skipped: TestLine[]
+  /** Such as the test script and the CI files. */
+  checkFiles: string[]
+  /** There were too many lines to keep them all. */
+  isCut?: true
+  /** Why Kiln couldn't look. */
+  problem?: string
+}
+
 /** `revise` sends the work back. */
 export type Answer = 'approve' | 'revise' | 'reject'
 export const ANSWERED: Record<Answer, string> = { approve: 'approved', revise: 'sent back', reject: 'rejected' }
@@ -102,7 +123,7 @@ export const ANSWERED: Record<Answer, string> = { approve: 'approved', revise: '
 export type TaskEvent =
   /** `commit` holds what the visit changed, when it changed something. `because` says why the work came back, when it did. */
   | { type: 'visit.started'; visit: string; runId: string; because?: string; versions?: ToolVersions }
-  | { type: 'visit.finished'; visit: string; output: Record<string, unknown>; usage?: Usage; agent?: AgentInfo; commit?: string; files?: StageFile[] }
+  | { type: 'visit.finished'; visit: string; output: Record<string, unknown>; usage?: Usage; agent?: AgentInfo; commit?: string; files?: StageFile[]; testChanges?: TestChanges }
   /** It ended with an answer that isn't true. The stage goes on from there, with the reason. */
   | { type: 'visit.refused'; visit: string; reason: string; output: Record<string, unknown>; usage?: Usage; agent?: AgentInfo }
   | { type: 'visit.failed'; visit: string; reason: string; usage?: Usage; agent?: AgentInfo }
@@ -278,4 +299,10 @@ export function checksOf(history: HistoryEntry[]): { results?: CheckResult[] } |
   if (changed === -1) return undefined
   const finished = history.slice(changed).findLast((entry) => entry.type === 'checks.finished')
   return finished?.type === 'checks.finished' ? { results: finished.results } : {}
+}
+
+/** What the whole task did to the tests, up to its newest change. Undefined when there is nothing to look at. */
+export function testChangesOf(history: HistoryEntry[]): TestChanges | undefined {
+  const newest = history.findLast((entry) => entry.type === 'visit.finished' && entry.commit !== undefined)
+  return newest?.type === 'visit.finished' ? newest.testChanges : undefined
 }

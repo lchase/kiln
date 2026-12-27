@@ -1,5 +1,6 @@
-import { checkLabel, checksOf, type CheckResult, type HistoryEntry } from '../../src/task.js'
+import { checkLabel, checksOf, testChangesOf, type CheckResult, type HistoryEntry, type TestLine } from '../../src/task.js'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import type { ReactNode } from 'react'
 import { Badge } from '@/components/ui/badge'
 
 /** How the repository's own commands went. The output of those that failed is open. */
@@ -25,6 +26,71 @@ export function CheckList({ results }: { results: CheckResult[] }) {
 
 /** For an approval: whether Kiln itself saw the newest change pass. Shows nothing while nothing has changed. */
 export function ChecksForApproval({ history }: { history: HistoryEntry[] }) {
+  return (
+    <>
+      <ChecksThatRan history={history} />
+      <ChangedTests history={history} />
+    </>
+  )
+}
+
+/** Tests that were removed, changed or switched off, and files that decide what is checked. A pass can be due to these. */
+function ChangedTests({ history }: { history: HistoryEntry[] }) {
+  const changes = testChangesOf(history)
+  if (!changes) return null
+  if (changes.problem) {
+    return (
+      <Alert variant="changes">
+        <AlertTitle>Tests not looked at</AlertTitle>
+        <AlertDescription className="wrap-anywhere">Kiln couldn't find out whether this change removed or skipped tests: {changes.problem}</AlertDescription>
+      </Alert>
+    )
+  }
+  return (
+    <Alert variant="changes">
+      <AlertTitle>This change touches how it is tested</AlertTitle>
+      <AlertDescription className="flex flex-col gap-3">
+        <p>It can be fair, but look at these before you trust a pass.</p>
+        <Places title="Test lines that were removed or changed" count={changes.removed.length}>
+          {changes.removed.map(showLine)}
+        </Places>
+        <Places title="Tests that are skipped now" count={changes.skipped.length}>
+          {changes.skipped.map(showLine)}
+        </Places>
+        <Places title="Changed files that decide what is checked" count={changes.checkFiles.length}>
+          {changes.checkFiles.map((file) => (
+            <li key={file}>{file}</li>
+          ))}
+        </Places>
+        {changes.isCut && <p>There are more. The pull request's diff has them all.</p>}
+      </AlertDescription>
+    </Alert>
+  )
+}
+
+const showLine = ({ file, line, text }: TestLine) => (
+  <li key={`${file}:${line}`}>
+    <span className="text-muted-foreground">
+      {file}
+      {line !== undefined && `:${line}`}
+    </span>{' '}
+    {text}
+  </li>
+)
+
+function Places({ title, count, children }: { title: string; count: number; children: ReactNode }) {
+  if (count === 0) return null
+  return (
+    <div className="flex w-full min-w-0 flex-col gap-1">
+      <h4 className="font-semibold text-foreground">{title}</h4>
+      <ul className="flex max-h-60 flex-col gap-1 overflow-auto font-mono text-xs wrap-anywhere text-foreground" tabIndex={0}>
+        {children}
+      </ul>
+    </div>
+  )
+}
+
+function ChecksThatRan({ history }: { history: HistoryEntry[] }) {
   const checks = checksOf(history)
   if (!checks) return null
   if (!checks.results) {

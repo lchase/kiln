@@ -111,6 +111,21 @@ the change is unchecked.
 
 A stage that writes the tests first leaves the checks failing. Give it `x-kiln: { runChecks: false }`.
 
+### When the change touches the tests
+
+Checks can also pass because a test is gone. So after each stage that changed files, Kiln compares the whole task with the
+commit it started from. The approval and the pull request then name:
+
+- Tests and expectations that were removed or changed, with their old line. One that only moved isn't named.
+- Tests that are skipped now, such as with `it.skip`, `@Disabled` or `@pytest.mark.skip`. `it.only` counts too, because it
+  skips the others.
+- Changed files that decide what is checked: CI files, the settings of test tools, linters and type checkers, the `scripts`
+  of a `package.json`, and scripts that your `setup` and `checks` name.
+
+This works without `checks` too. Kiln reads only the text, in the common ways to write tests in JavaScript, Python, Go,
+Java, C#, Ruby, Rust and others. It can miss a test that is written differently, and what it names can be fair, so nothing is
+sent back for it. It is there to show you where to look.
+
 All of it is optional. It is in the factory, not in the repository, so an agent can't give itself more websites or change its
 own checks. A task keeps the settings it started with. `kiln2 check` shows them, and `kiln2 setup` looks for every checkpoint.
 

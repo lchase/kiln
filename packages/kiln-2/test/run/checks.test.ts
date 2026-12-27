@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { checksOf, type HistoryEntry } from '../../src/task.js'
+import { checksOf, testChangesOf, type HistoryEntry } from '../../src/task.js'
 import { checksWorkflow } from '../../src/run/checks.js'
 import { copyExample } from '../factory/helpers.js'
 import { setup, until } from './setup.js'
@@ -44,6 +44,11 @@ describe("the repository's checks", () => {
     await t.runner.idle()
     expect(t.task().state).toBe('done')
     expect(t.history().filter((entry) => entry.type === 'checks.finished')).toHaveLength(1)
+  }, 30_000)
+
+  it('come with the tests that the change removed or skipped', async () => {
+    const t = await run(['true'], { before: ['mkdir -p test && echo "it.skip(1)" > test/a.js && echo x > Makefile'] })
+    expect(testChangesOf(t.history())).toEqual({ removed: [], skipped: [{ file: 'test/a.js', line: 1, text: 'it.skip(1)' }], checkFiles: ['Makefile'] })
   }, 30_000)
 
   it('send the work back with the output, until they pass', async () => {

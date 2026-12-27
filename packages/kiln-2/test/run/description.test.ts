@@ -63,3 +63,9 @@ it('says how the checks went, or that there were none', () => {
   expect(describeIt([changed]).body).toContain('**Checks:** Kiln ran none on this change.')
   expect(describeIt([changed, checked]).body).toContain('**Checks**, run by Kiln on a fresh copy:\n\n- `npm test` passed')
 })
+
+it('names tests that were removed or skipped, with their text only as code', () => {
+  const testChanges = { removed: [{ file: 'a.test.ts', line: 3, text: 'expect(`@ann #1`)' }], skipped: [{ file: 'a.test.ts', line: 9, text: 'it.skip(' }], checkFiles: ['package.json'] }
+  const { body } = describeIt([{ ...finished('delivery#1/build#1', { text: 'Built.' }), commit: 'c1', testChanges } as HistoryEntry])
+  expect(body).toContain('- Test lines that were removed or changed:\n  - `` a.test.ts:3  expect(`@ann #1`) ``\n- Tests that are skipped now:\n  - `a.test.ts:9  it.skip(`\n- Changed files that decide what is checked:\n  - `package.json`')
+})

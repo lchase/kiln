@@ -1,5 +1,5 @@
 import type { Group } from '../factory/types.js'
-import { checkLabel, checksOf, nameLabel, type HistoryEntry, type Task } from '../task.js'
+import { checkLabel, checksOf, nameLabel, testChangesOf, type HistoryEntry, type Task, type TestLine } from '../task.js'
 import { newest } from './prompt.js'
 import type { PullRequestText } from './pull-request.js'
 
@@ -15,7 +15,7 @@ export function describePullRequest(task: Task, workflow: Group, history: Histor
   const outputs = newest(history).flatMap((entry) => (entry.type === 'visit.finished' ? [entry] : []))
   const summary = outputs.pop()
   // First, so no text of an agent can swallow it.
-  let body = [linkTo(task), summary && show(summary.output), describeChecks(history)].filter(Boolean).join('\n\n')
+  let body = [linkTo(task), summary && show(summary.output), describeChecks(history), describeTestChanges(history)].filter(Boolean).join('\n\n')
   for (const { visit, output } of outputs) {
     const section = `\n\n<details>\n<summary>${stageName(workflow, visit)}</summary>\n\n${show(output)}\n\n</details>`
     if (body.length + section.length > BODY_LENGTH) {
@@ -34,6 +34,31 @@ function describeChecks(history: HistoryEntry[]): string | undefined {
   if (!checks) return undefined
   if (!checks.results) return '**Checks:** Kiln ran none on this change.'
   return `**Checks**, run by Kiln on a fresh copy:\n\n${checks.results.map((result) => bullet(`\`${result.command}\` ${checkLabel(result)}`)).join('\n')}`
+}
+
+/** How many lines the pull request names. Its diff has them all. */
+const MAX_NAMED = 10
+
+function describeTestChanges(history: HistoryEntry[]): string | undefined {
+  const changes = testChangesOf(history)
+  if (!changes) return undefined
+  if (changes.problem) return "**Tests:** Kiln couldn't look for tests that were removed or skipped."
+  const place = ({ file, line, text }: TestLine) => inCode(`${file}${line === undefined ? '' : `:${line}`}${text ? `  ${text}` : ''}`)
+  const list = (title: string, items: string[]) =>
+    items.length > 0 && bullet([`${title}:`, ...items.slice(0, MAX_NAMED).map((item) => bullet(item)), ...(items.length > MAX_NAMED ? ['- and more'] : [])].join('\n'))
+  const lists = [
+    list('Test lines that were removed or changed', changes.removed.map(place)),
+    list('Tests that are skipped now', changes.skipped.map(place)),
+    list('Changed files that decide what is checked', changes.checkFiles.map(inCode)),
+  ]
+  return `**Worth a look**, because this change touches how it is tested:\n\n${lists.filter(Boolean).join('\n')}`
+}
+
+/** Any text as code on one line, also with backticks in it. */
+function inCode(text: string): string {
+  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map(({ length }) => length))
+  const fence = '`'.repeat(longest + 1)
+  return longest > 0 ? `${fence} ${text} ${fence}` : `${fence}${text}${fence}`
 }
 
 /** GitHub shows the pull request on an issue that it closes. */
