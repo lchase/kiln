@@ -16,8 +16,8 @@ it('closes the issue, starts with what the last stage wrote, and adds the newest
     finished('finish#1', { text: 'The export button works again.' }),
   ])
   expect(title).toBe('Fix export')
-  expect(body.startsWith('Closes me/app#12\n\nThe export button works again.\n\n<details>\n<summary>build</summary>\n\nExports work.')).toBe(true)
-  expect(body).toContain('<summary>test</summary>\n\n**Tests**\n\n- **Failed:** 0\n- **Output:** use this')
+  expect(body.startsWith('Closes me/app#12\n\nThe export button works again.\n\n<details>\n<summary>Build</summary>\n\nExports work.')).toBe(true)
+  expect(body).toContain('<summary>Test</summary>\n\n**Tests**\n\n- **Failed:** 0\n- **Output:** use this')
   expect(body).not.toContain('First try.')
 })
 
@@ -68,6 +68,15 @@ it('gives each finding one bullet, with its facts on one line', () => {
       '- **Severity:** P2 · **File:** src/@ann.ts · **Line:** 3\n\n  **Problem:**\n\n  Two things:\n\n  - one\n  - two\n\n  **Files:**\n\n  - a.png\n  - b.png',
   )
   expect(body).not.toMatch(/- - |@ann/)
+})
+
+it('lays out every item of a list the same way, also when a text is short in only one', () => {
+  const criteria = [
+    { id: 'C1', text: 'Clicking a chip opens a small field with its text, and the text in it is selected.' },
+    { id: 'C2', text: 'Empty text removes the chip.' },
+  ]
+  const { body } = describeIt([finished('delivery#1/build#1', { criteria }), finished('finish#1', { text: 'Done.' })])
+  expect(body).toContain(`- **Id:** C1\n\n  **Text:** ${criteria[0]!.text}\n- **Id:** C2\n\n  **Text:** Empty text removes the chip.`)
 })
 
 it('says how the checks went, or that there were none', () => {

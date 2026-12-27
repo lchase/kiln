@@ -76,15 +76,18 @@ function show(output: Record<string, unknown>): string {
 
 /** Any value as nested lists: what is in a list gets a bullet, and what has a name gets that in front. */
 function layOut(value: unknown): string {
-  if (Array.isArray(value)) return value.length === 0 ? 'None' : value.map((item) => bullet(isRecord(item) ? layOutItem(item) : layOut(item))).join('\n')
+  if (Array.isArray(value)) {
+    if (value.length === 0) return 'None'
+    const long = longFields(value.filter(isRecord))
+    return value.map((item) => bullet(isRecord(item) ? layOutItem(item, long) : layOut(item))).join('\n')
+  }
   if (isRecord(value)) {
     const entries = Object.entries(value)
     if (entries.length === 0) return 'None'
     return entries
       .map(([name, item]) => {
         const text = layOut(item)
-        const isShort = !text.includes('\n') && !text.startsWith('- ')
-        return bullet(`**${calm(nameLabel(name))}:**${isShort ? ' ' : '\n\n'}${text}`)
+        return bullet(`**${calm(nameLabel(name))}:**${isBlock(text) ? '\n\n' : ' '}${text}`)
       })
       .join('\n')
   }
@@ -95,8 +98,20 @@ function layOut(value: unknown): string {
 /** What fits beside other facts on one line. */
 const FACT_LENGTH = 60
 
+/** The text of a value that needs more than one line, such as a list. */
+const isBlock = (text: string) => text.includes('\n') || text.startsWith('- ')
+
+/** The fields that are too long for a shared line in at least one of the items, so that all items look the same. */
+function longFields(items: Record<string, unknown>[]): Set<string> {
+  const isLong = (value: unknown) => {
+    const text = layOut(value)
+    return isBlock(text) || text.length > FACT_LENGTH
+  }
+  return new Set(items.flatMap((item) => Object.keys(item).filter((name) => isLong(item[name]))))
+}
+
 /** One of several things, such as a finding. It has its bullet already, so its facts share lines and longer parts get their own. */
-function layOutItem(item: Record<string, unknown>): string {
+function layOutItem(item: Record<string, unknown>, long: Set<string>): string {
   const parts: string[] = []
   let facts: string[] = []
   const endLine = () => {
@@ -106,13 +121,12 @@ function layOutItem(item: Record<string, unknown>): string {
   for (const [name, value] of Object.entries(item)) {
     const label = `**${calm(nameLabel(name))}:**`
     const text = layOut(value)
-    const isBlock = text.includes('\n') || text.startsWith('- ')
-    if (!isBlock && text.length <= FACT_LENGTH) {
+    if (!long.has(name)) {
       facts.push(`${label} ${text}`)
       continue
     }
     endLine()
-    parts.push(isBlock ? `${label}\n\n${text}` : `${label} ${text}`)
+    parts.push(isBlock(text) ? `${label}\n\n${text}` : `${label} ${text}`)
   }
   endLine()
   return parts.length > 0 ? parts.join('\n\n') : 'None'
@@ -155,7 +169,7 @@ function stageName(workflow: Group, visit: string): string {
   for (const part of visit.split('/')) {
     const id = part.split('#')[0]
     const stage: Group['stages'][number] | undefined = group?.stages.find((candidate) => candidate.name === id)
-    name = stage?.displayName ?? id ?? visit
+    name = stage?.displayName ?? nameLabel(id ?? visit)
     group = stage?.kind === 'group' ? stage.group : undefined
   }
   return name.replace(/[&<>]/g, (char) => `&#${char.charCodeAt(0)};`)
