@@ -6,6 +6,15 @@ export function describeFactory(factory: Factory): string {
   const lines = [`${factory.name} (version ${factory.version})`, '', 'Workers']
   for (const { name, role, model } of factory.workers) lines.push(`  ${name}: ${role}${model ? `, ${model}` : ''}`)
 
+  lines.push('', 'Repositories')
+  for (const { owner, name, checkpoint, allow, setup, checks } of factory.repositories) {
+    lines.push(`  ${owner}/${name}`)
+    if (checkpoint) lines.push(`    starts from ${checkpoint}`)
+    if (allow?.length) lines.push(`    can reach ${allow.join(', ')}`)
+    if (setup) lines.push(`    set up with: ${setup.join('; ')}`)
+    lines.push(checks ? `    checked with: ${checks.join('; ')}` : '    unchecked: it names no commands under x-kiln.checks')
+  }
+
   if (factory.workflow) lines.push('', 'Stages', ...describeGroup(factory.workflow, '  '))
   if (factory.notYet.length > 0) {
     lines.push('', "Kiln can't run this factory yet, because it uses:")

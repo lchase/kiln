@@ -1,4 +1,4 @@
-import type { Worker, WorkStage } from '../factory/types.js'
+import type { Repository, Worker, WorkStage } from '../factory/types.js'
 import type { HistoryEntry, Task } from '../store.js'
 import { describeCheck } from './facts.js'
 import { HANDOVER } from './files.js'
@@ -7,7 +7,7 @@ import { MAX_HELPERS, mayStartAgents, SKILLS, TEXT } from './visit.js'
 
 /** Everything an agent is told for one visit to a stage. It starts with no
  * memory of earlier stages, so their outputs are part of it. */
-export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, history: HistoryEntry[], { sentBack, retryOf, corrects, recheckOf, answered, note }: Arrival = {}, mayAsk = false, aside = false): string {
+export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, history: HistoryEntry[], { sentBack, retryOf, corrects, recheckOf, answered, note }: Arrival = {}, mayAsk = false, aside = false, repository?: Repository): string {
   const earlier = newest(history).flatMap((entry) => {
     if (entry.type === 'visit.finished') return [`### ${entry.visit}\n\n${JSON.stringify(entry.output, null, 2)}`]
     if (entry.type === 'approval.answered' && entry.note) {
@@ -43,6 +43,10 @@ export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, histor
         (accepted.note ? ` Their note: ${accepted.note}` : ' Fill each gap with the simplest choice.'),
     note && `## A note for you\n\nFrom the person this work is for:\n\n${note}`,
     earlier.length > 0 && `## What earlier stages produced\n\n${earlier.join('\n\n')}`,
+    repository?.setup &&
+      `## Setup\n\nKiln already ran these commands in this folder. Run them again only when your changes call for it, such as a new dependency:\n\n${commandList(repository.setup)}`,
+    repository?.checks &&
+      `## What shows that the work is right\n\nThese commands check this repository. If you change files, they must all pass before you finish:\n\n${commandList(repository.checks)}`,
     stage.skills.length > 0 &&
       `## Skills\n\nYou can use ${stage.skills.map(({ name }) => `\`${SKILLS}:${name}\``).join(', ')}. When something here names one of them without \`${SKILLS}:\`, it means the same one. ` +
         `If a skill tells you to use another one that isn't in this list, go on without it.`,
@@ -74,6 +78,8 @@ export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, histor
   // Claude Code starts the skill, also one that only a person may start, and hands it everything after its name.
   return stage.lead ? `/${SKILLS}:${stage.lead.name} ${text}` : text
 }
+
+const commandList = (commands: string[]) => `\`\`\`sh\n${commands.join('\n')}\n\`\`\``
 
 /** Everything that agents asked in this task, with your answers so far. */
 export function questionsIn(history: HistoryEntry[]): { visit: string; question: string; answer?: string }[] {

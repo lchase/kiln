@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import type { Repository } from '../factory/types.js'
 import type { SetupProblem } from '../task.js'
 
 export interface SandboxConfig {
@@ -15,9 +16,25 @@ const BASE_CHECKPOINT = 'claude-code'
 /** yak hands one of these to the virtual machine, where the agent only sees a stand-in for it. */
 const CREDENTIALS = ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY']
 
-/** What a yak step needs to run in its own small virtual machine. */
+/** The settings for one repository: its own checkpoint comes before that of `config.json`, and its websites are added. */
+export function sandboxFor(repository: Repository | undefined, { allow = [], checkpoint }: SandboxConfig = {}): SandboxConfig {
+  return { allow: [...new Set([...allow, ...(repository?.allow ?? [])])], checkpoint: repository?.checkpoint ?? checkpoint }
+}
+
+/** Every checkpoint that agents start from. */
+export function checkpointsFor(repositories: Repository[], config?: SandboxConfig): string[] {
+  const names = repositories.map((repository) => sandboxFor(repository, config).checkpoint ?? DEFAULT_CHECKPOINT)
+  return names.length > 0 ? [...new Set(names)] : [config?.checkpoint ?? DEFAULT_CHECKPOINT]
+}
+
+/** What an agent's yak step needs to run in its own small virtual machine. */
 export function sandboxStep({ allow = [], checkpoint = DEFAULT_CHECKPOINT }: SandboxConfig): object {
   return { sandbox: 'microvm', image: checkpoint, allowedDomains: [...new Set([CLAUDE, ...allow])] }
+}
+
+/** The same for a command. It reaches only the websites you allow, and so not Claude. */
+export function sandboxCommand({ allow = [], checkpoint = DEFAULT_CHECKPOINT }: SandboxConfig): object {
+  return { sandbox: 'microvm', image: checkpoint, allowedDomains: allow }
 }
 
 export interface Computer {
@@ -36,7 +53,7 @@ const thisComputer: Computer = {
 }
 
 /** Everything that keeps agents from running in the sandbox on this computer, with how to fix it. Empty when all is well. */
-export async function checkSandbox({ checkpoint = DEFAULT_CHECKPOINT }: SandboxConfig = {}, computer: Computer = thisComputer): Promise<SetupProblem[]> {
+export async function checkSandbox(checkpoints: string[] = [DEFAULT_CHECKPOINT], computer: Computer = thisComputer): Promise<SetupProblem[]> {
   const { platform, arch, env, run } = computer
   if (platform !== 'darwin' || arch !== 'arm64') {
     // Nothing else is worth checking here.
@@ -46,7 +63,7 @@ export async function checkSandbox({ checkpoint = DEFAULT_CHECKPOINT }: SandboxC
   const problems: SetupProblem[] = []
   try {
     const names = checkpointNames(await run('shuru', ['checkpoint', 'list']))
-    if (!names.includes(checkpoint)) problems.push(missingCheckpoint(checkpoint, names))
+    problems.push(...checkpoints.filter((name) => !names.includes(name)).map((name) => missingCheckpoint(name, names)))
   } catch (err) {
     const isMissing = (err as NodeJS.ErrnoException).code === 'ENOENT'
     problems.push(
@@ -67,7 +84,7 @@ export async function checkSandbox({ checkpoint = DEFAULT_CHECKPOINT }: SandboxC
 
 function missingCheckpoint(checkpoint: string, names: string[]): SetupProblem {
   if (checkpoint !== DEFAULT_CHECKPOINT) {
-    return { problem: `The shuru checkpoint "${checkpoint}" from config.json doesn't exist.`, fix: 'shuru checkpoint list' }
+    return { problem: `The shuru checkpoint "${checkpoint}" from your settings doesn't exist.`, fix: 'shuru checkpoint list' }
   }
   const base = `shuru checkpoint create ${BASE_CHECKPOINT} --recipe claude-code --yes`
   // Claude Code refuses to work without asking when it runs as root.

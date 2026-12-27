@@ -133,7 +133,8 @@ Kiln also reads these from its environment:
 | `GH_TOKEN` or `GITHUB_TOKEN` | Kiln's access to GitHub. Without one, it uses the login of the GitHub CLI |
 | `KILN2_HOME` | Another home folder than `~/.kiln2` |
 
-What a stage may use, such as its model and skills, is in the factory and not here.
+What a stage may use, such as its model and skills, is in the factory and not here. So is
+[what each repository needs](FACTORY.md#what-each-repository-needs).
 
 ## Commands
 
@@ -180,6 +181,9 @@ checkpoint of your own from `kiln-agent` and name it in `config.json`:
 ```json
 "sandbox": { "checkpoint": "my-tools", "allow": ["registry.npmjs.org"] }
 ```
+
+To give one repository its own checkpoint, websites and setup commands, see
+[What each repository needs](FACTORY.md#what-each-repository-needs).
 
 `allow` takes exact names, so `example.com` doesn't include `www.example.com`. Restart Kiln after a change.
 

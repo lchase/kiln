@@ -11,7 +11,7 @@ import { formatProblem } from './factory/problem.js'
 import { readFactory } from './factory/read.js'
 import { createRedactor } from './redact.js'
 import { Imports } from './run/imports.js'
-import { checkSandbox } from './run/sandbox.js'
+import { checkpointsFor, checkSandbox } from './run/sandbox.js'
 import { TaskRunner } from './run/runner.js'
 import { startServer } from './server.js'
 import { DEFAULT_PORT, kilnHome } from './settings.js'
@@ -121,7 +121,11 @@ async function add(file: string, port: number, repo?: string): Promise<void> {
 }
 
 async function setup(): Promise<void> {
-  const problems = await checkSandbox(readConfig(kilnHome())?.sandbox)
+  const config = readConfig(kilnHome())
+  // One with mistakes is for `check` to explain.
+  const result = config && readFactory(config.factory)
+  const repositories = result?.ok ? result.factory.repositories : []
+  const problems = await checkSandbox(checkpointsFor(repositories, config?.sandbox))
   if (problems.length === 0) {
     console.log('Agents can run in the sandbox on this computer.')
     return

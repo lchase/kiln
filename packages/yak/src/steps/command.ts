@@ -90,6 +90,7 @@ export function runCommandStep(
             run: step.run,
             ...(step.cwd !== undefined ? { subdir: step.cwd } : {}),
             ...(step.image !== undefined ? { image: step.image } : {}),
+            ...(step.allowedDomains !== undefined ? { allowedDomains: step.allowedDomains } : {}),
             ...(extraEnv ? { env: extraEnv } : {}),
           })
         : step.sandbox === 'docker'

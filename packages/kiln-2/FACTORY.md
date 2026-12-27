@@ -42,6 +42,7 @@ Each stage starts a new agent that remembers nothing of earlier ones. Kiln gives
 - The ticket.
 - The newest output of every earlier stage, your notes, and your answers to questions.
 - Why the work came back, when it did.
+- The repository's checks, and which setup commands ran already.
 - Kiln's own rules, such as to never commit or push.
 
 Claude Code itself also reads the `CLAUDE.md` and project settings of the repository that it works on. It reads nothing from
@@ -74,6 +75,35 @@ Kiln adds these keys under `x-kiln`, so the file still passes the spec's own sch
 A rule compares one required field with a number, `true`, `false`, or text in quotes. On a stage it can read that
 stage's outputs, and on a group the outputs of the stages inside it. For an approval it reads `<approval>.answer`: `approve`,
 or `revise` for Send back. On a group's `start` it reads `entry.reason`: `new`, `changes_requested` or `main_moved`.
+
+## What each repository needs
+
+An entry in `repositories` can say how to work on that repository:
+
+```yaml
+repositories:
+  - owner: your-name
+    name: your-app
+    x-kiln:
+      checkpoint: with-node
+      allow: [registry.npmjs.org]
+      setup: [npm ci, npm run build]
+      checks: [npm run typecheck, npm test]
+```
+
+| Key | What it does |
+| --- | ------------ |
+| `checkpoint` | The shuru checkpoint that its agents start from, with its languages and tools. Used instead of the one in `config.json` |
+| `allow` | The websites that its agents and commands may reach, together with those in `config.json`. Put a website there only when every repository needs it |
+| `setup` | Commands that prepare a fresh copy of the files, such as `npm ci` |
+| `checks` | Commands that show whether the work is right. Every agent is told to have them pass |
+
+Kiln runs the `setup` commands itself, in the sandbox and without your Claude token, before the first agent works on a copy of
+the files. If one fails, the stage fails with its output, and no agent starts. Choose commands that change no file that git
+tracks, or the change becomes part of the work. `npm ci` is one, `npm install` isn't.
+
+All of it is optional. It is in the factory, not in the repository, so an agent can't give itself more websites or change its
+own checks. A task keeps the settings it started with. `kiln2 check` shows them, and `kiln2 setup` looks for every checkpoint.
 
 ## What a stage produces
 

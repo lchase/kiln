@@ -287,7 +287,7 @@ export function vmSpawnedProcess(
   } as SpawnedProcess
 }
 
-/** A command step in a VM. No network (no `--allow-net`) and no credential: only the worktree is mounted. */
+/** A command step in a VM. No credential, only the worktree is mounted, and no network unless hosts are named. */
 export function microvmRunCommand(
   launch: CommandLaunch,
   start: (opts: ShuruStartOptions) => Promise<Pick<ShuruVm, 'run' | 'spawn' | 'stop'>> = ShuruVm.start,
@@ -310,6 +310,7 @@ export function microvmRunCommand(
       vm = await start({
         from: launch.image ?? MICROVM_DEFAULT_CHECKPOINT,
         allowHostWrites: true,
+        ...(launch.allowedDomains?.length ? { allowNet: true, allowHosts: launch.allowedDomains } : {}),
         mounts,
         user: MICROVM_USER,
         cwd: root,

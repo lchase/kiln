@@ -79,6 +79,7 @@ export interface CommandStep extends BaseStep {
   idleTimeoutMs?: number               // default undefined (disabled) — time since last onLine, not total wall clock
   sandbox?: 'docker' | 'microvm' | 'none' // default 'none' — see ticket 04, roadmap map
   image?: string                       // required when sandbox: 'docker', no yak-shipped default; a checkpoint name for 'microvm' (default kiln-agent)
+  allowedDomains?: string[]            // 'microvm' only: the hosts the command may reach. Default none, so no network
 }
 
 export interface TransformStep extends BaseStep {
