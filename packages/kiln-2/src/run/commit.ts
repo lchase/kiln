@@ -138,14 +138,26 @@ export async function mergeInto(copy: string, worktree: string, { ours, theirs, 
   return { commit, conflicts }
 }
 
-/** Puts the worktree and its branch at a commit that is in `copy` already. */
-export async function moveTo(copy: string, worktree: string, commit: string): Promise<void> {
+/** Puts the worktree and its branch at a commit that is in `copy` already, and gives the one it was at. */
+export async function moveTo(copy: string, worktree: string, commit: string): Promise<string> {
   const gitDir = gitDirOf(copy, worktree)
   const place = `--git-dir=${gitDir}`
   await clearLocks(gitDir, place)
   restoreGitFile(copy, worktree)
-  const args = [place, `--work-tree=${worktree}`, ...SAFE_GIT.args, 'reset', '--quiet', '--hard', commit]
-  await promisify(execFile)('git', args, { cwd: worktree, env: { ...process.env, ...SAFE_GIT.env }, maxBuffer: 1 << 28 })
+  const before = await gitIn(copy, worktree, 'rev-parse', 'HEAD')
+  await gitIn(copy, worktree, 'reset', '--quiet', '--hard', commit)
+  return before
+}
+
+/** Deletes files that were never committed. Those that the repository ignores stay, such as its packages. */
+export async function clearAll(copy: string, worktree: string): Promise<void> {
+  await gitIn(copy, worktree, 'clean', '--quiet', '-ffd')
+}
+
+async function gitIn(copy: string, worktree: string, ...args: string[]): Promise<string> {
+  const place = [`--git-dir=${gitDirOf(copy, worktree)}`, `--work-tree=${worktree}`]
+  const { stdout } = await promisify(execFile)('git', [...place, ...SAFE_GIT.args, ...args], { cwd: worktree, env: { ...process.env, ...SAFE_GIT.env }, maxBuffer: 1 << 28 })
+  return stdout.trim()
 }
 
 /** The files that differ from the commit `since`, new and deleted ones too. */

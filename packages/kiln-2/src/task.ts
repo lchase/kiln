@@ -121,6 +121,13 @@ export interface ChangedFile {
   isTest: boolean
 }
 
+/** How much a change is, in files and lines. */
+export interface ChangeSize {
+  files: number
+  added: number
+  removed: number
+}
+
 export interface FileDiff {
   text: string
   /** It was too long to give all of it. */
@@ -256,8 +263,8 @@ export type TaskEvent =
   | { type: 'main.merged'; visit: string; commit: string; base: string; branch: string; conflicts?: string[] }
   /** You had a visit done again. Without `visit`, the task failed outside of any. */
   | { type: 'retried'; visit?: string; by: string; note?: string }
-  /** The visit's route was at its limit, and you raised it. */
-  | { type: 'rounds.added'; visit: string; rounds: number; by: string; note?: string }
+  /** The visit's route was at its limit, and you raised it. Without `visit`, it is the limit on rounds on the pull request. */
+  | { type: 'rounds.added'; visit?: string; rounds: number; by: string; note?: string }
   /** Not a draft where GitHub doesn't offer them. */
   | { type: 'pull_request.opened'; url: string; draft: boolean }
   /** Someone else changed the pull request's branch, and Kiln goes on from there. `commits` is missing when they rewrote
@@ -267,9 +274,12 @@ export type TaskEvent =
   | { type: 'pull_request.checked'; commit: string; checks: PullRequestCheck[] }
   /** Kiln works on the open pull request again, from this commit on. Its visits have names such as `round#1/fix#1`. */
   | { type: 'round.started'; round: number; commit: string }
-  /** `commit` is what the pull request has now. `stopped`: someone else changed the pull request meanwhile, so what the
-   * round did is dropped. `testChanges` is only about this round. */
-  | { type: 'round.finished'; round: number; commit: string; result: 'pushed' | 'unchanged' | 'stopped'; testChanges?: TestChanges }
+  /** `commit` is what the pull request has now. `stopped`: someone else changed the pull request meanwhile, or you took it
+   * over, so what the round did is dropped. `size` and `testChanges` are only about this round. */
+  | { type: 'round.finished'; round: number; commit: string; result: 'pushed' | 'unchanged' | 'stopped'; size?: ChangeSize; testChanges?: TestChanges }
+  /** You work on the pull request yourself. Kiln only looks at it until you hand it back. */
+  | { type: 'pull_request.taken_over'; by: string }
+  | { type: 'pull_request.handed_back'; by: string }
   | { type: 'pull_request.reviewed'; id: number; by: string; isBot?: true; verdict: 'approved' | 'changes requested' | 'commented'; text: string; url: string }
   /** With `file`, it is about a line of the change. `replyTo` is the comment that it answers. */
   | { type: 'pull_request.commented'; id: number; by: string; isBot?: true; text: string; url: string; file?: string; line?: number; replyTo?: number }
@@ -314,9 +324,9 @@ export interface Help {
   canRetry: boolean
   /** False when the stages are done, and only the pull request is missing. */
   hasNextAgent: boolean
-  /** Only when it is stuck at a limit. */
+  /** Only when it is stuck at a limit, of a route or of its pull request. */
   canAddRounds: boolean
-  /** Its pull request is open, and trying again starts a round on it. */
+  /** Its pull request is open, and trying again or adding rounds starts one on it. */
   startsRound?: true
 }
 
@@ -455,6 +465,17 @@ export function openRound(history: HistoryEntry[]): RoundStarted | undefined {
   const last = history.findLast((entry) => entry.type === 'round.started' || entry.type === 'round.finished')
   return last?.type === 'round.started' ? last : undefined
 }
+
+/** The task's reason while you have its pull request. */
+export const TAKEN_OVER = 'You took over the pull request. Kiln leaves its branch and comments alone until you hand it back.'
+
+/** Whether you work on the pull request yourself now. */
+export function isTakenOver(history: HistoryEntry[]): boolean {
+  return history.findLast(({ type }) => type === 'pull_request.taken_over' || type === 'pull_request.handed_back')?.type === 'pull_request.taken_over'
+}
+
+/** GitHub's checks that failed because of this change, as far as Kiln knows. */
+export const ownFailures = (checks: PullRequestCheck[]): PullRequestCheck[] => checks.filter(({ result, alsoOnMain }) => result === 'failed' && !alsoOnMain)
 
 /** How GitHub's checks went the last time that all had ended, before `position`. */
 export function pullRequestChecks(history: HistoryEntry[], position = Infinity): PullRequestCheck[] {

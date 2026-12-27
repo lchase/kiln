@@ -37,6 +37,8 @@ const ROUND_ENTRY = objectOf('reason', ['checks_failed'])
 
 /** What the names of a round's visits start with, such as `round#1/fix#1`. */
 export const ROUND = 'round'
+/** How many rounds one pull request gets, unless the factory says otherwise. */
+const MAX_ROUNDS = 4
 
 // These shapes are certain once `factory.yaml` has passed the spec's schema.
 type RawEdges = string | { stage: string; when: string; 'x-kiln'?: unknown }[]
@@ -59,6 +61,7 @@ interface RawStage extends Partial<RawScope> {
 export interface BlueprintResult {
   workflow: Group
   round?: Group
+  maxRounds?: number
   problems: Problem[]
   notYet: Problem[]
   /** Where an `x-kiln` key was expected and read. */
@@ -76,7 +79,7 @@ export function readBlueprint(source: YamlSource, files: FactoryFiles, workers: 
   const at = ['x-kiln']
   kilnKeys.push(at)
   const mistakes = checkSchema('additions', source, source.value['x-kiln'], at)
-  const raw = (source.value['x-kiln'] as { round: RawScope & { extends?: unknown } } | null)?.round
+  const { round: raw, maxRounds = MAX_ROUNDS } = (source.value['x-kiln'] ?? {}) as { round?: RawScope & { extends?: unknown }; maxRounds?: number }
   if (mistakes.length === 0) mistakes.push(...checkSchema('blueprint', source, raw, [...at, ROUND]))
   problems.push(...mistakes)
   if (mistakes.length > 0 || !raw) return { workflow, problems, notYet, kilnKeys }
@@ -87,7 +90,7 @@ export function readBlueprint(source: YamlSource, files: FactoryFiles, workers: 
   if (Object.hasOwn(blueprint.stages, ROUND)) problems.push(source.problem(['blueprint', 'stages', ROUND], 'needs another name, because the factory has rounds under x-kiln'))
   const rounds = new BlueprintReader(source, files, workers, allSkillsKnown, reader.outputs)
   const round = rounds.read(raw, [...at, ROUND], ROUND_ENTRY)
-  return { workflow, round, problems: [...problems, ...rounds.problems], notYet: [...notYet, ...rounds.notYet], kilnKeys: [...kilnKeys, ...rounds.kilnKeys] }
+  return { workflow, round, maxRounds, problems: [...problems, ...rounds.problems], notYet: [...notYet, ...rounds.notYet], kilnKeys: [...kilnKeys, ...rounds.kilnKeys] }
 }
 
 class BlueprintReader {

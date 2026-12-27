@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { HistoryEntry, StageSummary, Task, TaskDetails, TaskSummary } from '../../src/task.js'
-import { costLabel, describeEntry, durationLabel, filesOf, isPicture, eventsOf, listLabel, mainLabel, openApproval, openQuestion, outputsOf, pathOf, pullRequestLabel, sizeLabel, sourceLabel, stepToShow, tabIn, totals, triesOf, visitLabel, waitLabel, whenLabel, whyClosed, openTicket, ranWith, historyLines, phaseLabel, reasonParts, splitTasks } from '../../ui/lib/task-view.js'
+import { costLabel, describeEntry, durationLabel, filesOf, isPicture, eventsOf, listLabel, mainLabel, openApproval, openQuestion, outputsOf, pathOf, roundsOf, pullRequestLabel, sizeLabel, sourceLabel, stepToShow, tabIn, totals, triesOf, visitLabel, waitLabel, whenLabel, whyClosed, openTicket, ranWith, historyLines, phaseLabel, reasonParts, splitTasks } from '../../ui/lib/task-view.js'
 
 const NOW = new Date(2026, 11, 23, 14, 30)
 const at = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000).toISOString()
@@ -102,6 +102,27 @@ describe('pathOf', () => {
     expect(names('running', ...first)).toEqual(['Build', 'Round 1: Fix', 'Round 1: Look', 'Round 1: Fix, try 2', 'Round 1: Look'])
     expect(names('running', ...first, ends(1), starts(2), at('round#2/fix#1')).slice(3)).toEqual(['Round 1: Fix, try 2', 'Round 2: Fix', 'Round 2: Look'])
     expect(pathOf({ stages: [work('build')], round, history: [], task: { state: 'running' } as Task }, NOW)).toHaveLength(1)
+  })
+
+  it('says what each round was for, what it changed and what came of it', () => {
+    const checked = (commit: string, ...failed: string[]) =>
+      entry({ type: 'pull_request.checked', commit, checks: [{ name: 'build', result: 'passed' }, ...failed.map((name) => ({ name, result: 'failed' as const }))] })
+    const history = [
+      checked('a', 'test'), entry({ type: 'round.started', round: 1, commit: 'a' }),
+      entry({ type: 'visit.finished', visit: 'round#1/fix#1', output: {}, commit: 'b' }), entry({ type: 'visit.finished', visit: 'round#1/look#1', output: {} }),
+      entry({ type: 'round.finished', round: 1, commit: 'b', result: 'pushed', size: { files: 2, added: 5, removed: 1 } }),
+      checked('b', 'lint'), entry({ type: 'rounds.added', rounds: 1, by: 'lawrence', note: 'Try harder.' }), entry({ type: 'round.started', round: 2, commit: 'b' }),
+    ].map((each, position) => ({ ...each, position }))
+    const rounds = (state: Task['state'], ...more: HistoryEntry[]) =>
+      roundsOf({ task: { state, pullRequest: 'https://github.com/a/b/pull/1' } as Task, history: [...history, ...more.map((each, index) => ({ ...each, position: 100 + index }))] })
+
+    expect(rounds('running')).toMatchObject([
+      { round: 1, reason: 'test failed', change: 'Commit b: 2 files, +5 −1.', link: 'https://github.com/a/b/compare/a...b', result: '1 check failed: lint. 1 passed.', visit: 'round#1/fix#1' },
+      { round: 2, reason: 'lint failed', note: 'Try harder.', change: 'Nothing was pushed.', result: "It isn't done yet." },
+    ])
+    expect(rounds('stuck')[1]).toMatchObject({ result: 'It stopped before it was done.' })
+    expect(rounds('stuck', entry({ type: 'round.finished', round: 2, commit: 'b', result: 'unchanged' }))[1]).toMatchObject({ result: 'It changed nothing.' })
+    expect(rounds('in_review', entry({ type: 'round.finished', round: 2, commit: 'c', result: 'pushed' }))[1]).toMatchObject({ change: 'Commit c.', result: "GitHub's checks haven't ended yet." })
   })
 
   it('shows every round, and what still lies ahead', () => {

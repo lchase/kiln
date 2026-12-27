@@ -310,13 +310,26 @@ no rounds.
 | A check also fails on the main branch | Leaves it alone. The task's page says so |
 | Kiln can't find out why a check failed, such as one that was cancelled or gives no log | Comes to your Inbox with its link, unless there is another failure to fix first |
 | A round changed nothing | Comes to your Inbox with the checks that still fail |
-| Checks still fail after 4 rounds | Comes to your Inbox. Each round after that is your choice |
+| Every check that fails did so in the same way before an earlier round | Comes to your Inbox, because another round may not help |
+| Checks still fail after 4 rounds, or as many as [the factory allows](FACTORY.md#rounds-on-the-pull-request) | Comes to your Inbox |
 | A round removes or skips tests, or changes how they run | Pushes it, and shows a warning with the lines on the task's page |
 | You push to the branch during a round | Drops the round and goes on from your commit. Kiln never overwrites a commit that it doesn't know |
 | The pull request is merged or closed during a round | Stops the round and ends the task |
 
-- In the Inbox, *Start a round* has an agent try anyway. Say in the note what you know. You can also push a fix yourself, or run
-  the check again on GitHub: once it passes, the task is back in review.
+To compare two failures, Kiln leaves out what changes on every run: times, commits, line numbers and how many tests passed. A
+check without a log can't be compared, so only the limit stops its rounds.
+
+In the Inbox you see each round's reason, change and result. You can:
+
+- **Start a round** all the same. Say in the note what you know. At the limit, you choose how many more rounds the pull request gets.
+- **Take over**, and work on the pull request yourself. Kiln drops a round that is running, and leaves the branch and the comments
+  alone. It still notes what happens on GitHub, and finishes the task when you merge. *Hand back to Kiln* on the task's page has
+  it go on from your last commit. You can take over at any time while the pull request is open, not only when Kiln asks.
+- **End the task**. The pull request stays open.
+
+If you run the check again on GitHub and it passes, the task goes back to review by itself. A script takes over with an empty
+`{}` sent to `/api/tasks/1/take-over`, and hands back with `/api/tasks/1/hand-back`.
+
 - A log can hold text from anyone, so agents are told to use it only to find out what failed. They still have no access to GitHub.
   Passwords and tokens are taken out first, as everywhere in Kiln.
 - For the checks of other apps, such as code scanners, Kiln reads their report on GitHub instead of a log.

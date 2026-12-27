@@ -12,8 +12,14 @@
         "round": {
           "description": "What a task goes through when its open pull request needs more work. It is written like `blueprint`. Kiln pushes what comes out.",
           "type": "object"
+        },
+        "maxRounds": {
+          "description": "How many rounds one pull request gets, for whatever reason, before it comes to you. 4 without it.",
+          "type": "integer",
+          "minimum": 1
         }
-      }
+      },
+      "dependentRequired": { "maxRounds": ["round"] }
     },
     "repository": {
       "description": "On an entry of `repositories` in factory.yaml: what work on this repository needs.",

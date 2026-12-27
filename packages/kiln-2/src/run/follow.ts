@@ -1,8 +1,9 @@
 import { type Answers, type GitHubApi, orNone } from '../github.js'
 import { SourceDownError } from '../sources/source.js'
-import { isFinal, openRound, type FollowInfo, type HistoryEntry, type PullRequestCheck, type Task, type TaskChange, type TaskEvent, type TaskStore } from '../store.js'
+import { isFinal, isTakenOver, openRound, ownFailures, type FollowInfo, type HistoryEntry, type PullRequestCheck, type Task, type TaskChange, type TaskEvent, type TaskStore } from '../store.js'
 import { findChecks, lookIntoFailures, type FoundCheck } from './pull-request-checks.js'
 import { lastCommit } from './pull-request.js'
+import { countRounds, haveComeBack } from './rounds.js'
 
 const CHECK_EVERY_MS = 60_000
 /** While little of GitHub's limit is left, so that opening pull requests still works. */
@@ -12,8 +13,6 @@ const DAY_MS = 24 * 60 * 60 * 1000
 const SETTLED_MS = 5000
 /** How long GitHub can still show the commit from before a push. */
 const LAG_MS = 2 * 60_000
-/** How many rounds a pull request gets before it comes to you. You can allow more, one at a time. */
-export const MAX_ROUNDS = 4
 
 /** The parts of GitHub's answers that Kiln uses. */
 interface User {
@@ -52,9 +51,9 @@ export interface FollowerOptions {
   store: TaskStore
   github: GitHubApi
   /** Moves the task to what its pull request has now. Undefined when it is there already. */
-  takeOver: (task: Task, pull: number, signal: AbortSignal) => Promise<TaskChange | undefined>
-  /** Whether the task's factory says what a round on the pull request goes through. */
-  hasRounds: (task: Task) => boolean
+  catchUp: (task: Task, pull: number, signal: AbortSignal) => Promise<TaskChange | undefined>
+  /** How many rounds the task's factory allows. Undefined when it doesn't say what one goes through. */
+  maxRounds: (task: Task) => number | undefined
   /** Ends this round and all that runs for it, and saves this change with it. */
   stopRound: (task: Task, round: number, change: TaskChange) => Promise<void>
   /** Called after a task was queued for a round. */
@@ -156,7 +155,7 @@ export class Follower {
   }
 
   async #lookAt(task: Task, known: Known, signal: AbortSignal): Promise<void> {
-    const { github, store, takeOver, stopRound, hasRounds, onQueued } = this.#opts
+    const { github, store, catchUp, stopRound, maxRounds, onQueued } = this.#opts
     const pull = pullNumber(task)
     const repo = `/repos/${task.repo}`
     const found = await orNone(github.ask<PullRequest>(`${repo}/pulls/${pull}`, signal, { known: known.answers }))
@@ -188,15 +187,15 @@ export class Follower {
     } else if (isBeforePush(history, head)) return
 
     if (head !== lastCommit(store.history(task.id), task)) {
-      const change = await takeOver(task, pull, signal)
-      if (change) this.#record(task, () => ({ ...change, state: 'in_review' }), signal)
+      const change = await catchUp(task, pull, signal)
+      if (change) this.#record(task, (now) => (isTakenOver(now) ? change : { ...change, state: 'in_review' }), signal)
     }
     const checks = await this.#endedChecks(task.repo, head, known, signal)
     if (!checks || !isNews(store.history(task.id), head, checks)) return
-    const isWorkedOn = hasRounds(task)
-    const kept = isWorkedOn ? await lookIntoFailures(github, task.repo, checks, found.base.ref, signal) : checks.flatMap(({ name, result, url }) => (result ? [{ name, result, url }] : []))
+    const max = maxRounds(task)
+    const kept = max !== undefined ? await lookIntoFailures(github, task.repo, checks, found.base.ref, signal) : checks.flatMap(({ name, result, url }) => (result ? [{ name, result, url }] : []))
     this.#record(task, (now) => {
-      const { events = [], ...change } = isWorkedOn ? react(now, head, kept) : {}
+      const { events = [], ...change } = max !== undefined && !isTakenOver(now) ? react(now, head, kept, max) : {}
       return { ...change, events: [{ type: 'pull_request.checked', commit: head, checks: kept }, ...events] }
     }, signal)
     onQueued()
@@ -253,9 +252,9 @@ export class Follower {
 }
 
 /** What to do about checks that have all ended: nothing, a round, or to tell you. */
-function react(history: HistoryEntry[], commit: string, checks: PullRequestCheck[]): TaskChange {
+function react(history: HistoryEntry[], commit: string, checks: PullRequestCheck[], maxRounds: number): TaskChange {
   const failed = checks.filter(({ result }) => result === 'failed')
-  const ours = failed.filter(({ alsoOnMain }) => !alsoOnMain)
+  const ours = ownFailures(checks)
   if (failed.length === 0) return { state: 'in_review' }
   if (ours.length === 0) {
     const [fails, it] = failed.length === 1 ? ['fails', 'it'] : ['fail', 'them']
@@ -264,9 +263,13 @@ function react(history: HistoryEntry[], commit: string, checks: PullRequestCheck
   if (ours.every(({ log }) => log === undefined)) {
     return { state: 'stuck', reason: ours.map(({ name, problem, url }) => [`Kiln can't find out why GitHub's check "${name}" failed.`, problem, url].filter(Boolean).join(' ')).join('\n') }
   }
-  const count = history.filter(({ type }) => type === 'round.started').length
-  if (count >= MAX_ROUNDS) {
-    return { state: 'stuck', reason: `Kiln worked on this pull request in ${count} rounds, which is the limit, and ${ours.length === 1 ? 'this check still fails' : 'these checks still fail'}: ${namesOf(ours)}` }
+  const { count, limit } = countRounds(history, maxRounds)
+  if (count >= limit) {
+    return { state: 'stuck', reason: `Kiln worked on this pull request in ${count === 1 ? '1 round' : `${count} rounds`}, which is the limit, and ${ours.length === 1 ? 'this check fails' : 'these checks fail'}: ${namesOf(ours)}` }
+  }
+  // Rounds that you allowed on top are yours to use up.
+  if (limit === maxRounds && haveComeBack(ours, history)) {
+    return { state: 'stuck', reason: `${ours.length === 1 ? 'This check fails' : 'These checks fail'} in the same way as before Kiln worked on ${ours.length === 1 ? 'it' : 'them'}, so another round may not help: ${namesOf(ours)}` }
   }
   return { state: 'queued', events: [{ type: 'round.started', round: count + 1, commit }] }
 }
@@ -305,8 +308,8 @@ const said = ({ id, user, body, html_url: url }: Comment) => ({
 
 const resultsOf = (commit: string, checks: Pick<FoundCheck, 'name' | 'result'>[]) => JSON.stringify([commit, checks.map(({ name, result }) => [name, result])])
 
-/** Whether these results differ from the last ones in the history. */
+/** Whether these results differ from the last ones in the history. After you handed it back, Kiln has to look at them anew. */
 function isNews(history: HistoryEntry[], commit: string, checks: FoundCheck[]): boolean {
-  const last = history.findLast((entry) => entry.type === 'pull_request.checked')
+  const last = history.findLast((entry) => entry.type === 'pull_request.checked' || entry.type === 'pull_request.handed_back')
   return last?.type !== 'pull_request.checked' || resultsOf(last.commit, last.checks) !== resultsOf(commit, checks)
 }

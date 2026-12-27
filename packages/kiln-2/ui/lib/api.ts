@@ -26,6 +26,8 @@ export const acceptTicket = (id: number, ticket: { visit: string; note: string }
 export const fileUrl = (task: number, visit: string, name: string) => `/api/files?${new URLSearchParams({ task: String(task), visit, name })}`
 export const retryTask = (id: number, how: { position: number; note: string; rounds?: number }) => post(`tasks/${id}/retry`, how)
 export const cancelTask = (id: number) => post(`tasks/${id}/cancel`, {})
+export const takeOver = (id: number) => post(`tasks/${id}/take-over`, {})
+export const handBack = (id: number) => post(`tasks/${id}/hand-back`, {})
 
 export interface LiveTasks {
   /** Newest first. Undefined until Kiln has sent them. */

@@ -320,7 +320,7 @@ const hasCommit = (visit: string, history: HistoryEntry[]) =>
 /** Notes you gave when the task failed between visits. They are for the next one. */
 function looseNotes(history: HistoryEntry[]): string[] {
   const since = history.slice(history.findLastIndex((entry) => entry.type === 'visit.started') + 1)
-  return since.flatMap((entry) => (entry.type === 'retried' && !entry.visit && entry.note ? [entry.note] : []))
+  return since.flatMap((entry) => ((entry.type === 'retried' || entry.type === 'rounds.added') && !entry.visit && entry.note ? [entry.note] : []))
 }
 
 function failureOf(visit: string, history: HistoryEntry[]): string | undefined {

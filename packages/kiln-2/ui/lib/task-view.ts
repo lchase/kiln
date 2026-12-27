@@ -1,6 +1,6 @@
 // How tasks read on the page. No React in here, so tests can call it directly.
 import {
-  ANSWERED, checkLabel, openRound, isFinal, nameLabel, needsYou, type HistoryEntry, type MainNews, type PullRequestCheck, type SourceStatus, type StageFile, type StageSummary, type Task, type TaskDetails, type TaskState, type TaskSummary,
+  ANSWERED, checkLabel, openRound, isFinal, nameLabel, needsYou, ownFailures, pullRequestChecks, TAKEN_OVER, type HistoryEntry, type MainNews, type PullRequestCheck, type SourceStatus, type StageFile, type StageSummary, type Task, type TestChanges, type TaskDetails, type TaskState, type TaskSummary,
   type Usage, type VisitActivity,
   newTestsLabel,
 } from '../../src/task.js'
@@ -166,6 +166,7 @@ type Unready = Extract<HistoryEntry, { type: 'ticket.unready' }>
 type TicketMoved = Extract<HistoryEntry, { type: 'ticket.changed' | 'ticket.accepted' }>
 type Opened = Extract<HistoryEntry, { type: 'approval.opened' }>
 type Answered = Extract<HistoryEntry, { type: 'approval.answered' }>
+type TakenOver = Extract<HistoryEntry, { type: 'pull_request.taken_over' }>
 type Helped = Extract<HistoryEntry, { type: 'retried' | 'rounds.added' }>
 
 /** The approval the task waits on. */
@@ -206,11 +207,12 @@ function waitsOn(task: Task, history: HistoryEntry[]): Opened | Asked | Unready 
 /** Why the task no longer waits, for a page that still shows its question. */
 export function whyClosed({ task, history }: Pick<TaskDetails, 'task' | 'history'>): string {
   const last = history.findLast(
-    (entry): entry is Answered | Replied | Helped | TicketMoved =>
-      ['approval.answered', 'question.answered', 'retried', 'rounds.added', 'ticket.changed', 'ticket.accepted'].includes(entry.type),
+    (entry): entry is Answered | Replied | Helped | TakenOver | TicketMoved =>
+      ['approval.answered', 'question.answered', 'retried', 'rounds.added', 'pull_request.taken_over', 'ticket.changed', 'ticket.accepted'].includes(entry.type),
   )
   if (!last || task.state === 'cancelled') return `This task is ${stateLabel(task.state).toLowerCase()}.`
   if (last.type === 'question.answered') return `${last.by} already answered this: ${last.answer}`
+  if (last.type === 'pull_request.taken_over') return `${last.by} took over the pull request.`
   if (last.type === 'ticket.changed') return 'The ticket was changed, so Kiln checks it again.'
   const did = last.type === 'ticket.accepted' ? 'sent on' : last.type === 'approval.answered' ? ANSWERED[last.answer] : last.type === 'retried' ? 'retried' : 'allowed more rounds for'
   return `${last.by} already ${did} this.${last.note ? ` Their note: ${last.note}` : ''}`
@@ -234,6 +236,62 @@ export function triesOf(history: HistoryEntry[], visit: string): Try[] {
     if (last && last.type !== 'visit.finished') return [{ visit: here, failure: last.reason }]
     return last ? [{ visit: here, outputs: outputsOf(inside) }] : []
   })
+}
+
+export interface RoundView {
+  round: number
+  reason: string
+  note?: string
+  change: string
+  /** Where GitHub shows the change. */
+  link?: string
+  result: string
+  /** The visit that says the most about it: the last one that changed something, or else the last one. */
+  visit?: string
+  testChanges?: TestChanges
+}
+
+/** The rounds on the pull request, oldest first. */
+export function roundsOf({ task, history }: Pick<TaskDetails, 'task' | 'history'>): RoundView[] {
+  return history.flatMap((started, index): RoundView[] => {
+    if (started.type !== 'round.started') return []
+    const { round, commit, position } = started
+    const failed = ownFailures(pullRequestChecks(history, position))
+    // You started it yourself, or allowed it.
+    const before = history[index - 1]
+    const helped = before?.type === 'retried' || before?.type === 'rounds.added' ? before : undefined
+    const finished = history.find((entry) => entry.type === 'round.finished' && entry.round === round)
+    const end = finished?.type === 'round.finished' ? finished : undefined
+    const visits = history.flatMap((entry) => (entry.type === 'visit.finished' && entry.visit.startsWith(`round#${round}/`) ? [entry] : []))
+    const isPushed = end?.result === 'pushed'
+    return [
+      {
+        round,
+        reason: failed.length > 0 ? `${failed.map(({ name }) => name).join(', ')} failed` : helped ? `${helped.by} asked for it` : 'Not known',
+        note: helped?.note,
+        change: isPushed ? changeLabel(end) : 'Nothing was pushed.',
+        link: isPushed ? `${task.pullRequest?.replace(/\/pull\/\d+$/, '')}/compare/${commit}...${end.commit}` : undefined,
+        result: roundResult(end, task, history),
+        visit: (visits.findLast((entry) => entry.commit !== undefined) ?? visits.at(-1))?.visit,
+        testChanges: end?.testChanges,
+      },
+    ]
+  })
+}
+
+type RoundFinished = Extract<HistoryEntry, { type: 'round.finished' }>
+
+const changeLabel = ({ commit, size }: RoundFinished) =>
+  `Commit ${commit.slice(0, 7)}${size ? `: ${size.files === 1 ? '1 file' : `${size.files} files`}, +${size.added} −${size.removed}` : ''}.`
+
+function roundResult(end: RoundFinished | undefined, { state }: Task, history: HistoryEntry[]): string {
+  if (!end) return isFinal(state) ? 'The task ended before it was done.' : needsYou(state) ? 'It stopped before it was done.' : "It isn't done yet."
+  if (end.result === 'unchanged') return 'It changed nothing.'
+  if (end.result === 'stopped') return 'It was dropped, because the pull request changed or was taken over.'
+  // Up to the next change, by whoever made it.
+  const next = history.find((entry) => entry.position > end.position && (entry.type === 'round.started' || entry.type === 'pull_request.pushed'))
+  const checked = history.findLast((entry) => entry.type === 'pull_request.checked' && entry.commit === end.commit && entry.position > end.position && entry.position < (next?.position ?? Infinity))
+  return checked?.type === 'pull_request.checked' ? pullRequestChecksLabel(checked.checks) : next ? 'It was changed again before the checks ended.' : "GitHub's checks haven't ended yet."
 }
 
 /** A visit without its counts, such as `delivery/build`. */
@@ -468,10 +526,14 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
     case 'round.started':
       return { who: 'Kiln', text: `Started round ${entry.round} on the pull request, from commit ${entry.commit.slice(0, 7)}.` }
     case 'round.finished': {
-      if (entry.result === 'stopped') return { who: 'Kiln', text: `Stopped round ${entry.round}, because the pull request changed or is over. What it did so far is dropped.` }
+      if (entry.result === 'stopped') return { who: 'Kiln', text: `Stopped round ${entry.round}. What it did so far is dropped.` }
       if (entry.result === 'unchanged') return { who: 'Kiln', text: `Round ${entry.round} changed nothing.` }
       return { who: 'Kiln', text: `Pushed round ${entry.round} as commit ${entry.commit.slice(0, 7)}.${entry.testChanges ? ' It touches how the change is tested.' : ''}` }
     }
+    case 'pull_request.taken_over':
+      return { who: entry.by, text: 'Took over the pull request. Kiln leaves its branch and comments alone.' }
+    case 'pull_request.handed_back':
+      return { who: entry.by, text: 'Handed the pull request back to Kiln.' }
     case 'pull_request.reviewed': {
       const did = { approved: 'Approved the pull request', 'changes requested': 'Asked for changes', commented: 'Reviewed the pull request' }[entry.verdict]
       return { who: entry.by, text: entry.text ? `${did}: ${shorten(entry.text)}` : `${did}.` }
@@ -487,7 +549,7 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
       return undefined
     case 'state': {
       // The pull request has a line of its own.
-      if ((entry.to === 'in_review' && !entry.reason) || (entry.from === 'in_review' && entry.to === 'done')) return undefined
+      if ((entry.to === 'in_review' && (!entry.reason || entry.reason === TAKEN_OVER)) || (entry.from === 'in_review' && entry.to === 'done')) return undefined
       if (entry.to === 'waiting' || entry.to === 'rejected' || entry.to === 'queued') return undefined
       // A failed stage has its own line. A failure outside any stage has only this one.
       const reason = entry.reason ? ` ${entry.reason}` : ''

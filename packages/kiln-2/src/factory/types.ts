@@ -16,6 +16,8 @@ export interface Factory {
   workflow?: Group
   /** What a task goes through when its open pull request needs more work. Without it, Kiln only takes note. */
   round?: Group
+  /** How many rounds one pull request gets before it comes to you. Set when there is a `round`. */
+  maxRounds?: number
   /** Valid parts of the spec that this factory uses and Kiln can't run yet. A task must not start while there are any. */
   notYet: Problem[]
 }

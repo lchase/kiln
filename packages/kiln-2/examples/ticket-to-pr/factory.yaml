@@ -106,6 +106,8 @@ blueprint:
 
 # A round on the open pull request, for when GitHub's checks fail there. Kiln pushes what comes out, without asking you.
 x-kiln:
+  # After this many rounds on one pull request, it comes to you.
+  maxRounds: 4
   round:
     worker: lead
     start: { to: fix }

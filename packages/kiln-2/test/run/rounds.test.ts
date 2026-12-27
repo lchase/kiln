@@ -4,11 +4,12 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { GitHubApi } from '../../src/github.js'
+import { haveComeBack } from '../../src/run/rounds.js'
 import { readJobLog } from '../../src/run/pull-request-checks.js'
 import { pushRound } from '../../src/run/pull-request.js'
 import { Repositories } from '../../src/run/repos.js'
 import type { RunnerOptions } from '../../src/run/runner.js'
-import type { HistoryEntry } from '../../src/store.js'
+import type { HistoryEntry, PullRequestCheck } from '../../src/store.js'
 import { copyExample } from '../factory/helpers.js'
 import { startFakeGitHub, type FakeCheck } from '../sources/fake-github.js'
 import { FAKE_YAK, REPO, setup, until } from './setup.js'
@@ -35,10 +36,10 @@ describe('a round on the pull request', () => {
   let repositories: Repositories
 
   /** The mock agent changes no files, so the repository's setup does it here. */
-  const begin = (commands = ['echo fixed > fixed.txt'], checks?: string[]) => {
+  const begin = (commands = ['echo fixed > fixed.txt'], checks?: string[], maxRounds?: number) => {
     const factory = copyExample('simple')
     factory.replace('factory.yaml', '  - { owner: your-name, name: your-repo }', `  - { owner: your-name, name: your-repo, x-kiln: ${JSON.stringify({ setup: commands, checks })} }`)
-    factory.replace('factory.yaml', 'blueprint:', `x-kiln: ${JSON.stringify({ round: ROUND })}\n\nblueprint:`)
+    factory.replace('factory.yaml', 'blueprint:', `x-kiln: ${JSON.stringify({ round: ROUND, maxRounds })}\n\nblueprint:`)
     k = setup({ fix: ['Fixed.'], look: ['Fine.'] }, {}, factory.root)
     rmSync(github.gitDir(REPO), { recursive: true, force: true })
     github.host(REPO, k.repo)
@@ -222,6 +223,112 @@ describe('a round on the pull request', () => {
     expect(task(other.id)).toMatchObject({ state: 'stuck', reason: expect.stringContaining('4 rounds, which is the limit') })
   }, 30_000)
 
+  it('stops at the limit that the factory gives, and goes on for as many rounds as you allow', async () => {
+    // Another change each time, and another failure.
+    beginAgain(['date +%s%N > fixed.txt'], undefined, 1)
+    const { id, branch, commit } = await inReview()
+    const failOn = (sha: string, number: number) => {
+      github.checks[sha] = [job(number, 'test')]
+      github.logs[number] = `Failure ${'x'.repeat(number)}`
+    }
+    failOn(commit, 1)
+    await look()
+    await runner.idle()
+    failOn(onGitHub(branch), 2)
+    await look()
+    expect(task(id)).toMatchObject({ state: 'stuck', reason: 'Kiln worked on this pull request in 1 round, which is the limit, and this check fails: test' })
+    expect(runner.helpFor(task(id))).toEqual({ canRetry: false, hasNextAgent: true, canAddRounds: true, startsRound: true })
+    const { position } = task(id)
+    expect(() => runner.retry(id, { position, by: 'lawrence' })).toThrow(/at its limit of rounds/)
+
+    // The mock agent's setup only runs once in a folder.
+    rmSync(path.join(k.home, 'tasks', String(id), 'setup'), { recursive: true })
+    runner.retry(id, { position, by: 'lawrence', note: 'Look at the date.', rounds: 2 })
+    await runner.idle()
+    expect(promptOf(id, 'round#2/fix#1')).toContain('Look at the date.')
+    expect(task(id).state).toBe('in_review')
+    // The same failure as before is no reason to stop now, because you allowed two.
+    rmSync(path.join(k.home, 'tasks', String(id), 'setup'), { recursive: true })
+    failOn(onGitHub(branch), 2)
+    await look()
+    await runner.idle()
+    failOn(onGitHub(branch), 4)
+    await look()
+    expect(found(id, 'round.started')).toHaveLength(3)
+    expect(task(id)).toMatchObject({ state: 'stuck', reason: expect.stringContaining('3 rounds, which is the limit') })
+  }, 60_000)
+
+  it('comes to you when a pushed fix leaves the same failure', async () => {
+    const { id, branch, commit } = await inReview()
+    github.checks[commit] = [job(1, 'test')]
+    github.logs[1] = LOG
+    await look()
+    await runner.idle()
+    github.checks[onGitHub(branch)] = [job(2, 'test')]
+    github.logs[2] = LOG.replaceAll('07:03', '08:15')
+    await look()
+    expect(task(id)).toMatchObject({ state: 'stuck', reason: 'This check fails in the same way as before Kiln worked on it, so another round may not help: test' })
+    expect(runner.helpFor(task(id))).toMatchObject({ canRetry: true, canAddRounds: false, startsRound: true })
+    expect(found(id, 'round.finished')).toMatchObject([{ size: { files: 1, added: 1, removed: 0 } }])
+  }, 30_000)
+
+  it('leaves the pull request alone while you have it, and goes on once you hand it back', async () => {
+    const { id, commit, branch } = await inReview()
+    expect(runner.handBack(id, 'lawrence')).toBe(false)
+    github.checks[commit] = [job(1, 'test')]
+    github.logs[1] = LOG
+    runner = k.newRunner({ ...options, command: FAKE_YAK, commandsHere: false })
+    await look()
+    await until(() => existsSync(path.join(k.worktree(id), 'child.pid')))
+    writeFileSync(path.join(k.worktree(id), 'half.txt'), 'not done\n')
+    expect(await Promise.all([runner.takeOver(id, 'lawrence'), runner.takeOver(id, 'lawrence')])).toEqual([true, true])
+    expect(task(id)).toMatchObject({ state: 'in_review', reason: expect.stringContaining('You took over') })
+    expect(found(id, 'round.finished', 'pull_request.taken_over')).toMatchObject([{ result: 'stopped', commit }, { by: 'lawrence' }])
+
+    // What you push is noted, and so is that it fails.
+    const yours = maria(branch)
+    yours.push()
+    github.checks[yours.commit] = [job(2, 'test')]
+    github.logs[2] = LOG
+    await look()
+    expect(found(id, 'pull_request.pushed')).toHaveLength(1)
+    expect(found(id, 'pull_request.checked')).toMatchObject([{ commit }, { commit: yours.commit }])
+    expect(task(id)).toMatchObject({ state: 'in_review', reason: expect.stringContaining('You took over') })
+    expect(onGitHub(branch)).toBe(yours.commit)
+
+    runner.close()
+    runner = k.newRunner(options)
+    await runner.follow()
+    expect(runner.handBack(id, 'lawrence')).toBe(true)
+    await look()
+    await runner.idle()
+    expect(found(id, 'round.started')).toMatchObject([{ round: 1 }, { round: 2, commit: yours.commit }])
+    expect(github.git(REPO, 'log', '--format=%P', '-1', branch)).toBe(yours.commit)
+    // Nothing of the round that was dropped.
+    expect(github.git(REPO, 'ls-tree', '--name-only', branch).split('\n')).toEqual(expect.arrayContaining(['fixed.txt', 'maria.txt']))
+    expect(github.git(REPO, 'ls-tree', '--name-only', branch)).not.toContain('half.txt')
+  }, 30_000)
+
+  it('starts a round without what a dropped one committed', async () => {
+    const { id, commit } = await inReview()
+    writeFileSync(path.join(k.worktree(id), 'dropped.txt'), 'dropped\n')
+    await repositories.commit(REPO, k.worktree(id), 'round 1')
+    writeFileSync(path.join(k.worktree(id), 'half.txt'), 'half\n')
+    expect(await repositories.reset(REPO, k.worktree(id), commit)).toBe(true)
+    expect(await repositories.changes(REPO, k.worktree(id), commit)).toEqual([])
+    expect(await repositories.reset(REPO, k.worktree(id), commit)).toBe(false)
+  })
+
+  it('finishes the task when you merge while you have it', async () => {
+    const { id, number } = await inReview()
+    expect(await runner.takeOver(id, 'lawrence')).toBe(true)
+    github.change(number, { state: 'closed', merged: true })
+    await runner.follow()
+    expect(task(id).state).toBe('done')
+    expect(await runner.takeOver(id, 'lawrence')).toBe(false)
+    expect(runner.handBack(id, 'lawrence')).toBe(false)
+  })
+
   it("runs the repository's own checks before it pushes", async () => {
     beginAgain(['echo fixed > fixed.txt'], ['test ! -f fixed.txt'])
     const { id, commit, branch } = await inReview()
@@ -336,4 +443,26 @@ describe('a round on the pull request', () => {
 it('reads a log without what comes after the error', () => {
   expect(readJobLog(LOG)).toBe('[group] Run npm test\nexpected 1 to be 2\n```\n[error] Process completed with exit code 1.')
   expect(readJobLog('2026-12-27T07:03:01.1Z one\r\n2026-12-27T07:03:01.1Z two')).toBe('one\ntwo')
+})
+
+describe('a failure that comes back', () => {
+  const check = (name: string, log?: string): PullRequestCheck => ({ name, result: 'failed', log })
+  const history = (...rounds: [PullRequestCheck[], 'pushed' | 'stopped'][]) =>
+    rounds.flatMap(([checks, result], index) => [{ type: 'pull_request.checked', commit: 'a', checks }, { type: 'round.started', round: index + 1, commit: 'a' }, { type: 'round.finished', round: index + 1, commit: 'b', result }])
+      .map((entry, position) => ({ ...entry, position, taskId: 1, at: '' }) as HistoryEntry)
+  const before = `HEAD is now at 1a2b3c4 Merge ${'a1'.repeat(20)}\n12 passed (13)\nsrc/a.ts:10:5 expected 1 to be 2`
+  const after = `HEAD is now at 9f8e7d6 Merge ${'b2'.repeat(20)}\n14 passed (15)\nsrc/a.ts:12:5 expected 1 to be 2`
+
+  it('is the same with other commits, lines and counts', () => {
+    expect(haveComeBack([check('test', after)], history([[check('test', before)], 'pushed']))).toBe(true)
+    expect(haveComeBack([check('test', after.replace('to be 2', 'to be 3'))], history([[check('test', before)], 'pushed']))).toBe(false)
+  })
+  it('also counts when another round lies between', () => {
+    expect(haveComeBack([check('test', 'A')], history([[check('test', 'A')], 'pushed'], [[check('lint', 'B')], 'pushed']))).toBe(true)
+  })
+  it('needs a round that was pushed, a log, and nothing new next to it', () => {
+    expect(haveComeBack([check('test', 'A')], history([[check('test', 'A')], 'stopped']))).toBe(false)
+    expect(haveComeBack([check('test')], history([[check('test')], 'pushed']))).toBe(false)
+    expect(haveComeBack([check('test', 'A'), check('lint', 'B')], history([[check('test', 'A')], 'pushed']))).toBe(false)
+  })
 })

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { CheckIcon, CircleDotIcon, CircleIcon, LoaderCircleIcon, XIcon, type LucideIcon } from 'lucide-react'
-import { isFinal, needsHelp, openRound, pullRequestChecks, type HistoryEntry, type Task, type TaskDetails, type TaskSummary } from '../../src/task.js'
+import { isFinal, isTakenOver, needsHelp, openRound, pullRequestChecks, type HistoryEntry, type Task, type TaskDetails, type TaskSummary } from '../../src/task.js'
 import { allStages, sourcesFor } from '../../src/review.js'
 import { LiveActivity, PastActivity } from '@/components/activity'
 import { AnswerForm } from '@/components/answer-form'
@@ -15,6 +15,7 @@ import { Reason } from '@/components/reason'
 import { ReplyForm } from '@/components/reply-form'
 import { StageFiles } from '@/components/stage-files'
 import { StageOutput } from '@/components/stage-output'
+import { TakeOverButton } from '@/components/take-over-button'
 import { TicketForm } from '@/components/ticket-form'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -47,7 +48,16 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
         above={
           <BackLink />
         }
-        actions={!isFinal(summary.state) && !data?.help && <CancelButton id={summary.id} isInReview={summary.pullRequest !== undefined} />}
+        actions={
+          !isFinal(summary.state) &&
+          !data?.help && (
+            <>
+              <CancelButton id={summary.id} isInReview={summary.pullRequest !== undefined} />
+              {/* Without rounds, Kiln leaves it alone anyway. */}
+              {summary.pullRequest && data?.round && <TakeOverButton id={summary.id} isTakenOver={isTakenOver(data.history)} />}
+            </>
+          )
+        }
       >
         <Badge variant={stateTone(summary.state)}>
           {stateLabel(summary.state)}
@@ -70,7 +80,8 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
       </PageHeader>
       <Outcome task={summary} />
       {summary.state === 'in_review' && <InReview task={summary} history={data?.history ?? []} now={now} />}
-      {data && <TestsInRounds history={data.history} />}
+      {/* The rounds below the reason show it too, when it needs help. */}
+      {data && !data.help && <TestsInRounds history={data.history} />}
       {approval && isReview && <ReviewCard key={approval.visit} details={data} approval={approval} picked={picked} />}
       {approval && !isReview && (
         <Card>
@@ -138,9 +149,10 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
 function InReview({ task: { id, reason }, history, now }: { task: TaskSummary; history: HistoryEntry[]; now: Date }) {
   const { data } = useFollowInfo(id)
   const checks = pullRequestChecks(history)
+  const isYours = isTakenOver(history)
   return (
     <Alert variant={data?.problem ? 'destructive' : reason ? 'changes' : 'default'}>
-      <AlertTitle>{data?.problem ? "Kiln can't follow the pull request now" : 'The pull request is open'}</AlertTitle>
+      <AlertTitle>{data?.problem ? "Kiln can't follow the pull request now" : isYours ? 'You have the pull request' : 'The pull request is open'}</AlertTitle>
       <AlertDescription>
         {data?.problem && <p>{data.problem} It tries again by itself.</p>}
         {reason && (
