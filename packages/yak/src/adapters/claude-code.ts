@@ -5,6 +5,7 @@ import {
   type Options,
   type SDKMessage,
   type SDKResultError,
+  type SDKResultSuccess,
 } from '@anthropic-ai/claude-agent-sdk'
 import type { StepFailure } from '../ir/types.js'
 import { AgentStepFailedError } from '../steps/agent.js'
@@ -96,7 +97,12 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     private readonly skills?: readonly string[],
     /** Offers them as a plugin with this name, and no other skills. */
     private readonly skillPlugin?: string,
+    /** How many agents this one may have at work at a time. */
+    private readonly maxSubagents?: number,
   ) {}
+
+  /** What each session had used at the end of its last call. A resumed one goes on counting from there. */
+  readonly #counted = new Map<string, { input: number; output: number }>()
 
   async run(req: AgentAdapterRequest): Promise<AgentAdapterResponse> {
     const abortController = new AbortController()
@@ -139,6 +145,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
           ? { additionalDirectories: skills.additionalDirectories }
           : {}),
         ...(plugin ? { plugins: plugin.plugins, skills: plugin.names } : {}),
+        ...(this.maxSubagents !== undefined ? { settings: { env: subagentEnv(this.maxSubagents) } } : {}),
         // Substitutes the provider's isolated spawn for the SDK's default local one.
         ...(sandbox ? { spawnClaudeCodeProcess: (o) => sandbox!.spawn(o) } : {}),
       }
@@ -206,7 +213,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
         return {
           output: result.structured_output ?? result.result,
           sessionId: result.session_id,
-          tokens: { input: result.usage.input_tokens, output: result.usage.output_tokens },
+          tokens: this.#tokensOf(result),
           ...(usd !== undefined ? { usd } : {}),
           filesChanged: [...filesChanged].sort(),
           stopReason: 'complete',
@@ -217,6 +224,31 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     } finally {
       skills.cleanup()
     }
+  }
+
+  /** `usage` covers the main agent only, so with subagents the totals per model are added up. */
+  #tokensOf(result: SDKResultSuccess): { input: number; output: number } {
+    if (this.maxSubagents === undefined) return { input: result.usage.input_tokens, output: result.usage.output_tokens }
+    const total = { input: 0, output: 0 }
+    for (const { inputTokens, outputTokens } of Object.values(result.modelUsage)) {
+      total.input += inputTokens
+      total.output += outputTokens
+    }
+    const before = this.#counted.get(result.session_id)
+    this.#counted.set(result.session_id, total)
+    return before && total.output >= before.output ? { input: total.input - before.input, output: total.output - before.output } : total
+  }
+}
+
+/**
+ * Passed as settings, because no sandbox forwards the environment. Without
+ * background tasks the CLI holds the turn until every subagent has reported.
+ */
+function subagentEnv(max: number): Record<string, string> {
+  return {
+    CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: String(max),
+    CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: '1',
+    CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1',
   }
 }
 

@@ -246,6 +246,12 @@ describe('ranWith', () => {
     ])
   })
 
+  it('says how many agents a visit started itself', () => {
+    const agent = { models: ['opus'], claudeCode: '2.1.0', helpers: { count: 6, models: ['sonnet'] } }
+    const [group] = ranWith([started('review#1', '0.12.0'), entry({ type: 'visit.finished', visit: 'review#1', output: {}, agent })])
+    expect(group?.visits).toEqual([{ visit: 'review#1', models: 'opus, with 6 agents that it started (also used sonnet)' }])
+  })
+
   it('leaves out visits from before this was recorded', () => {
     expect(ranWith([started('plan#1'), entry({ type: 'visit.finished', visit: 'plan#1', output: {} })])).toEqual([])
   })

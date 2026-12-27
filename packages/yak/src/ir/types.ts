@@ -61,6 +61,13 @@ export interface AgentStep extends BaseStep {
    * the others.
    */
   skillPlugin?: string
+  /**
+   * Lets the agent start others with the `Task` tool, at most this many at a
+   * time. They can't start more themselves, and the agent waits for them, so
+   * none is cut off when it answers. `tokens` then counts them too. Needs
+   * `Task` in `tools`.
+   */
+  maxSubagents?: number
 }
 
 export interface CommandStep extends BaseStep {

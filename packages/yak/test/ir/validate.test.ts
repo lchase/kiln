@@ -282,6 +282,11 @@ describe('validateWorkflow', () => {
       const wf = workflow([agent({ id: 'a', tools: ['Read'], skills: ['widget'] })])
       await expect(validateWorkflow(wf)).rejects.toThrow(/step "a": skills lists 1 skill\(s\) but tools does not include "Skill"/)
     })
+
+    it('fails when maxSubagents is set and tools leaves out Task', async () => {
+      const wf = workflow([agent({ id: 'a', tools: ['Read'], maxSubagents: 2 })])
+      await expect(validateWorkflow(wf)).rejects.toThrow(/step "a": maxSubagents is set but tools does not include "Task"/)
+    })
   })
 
   describe('agent step schema keys', () => {

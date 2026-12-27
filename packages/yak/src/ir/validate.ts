@@ -60,6 +60,7 @@ export async function validateWorkflow(
   checkExitCodeReads(workflow.steps, producerOf)
   checkAgentToolNames(flatSteps)
   checkAgentSkills(flatSteps)
+  checkSubagents(flatSteps)
   await checkAgentSchemaKeys(flatSteps, cwd)
   await checkAgentPromptPlaceholders(flatSteps, cwd)
   checkSessionChainDepth(flatSteps)
@@ -311,6 +312,13 @@ function checkAgentSkills(steps: Step[]): void {
         `step "${step.id}": skills lists ${step.skills.length} skill(s) but tools does not include "Skill", so none could be used`,
       )
     }
+  }
+}
+
+function checkSubagents(steps: Step[]): void {
+  for (const step of steps) {
+    if (step.kind !== 'agent' || step.maxSubagents === undefined || step.tools === undefined || step.tools.includes('Task')) continue
+    throw new WorkflowValidationError(`step "${step.id}": maxSubagents is set but tools does not include "Task", so none could be started`)
   }
 }
 

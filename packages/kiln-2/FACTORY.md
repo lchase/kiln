@@ -87,7 +87,9 @@ x-kiln:
 - Kiln fetches a commit once, with your own git login. A skill that it can't find is a mistake, like any other in the
   factory.
 - A task keeps the skills that it started with, and no longer needs the other repository.
-- Kiln's rules come first. A skill can't commit, push or start other agents, even if it says so.
+- An agent with skills can start others, as many skills do to keep their work apart or to be faster. At most 8 run at a
+  time, in the same sandbox, and they can't start more. The stage waits for them, and its cost includes theirs.
+- Kiln's rules come first. A skill can't commit or push, even if it says so.
 
 ## Checking the ticket
 
