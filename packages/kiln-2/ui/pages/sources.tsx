@@ -1,4 +1,5 @@
 import { PROGRESS, type SourceStatus, type StatusUpdatesInfo } from '../../src/task.js'
+import { Loading } from '@/components/loading'
 import { PageHeader } from '@/components/page-header'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -17,6 +18,7 @@ export function SourcesPage({ data, error }: Loaded<{ sources: SourceStatus[] }>
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
+      {!data && !error && <Loading />}
       {data?.sources.length === 0 && (
         <Empty className="border">
           <EmptyHeader>

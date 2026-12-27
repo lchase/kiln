@@ -72,6 +72,9 @@ export function durationLabel(ms: number): string {
   return hours < 24 ? `${hours}h ${minutes % 60}m` : `${Math.floor(hours / 24)}d ${hours % 24}h`
 }
 
+/** How long something has waited. Seconds would only be restless. */
+export const waitLabel = (ms: number) => (ms < 60_000 ? 'under a minute' : durationLabel(ms).replace(/ \d+s$/, ''))
+
 export interface Totals {
   running: number
   queued: number

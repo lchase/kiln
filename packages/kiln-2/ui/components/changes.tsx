@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react'
 import type { ChangedFile, TaskChanges } from '../../src/task.js'
 import type { Finding } from '../../src/review.js'
+import { Fold } from '@/components/fold'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import { useDiff } from '@/lib/api'
 import { linesOf, type DiffLine } from '@/lib/diff-view'
 import { cn } from '@/lib/utils'
@@ -20,23 +22,28 @@ export function Changes({ taskId, version, changes, findings }: { taskId: number
 }
 
 function FileChange({ taskId, version, file, startsOpen, findings }: { taskId: number; version: number; file: ChangedFile; startsOpen: boolean; findings: Finding[] }) {
-  const [isOpen, setOpen] = useState(startsOpen)
   return (
     <li className="min-w-0">
-      <details open={isOpen} onToggle={(event) => setOpen(event.currentTarget.open)} className="rounded-md border">
-        <summary className="cursor-pointer px-3 py-2 text-sm wrap-anywhere">
-          <span className="font-mono text-xs">
-            {file.before && `${file.before} → `}
-            {file.name}
-          </span>{' '}
-          <span className="font-mono text-xs whitespace-nowrap">
-            <span className="text-pass">+{file.added}</span> <span className="text-destructive">−{file.removed}</span>
-          </span>{' '}
-          {file.status !== 'changed' && <Badge>{file.status}</Badge>} {file.isTest && <Badge>test</Badge>}{' '}
-          {findings.length > 0 && <Badge variant="changes">{findings.length === 1 ? '1 finding' : `${findings.length} findings`}</Badge>}
-        </summary>
-        {isOpen && <Lines isBinary={file.isBinary} taskId={taskId} version={version} name={file.name} findings={findings} />}
-      </details>
+      <Fold
+        isFramed
+        startsOpen={startsOpen}
+        title={
+          <>
+            <span className="font-mono text-xs">
+              {file.before && `${file.before} → `}
+              {file.name}
+            </span>
+            <span className="font-mono text-xs whitespace-nowrap">
+              <span className="text-pass">+{file.added}</span> <span className="text-destructive">−{file.removed}</span>
+            </span>
+            {file.status !== 'changed' && <Badge>{file.status}</Badge>}
+            {file.isTest && <Badge>test</Badge>}
+            {findings.length > 0 && <Badge variant="changes">{findings.length === 1 ? '1 finding' : `${findings.length} findings`}</Badge>}
+          </>
+        }
+      >
+        <Lines isBinary={file.isBinary} taskId={taskId} version={version} name={file.name} findings={findings} />
+      </Fold>
     </li>
   )
 }
@@ -57,7 +64,13 @@ function Lines({ taskId, version, name, isBinary, findings }: { isBinary?: boole
       </Alert>
     )
   }
-  if (!data) return <p className="border-t px-3 py-2 text-sm text-muted-foreground">Loading…</p>
+  if (!data) {
+    return (
+      <div role="status" aria-label="Loading" className="border-t p-3">
+        <Skeleton className="h-16 w-full" />
+      </div>
+    )
+  }
   if (lines.length === 0) return <p className="border-t px-3 py-2 text-sm text-muted-foreground">{isBinary ? "This file isn't text." : 'No line changed.'}</p>
   const shown = showsAll ? lines : lines.slice(0, AT_FIRST)
   const isInside = (finding: Finding) => shown.some(({ line }) => line !== undefined && line === finding.line)

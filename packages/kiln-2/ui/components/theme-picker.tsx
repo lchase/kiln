@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react'
 import { Field, FieldLabel } from '@/components/ui/field'
-import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { applyChoice, savedChoice, saveChoice } from '@/lib/theme'
 import { SYSTEM } from '@/lib/theme-choice'
 import { THEMES } from '@/themes'
@@ -18,17 +18,22 @@ export function ThemePicker() {
   }
 
   return (
-    <Field className="w-36 md:w-full">
-      <FieldLabel htmlFor={id} className="sr-only md:not-sr-only">
-        Theme
-      </FieldLabel>
-      <NativeSelect id={id} value={choice} onChange={(event) => choose(event.target.value)}>
-        {[SYSTEM, ...THEMES].map((name) => (
-          <NativeSelectOption key={name} value={name}>
-            {label(name)}
-          </NativeSelectOption>
-        ))}
-      </NativeSelect>
+    <Field>
+      <FieldLabel htmlFor={id}>Theme</FieldLabel>
+      <Select value={choice} onValueChange={choose}>
+        <SelectTrigger id={id} className="w-full">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            {[SYSTEM, ...THEMES].map((name) => (
+              <SelectItem key={name} value={name}>
+                {label(name)}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
     </Field>
   )
 }

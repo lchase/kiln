@@ -344,9 +344,14 @@ Each one can be left out, but `proof` needs `criteria`, and `noProof` needs `pro
 | `findings` | The lists of what reviews found, each with `file` and `problem`. They can have `line`, `severity`, `lens` and `fix` |
 | `reading` | The output that says how the ticket was read, and what the agent filled in itself |
 
-The task's page then opens on a **Review** tab. From top to bottom it shows each criterion with its proof, how the ticket was
-read, the findings, what the last stage wrote, how the work was checked, and every changed file. Findings are also shown beside the line they are about.
-Tick the ones you want fixed, and Send back puts them in your note.
+The task's page then opens on a **Review** tab, which has a tab for each part:
+
+- **Result**: each criterion with its proof, what the last stage wrote, and how the ticket was read.
+- **Findings**: what the reviews found. Tick the ones you want fixed, and Send back puts them in your note.
+- **Checks**: how the work was checked, and whether the change touches its own tests.
+- **Changes**: every changed file. Findings are also shown beside the line they are about.
+
+A number or a warning sign on a tab is colored when something in it needs a look.
 
 - **Approving needs a reason** when a criterion isn't proven, also from a script. When a stage gave the reason in `noProof`,
   that is enough.

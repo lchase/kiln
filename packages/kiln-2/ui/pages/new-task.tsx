@@ -1,12 +1,15 @@
 import { useState, type FormEvent } from 'react'
-import type { FactorySummary, StageSummary, Task } from '../../src/task.js'
-import { PageHeader } from '@/components/page-header'
+import { FileTextIcon, PencilIcon } from 'lucide-react'
+import { nameLabel, type FactorySummary, type StageSummary, type Task } from '../../src/task.js'
+import { Loading } from '@/components/loading'
+import { BackLink, PageHeader } from '@/components/page-header'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { addFile, addTask, useFactory } from '@/lib/api'
 import { Link, navigate } from '@/lib/router'
@@ -18,9 +21,7 @@ export function NewTaskPage() {
       <PageHeader
         title="New task"
         above={
-          <Link href="/" className="text-sm hover:underline">
-            ← Tasks
-          </Link>
+          <BackLink />
         }
       >
         Describe the work, and Kiln takes it through your workflow
@@ -37,12 +38,26 @@ export function NewTaskPage() {
           <AlertDescription>{factory.problems.join('\n')}</AlertDescription>
         </Alert>
       )}
+      {!factory && !error && <Loading />}
       {factory && (
         <div className="grid items-start gap-5 lg:grid-cols-[1fr_20rem]">
-          <div className="flex flex-col gap-5">
-            <TaskForm factory={factory} />
-            <FileForm factory={factory} />
-          </div>
+          {/* Both stay on the page, so that what you wrote is still there after a look at the other. */}
+          <Tabs defaultValue="write" className="gap-4">
+            <TabsList aria-label="How to add it">
+              <TabsTrigger value="write">
+                <PencilIcon /> Write it here
+              </TabsTrigger>
+              <TabsTrigger value="file">
+                <FileTextIcon /> Add a markdown file
+              </TabsTrigger>
+            </TabsList>
+            <TabsContent value="write" forceMount className="data-[state=inactive]:hidden">
+              <TaskForm factory={factory} />
+            </TabsContent>
+            <TabsContent value="file" forceMount className="data-[state=inactive]:hidden">
+              <FileForm factory={factory} />
+            </TabsContent>
+          </Tabs>
           <NextSteps factory={factory} />
         </div>
       )}
@@ -127,7 +142,7 @@ function FileForm({ factory }: { factory: FactorySummary }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Or add a markdown file</CardTitle>
+        <CardTitle>Add a markdown file</CardTitle>
         <CardDescription>One ticket in one file, such as those the to-tickets skill writes</CardDescription>
       </CardHeader>
       <CardContent>
@@ -168,11 +183,20 @@ function RepoField({ id, factory }: { id: string; factory: FactorySummary }) {
   return (
     <Field>
       <FieldLabel htmlFor={id}>Repo</FieldLabel>
-      <NativeSelect id={id} name="repo">
-        {factory.repositories.map((repo) => (
-          <NativeSelectOption key={repo}>{repo}</NativeSelectOption>
-        ))}
-      </NativeSelect>
+      <Select name="repo" defaultValue={factory.repositories[0]}>
+        <SelectTrigger id={id} className="w-full">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            {factory.repositories.map((repo) => (
+              <SelectItem key={repo} value={repo}>
+                {repo}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
     </Field>
   )
 }
@@ -196,7 +220,7 @@ function Stages({ stages }: { stages: StageSummary[] }) {
     <ol className="flex list-decimal flex-col gap-2 pl-5 text-sm">
       {stages.flatMap(({ name, displayName, worker, approvals, stages: inside }) => [
         <li key={name}>
-          {displayName ?? name} <span className="text-muted-foreground">{inside ? 'led by' : 'by'} {worker}</span>
+          {displayName ?? nameLabel(name)} <span className="text-muted-foreground">{inside ? 'led by' : 'by'} {worker}</span>
           {inside && (
             <div className="mt-2">
               <Stages stages={inside} />

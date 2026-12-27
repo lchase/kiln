@@ -2,6 +2,10 @@ import { nameLabel } from '../../src/task.js'
 import { Markdown } from '@/components/markdown'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { shapeOf } from '@/lib/output-view'
+import { cn } from '@/lib/utils'
+
+/** The most columns that a table still has room for. */
+const MAX_COLUMNS = 4
 
 /** A JSON value laid out by its shape: lists as numbered lists, keys as labels, lists of objects as rows. */
 export function OutputValue({ value }: { value: unknown }) {
@@ -47,6 +51,8 @@ export function OutputValue({ value }: { value: unknown }) {
         </dl>
       )
     case 'rows':
+      // More columns than this leave no room to read them.
+      if (shape.columns.length > MAX_COLUMNS) return <Records rows={shape.rows} />
       return (
         <Table>
           <TableHeader>
@@ -60,7 +66,7 @@ export function OutputValue({ value }: { value: unknown }) {
             {shape.rows.map((row, index) => (
               <TableRow key={index}>
                 {shape.columns.map((column) => (
-                  <TableCell key={column} className="align-top">
+                  <TableCell key={column} className={cn('wrap-break-word **:wrap-break-word', String(row[column]).length > 20 && 'min-w-40')}>
                     <OutputValue value={row[column]} />
                   </TableCell>
                 ))}
@@ -80,4 +86,26 @@ export function OutputValue({ value }: { value: unknown }) {
         </ol>
       )
   }
+}
+
+/** Rows with many columns, each as its own list of names and values. */
+function Records({ rows }: { rows: Record<string, unknown>[] }) {
+  return (
+    <ol className="flex flex-col gap-2">
+      {rows.map((row, index) => (
+        <li key={index} className="rounded-md border p-3">
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">
+            {Object.entries(row).map(([key, item]) => (
+              <div key={key} className="contents">
+                <dt className="text-muted-foreground">{nameLabel(key)}</dt>
+                <dd>
+                  <OutputValue value={item} />
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </li>
+      ))}
+    </ol>
+  )
 }

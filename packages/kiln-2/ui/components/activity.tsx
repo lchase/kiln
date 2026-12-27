@@ -1,6 +1,8 @@
 import { memo, useState } from 'react'
 import type { AgentLine, VisitActivity } from '../../src/task.js'
+import { Fold } from '@/components/fold'
 import { Markdown } from '@/components/markdown'
+import { Printed } from '@/components/printed'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -21,16 +23,12 @@ export function LiveActivity({ taskId, visit, now }: { taskId: number; visit: st
 
 /** What an agent did, loaded only when you open it. */
 export function PastActivity({ taskId, visit }: { taskId: number; visit: string }) {
-  const [isOpen, setOpen] = useState(false)
   return (
-    <details onToggle={(event) => setOpen(event.currentTarget.open)} className="rounded-md border px-3 py-2 text-sm">
-      <summary className="cursor-pointer font-semibold">What the agent did</summary>
-      {isOpen && (
-        <div className="mt-3">
-          <Past taskId={taskId} visit={visit} />
-        </div>
-      )}
-    </details>
+    <Fold isFramed title={<span className="font-semibold">What the agent did</span>}>
+      <div className="border-t p-3">
+        <Past taskId={taskId} visit={visit} />
+      </div>
+    </Fold>
   )
 }
 
@@ -94,19 +92,22 @@ function Line({ line: { text, isSaid, isCommand, output, hasFailed, isHelper } }
   const title = isCommand ? <code className="font-mono text-xs wrap-anywhere">{text}</code> : <span className="wrap-anywhere text-muted-foreground">{text}</span>
   if (!output) {
     return (
-      <p className="pl-3.5">
+      <p className="pl-9">
         {title} {badges}
       </p>
     )
   }
   return (
-    <details className="pl-3.5">
-      <summary className="cursor-pointer">
-        {title} {badges}
-      </summary>
-      <pre className="mt-2 max-h-96 overflow-auto rounded-md bg-muted/50 p-3 font-mono text-xs wrap-anywhere whitespace-pre-wrap" tabIndex={0}>
-        {output}
-      </pre>
-    </details>
+    <div className="pl-3">
+      <Fold
+        title={
+          <>
+            {title} {badges}
+          </>
+        }
+      >
+        <Printed text={output} className="mt-2 ml-6" />
+      </Fold>
+    </div>
   )
 }
