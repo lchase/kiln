@@ -4,7 +4,6 @@ import type { SourceStatus, StageSummary, TaskState, TaskSummary } from '../../s
 import { PageHeader } from '@/components/page-header'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Progress } from '@/components/ui/progress'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -29,6 +28,7 @@ export function TasksPage({ tasks, sources }: { tasks: TaskSummary[]; sources: S
     <>
       <PageHeader title="Tasks" actions={newTask}>
         <Counts tasks={tasks} />
+        <DailyLimits sources={sources} />
       </PageHeader>
       {tasks.length === 0 ? (
         <Empty className="border">
@@ -39,7 +39,6 @@ export function TasksPage({ tasks, sources }: { tasks: TaskSummary[]; sources: S
         </Empty>
       ) : (
         <>
-          <DailyLimits sources={sources} />
           {GROUP_ORDER.map((group) => groups[group].length > 0 && <TaskGroup key={group} group={group} tasks={groups[group]} stages={stages} />)}
         </>
       )}
@@ -67,21 +66,17 @@ function DailyLimits({ sources }: { sources: SourceStatus[] }) {
   return sources.map((source) => {
     const { name, title, addedToday, newTasksPerDay, nextAt } = source
     return (
-      <Card key={name} className="py-4">
-        <CardContent className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 text-sm">
-          <span>
-            <span className="font-semibold tabular-nums">
-              {addedToday} of {newTasksPerDay}
-            </span>{' '}
-            new tasks from {title} in the last 24 hours
-          </span>
-          <Progress value={Math.min(100, (addedToday / newTasksPerDay) * 100)} aria-label={`Daily limit of ${title}`} className="w-40 max-sm:w-full" />
-          <span className={nextAt ? 'text-changes' : 'text-muted-foreground'}>{limitLabel(source, now)}</span>
-          <Link href="/sources" className="underline underline-offset-4 sm:ml-auto">
-            Sources
-          </Link>
-        </CardContent>
-      </Card>
+      <Link key={name} href="/sources" title={limitLabel(source, now)} className={cn('inline-flex flex-wrap items-center gap-x-2 gap-y-1 hover:underline', nextAt && 'text-changes')}>
+        <span className="tabular-nums">
+          {addedToday} of {newTasksPerDay} new from {title} in 24h
+        </span>
+        <Progress
+          value={Math.min(100, (addedToday / newTasksPerDay) * 100)}
+          aria-label={`Daily limit of ${title}`}
+          className={cn('h-1 w-16 bg-muted [&>[data-slot=progress-indicator]]:bg-muted-foreground', nextAt && '[&>[data-slot=progress-indicator]]:bg-changes')}
+        />
+        {nextAt && <span>{limitLabel(source, now)}</span>}
+      </Link>
     )
   })
 }

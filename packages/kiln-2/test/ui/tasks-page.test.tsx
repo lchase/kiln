@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { TasksPage } from '@/pages/tasks'
-import type { TaskState, TaskSummary } from '../../src/task.js'
+import type { SourceStatus, TaskState, TaskSummary } from '../../src/task.js'
 
 const task = (id: number, state: TaskState, more: Partial<TaskSummary> = {}): TaskSummary => ({
   id,
@@ -93,6 +93,16 @@ describe('the Tasks page', () => {
     expect([...groups(markup).keys()]).toEqual(['Needs you'])
     expect(groups(markup).get('Needs you')).toContain('You can merge the pull request')
     expect(markup).toMatch(/text-human[^>]*>1 needs you</)
+  })
+
+  it("shows each source's daily limit in the line under the title, even with no tasks", () => {
+    const source = { name: 'github', title: 'GitHub issues', addedToday: 6, newTasksPerDay: 15, held: 0 } as SourceStatus
+    const limited = (more: Partial<SourceStatus> = {}) => renderToStaticMarkup(<TasksPage tasks={[]} sources={[{ ...source, ...more }]} />)
+    const header = /<header.*<\/header>/s.exec(limited())?.[0]
+    expect(header).toContain('6 of 15 new from GitHub issues in 24h')
+    expect(header).toContain('aria-label="Daily limit of GitHub issues"')
+    expect(header).not.toContain('<span>Limit reached')
+    expect(limited({ addedToday: 15, nextAt: '2026-12-21T10:00:00.000Z' })).toContain('<span>Limit reached')
   })
 
   it('names the reviewer who wrote again after an answer of Kiln', () => {
