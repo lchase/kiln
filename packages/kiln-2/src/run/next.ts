@@ -31,6 +31,8 @@ export interface Arrival {
   corrects?: { visit: string; reason: string; output: Record<string, unknown>; tries: number }
   /** The stage stopped to ask you something, and you answered. */
   answered?: boolean
+  /** The stage was cut off by a limit of the Claude plan. */
+  wasPaused?: boolean
   /** The ticket was changed since this visit checked it. */
   recheckOf?: string
   /** What you want the agent to know. */
@@ -170,10 +172,15 @@ function walk(group: Group, prefix: string, round: number, history: HistoryEntry
       next = { to: stage.name }
       continue
     }
+    if (history.some((entry) => entry.type === 'visit.paused' && entry.visit === visit)) {
+      arrival = { ...arrival, wasPaused: true }
+      next = { to: stage.name }
+      continue
+    }
     const refused = history.find((entry) => entry.type === 'visit.refused' && entry.visit === visit)
     if (refused?.type === 'visit.refused') {
       const { reason, output } = refused
-      arrival = { ...arrival, answered: undefined, corrects: { visit, reason, output, tries: (arrival.corrects?.tries ?? 0) + 1 } }
+      arrival = { ...arrival, answered: undefined, wasPaused: undefined, corrects: { visit, reason, output, tries: (arrival.corrects?.tries ?? 0) + 1 } }
       next = { to: stage.name }
       continue
     }
@@ -279,7 +286,7 @@ function visitStage(stage: Stage, visit: string, count: number, history: History
   const started = history[at]
   const note = [arrival.note, ...looseNotes(at === -1 ? history : history.slice(0, at))].filter(Boolean).join('\n\n') || undefined
   if (started?.type !== 'visit.started') return [{ type: 'start', visit, stage, ...arrival, note }]
-  if (history.some((entry) => (entry.type === 'visit.finished' || entry.type === 'visit.refused' || entry.type === 'retried' || entry.type === 'question.answered') && entry.visit === visit)) return []
+  if (history.some((entry) => (entry.type === 'visit.finished' || entry.type === 'visit.refused' || entry.type === 'visit.paused' || entry.type === 'retried' || entry.type === 'question.answered') && entry.visit === visit)) return []
   const asked = history.find((entry) => entry.type === 'question.asked' && entry.visit === visit)
   if (asked?.type === 'question.asked') return [{ type: 'asking', visit, question: asked.question }]
   const reason = failureOf(visit, history)

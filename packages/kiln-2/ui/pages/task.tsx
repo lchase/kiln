@@ -30,7 +30,7 @@ import { useChanges, useNow, useTask } from '@/lib/api'
 import { Link } from '@/lib/router'
 import {
   costLabel, describeEntry, durationLabel, eventsOf, filesOf, historyLines, openApproval, openQuestion, openTicket, outputsOf, pathOf, pullRequestLabel, ranWith, sourceLabel,
-  stateLabel, stateTone, stepToShow, TABS, tabIn, tokensLabel, visitLabel, whenLabel, type PathStep, type Tab,
+  stateLabel, stateTone, stepToShow, TABS, taskLabel, tabIn, tokensLabel, visitLabel, whenLabel, type PathStep, type Tab,
 } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
 
@@ -65,7 +65,7 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
         }
       >
         <Badge variant={stateTone(summary.state)}>
-          {stateLabel(summary.state)}
+          {taskLabel(summary)}
           {stage}
         </Badge>
         {summary.url ? (
@@ -257,8 +257,8 @@ function TaskTabs({ details, summary, now, isReview, about, picked, onPick }: Ta
 
 function Outcome({ task: { state, reason } }: { task: Pick<Task, 'state' | 'reason'> }) {
   // An open question has its own form, and an open pull request its own box.
-  // What it waits for has a box of its own.
-  if (!reason || state === 'waiting' || state === 'in_review' || state === 'blocked') return null
+  // What it waits for has a box of its own, and a limit of your Claude plan is at the top of every page.
+  if (!reason || state === 'waiting' || state === 'in_review' || state === 'blocked' || state === 'queued') return null
   const titles: Partial<Record<Task['state'], string>> = {
     failed: 'Why it failed',
     stuck: 'Why it is stuck',

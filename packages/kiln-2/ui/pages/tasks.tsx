@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { CheckIcon, GitPullRequestIcon, InboxIcon, LoaderCircleIcon, PlusIcon, TicketIcon, type LucideIcon } from 'lucide-react'
-import type { SourceStatus, StageSummary, TaskState, TaskSummary } from '../../src/task.js'
+import type { PlanWindow, SourceStatus, StageSummary, TaskState, TaskSummary } from '../../src/task.js'
 import { PageHeader } from '@/components/page-header'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -9,7 +9,7 @@ import { Progress } from '@/components/ui/progress'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useFactory, useNow } from '@/lib/api'
 import { Link } from '@/lib/router'
-import { ACTORS, asksLabel, costLabel, groupTasks, issueLabel, limitLabel, pullRequestLabel, stateLabel, stateTone, totals, visitLabel, waitLabel, whenLabel, workerOf } from '@/lib/task-view'
+import { ACTORS, asksLabel, costLabel, groupTasks, issueLabel, limitLabel, pullRequestLabel, stateTone, taskLabel, totals, visitLabel, waitLabel, whenLabel, windowLabel, workerOf } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
 
 const newTask = (
@@ -20,7 +20,7 @@ const newTask = (
   </Button>
 )
 
-export function TasksPage({ tasks, sources }: { tasks: TaskSummary[]; sources: SourceStatus[] }) {
+export function TasksPage({ tasks, sources, windows = [] }: { tasks: TaskSummary[]; sources: SourceStatus[]; windows?: PlanWindow[] }) {
   const groups = groupTasks(tasks)
   // Only for the worker of each running stage. New tasks run on this version, so older ones may show another worker.
   const stages = useFactory().data?.stages ?? []
@@ -29,6 +29,7 @@ export function TasksPage({ tasks, sources }: { tasks: TaskSummary[]; sources: S
       <PageHeader title="Tasks" actions={newTask}>
         <Counts tasks={tasks} />
         <DailyLimits sources={sources} />
+        <PlanUse windows={windows} />
       </PageHeader>
       {tasks.length === 0 ? (
         <Empty className="border">
@@ -78,6 +79,27 @@ function DailyLimits({ sources }: { sources: SourceStatus[] }) {
         />
         {nextAt && <span>{limitLabel(source, now)}</span>}
       </Link>
+    )
+  })
+}
+
+/** From here on, a limit of your Claude plan stands out. */
+const NEARLY_USED = 0.9
+
+/** How full the limits of your Claude plan are. Nothing with an API key. */
+function PlanUse({ windows }: { windows: PlanWindow[] }) {
+  const now = useNow(60_000)
+  return windows.map((window) => {
+    const isNearlyUsed = window.used >= NEARLY_USED
+    return (
+      <span key={window.limit} className={cn('inline-flex flex-wrap items-center gap-x-2 gap-y-1', isNearlyUsed && 'text-changes')}>
+        <span className="tabular-nums">{windowLabel(window, now)}</span>
+        <Progress
+          value={Math.min(100, window.used * 100)}
+          aria-label={`Claude's ${window.limit} limit`}
+          className={cn('h-1 w-16 bg-muted [&>[data-slot=progress-indicator]]:bg-muted-foreground', isNearlyUsed && '[&>[data-slot=progress-indicator]]:bg-changes')}
+        />
+      </span>
     )
   })
 }
@@ -220,7 +242,7 @@ function TaskName({ task, quiet }: { task: TaskSummary; quiet: TaskState }) {
         {task.title}
       </Link>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-        {task.state !== quiet && <Badge variant={stateTone(task.state)}>{stateLabel(task.state)}</Badge>}
+        {task.state !== quiet && <Badge variant={stateTone(task.state)}>{taskLabel(task)}</Badge>}
         <span className="wrap-anywhere">{task.repo}</span>
         {issue &&
           (task.url ? (

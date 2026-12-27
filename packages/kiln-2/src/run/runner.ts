@@ -7,7 +7,7 @@ import { formatProblem } from '../factory/problem.js'
 import type { Factory, Group } from '../factory/types.js'
 import { GitHubApi } from '../github.js'
 import { toolVersions } from '../versions.js'
-import { ANSWERED, isFinal, isTakenOver, lastCommit, openRound, ownFailures, pullRequestChecks, TAKEN_OVER, type Answer, type ChangedFile, type ChangeSize, needsHelp, type FactorySummary, type FileDiff, type FollowInfo, type Help, type HistoryEntry, type MainNews, type NewTests, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskChanges, type TaskEvent, type TaskStore, type VisitActivity } from '../store.js'
+import { ANSWERED, isFinal, isTakenOver, lastCommit, openRound, ownFailures, pullRequestChecks, TAKEN_OVER, type Answer, type ChangedFile, type ChangeSize, needsHelp, type FactorySummary, type FileDiff, type FollowInfo, type Help, type HistoryEntry, type MainNews, type NewTests, type PlanLimits, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskChanges, type TaskEvent, type TaskStore, type VisitActivity } from '../store.js'
 import { allStages, reviewOf, sourcesFor } from '../review.js'
 import { riskOf } from '../risk.js'
 import { readActivity } from './activity.js'
@@ -28,8 +28,9 @@ import { Repositories } from './repos.js'
 import { countRounds, nextNumber } from './rounds.js'
 import { isHeldUp, lookAtBlockers } from './blockers.js'
 import type { Blocker } from '../sources/source.js'
+import { limitsAt, mergeLimits, pausedReason, readLimits, type SessionLimits } from './limits.js'
 import { checkpointsFor, checkSandbox, sandboxFor, type SandboxConfig } from './sandbox.js'
-import { runVisit, SETUP, STEP } from './visit.js'
+import { runVisit, sessionFile, SETUP, STEP } from './visit.js'
 
 export interface RunnerOptions {
   store: TaskStore
@@ -150,6 +151,8 @@ export class TaskRunner {
   readonly #limit: number
   /** `end` is what to save when it is cancelled. */
   readonly #active = new Map<number, { cancel: AbortController; ended: Promise<void>; end: TaskChange }>()
+  /** The session of each agent at work, to see how much of your Claude plan is left. */
+  readonly #sessions = new Set<string>()
   readonly #checkSetup: () => Promise<SetupProblem[]>
   /** What the last check found. Undefined when it is to be checked again. */
   #setup: SetupProblem[] | undefined
@@ -288,6 +291,8 @@ export class TaskRunner {
       // Fixed in the meantime, perhaps.
       if (this.#setup?.length) this.#setup = undefined
       try {
+        // An agent can work for long, and others use the same plan.
+        for (const session of this.#sessions) this.#noteLimits(readLimits(session).windows)
         this.wake()
       } catch (err) {
         // The next check may work, for example once the disk has space again.
@@ -310,7 +315,9 @@ export class TaskRunner {
     if (!this.#setup) return this.#lookAtSetup()
     if (this.#setup.length > 0) return
     // Then tasks that already did some work, such as one whose approval was just answered.
-    const queued = this.#store.inState('queued')
+    const isPaused = this.planLimits().pause !== undefined
+    // While a limit is used up, only what needs no agent goes on, such as opening the pull request that you approved.
+    const queued = this.#store.inState('queued').filter((task) => !isPaused || (task.factoryVersion !== undefined && !this.#stepsFor(task).some(({ type }) => type === 'start')))
     for (const task of [...queued.filter((t) => t.factoryVersion), ...queued.filter((t) => !t.factoryVersion)]) {
       if (this.#active.size >= this.#limit) return
       if (!this.#active.has(task.id)) this.#begin(task)
@@ -338,6 +345,33 @@ export class TaskRunner {
     const hasChanged = this.#reconsider(task, { ...now, trouble: clean(now.trouble), title: clean(now.title), text: clean(now.text) })
     if (hasChanged) this.wake()
     return hasChanged
+  }
+
+  /** The limits of your Claude plan, as far as agents reported them and they still hold. */
+  planLimits(): PlanLimits {
+    return limitsAt(this.#store.planLimits(), new Date())
+  }
+
+  /** Goes on although a limit was hit, for example because you have more now. False when nothing is paused. */
+  goOn(): boolean {
+    const { pause, windows } = this.planLimits()
+    if (!pause) return false
+    // It would only say again how full it was.
+    this.#store.savePlanLimits({ windows: windows.filter(({ limit }) => limit !== pause.limit) })
+    this.wake()
+    return true
+  }
+
+  #noteLimits(windows: PlanLimits['windows'], hit?: PlanLimits['pause']): void {
+    if (windows.length > 0 || hit) this.#store.savePlanLimits(mergeLimits(this.planLimits(), windows, hit))
+  }
+
+  /** Takes over what a visit says once it has ended. */
+  #learnLimits({ windows, hit }: SessionLimits, status: string): void {
+    // An agent that did its work and heard of no limits has an API key.
+    if (status === 'finished' && windows.length === 0 && this.#store.planLimits().windows.length > 0) this.#store.savePlanLimits({ windows: [] })
+    // One that got over the limit, by waiting or with extra usage, is no reason to stop the others.
+    this.#noteLimits(windows, status === 'paused' ? hit : undefined)
   }
 
   /** What keeps tasks from starting on this computer, as of the last check. */
@@ -673,7 +707,10 @@ export class TaskRunner {
       task = this.#store.get(id) ?? task
       const history = this.#store.history(id)
       const steps = signal.aborted || isCancelled || errors.length > 0 ? [] : nextSteps(workflow, history, hasChecks, round)
-      const fresh = steps.filter(isWork).filter(({ visit }) => !going.has(visit))
+      const { pause } = this.planLimits()
+      const wanted = steps.filter(isWork).filter(({ visit }) => !going.has(visit))
+      // Another agent would only run into the same limit. One that was already at work is followed to its end.
+      const fresh = pause ? wanted.filter(({ type }) => type === 'running') : wanted
       if (fresh.length > 0) {
         for (const [step, runId] of this.#saveStart(task, worktree, history, fresh)) {
           const visit = this.#visit(task, factory, step, runId, history, { taskDir, worktree }, signal)
@@ -698,6 +735,10 @@ export class TaskRunner {
         return
       }
       if (errors.length > 0) throw errors[0]
+      if (pause && wanted.length > 0) {
+        this.#store.record(id, { state: 'queued', reason: pausedReason(pause) })
+        return
+      }
       await this.#settle(task, workflow, history, steps, signal)
       return
     }
@@ -761,7 +802,7 @@ export class TaskRunner {
   /** Runs one visit to its end and saves what came of it. Changes nothing about the task's state. */
   async #visit(task: Task, factory: Factory, step: WorkStep, runId: string, history: HistoryEntry[], { taskDir, worktree: shared }: { taskDir: string; worktree: string }, signal: AbortSignal): Promise<'cancelled' | undefined> {
     const { id, repo } = task
-    const { visit, stage, aside, sentBack, retryOf, corrects, recheckOf, answered, note } = step
+    const { visit, stage, aside, sentBack, retryOf, corrects, recheckOf, answered, wasPaused, note } = step
     const worker = factory.workers.find(({ name }) => name === stage.worker)
     if (!worker) throw new Error(`there is no worker "${stage.worker}"`)
 
@@ -773,13 +814,15 @@ export class TaskRunner {
     const repository = repositoryIn(factory, repo)
     const setUp = setUpFile(taskDir, worktree)
     const mayAsk = questionsIn(history).filter((asked) => placeOf(asked.visit) === placeOf(visit)).length < stage.maxQuestions
+    const session = sessionFile({ cwd: worktree, runId, runsDir: path.join(taskDir, 'runs') })
+    this.#sessions.add(session)
     let result = await runVisit({
       visit,
       stage,
       round: roundOf(stage.name, visit, history),
       mayAsk,
       runId,
-      prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, corrects, recheckOf, answered, note }, mayAsk, aside, repository, factory.comments),
+      prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, corrects, recheckOf, answered, wasPaused, note }, mayAsk, aside, repository, factory.comments),
       model: worker.model,
       worktree,
       taskDir,
@@ -790,12 +833,13 @@ export class TaskRunner {
       command: this.#opts.command,
       factoryDir: this.#library.folder(factory.version),
       signal,
-    })
+    }).finally(() => this.#sessions.delete(session))
     if (result.isSetUp) {
       mkdirSync(path.dirname(setUp), { recursive: true })
       writeFileSync(setUp, '')
     }
     if (this.#closed) return undefined
+    if (result.status !== 'cancelled' && result.limits && (result.agent || result.status === 'paused')) this.#learnLimits(result.limits, result.status)
 
     let commit: string | undefined
     let files: StageFile[] = []
@@ -842,6 +886,9 @@ export class TaskRunner {
     if (result.status === 'failed') {
       const { reason, usage, agent } = result
       this.#store.record(id, { events: [{ type: 'visit.failed', visit, reason, usage, agent }] })
+    } else if (result.status === 'paused') {
+      const { pause, usage, agent } = result
+      this.#store.record(id, { events: [{ type: 'visit.paused', visit, ...pause, usage, agent }] })
     } else if (result.status === 'asked') {
       // What it changed so far stays in the worktree, and is committed when the stage is done.
       const { question, options, usage, agent } = result

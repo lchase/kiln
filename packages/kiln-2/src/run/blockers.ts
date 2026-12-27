@@ -85,4 +85,4 @@ export function outcomeOf(history: HistoryEntry[], now = Date.now()): PullReques
   return { rounds: history.filter(({ type }) => type === 'round.started').length, usage: { tokens, ...(usd !== undefined ? { usd } : {}) }, workMs, openMs: since('pull_request.opened'), totalMs: since('added') }
 }
 
-const ENDS: ReadonlySet<HistoryEntry['type']> = new Set(['visit.finished', 'visit.failed', 'visit.refused', 'question.asked'])
+const ENDS: ReadonlySet<HistoryEntry['type']> = new Set(['visit.finished', 'visit.failed', 'visit.refused', 'visit.paused', 'question.asked'])

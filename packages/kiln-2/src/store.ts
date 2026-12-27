@@ -1,7 +1,7 @@
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import type { Redactor } from './redact.js'
 import { turnOf } from './open-pull-request.js'
-import { isFinal, type HistoryEntry, type HistoryEvent, type NewTask, type Progress, type Task, type TaskEvent, type TaskState, type TaskSummary } from './task.js'
+import { isFinal, type HistoryEntry, type HistoryEvent, type NewTask, type PlanLimits, type Progress, type Task, type TaskEvent, type TaskState, type TaskSummary } from './task.js'
 
 export * from './task.js'
 
@@ -86,6 +86,10 @@ const MIGRATIONS = [
   // Tasks used to end with their pull request. Kiln finds out what became of those.
   `
   UPDATE tasks SET state = 'in_review' WHERE state = 'done' AND pull_request IS NOT NULL;
+  `,
+  // One row, with what is known about the limits of your Claude plan.
+  `
+  CREATE TABLE plan_limits (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL) STRICT;
   `,
 ]
 
@@ -302,6 +306,16 @@ export class TaskStore {
 
   history(id: number): HistoryEntry[] {
     return this.db.prepare('SELECT * FROM history WHERE task_id = ? ORDER BY position').all(id).map(toEntry)
+  }
+
+  /** What was saved last about the limits of your Claude plan. Some of it can have been reset since. */
+  planLimits(): PlanLimits {
+    const row = this.db.prepare('SELECT data FROM plan_limits').get()
+    return row ? (JSON.parse(row.data as string) as PlanLimits) : { windows: [] }
+  }
+
+  savePlanLimits(limits: PlanLimits): void {
+    this.db.prepare('INSERT INTO plan_limits (id, data) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data').run(JSON.stringify(limits))
   }
 
   private changed(): void {

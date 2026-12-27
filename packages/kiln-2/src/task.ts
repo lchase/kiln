@@ -251,6 +251,33 @@ export interface CommentAnswer {
   reply: string
 }
 
+/** A limit of your Claude plan. */
+export type PlanLimit = '5-hour' | 'weekly' | 'weekly Opus' | 'weekly Sonnet'
+
+/** How full one of them is, as Claude Code reported it last. */
+export interface PlanWindow {
+  limit: PlanLimit
+  /** From 0 to 1. */
+  used: number
+  resetsAt: string
+}
+
+/** No agent starts until then, because a limit was hit. */
+export interface PlanPause {
+  /** Missing when Claude Code didn't say which. */
+  limit?: PlanLimit
+  until: string
+}
+
+/** Empty with an API key, which has no such limits. */
+export interface PlanLimits {
+  windows: PlanWindow[]
+  pause?: PlanPause
+}
+
+/** Whether a task that already started waits for a limit of your Claude plan. Nothing else gives a queued task a reason. */
+export const isPaused = ({ state, reason }: Pick<Task, 'state' | 'reason'>): boolean => state === 'queued' && reason !== undefined
+
 /** How following a pull request is going. */
 export interface FollowInfo {
   /** Missing until Kiln has looked for the first time since it started. */
@@ -279,6 +306,8 @@ export type TaskEvent =
   /** It ended with an answer that isn't true. The stage goes on from there, with the reason. */
   | { type: 'visit.refused'; visit: string; reason: string; output: Record<string, unknown>; usage?: Usage; agent?: AgentInfo }
   | { type: 'visit.failed'; visit: string; reason: string; usage?: Usage; agent?: AgentInfo }
+  /** It ran into a limit of your Claude plan. The same stage goes on after the reset, from what is in the folder. */
+  | ({ type: 'visit.paused'; visit: string; usage?: Usage; agent?: AgentInfo } & PlanPause)
   /** The visit ended with this question instead of a result. The stage goes on once you answer. */
   | { type: 'question.asked'; visit: string; question: string; options: string[]; usage?: Usage; agent?: AgentInfo }
   | { type: 'question.answered'; visit: string; answer: string; by: string }

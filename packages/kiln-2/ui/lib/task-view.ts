@@ -1,6 +1,6 @@
 // How tasks read on the page. No React in here, so tests can call it directly.
 import {
-  ANSWERED, checkLabel, openRound, isFinal, nameLabel, needsYou, ownFailures, pullRequestChecks, TAKEN_OVER, type HistoryEntry, type MainNews, type PullRequestCheck, type SourceStatus, type StageFile, type StageSummary, type Task, type TestChanges, type TaskDetails, type TaskState, type TaskSummary,
+  ANSWERED, checkLabel, openRound, isFinal, nameLabel, needsYou, isPaused, ownFailures, pullRequestChecks, TAKEN_OVER, type HistoryEntry, type MainNews, type PlanLimit, type PlanPause, type PlanWindow, type PullRequestCheck, type SourceStatus, type StageFile, type StageSummary, type Task, type TestChanges, type TaskDetails, type TaskState, type TaskSummary,
   type Usage, type VisitActivity,
   newTestsLabel,
 } from '../../src/task.js'
@@ -22,6 +22,8 @@ const STATES: Record<TaskState, { label: string; tone: Tone }> = {
   cancelled: { label: 'Cancelled', tone: 'outline' },
 }
 export const stateLabel = (state: TaskState) => STATES[state].label
+/** The same, but it tells a task that waits for a limit of your Claude plan from one that hasn't started. */
+export const taskLabel = (task: Pick<Task, 'state' | 'reason'>) => (isPaused(task) ? 'Paused' : stateLabel(task.state))
 export const stateTone = (state: TaskState) => STATES[state].tone
 
 /** Who acts next on a pull request, as a name and as a title. */
@@ -100,6 +102,27 @@ export function soonLabel(iso: string, now: Date): string {
   const at = new Date(iso)
   return `${at.getDate() === now.getDate() ? '' : 'tomorrow '}at ${clock(at)}`
 }
+
+/** A time in the next days, such as `at 14:05` or `on Tuesday at 09:12`. */
+export function resetLabel(iso: string, now: Date): string {
+  const at = new Date(iso)
+  const inDays = (days: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + days)
+  if (at < inDays(2)) return soonLabel(iso, now)
+  // A week from now has the same name as today.
+  return at < inDays(7) ? `on ${at.toLocaleDateString([], { weekday: 'long' })} at ${clock(at)}` : `on ${at.toLocaleDateString([], { day: 'numeric', month: 'short' })} at ${clock(at)}`
+}
+
+const planLimitName = (limit: PlanLimit | undefined) => (limit ? `Claude's ${limit} limit` : "Claude's usage limit")
+
+/** Such as `Claude's 5-hour limit: 42% used, resets at 14:05`. */
+export const windowLabel = ({ limit, used, resetsAt }: PlanWindow, now: Date) =>
+  `${planLimitName(limit)}: ${Math.min(100, Math.floor(used * 100))}% used, resets ${resetLabel(resetsAt, now)}`
+
+/** What you see while a limit keeps agents from starting. */
+export const pauseLabel = ({ limit, until }: PlanPause, now: Date) => ({
+  title: `${planLimitName(limit)} is reached`,
+  text: `Kiln goes on by itself ${resetLabel(until, now)}. Until then it starts no agents. Every finished stage is kept.`,
+})
 
 export function durationLabel(ms: number): string {
   const seconds = Math.max(0, Math.round(ms / 1000))
@@ -498,6 +521,8 @@ function stageStep(stage: StageSummary, visit: string, history: HistoryEntry[], 
     return { ...step, detail: 'waits for your answer', state: task.state === 'waiting' ? 'now' : 'failed' }
   }
   if (history.some((e) => e.type === 'visit.refused' && e.visit === visit)) return { ...step, detail: `${stage.worker} · its answer wasn't true`, state: 'failed' }
+  // The next try has a step of its own once it starts.
+  if (history.some((e) => e.type === 'visit.paused' && e.visit === visit)) return { ...step, detail: `${stage.worker} · paused at a limit`, state: isPaused(task) ? 'now' : 'done' }
   // It never ended, so either it is running or the task was stopped under it.
   if (task.state === 'running') return { ...step, detail: `${took(now.getTime())}, running`, state: 'now' }
   return { ...step, detail: `${stage.worker} · stopped`, state: 'failed' }
@@ -539,7 +564,7 @@ export function reasonParts(reason: string): { words: string; printed?: string }
 export function historyLines(history: HistoryEntry[]): HistoryEntry[] {
   const hasEnded = (visit: string, ends: HistoryEntry['type'][]) => history.some((other) => 'visit' in other && other.visit === visit && ends.includes(other.type))
   return history.filter((entry) => {
-    if (entry.type === 'visit.started') return entry.because !== undefined || !hasEnded(entry.visit, ['visit.finished', 'visit.failed', 'visit.refused', 'question.asked', 'ticket.unready'])
+    if (entry.type === 'visit.started') return entry.because !== undefined || !hasEnded(entry.visit, ['visit.finished', 'visit.failed', 'visit.refused', 'visit.paused', 'question.asked', 'ticket.unready'])
     if (entry.type === 'checks.started') return !hasEnded(entry.visit, ['checks.finished', 'checks.failed'])
     return describeEntry(entry) !== undefined
   })
@@ -600,6 +625,8 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
       return { who: visitLabel(entry.visit), text: `Failed. ${entry.reason}` }
     case 'visit.refused':
       return { who: visitLabel(entry.visit), text: `Its answer wasn't true, so it goes on. ${entry.reason}` }
+    case 'visit.paused':
+      return { who: visitLabel(entry.visit), text: `Paused, because ${planLimitName(entry.limit)} was reached.` }
     case 'question.asked':
       return { who: visitLabel(entry.visit), text: `Asked: ${entry.question}` }
     case 'question.answered':

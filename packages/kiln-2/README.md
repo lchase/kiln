@@ -98,6 +98,27 @@ You can stop and start Kiln at any time. Agents at work carry on without it, and
 starts. It also compares its tasks with what is running once a minute, in case it missed something. A stage whose
 process died, for example because the computer restarted, fails its task with that reason, and you can go on from there.
 
+### When a limit of your Claude plan is reached
+
+A Claude plan has a limit for every 5 hours and one for every week. When an agent runs into one, its task is paused.
+That isn't a failure: every finished stage is kept, and so is what the agent already changed. Each page says which limit
+it was and when it resets.
+
+- **After the reset**, Kiln goes on by itself within a minute, also when it was restarted in between. The same stage
+  starts again, and its agent is told to go on from what is in the folder. If Kiln was off at that time, it goes on when
+  you start it.
+- **Until then** no agent starts, for any task. New tasks wait in the queue. What needs no agent still goes on, such as
+  opening the pull request that you approved.
+- **To go on sooner**, for example because you bought more usage, pick *Go on now*. A script sends `{}` to
+  `/api/limits/go-on`.
+
+A limit for only one model, such as the weekly one for Opus, pauses everything too. Kiln goes by what Claude Code
+reports. When that doesn't say when the limit resets, Kiln tries again every 15 minutes.
+
+The Tasks page shows how full each limit is and when it resets, once an agent has reported it. That is as new as the
+last answer an agent got, looked up once a minute, so your own use of Claude in between can be missing. `/api/limits`
+gives the same to a script. With an API key there are no such limits, and nothing of this is shown.
+
 ## The pages
 
 - **Inbox** has everything that waits for you: approvals, questions from agents, tickets that lack something, drafts that
@@ -105,7 +126,8 @@ process died, for example because the computer restarted, fails its task with th
 - **Tasks** lists the tasks that aren't finished, those that need you first and those in review last. For a pull
   request it says [who acts next](#who-acts-next). Below them are the
   finished ones. It also shows what each has cost so far, and how many of the issues that Kiln may take in
-  within 24 hours it has [already taken](#taking-in-github-issues). You add one here.
+  within 24 hours it has [already taken](#taking-in-github-issues), and how full the
+  [limits of your Claude plan](#when-a-limit-of-your-claude-plan-is-reached) are. You add one here.
 - **A task's own page** has what needs you at the top, and these tabs below it:
   - *Review*: once files were changed, what you need to judge the work: the proof for each criterion, what reviews found,
     the checks, [how risky it looks](FACTORY.md#the-risk-label), and every changed file. It opens first when
