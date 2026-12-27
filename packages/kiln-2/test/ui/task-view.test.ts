@@ -210,6 +210,27 @@ describe('a ticket that is not ready', () => {
   })
 })
 
+describe('stages at the same time', () => {
+  const stage = (name: string) => ({ name, worker: 'w', approvals: [] })
+  const stages = [{ ...stage('reviews'), parallel: true as const, stages: [stage('a'), stage('b')] }, stage('finish')]
+  const started = (visit: string) => entry({ type: 'visit.started', visit, runId: visit })
+  const failed = entry({ type: 'visit.failed', visit: 'reviews#1/a#1', reason: 'It broke.' })
+  const history = [started('reviews#1/a#1'), started('reviews#1/b#1'), failed, entry({ type: 'visit.finished', visit: 'reviews#1/b#1', output: {} }), started('reviews#1/a#2')]
+
+  it("aren't shown as still to come when one is done again", () => {
+    const steps = pathOf({ stages, history, task: { state: 'running' } as Task }, new Date())
+    expect(steps.map(({ name, state }) => [name, state])).toEqual([['a', 'failed'], ['b', 'done'], ['a, try 2', 'now'], ['finish', 'later']])
+  })
+
+  it('can each ask something, one after the other', () => {
+    const asked = (visit: string, question: string) => entry({ type: 'question.asked', visit, question, options: [] })
+    const [a, b] = [asked('reviews#1/a#1', 'A?'), asked('reviews#1/b#1', 'B?')]
+    expect(openQuestion({ task: { state: 'waiting', reason: 'A?' } as Task, history: [a, b] })).toBe(a)
+    const answered = entry({ type: 'question.answered', visit: 'reviews#1/b#1', answer: 'x', by: 'ann' })
+    expect(openQuestion({ task: { state: 'waiting', reason: 'A?' } as Task, history: [a, b, answered] })).toBe(a)
+  })
+})
+
 describe('ranWith', () => {
   const started = (visit: string, yak?: string) => entry({ type: 'visit.started', visit, runId: visit, ...(yak ? { versions: { kiln: '2.0.0', yak } } : {}) })
   const finished = (visit: string, model: string, claudeCode = '2.1.0') => entry({ type: 'visit.finished', visit, output: {}, agent: { models: [model], claudeCode } })

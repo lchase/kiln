@@ -105,7 +105,6 @@ class BlueprintReader {
     const names = Object.keys(raw.stages)
 
     const parallel = this.#kilnKey<{ parallel?: boolean }>('group', (raw as RawStage)['x-kiln'], at)?.parallel ?? false
-    if (parallel) this.#later([...at, 'x-kiln', 'parallel'], "Kiln can't run stages at the same time yet")
 
     const startAt = [...at, 'start', 'to']
     const start = this.#routes(raw.start.to, startAt, names, false, new Map([['entry', [GROUP_ENTRY]]]))
@@ -118,6 +117,13 @@ class BlueprintReader {
         ...names.filter((name) => typeof raw.stages[name]?.to !== 'string').map((name) => [...at, 'stages', name, 'to']),
       ]
       for (const path of conditional) this.#problem(path, "can't have conditions, because the group runs all its stages")
+      for (const stage of stages) {
+        const inside = [...at, 'stages', stage.name]
+        if (stage.kind === 'group') this.#later(inside, "Kiln can't run a group inside a parallel group yet")
+        if (stage.kind === 'work' && stage.checks.some(({ kind }) => kind === 'changed')) {
+          this.#problem([...inside, 'x-kiln', 'checks'], 'can\'t use "changed", because stages in a parallel group only read the task\'s files')
+        }
+      }
     }
     // A misspelled stage name is already reported, and breaks the path too.
     const spelled = [start, ...stages.map(({ to }) => to)].flat().every(({ to }) => to === END || names.includes(to))

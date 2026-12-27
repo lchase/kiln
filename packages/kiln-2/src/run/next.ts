@@ -35,10 +35,16 @@ export interface Arrival {
   note?: string
 }
 
-export type NextStep =
-  | ({ type: 'start'; visit: string; stage: WorkStage } & Arrival)
+/** `aside` when it runs next to others, so it must not change the task's files. */
+type Work = { visit: string; stage: WorkStage; aside?: true } & Arrival
+
+export type WorkStep =
+  | ({ type: 'start' } & Work)
   /** Started and not finished: running, or cut off when Kiln stopped. */
-  | ({ type: 'running'; visit: string; stage: WorkStage; runId: string } & Arrival)
+  | ({ type: 'running'; runId: string } & Work)
+
+export type NextStep =
+  | WorkStep
   /** Waits until you have it done again. */
   | { type: 'failed'; visit: string; reason: string }
   /** An agent asked you something. */
@@ -52,19 +58,35 @@ export type NextStep =
   | { type: 'done' }
 
 /**
- * Works out what comes next by replaying a task's history over its workflow.
+ * Works out what comes next, which is one step except inside a parallel group, by replaying a task's history over its workflow.
  * The same history always gives the same answer, and nothing else is
  * remembered, so a restart needs no recovery of its own.
  */
-export function nextStep(workflow: Group, history: HistoryEntry[]): NextStep {
-  return walk(workflow, '', 1, history, {}) ?? { type: 'done' }
+export function nextSteps(workflow: Group, history: HistoryEntry[]): NextStep[] {
+  const steps = walk(workflow, '', 1, history, {})
+  return steps.length > 0 ? steps : [{ type: 'done' }]
 }
+
+/** The one that matters most. What waits for you can wait until the agents next to it are done. */
+export function nextStep(workflow: Group, history: HistoryEntry[]): NextStep {
+  const steps = nextSteps(workflow, history)
+  return steps.find(isWork) ?? steps.find(({ type }) => type === 'failed') ?? steps[0]!
+}
+
+export const isWork = (step: NextStep): step is WorkStep => step.type === 'start' || step.type === 'running'
 
 /** The results a rule can read, by name. */
 type Outputs = Record<string, unknown>
 
-/** Follows one visit to a group. Undefined when it has reached the group's end. */
-function walk(group: Group, prefix: string, round: number, history: HistoryEntry[], entered: Arrival): NextStep | undefined {
+/** Follows one visit to a group. Empty when it has reached the group's end. */
+function walk(group: Group, prefix: string, round: number, history: HistoryEntry[], entered: Arrival): NextStep[] {
+  if (group.parallel) {
+    // Each stage goes its own way, as if it were alone in the group.
+    return group.stages.flatMap((stage) => {
+      const alone: Group = { ...group, parallel: false, start: [{ to: stage.name, otherwise: false }], stages: [{ ...stage, to: [{ to: 'end', otherwise: false }] }] }
+      return walk(alone, prefix, round, history, entered).map((step) => (isWork(step) ? { ...step, aside: true as const } : step))
+    })
+  }
   // Both start from zero on every visit to the group.
   const visits = new Map<string, number>()
   const taken: Taken = new Map()
@@ -74,9 +96,9 @@ function walk(group: Group, prefix: string, round: number, history: HistoryEntry
   let next = choose(group.start, { entry: { reason: round === 1 ? 'new' : 'changes_requested' } }, taken, 'start')
   let from: string | undefined
   for (;;) {
-    if ('stuck' in next) return { type: 'stuck', reason: next.stuck, visit: from, atLimit: next.atLimit }
+    if ('stuck' in next) return [{ type: 'stuck', reason: next.stuck, visit: from, atLimit: next.atLimit }]
     const { to } = next
-    if (to === 'end') return undefined
+    if (to === 'end') return []
     const stage = group.stages.find(({ name }) => name === to)
     if (!stage) throw new Error(`there is no stage "${to}"`)
 
@@ -85,7 +107,7 @@ function walk(group: Group, prefix: string, round: number, history: HistoryEntry
     const visit = `${prefix}${stage.name}#${count}`
 
     const working = visitStage(stage, visit, count, history, arrival)
-    if (working) return working
+    if (working.length > 0) return working
     from = visit
 
     if (history.some((entry) => entry.type === 'question.answered' && entry.visit === visit)) {
@@ -120,7 +142,7 @@ function walk(group: Group, prefix: string, round: number, history: HistoryEntry
         next = { to: stage.name }
         continue
       }
-      if (!has('ticket.accepted')) return { type: 'unready', visit, missing, opened: has('ticket.unready') }
+      if (!has('ticket.accepted')) return [{ type: 'unready', visit, missing, opened: has('ticket.unready') }]
     }
     let note: string | undefined
     let sentBackBy: string | undefined
@@ -129,7 +151,7 @@ function walk(group: Group, prefix: string, round: number, history: HistoryEntry
       const answered = history.find((entry) => entry.type === 'approval.answered' && entry.visit === approval.visit)
       if (answered?.type !== 'approval.answered') {
         const opened = history.some((entry) => entry.type === 'approval.opened' && entry.visit === approval.visit)
-        return { type: 'waiting', approval, opened }
+        return [{ type: 'waiting', approval, opened }]
       }
       outputs[gate.name] = { answer: answered.answer }
       if (answered.answer === 'revise') {
@@ -151,20 +173,20 @@ function walk(group: Group, prefix: string, round: number, history: HistoryEntry
 }
 
 /** What is left to do inside this visit, before its approvals. */
-function visitStage(stage: Stage, visit: string, count: number, history: HistoryEntry[], arrival: Arrival): NextStep | undefined {
+function visitStage(stage: Stage, visit: string, count: number, history: HistoryEntry[], arrival: Arrival): NextStep[] {
   if (stage.kind === 'group') return walk(stage.group, `${visit}/`, count, history, arrival)
   if (stage.kind !== 'work') throw new Error(`Kiln can't run the stage "${stage.name}" yet`)
 
   const at = history.findIndex((entry) => entry.type === 'visit.started' && entry.visit === visit)
   const started = history[at]
   const note = [arrival.note, ...looseNotes(at === -1 ? history : history.slice(0, at))].filter(Boolean).join('\n\n') || undefined
-  if (started?.type !== 'visit.started') return { type: 'start', visit, stage, ...arrival, note }
-  if (history.some((entry) => (entry.type === 'visit.finished' || entry.type === 'visit.refused' || entry.type === 'retried' || entry.type === 'question.answered') && entry.visit === visit)) return undefined
+  if (started?.type !== 'visit.started') return [{ type: 'start', visit, stage, ...arrival, note }]
+  if (history.some((entry) => (entry.type === 'visit.finished' || entry.type === 'visit.refused' || entry.type === 'retried' || entry.type === 'question.answered') && entry.visit === visit)) return []
   const asked = history.find((entry) => entry.type === 'question.asked' && entry.visit === visit)
-  if (asked?.type === 'question.asked') return { type: 'asking', visit, question: asked.question }
+  if (asked?.type === 'question.asked') return [{ type: 'asking', visit, question: asked.question }]
   const reason = failureOf(visit, history)
-  if (reason !== undefined) return { type: 'failed', visit, reason }
-  return { type: 'running', visit, stage, ...arrival, note, runId: started.runId }
+  if (reason !== undefined) return [{ type: 'failed', visit, reason }]
+  return [{ type: 'running', visit, stage, ...arrival, note, runId: started.runId }]
 }
 
 /** Notes you gave when the task failed between visits. They are for the next one. */
@@ -236,7 +258,8 @@ function compare(operator: '>' | '<' | '>=' | '<=', a: RuleValue, b: RuleValue):
 }
 
 /** The stages of a group as work moves through them, first to last. Routes that go back don't count. */
-export function stagesInOrder({ start, stages }: Group): Stage[] {
+export function stagesInOrder({ start, stages, parallel }: Group): Stage[] {
+  if (parallel) return stages
   const seen = new Set<string>()
   const ordered: Stage[] = []
   const follow = (routes: Route[]) => {

@@ -265,7 +265,11 @@ export class TaskStore {
 
   summary({ text: _, ...task }: Task): TaskSummary {
     const last = this.db
-      .prepare("SELECT visit FROM history WHERE task_id = ? AND type = 'visit.started' ORDER BY position DESC LIMIT 1")
+      .prepare(
+        // One that hasn't ended comes first. Next to each other, the last to start isn't always the last to end.
+        `SELECT visit FROM history AS started WHERE task_id = ? AND type = 'visit.started'
+         ORDER BY EXISTS (SELECT 1 FROM history WHERE task_id = started.task_id AND visit = started.visit AND type <> 'visit.started'), position DESC LIMIT 1`,
+      )
       .get(task.id)
     const cost = this.db
       .prepare("SELECT SUM(data ->> '$.usage.tokens') AS tokens, SUM(data ->> '$.usage.usd') AS usd FROM history WHERE task_id = ?")
