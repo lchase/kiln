@@ -9,7 +9,7 @@ import { Badge } from '@/components/ui/badge'
 import { SidebarProvider } from '@/components/ui/sidebar'
 import { ACTORS, stateTone, THREAD_STATES } from '@/lib/task-view'
 import { WaitingLine } from '@/pages/inbox'
-import { Totals } from '@/pages/tasks'
+import { Counts } from '@/pages/tasks'
 import type { TaskSummary } from '../../src/task.js'
 
 const UI = path.join(import.meta.dirname, '..', '..', 'ui')
@@ -62,11 +62,11 @@ it('shows what an agent wrote as reading text', () => {
 describe('the count of tasks waiting on you', () => {
   const task = (state: TaskSummary['state']) => ({ state, usage: { tokens: 0 } }) as TaskSummary
 
-  it('is in the human color on Tasks, found by what the tile counts', () => {
-    const page = renderToStaticMarkup(<Totals tasks={[task('waiting'), task('running')]} />)
-    expect(page).toMatch(/text-human[^>]*>1</)
+  it('is in the human color on Tasks, in the line under the title', () => {
+    const page = renderToStaticMarkup(<Counts tasks={[task('waiting'), task('running')]} />)
+    expect(page).toMatch(/text-human[^>]*>1 needs you</)
     expect(page.match(/text-human/g)).toHaveLength(1)
-    expect(renderToStaticMarkup(<Totals tasks={[task('running')]} />)).not.toContain('text-human')
+    expect(renderToStaticMarkup(<Counts tasks={[task('running')]} />)).not.toContain('text-human')
   })
 
   it('is the main answer of the Inbox, at the size of a control', () => {

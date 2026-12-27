@@ -1,16 +1,16 @@
 import { useState, type ReactNode } from 'react'
-import { PlusIcon } from 'lucide-react'
-import type { SourceStatus, TaskSummary } from '../../src/task.js'
+import { CheckIcon, GitPullRequestIcon, InboxIcon, LoaderCircleIcon, PlusIcon, TicketIcon, type LucideIcon } from 'lucide-react'
+import type { SourceStatus, StageSummary, TaskState, TaskSummary } from '../../src/task.js'
 import { PageHeader } from '@/components/page-header'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent } from '@/components/ui/card'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Progress } from '@/components/ui/progress'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { useNow } from '@/lib/api'
+import { useFactory, useNow } from '@/lib/api'
 import { Link } from '@/lib/router'
-import { ACTORS, costLabel, limitLabel, pullRequestLabel, sourceLabel, splitTasks, stateLabel, stateTone, totals, visitLabel, whenLabel } from '@/lib/task-view'
+import { ACTORS, costLabel, groupTasks, issueLabel, limitLabel, pullRequestLabel, reasonParts, stateLabel, stateTone, totals, visitLabel, waitLabel, whenLabel, workerOf } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
 
 const newTask = (
@@ -22,11 +22,13 @@ const newTask = (
 )
 
 export function TasksPage({ tasks, sources }: { tasks: TaskSummary[]; sources: SourceStatus[] }) {
-  const { open, over } = splitTasks(tasks)
+  const groups = groupTasks(tasks)
+  // Only for the worker of each running stage. New tasks run on this version, so older ones may show another worker.
+  const stages = useFactory().data?.stages ?? []
   return (
     <>
       <PageHeader title="Tasks" actions={newTask}>
-        Every piece of work Kiln has taken in
+        <Counts tasks={tasks} />
       </PageHeader>
       {tasks.length === 0 ? (
         <Empty className="border">
@@ -37,35 +39,25 @@ export function TasksPage({ tasks, sources }: { tasks: TaskSummary[]; sources: S
         </Empty>
       ) : (
         <>
-          <Totals tasks={tasks} />
           <DailyLimits sources={sources} />
-          {open.length > 0 && <TaskList title="Not finished" tasks={open} />}
-          {over.length > 0 && <OverTasks tasks={over} />}
+          {GROUP_ORDER.map((group) => groups[group].length > 0 && <TaskGroup key={group} group={group} tasks={groups[group]} stages={stages} />)}
         </>
       )}
     </>
   )
 }
 
-export function Totals({ tasks }: { tasks: TaskSummary[] }) {
+/** How many tasks need you, run and wait to run, and what they cost. Zeros are left out. */
+export function Counts({ tasks }: { tasks: TaskSummary[] }) {
   const { running, queued, waiting, usage } = totals(tasks)
-  const tiles: { label: string; value: ReactNode; className?: string }[] = [
-    { label: 'Running', value: running },
-    { label: 'Queued', value: queued },
-    { label: 'Waiting on you', value: waiting, className: waiting > 0 ? 'text-human' : undefined },
-    { label: 'Spent so far', value: costLabel(usage) },
-  ]
+  const hasCost = usage.usd === undefined ? usage.tokens > 0 : usage.usd > 0
   return (
-    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-      {tiles.map(({ label, value, className }) => (
-        <Card key={label} className="gap-1 py-4">
-          <CardHeader className="gap-1 px-4">
-            <CardDescription>{label}</CardDescription>
-            <CardTitle className={cn('text-2xl tabular-nums', className)}>{value}</CardTitle>
-          </CardHeader>
-        </Card>
-      ))}
-    </div>
+    <>
+      {waiting > 0 && <span className="text-human">{waiting} needs you</span>}
+      {running > 0 && <span>{running} running</span>}
+      {queued > 0 && <span>{queued} queued</span>}
+      {hasCost && <span className="tabular-nums">{costLabel(usage)} spent</span>}
+    </>
   )
 }
 
@@ -97,110 +89,181 @@ function DailyLimits({ sources }: { sources: SourceStatus[] }) {
 /** How many finished tasks show at first. */
 const OVER_AT_FIRST = 20
 
-function OverTasks({ tasks }: { tasks: TaskSummary[] }) {
+type Group = 'needsYou' | 'running' | 'finished'
+const GROUP_ORDER: Group[] = ['needsYou', 'running', 'finished']
+
+interface Context {
+  now: Date
+  stages: StageSummary[]
+}
+
+interface Column {
+  head: string
+  /** For the table. Fixed widths, so that the columns line up from one row to the next. */
+  className?: string
+  /** Numbers, which are end-aligned. */
+  isNumber?: true
+  /** Undefined when there is nothing to show. */
+  cell: (task: TaskSummary, context: Context) => ReactNode | undefined
+}
+
+/** `quiet` is the state that the heading already names, so its rows don't say it again. */
+const GROUPS: Record<Group, { title: string; icon: LucideIcon; quiet: TaskState; columns: Column[] }> = {
+  needsYou: {
+    title: 'Needs you',
+    icon: InboxIcon,
+    quiet: 'waiting',
+    columns: [
+      { head: 'Asks', className: 'w-[45%]', cell: (task) => task.reason && <span className="line-clamp-2 wrap-anywhere">{reasonParts(task.reason).words}</span> },
+      // Nothing changes on a task while it waits, so its last change is when it asked.
+      { head: 'Waiting', className: 'w-28', isNumber: true, cell: (task, { now }) => waitLabel(now.getTime() - Date.parse(task.updatedAt)) },
+    ],
+  },
+  running: {
+    title: 'Running',
+    icon: LoaderCircleIcon,
+    quiet: 'running',
+    columns: [
+      { head: 'Stage', className: 'w-[30%]', cell: (task) => stageOf(task) },
+      { head: 'Worker', className: 'w-[15%]', cell: (task, { stages }) => (task.state === 'running' && task.visit && workerOf(stages, task.visit)) || undefined },
+      // Each step of a task is a change, so its last one is when its stage started.
+      { head: 'Time', className: 'w-24', isNumber: true, cell: (task, { now }) => <span title={new Date(task.updatedAt).toLocaleString()}>{waitLabel(now.getTime() - Date.parse(task.updatedAt))}</span> },
+    ],
+  },
+  finished: {
+    title: 'Finished',
+    icon: CheckIcon,
+    quiet: 'done',
+    columns: [
+      { head: 'Pull request', className: 'w-[22%]', cell: (task) => task.pullRequest && <PullRequestLink url={task.pullRequest} /> },
+      { head: 'Added', className: 'w-24', cell: (task, { now }) => <Added task={task} now={now} /> },
+      { head: 'Cost', className: 'w-24', isNumber: true, cell: (task) => (task.usage.tokens > 0 ? costLabel(task.usage) : undefined) },
+    ],
+  },
+}
+
+/** A table, or on a phone a list, on one soft surface. Finished tasks show the newest first, and more on request. */
+function TaskGroup({ group, tasks, stages }: { group: Group; tasks: TaskSummary[]; stages: StageSummary[] }) {
+  const { title, icon: Icon, quiet, columns } = GROUPS[group]
+  // Only to turn "14:05" into "Yesterday" at midnight, and to count the minutes.
+  const now = useNow(60_000)
+  const context = { now, stages }
   const [showsAll, setShowsAll] = useState(false)
-  const shown = showsAll ? tasks : tasks.slice(0, OVER_AT_FIRST)
+  const shown = showsAll || group !== 'finished' ? tasks : tasks.slice(0, OVER_AT_FIRST)
   return (
-    <>
-      <TaskList title="Finished" tasks={shown} />
+    <section className="flex flex-col gap-3">
+      <h2 className="flex items-center gap-2 text-base font-semibold">
+        <Icon aria-hidden className="size-4" />
+        {title}
+      </h2>
+      <ul className="flex flex-col divide-y rounded-md bg-muted/50 md:hidden">
+        {shown.map((task) => (
+          <li key={task.id} className="flex flex-col gap-2 p-4 text-sm">
+            <TaskName task={task} quiet={quiet} />
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+              {columns.map(({ head, cell }) => {
+                const value = cell(task, context)
+                return (
+                  value && (
+                    <span key={head} className="min-w-0">
+                      {value}
+                    </span>
+                  )
+                )
+              })}
+            </div>
+          </li>
+        ))}
+      </ul>
+      <div className="overflow-hidden rounded-md bg-muted/50 max-md:hidden">
+        <Table className="table-fixed">
+          <TableHeader className="bg-transparent">
+            <TableRow>
+              <TableHead>Task</TableHead>
+              {columns.map(({ head, className, isNumber }) => (
+                <TableHead key={head} className={cn(className, isNumber && 'text-right')}>
+                  {head}
+                </TableHead>
+              ))}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {shown.map((task) => (
+              <TableRow key={task.id}>
+                <TableCell className="whitespace-normal">
+                  <TaskName task={task} quiet={quiet} />
+                </TableCell>
+                {columns.map(({ head, isNumber, cell }) => (
+                  <TableCell key={head} className={isNumber ? 'text-right font-mono whitespace-nowrap tabular-nums' : 'whitespace-normal'}>
+                    {cell(task, context) || '–'}
+                  </TableCell>
+                ))}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
       {shown.length < tasks.length && (
         <Button variant="outline" className="self-center" onClick={() => setShowsAll(true)}>
           Show the other {tasks.length - shown.length}
         </Button>
       )}
-    </>
-  )
-}
-
-/** A table, or on a phone one card for each task. */
-function TaskList({ title, tasks }: { title: string; tasks: TaskSummary[] }) {
-  // Only to turn "14:05" into "Yesterday" at midnight.
-  const now = useNow(60_000)
-  return (
-    <section className="flex flex-col gap-3">
-      <h2 className="text-base font-semibold">{title}</h2>
-      <ul className="flex flex-col gap-2 md:hidden">
-        {tasks.map((task) => (
-          <li key={task.id} className="flex flex-col gap-2 rounded-md border bg-card p-4 text-sm">
-            <TaskName task={task} />
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-              <Badge variant={stateTone(task.state)}>{stateLabel(task.state)}</Badge>
-              {(task.visit || task.pullRequest) && <Where task={task} />}
-              <Added task={task} now={now} />
-              {task.usage.tokens > 0 && <span>{costLabel(task.usage)}</span>}
-            </div>
-          </li>
-        ))}
-      </ul>
-      <Card className="overflow-hidden py-0 max-md:hidden">
-        <CardContent className="px-0">
-          <Table className="min-w-3xl table-fixed">
-            <TableHeader>
-              <TableRow>
-                {/* Fixed widths, so that the columns of both tables line up. */}
-                <TableHead>Task</TableHead>
-                <TableHead className="w-[21%]">Source</TableHead>
-                <TableHead className="w-28">Status</TableHead>
-                <TableHead className="w-[17%]">Where it is</TableHead>
-                <TableHead className="w-24">Added</TableHead>
-                <TableHead className="w-24 text-right">Cost</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {tasks.map((task) => (
-                <TableRow key={task.id}>
-                  <TableCell>
-                    <TaskName task={task} />
-                  </TableCell>
-                  <TableCell className="wrap-anywhere">{sourceLabel(task)}</TableCell>
-                  <TableCell>
-                    <Badge variant={stateTone(task.state)}>{stateLabel(task.state)}</Badge>
-                  </TableCell>
-                  <TableCell>
-                    <Where task={task} />
-                  </TableCell>
-                  <TableCell className="whitespace-nowrap">
-                    <Added task={task} now={now} />
-                  </TableCell>
-                  <TableCell className="text-right whitespace-nowrap tabular-nums">{costLabel(task.usage)}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
     </section>
   )
 }
 
-function TaskName({ task }: { task: TaskSummary }) {
+/** The title, and under it the repository, the issue and a state that the group's heading doesn't already say. */
+function TaskName({ task, quiet }: { task: TaskSummary; quiet: TaskState }) {
+  const issue = issueLabel(task)
   return (
-    <div>
+    <div className="flex min-w-0 flex-col gap-1">
       <Link href={`/tasks/${task.id}`} className="font-semibold wrap-anywhere hover:underline">
         {task.title}
       </Link>
-      <div className="text-xs text-muted-foreground">{task.repo}</div>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+        {task.state !== quiet && <Badge variant={stateTone(task.state)}>{stateLabel(task.state)}</Badge>}
+        <span className="wrap-anywhere">{task.repo}</span>
+        {issue &&
+          (task.url ? (
+            <a href={task.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 wrap-anywhere hover:underline">
+              <TicketIcon aria-hidden className="size-3.5" />
+              {issue}
+            </a>
+          ) : (
+            <span className="inline-flex items-center gap-1 wrap-anywhere">
+              <TicketIcon aria-hidden className="size-3.5" />
+              {issue}
+            </span>
+          ))}
+      </div>
     </div>
   )
 }
 
+function PullRequestLink({ url }: { url: string }) {
+  return (
+    <a href={url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline underline-offset-4">
+      <GitPullRequestIcon aria-hidden className="size-4 shrink-0" />
+      {pullRequestLabel(url)}
+    </a>
+  )
+}
+
 /** The pull request once there is one, with who acts next on it. Before that, the stage. */
-function Where({ task }: { task: TaskSummary }) {
-  if (task.pullRequest) {
+function stageOf(task: TaskSummary): ReactNode | undefined {
+  if (task.pullRequest && task.state === 'in_review') {
     return (
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <a href={task.pullRequest} target="_blank" rel="noreferrer" className="underline underline-offset-4">
-          {pullRequestLabel(task.pullRequest)}
-        </a>
-        {task.turn && task.state === 'in_review' && (
-          <span className={cn('basis-full text-xs whitespace-normal wrap-anywhere', task.turn.who === 'you' ? 'text-changes' : 'text-muted-foreground')}>
+        <PullRequestLink url={task.pullRequest} />
+        {task.turn && (
+          <span className={cn('basis-full text-xs wrap-anywhere', task.turn.who === 'you' ? 'text-changes' : 'text-muted-foreground')}>
             {ACTORS[task.turn.who].label}: {task.turn.why}
           </span>
         )}
       </span>
     )
   }
-  return <span>{task.visit ? visitLabel(task.visit) : '–'}</span>
+  return task.state === 'running' && task.visit ? <span className="wrap-anywhere">{visitLabel(task.visit)}</span> : undefined
 }
 
 function Added({ task, now }: { task: TaskSummary; now: Date }) {
