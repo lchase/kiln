@@ -534,14 +534,37 @@ export function historyLines(history: HistoryEntry[]): HistoryEntry[] {
   })
 }
 
-/** Tasks that still have something ahead of them, and those that are over. */
-export function splitTasks(tasks: TaskSummary[]): { open: TaskSummary[]; over: TaskSummary[] } {
-  const rank = ({ state, turn }: TaskSummary) => (needsYou(state) ? 0 : state === 'running' ? 1 : state === 'in_review' && turn?.who !== 'you' ? 3 : 2)
+/** Tasks by what they need: you, time to run, or nothing more. */
+export function groupTasks(tasks: TaskSummary[]): { needsYou: TaskSummary[]; running: TaskSummary[]; finished: TaskSummary[] } {
+  const rank = ({ state, turn }: TaskSummary) => (state === 'running' ? 0 : state === 'in_review' && turn?.who !== 'you' ? 2 : 1)
   return {
-    // What needs you comes first. The rest keeps its order.
-    open: tasks.filter(({ state }) => !isFinal(state)).sort((a, b) => rank(a) - rank(b)),
-    over: tasks.filter(({ state }) => isFinal(state)),
+    // The longest wait first, as in the Inbox.
+    needsYou: tasks.filter(({ state }) => needsYou(state)).sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)),
+    // The rest keeps its order.
+    running: tasks.filter(({ state }) => !needsYou(state) && !isFinal(state)).sort((a, b) => rank(a) - rank(b)),
+    finished: tasks.filter(({ state }) => isFinal(state)),
   }
+}
+
+/** The worker of the stage that a visit such as `delivery#1/build#2` is in. A group's worker leads its stages. */
+export function workerOf(stages: StageSummary[], visit: string): string | undefined {
+  let worker: string | undefined
+  let inside: StageSummary[] | undefined = stages
+  for (const part of visit.split('/')) {
+    const stage: StageSummary | undefined = inside?.find(({ name }) => name === part.replace(/#\d+$/, ''))
+    if (!stage) break
+    worker = stage.worker
+    inside = stage.stages
+  }
+  return worker
+}
+
+/** The item in its source, without the repository the page already shows: `#12` for `github:me/app#12`. */
+export function issueLabel(task: Pick<Task, 'source' | 'dedupeKey' | 'repo'>): string | undefined {
+  if (task.source === 'manual') return undefined
+  if (task.source === 'markdown') return sourceLabel(task)
+  const key = task.dedupeKey.replace(`${task.source}:`, '')
+  return key.startsWith(`${task.repo}#`) ? key.slice(task.repo.length) : key
 }
 
 /** One line of the task's history: who, and what happened. Undefined for what another line already says. */

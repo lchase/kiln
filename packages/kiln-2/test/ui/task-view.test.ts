@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SourceStatus, HistoryEntry, StageSummary, Task, TaskDetails, TaskSummary } from '../../src/task.js'
-import { limitLabel, costLabel, describeEntry, durationLabel, filesOf, isPicture, eventsOf, listLabel, mainLabel, openApproval, openQuestion, outputsOf, pathOf, roundsOf, pullRequestLabel, sizeLabel, sourceLabel, stepToShow, tabIn, totals, triesOf, visitLabel, waitLabel, whenLabel, whyClosed, openTicket, ranWith, historyLines, phaseLabel, reasonParts, splitTasks } from '../../ui/lib/task-view.js'
+import { limitLabel, costLabel, describeEntry, durationLabel, filesOf, isPicture, eventsOf, listLabel, mainLabel, openApproval, openQuestion, outputsOf, pathOf, roundsOf, pullRequestLabel, sizeLabel, sourceLabel, stepToShow, tabIn, totals, triesOf, visitLabel, waitLabel, whenLabel, whyClosed, openTicket, ranWith, historyLines, phaseLabel, reasonParts, groupTasks, workerOf, issueLabel } from '../../ui/lib/task-view.js'
 
 const NOW = new Date(2026, 11, 23, 14, 30)
 const at = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000).toISOString()
@@ -393,11 +393,31 @@ describe('the task page', () => {
     expect(describeEntry({ position: 1, taskId: 1, at: '', type: 'state', from: 'in_review', to: 'done' })).toBeUndefined()
   })
 
-  it('lists what needs you first, then what runs, and finished tasks apart', () => {
-    const tasks = (['done', 'in_review', 'queued', 'running', 'waiting', 'cancelled', 'failed'] as const).map((state) => ({ state }) as TaskSummary)
-    const { open, over } = splitTasks(tasks)
-    expect(open.map(({ state }) => state)).toEqual(['waiting', 'failed', 'running', 'queued', 'in_review'])
-    expect(over.map(({ state }) => state)).toEqual(['done', 'cancelled'])
+  it('groups tasks by what needs you, what runs and what is finished', () => {
+    const tasks = (['done', 'in_review', 'queued', 'running', 'waiting', 'cancelled', 'failed', 'stuck', 'rejected'] as const).map((state, index) => ({ state, updatedAt: at(-index) }) as TaskSummary)
+    const states = (list: TaskSummary[]) => list.map(({ state }) => state)
+    const { needsYou, running, finished } = groupTasks(tasks)
+    expect(states(needsYou)).toEqual(['stuck', 'failed', 'waiting'])
+    expect(states(running)).toEqual(['running', 'queued', 'in_review'])
+    expect(states(finished)).toEqual(['done', 'cancelled', 'rejected'])
+  })
+
+  it("finds the worker of a visit's stage, or of the group around it", () => {
+    const stages = [
+      { name: 'plan', worker: 'planner', approvals: [] },
+      { name: 'delivery', worker: 'lead', approvals: [], stages: [{ name: 'build', worker: 'builder', approvals: [] }] },
+    ] as StageSummary[]
+    expect(workerOf(stages, 'plan#1')).toBe('planner')
+    expect(workerOf(stages, 'delivery#1/build#2')).toBe('builder')
+    expect(workerOf(stages, 'delivery#1/shared#1')).toBe('lead')
+    expect(workerOf(stages, 'round#2/fix#1')).toBeUndefined()
+  })
+
+  it('names the issue without its repository', () => {
+    expect(issueLabel({ source: 'github', dedupeKey: 'github:me/app#12', repo: 'me/app' })).toBe('#12')
+    expect(issueLabel({ source: 'jira', dedupeKey: 'jira:KILN-12', repo: 'me/app' })).toBe('KILN-12')
+    expect(issueLabel({ source: 'markdown', dedupeKey: 'markdown:01-fix.md#0a1b2c3d4e5f', repo: 'me/app' })).toBe('01-fix.md')
+    expect(issueLabel({ source: 'manual', dedupeKey: 'manual:abc', repo: 'me/app' })).toBeUndefined()
   })
 
   it('says what goes on in a running stage, and when it has gone quiet', () => {
