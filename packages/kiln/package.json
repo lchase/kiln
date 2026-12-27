@@ -31,7 +31,8 @@
     "prekiln": "npm run build",
     "prepack": "npm run build",
     "prepublishOnly": "npm run build",
-    "test": "tsc -p tsconfig.json && tsc -p tsconfig.test.json && node --test dist-test/test/*.test.js",
+    "build:test": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
+    "test": "npm run build:test && node --test dist-test/test/*.test.js",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit && tsc -p tsconfig.ui.json",
     "build:ui": "vite build",
     "dev:ui": "vite build --watch"
