@@ -316,6 +316,34 @@ function placesIn(stages: StageSummary[], prefix = '', beside?: string): Place[]
   })
 }
 
+type Chance = 'sure' | 'maybe' | 'none'
+
+/** Whether the task still gets to a place, coming from another one, or else from the start. Both are paths without counts. */
+function chanceOf(path: string, from: string | undefined, stages: StageSummary[]): Chance {
+  const [name, ...rest] = path.split('/')
+  const stage = stages.find((each) => each.name === name)
+  // What is left of the path is an approval, which comes with its stage.
+  if (!stage) return 'sure'
+  const [start, ...inside] = from?.split('/') ?? []
+  if (start === name) return chanceOf(rest.join('/'), inside.join('/'), stage.stages ?? [])
+  const here = stages.find((each) => each.name === start) ?? stages[0]!
+  const chance = here === stage ? 'sure' : chanceFrom(here.name, stage.name, stages)
+  const within = chanceOf(rest.join('/'), undefined, stage.stages ?? [])
+  return chance === 'none' || within === 'none' ? 'none' : chance === 'maybe' || within === 'maybe' ? 'maybe' : 'sure'
+}
+
+function chanceFrom(from: string, to: string, stages: StageSummary[]): Chance {
+  // Without going past `to`, so that reaching the end shows a way around it.
+  const seen = new Set([from])
+  for (const name of seen) {
+    if (name === to) continue
+    const next = stages.find((stage) => stage.name === name)?.next
+    if (!next && name !== 'end') return 'sure'
+    next?.forEach((other) => seen.add(other))
+  }
+  return !seen.has(to) ? 'none' : seen.has('end') ? 'maybe' : 'sure'
+}
+
 /** Everywhere the task has been, in order and with every round, then what still lies ahead if nothing is sent back. */
 export function pathOf({ stages, round, history, task }: TaskDetails, now: Date): PathStep[] {
   const open = round && openRound(history)
@@ -336,7 +364,11 @@ export function pathOf({ stages, round, history, task }: TaskDetails, now: Date)
   const isRoundNew = open !== undefined && !last?.startsWith(`round#${open.round}/`)
   // Once the pull request is open, only an open round has something ahead.
   const toCome = open ? places.slice(isRoundNew ? places.length - inRounds.length : placeOf(last!) + 1) : task.pullRequest ? [] : places.slice(last === undefined ? 0 : placeOf(last) + 1, places.length - inRounds.length)
-  const ahead = task.state === 'done' ? [] : toCome.filter((place) => isRoundNew || !isOver(place))
+  const from = isRoundNew || last === undefined ? undefined : placeName(last)
+  const ahead = (task.state === 'done' ? [] : toCome.filter((place) => isRoundNew || !isOver(place))).flatMap((place) => {
+    const chance = chanceOf(place.path, from, isRoundNew && round ? [round] : round ? [...stages, round] : stages)
+    return chance === 'none' ? [] : [{ place, chance }]
+  })
   const tries = new Map<string, number>()
   const inRound = (step: PathStep, number: number | string | undefined) => (number === undefined ? step : { ...step, name: `Round ${number}: ${step.name}` })
   return [
@@ -350,7 +382,10 @@ export function pathOf({ stages, round, history, task }: TaskDetails, now: Date)
       const step = inRound(stepAt(place, visit), number)
       return [count > 1 ? { ...step, name: `${step.name}, try ${count}` } : step]
     }),
-    ...ahead.map((place) => inRound(stepAt(place, `${place.path} ahead`), open?.round)),
+    ...ahead.map(({ place, chance }) => {
+      const step = inRound(stepAt(place, `${place.path} ahead`), open?.round)
+      return chance === 'maybe' ? { ...step, detail: `${step.detail} · if needed` } : step
+    }),
   ]
 }
 

@@ -190,7 +190,7 @@ class BlueprintReader {
     })
     const base = { name, displayName: raw.displayName ?? undefined, inputs: raw.inputs, outputs: raw.outputs, gates }
     const outputs = new Map(gates.map((gate) => [gate.name, [GATE_ANSWER]]))
-    const routes = () => this.#routes(raw.to, [...at, 'to'], siblings, true, outputs)
+    const routes = () => this.#routes(raw.to, [...at, 'to'], siblings, true, outputs, isTop && at[0] === 'blueprint')
 
     if (raw.extends !== undefined) {
       this.#later([...at, 'extends'], "Kiln can't use shared blueprints yet")
@@ -227,7 +227,7 @@ class BlueprintReader {
     return { ...base, kind: 'work', worker, prompt, artifacts, checks, ticket, files: kiln?.files, lead, skills, maxQuestions, skipsChecks: kiln?.runChecks === false || undefined, to: routes() }
   }
 
-  #routes(raw: RawEdges, at: Path, siblings: string[], canEnd: boolean, outputs: Map<string, JsonSchema[]>): Route[] {
+  #routes(raw: RawEdges, at: Path, siblings: string[], canEnd: boolean, outputs: Map<string, JsonSchema[]>, leaves = false): Route[] {
     const target = (to: string, path: Path): string => {
       if (to === END && !canEnd) this.#problem(path, `can't go straight to "${END}"`)
       else if (to !== END && !siblings.includes(to)) {
@@ -240,7 +240,7 @@ class BlueprintReader {
     let sawJudgment = false
     return raw.map((edge, i): Route => {
       const path = [...at, i]
-      const kiln = this.#kilnKey<{ if?: string; maxVisits?: number; otherwise?: true }>('route', edge['x-kiln'], path)
+      const kiln = this.#kilnKey<{ if?: string; maxVisits?: number; otherwise?: true; pullRequest?: false }>('route', edge['x-kiln'], path)
       const otherwise = kiln?.otherwise ?? false
       if (otherwise && i < raw.length - 1) {
         this.#problem([...path, 'x-kiln', 'otherwise'], 'must be on the last route, or the ones after it are never used')
@@ -252,12 +252,16 @@ class BlueprintReader {
         sawJudgment = true
         this.#later(path, "Kiln can't let the foreman choose a route yet. Give it a fixed rule with \"if\"")
       }
+      if (kiln?.pullRequest !== undefined && (edge.stage !== END || !leaves)) {
+        this.#problem([...path, 'x-kiln', 'pullRequest'], `only works on a route to "${END}" from a stage at the top of the blueprint`)
+      }
       return {
         to: target(edge.stage, [...path, 'stage']),
         when: edge.when,
         rule: kiln?.if === undefined ? undefined : this.#rule(kiln.if, [...path, 'x-kiln', 'if'], outputs, canEnd),
         maxVisits: kiln?.maxVisits,
         otherwise,
+        pullRequest: kiln?.pullRequest,
       }
     })
   }

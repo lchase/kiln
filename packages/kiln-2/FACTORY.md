@@ -19,11 +19,21 @@ its file and line.
 
 ## From ticket to pull request
 
-The [ticket-to-pr](examples/ticket-to-pr) example takes a ticket through these stages:
+The [ticket-to-pr](examples/ticket-to-pr) example first decides what kind of work a ticket is. Each kind goes its own way:
+
+| Kind | When | Its way |
+| ---- | ---- | ------- |
+| Feature | Anything that isn't one of the other two | Build, Review, Proof, Pull request |
+| Bug | Something doesn't do what it should | Reproduce first, then the same as a feature |
+| Investigation | The ticket wants to know something, and no change | Investigate, then your approval. There is no pull request |
+
+An agent picks the kind, and it counts when the ticket says so itself. These are the stages:
 
 | Stage | What happens | Where it goes next |
 | ----- | ------------ | ------------------ |
-| Check ticket | An agent lists the acceptance criteria, each quoted from the ticket, and where to test it | To Build, or to your Inbox when something is missing |
+| Check ticket | An agent lists the acceptance criteria, each quoted from the ticket, and where to test it | To the first stage of its kind, or to your Inbox when something is missing |
+| Reproduce | Makes the bug happen and leaves a test that fails because of it. It can ask you what it needs to know | To Build, or to Investigate when the bug can't be reproduced |
+| Investigate | Answers each question in the ticket, with how sure it is and the places in the code. It tries things out as needed | You approve the report, or send it back with a question |
 | Build | Starts with the `implement` skill, and can use `tdd`. Then Kiln runs the repository's checks | To Review once the checks pass |
 | Review | Starts with `smart-review`, which looks at the change from six sides. Its whole report is kept beside the list of findings | Back to Build for P0 and P1 findings, at most 3 times |
 | Proof | Starts with `show-evidence`, runs the software and hands over what shows that each criterion is met | Back to Build when one isn't met, at most 2 times |
@@ -35,7 +45,9 @@ there, it goes through [a round](#rounds-on-the-pull-request) of two stages: Fix
 Proof is left out when the review says that nobody who uses the software could notice the change. Its reason is kept, and is in
 the description that you approve.
 
-The approval has [its own review page](#reviewing-finished-work), with all of this in one place.
+You read a report in the Inbox or on the task's page, where it stays. Kiln doesn't post it to the ticket.
+
+The approval of a change has [its own review page](#reviewing-finished-work), with all of this in one place.
 
 To use it, copy the folder and change `repositories` in its `factory.yaml` to
 [what your repository needs](#what-each-repository-needs). Two things to know:
@@ -98,6 +110,7 @@ Kiln adds these keys under `x-kiln`, so the file still passes the spec's own sch
 | `if`        | A route in a list  | A fixed rule, such as `tests.failed > 0`. Kiln decides it, before any route the foreman decides   |
 | `maxVisits` | A route in a list  | How often the route may be taken. After that the task stops as stuck, and never takes another route |
 | `otherwise` | The last route     | Taken when no other route applies                                                                 |
+| `pullRequest` | A route to `end` | `false` ends the task there without a pull request. [See below](#more-than-one-way-through)        |
 | `parallel`  | A group            | Runs all of its stages at the same time. See below                                                |
 | `artifacts` | A stage            | What it must produce, each with a JSON Schema file                                                |
 | `skill`     | A stage            | The skill that starts it. See below                                                               |
@@ -379,6 +392,34 @@ them. It is only a label: it approves nothing, and stops nothing.
 Tests, lock files and documents don't count towards the size. The rules look only at names and size, so a small change to a
 file with a harmless name is low, whatever it does.
 
+## More than one way through
+
+A factory has one blueprint, and its routes can send each kind of work its own way. Have the first stage say what kind it is, in a
+field with fixed values, and give each one a route:
+
+```yaml
+to:
+  - stage: investigate
+    when: The ticket wants to know something, and no change.
+    x-kiln: { if: ticket.kind == 'investigation' }
+  - stage: delivery
+    when: Anything else.
+    x-kiln: { otherwise: true }
+```
+
+A way that ends without a pull request says so on its route to `end`:
+
+```yaml
+to:
+  - stage: end
+    when: You approved it.
+    x-kiln: { otherwise: true, pullRequest: false }
+```
+
+Then nothing is ever pushed, also when an agent changed files on the way, and Kiln doesn't merge what is new on the main branch when
+you approve. This only works for a stage at the top of the blueprint, not inside a group or a round. The task's page shows the
+stages that can still come. One that some ways leave out says "if needed".
+
 ## Going back
 
 - A stage can send the work back with a route to an earlier stage. The next agent there is told why: the route's `when`,
@@ -404,6 +445,8 @@ Other work can be merged while a task waits for you. So when you approve, Kiln f
   on without asking you again.
 - **The checks fail, or files conflict**: the work goes back the way of Send back, and the agent is told what is wrong. You
   approve the new version. It counts as a round of that route.
+
+A way that ends [without a pull request](#more-than-one-way-through) skips this.
 
 Before you answer, the page says when the main branch has something new, and which files would conflict. Files with a conflict
 are committed with git's markers in them, and no stage can finish while one is left.

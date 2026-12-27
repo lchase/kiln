@@ -104,6 +104,24 @@ describe('pathOf', () => {
     expect(pathOf({ stages: [work('build')], round, history: [], task: { state: 'running' } as Task }, NOW)).toHaveLength(1)
   })
 
+  it('leaves out what lies on another path, and says what may be skipped', () => {
+    const stage = (name: string, next: string[], more: Partial<StageSummary> = {}): StageSummary => ({ name, worker: 'w', approvals: [], next, ...more })
+    const inside = [stage('build', ['review']), stage('review', ['end', 'proof']), stage('proof', ['end'])]
+    const kinds = [
+      stage('check', ['investigate', 'reproduce', 'delivery']), stage('reproduce', ['investigate', 'delivery']),
+      stage('investigate', ['end'], { approvals: [{ name: 'answered', question: 'Right?' }] }),
+      stage('delivery', ['finish'], { stages: inside }), stage('finish', ['end']),
+    ]
+    const ahead = (...visits: string[]) =>
+      pathOf({ stages: kinds, history: visits.map((visit) => entry({ type: 'visit.started', visit })), task: { state: 'running' } as Task }, NOW)
+        .filter(({ state }) => state === 'later').map(({ name, detail }) => `${name}${detail.endsWith('if needed') ? '?' : ''}`)
+
+    expect(ahead()).toEqual(['Check', 'Reproduce?', 'Investigate?', 'Answered?', 'Build?', 'Review?', 'Proof?', 'Finish?'])
+    expect(ahead('check#1', 'reproduce#1')).toEqual(['Investigate?', 'Answered?', 'Build?', 'Review?', 'Proof?', 'Finish?'])
+    expect(ahead('check#1', 'investigate#1')).toEqual(['Answered'])
+    expect(ahead('check#1', 'delivery#1/build#1')).toEqual(['Review', 'Proof?', 'Finish'])
+  })
+
   it('says what each round was for, what it changed and what came of it', () => {
     const checked = (commit: string, ...failed: string[]) =>
       entry({ type: 'pull_request.checked', commit, checks: [{ name: 'build', result: 'passed' }, ...failed.map((name) => ({ name, result: 'failed' as const }))] })

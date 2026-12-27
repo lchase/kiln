@@ -1,8 +1,12 @@
 {
   "type": "object",
-  "required": ["criteria", "missing"],
+  "required": ["kind", "criteria", "missing"],
   "additionalProperties": false,
   "properties": {
+    "kind": {
+      "description": "\"bug\" when something doesn't do what it should. \"investigation\" when the ticket wants to know something, and no change. \"feature\" for everything else, such as new or different behavior, a refactoring, a dependency or a document.",
+      "enum": ["feature", "bug", "investigation"]
+    },
     "criteria": {
       "type": "array",
       "items": {
@@ -11,8 +15,8 @@
         "additionalProperties": false,
         "properties": {
           "id": { "type": "string", "minLength": 1 },
-          "text": { "description": "The criterion, quoted from the ticket.", "type": "string", "minLength": 1 },
-          "test": { "description": "Where to test it, such as a page, a command or a function.", "type": "string" }
+          "text": { "description": "The criterion, quoted from the ticket. For an investigation, a question it asks.", "type": "string", "minLength": 1 },
+          "test": { "description": "Where to test it, such as a page, a command or a function. For an investigation, where to look.", "type": "string" }
         }
       }
     },

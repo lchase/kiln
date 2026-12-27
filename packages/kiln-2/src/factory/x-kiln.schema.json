@@ -73,6 +73,10 @@
         "otherwise": {
           "description": "Marks the last route, taken when no other one applies.",
           "const": true
+        },
+        "pullRequest": {
+          "description": "On a route from the blueprint to `end`: the task is done there, and nothing is pushed, whatever was changed.",
+          "const": false
         }
       },
       "not": { "required": ["if", "otherwise"] }

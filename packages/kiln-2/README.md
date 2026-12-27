@@ -92,7 +92,7 @@ says what is missing on yours, with the commands to fix it. Until then, tasks st
    next one is told to look at them first. To end a task from a script, send `{}` to `/api/tasks/1/cancel`.
 
 7. Once every stage is done, Kiln [opens a draft pull request](#the-pull-request) and the task is in review. Merge the pull
-   request on GitHub to finish the task.
+   request on GitHub to finish the task. An investigation has no pull request: it is done once you approve its report.
 
 You can stop and start Kiln at any time. Agents at work carry on without it, and it picks everything up again when it
 starts. It also compares its tasks with what is running once a minute, in case it missed something. A stage whose
@@ -254,7 +254,8 @@ Install them with its `setup` commands. Those, and an image or websites for one 
 When a task has been through its whole workflow, Kiln pushes its branch and opens a draft pull request on GitHub. Nothing
 is pushed before you approve: an approval has to come after the last change to a file. So the last stage that changes
 files, or one after it, needs an approval, as in both examples. Without one, or when nothing was changed, the task ends
-without a pull request and says why.
+without a pull request and says why. A factory can also have [a way through that ends without one](FACTORY.md#more-than-one-way-through),
+as an investigation does in the ticket-to-pr example.
 
 - Kiln uses its own access to GitHub, the same as for [issues](#taking-in-github-issues). It needs write access to
   contents and pull requests, and also to workflows if tasks change those. Agents never get it.

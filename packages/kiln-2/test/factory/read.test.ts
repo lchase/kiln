@@ -229,6 +229,19 @@ describe('mistakes in groups and routes', () => {
     expect(factory.problems()).toContainEqual(expect.stringMatching(expected))
   })
 
+  it('lets only a way out of the blueprint go without a pull request', () => {
+    const inExample = (from: string, to: string) => {
+      const factory = copyExample('ticket-to-pr')
+      factory.replace('factory.yaml', from, to)
+      return factory.problems().filter((problem) => problem.includes('pullRequest'))
+    }
+    const wrong = [expect.stringMatching(/x-kiln\.pullRequest: only works on a route to "end" from a stage at the top of the blueprint/)]
+    expect(inExample('name: Ticket to pull request', 'name: The same')).toEqual([])
+    expect(inExample("{ if: ticket.kind == 'bug' }", "{ if: ticket.kind == 'bug', pullRequest: false }")).toEqual(wrong)
+    expect(inExample('{ if: review.users_notice == false }', '{ if: review.users_notice == false, pullRequest: false }')).toEqual(wrong)
+    expect(inExample('{ if: fix.fixed == false }', '{ if: fix.fixed == false, pullRequest: false }')).toEqual(wrong)
+  })
+
   it('reads how many rounds a pull request gets', () => {
     const factory = copyExample('simple')
     factory.replace('factory.yaml', 'blueprint:', "x-kiln: { maxRounds: 2, round: { worker: lead, start: { to: fix }, stages: { fix: { worker: builder, prompt: Fix it., to: end } } } }\n\nblueprint:")

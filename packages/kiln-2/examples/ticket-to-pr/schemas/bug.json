@@ -1,0 +1,11 @@
+{
+  "type": "object",
+  "required": ["reproduced", "summary", "cause", "files"],
+  "additionalProperties": false,
+  "properties": {
+    "reproduced": { "description": "Whether you saw the bug, and left a test that fails because of it.", "type": "boolean" },
+    "summary": { "description": "How to make it happen, and what happens instead of what should. If you couldn't, everything you tried.", "type": "string", "minLength": 1 },
+    "cause": { "description": "Where in the code it comes from, as far as you know. Say so when it is a guess.", "type": "string" },
+    "files": { "description": "The test files that you left. Empty when you couldn't reproduce it.", "type": "array", "items": { "type": "string" } }
+  }
+}

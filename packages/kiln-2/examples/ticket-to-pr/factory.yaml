@@ -1,4 +1,5 @@
 # From a ticket to a draft pull request, with skills: is the ticket ready, build, review, proof, and your approval.
+# A bug is reproduced first. An investigation ends with a report instead.
 schemaVersion: "0.2.0"
 name: Ticket to pull request
 repositories:
@@ -23,7 +24,55 @@ blueprint:
         skills: []
         artifacts: { ticket: { schema: schemas/ticket.json } }
         ticket: { criteria: ticket.criteria.text, missing: ticket.missing }
-      to: delivery
+      to:
+        - stage: investigate
+          when: The ticket wants to know something, and no change.
+          x-kiln: { if: ticket.kind == 'investigation' }
+        - stage: reproduce
+          when: Something doesn't do what it should.
+          x-kiln: { if: ticket.kind == 'bug' }
+        - stage: delivery
+          when: Anything else.
+          x-kiln: { otherwise: true }
+
+    reproduce:
+      worker: builder
+      prompt: { file: stages/reproduce.md }
+      outputs: A test that fails because of the bug, and how to make the bug happen.
+      x-kiln:
+        skills: [tdd]
+        # The new test fails until the bug is fixed.
+        runChecks: false
+        artifacts: { bug: { schema: schemas/bug.json } }
+        checks:
+          - { changed: bug.files }
+      to:
+        - stage: investigate
+          when: The bug couldn't be reproduced, so there is nothing to build yet.
+          x-kiln: { if: bug.reproduced == false }
+        - stage: delivery
+          when: Anything else.
+          x-kiln: { otherwise: true }
+
+    investigate:
+      worker: investigator
+      prompt: { file: stages/investigate.md }
+      x-kiln:
+        skills: []
+        runChecks: false
+        artifacts: { report: { schema: schemas/report.json } }
+        checks:
+          - { every: ticket.criteria.id, in: report.answers.question }
+          - { exists: report.places.file, line: report.places.line }
+      # Send back has it look again, with your note.
+      gates:
+        answered:
+          prompt: Does this report answer the ticket?
+          outputs: Approve, or say what is still open.
+      to:
+        - stage: end
+          when: You approved it.
+          x-kiln: { otherwise: true, pullRequest: false }
 
     delivery:
       worker: delivery-lead
