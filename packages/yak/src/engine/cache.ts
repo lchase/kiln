@@ -40,6 +40,7 @@ function definitionPayload(step: Step): unknown {
         prompt: step.prompt,
         tools: step.tools,
         ...(step.skills !== undefined ? { skills: step.skills } : {}),
+        ...(step.skillPlugin !== undefined ? { skillPlugin: step.skillPlugin } : {}),
         schema: step.schema,
         model: step.model,
         repairAttempts: step.repairAttempts,

@@ -10,7 +10,7 @@ import type { StepFailure } from '../ir/types.js'
 import { AgentStepFailedError } from '../steps/agent.js'
 import { dockerProvider } from '../sandbox/docker.js'
 import type { AgentSandbox, SandboxProvider } from '../sandbox/provider.js'
-import { prepareSkillSearch } from './skill-dirs.js'
+import { prepareSkillPlugin, prepareSkillSearch } from './skill-dirs.js'
 export { dockerAgentRunArgs } from '../sandbox/docker.js'
 import type { AgentAdapter, AgentAdapterRequest, AgentAdapterResponse } from './types.js'
 
@@ -94,6 +94,8 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     private readonly skillDirs?: readonly string[],
     /** Skill names to link from `skillDirs`. Omitted links all of them. */
     private readonly skills?: readonly string[],
+    /** Offers them as a plugin with this name, and no other skills. */
+    private readonly skillPlugin?: string,
   ) {}
 
   async run(req: AgentAdapterRequest): Promise<AgentAdapterResponse> {
@@ -101,7 +103,9 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     if (req.signal.aborted) abortController.abort(req.signal.reason)
     else req.signal.addEventListener('abort', () => abortController.abort(req.signal.reason))
 
-    const skills = prepareSkillSearch(this.skillDirs, this.skills)
+    const plugin =
+      this.skillPlugin === undefined ? undefined : prepareSkillPlugin(this.skillPlugin, this.skillDirs, this.skills)
+    const skills = plugin ?? prepareSkillSearch(this.skillDirs, this.skills)
     let sandbox: AgentSandbox | undefined
     try {
       if (this.sandbox) {
@@ -134,6 +138,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
         ...(skills.additionalDirectories.length > 0
           ? { additionalDirectories: skills.additionalDirectories }
           : {}),
+        ...(plugin ? { plugins: plugin.plugins, skills: plugin.names } : {}),
         // Substitutes the provider's isolated spawn for the SDK's default local one.
         ...(sandbox ? { spawnClaudeCodeProcess: (o) => sandbox!.spawn(o) } : {}),
       }

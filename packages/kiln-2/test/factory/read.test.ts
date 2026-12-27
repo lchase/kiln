@@ -311,12 +311,10 @@ describe('parts of the spec Kiln does not have yet', () => {
     const factory = copyExample('simple')
     factory.write('automations/nightly/automation.md', '---\n---\nRun.')
     factory.write('runners/big.yaml', 'platform: {}\n')
-    factory.write('workers/builder/skills/testing/SKILL.md', 'Test.')
     factory.replace('workers/builder/worker.md', 'model: opus', 'runner: big')
     expect(factory.load().notYet.map(({ file }) => file).sort()).toEqual([
       'automations/',
       'runners/',
-      'workers/builder/skills/',
       'workers/builder/worker.md',
     ])
   })

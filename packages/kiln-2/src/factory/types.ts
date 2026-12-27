@@ -28,6 +28,14 @@ export interface Worker {
   role: string
   model?: string
   prompt: string
+  /** What it can use: its own skills, the factory's, and those from other repositories. */
+  skills: Skill[]
+}
+
+export interface Skill {
+  name: string
+  /** Its folder in the factory. */
+  dir: string
 }
 
 /** Stages with a start and an end, led by one worker. */
@@ -59,6 +67,10 @@ export interface WorkStage extends StageBase {
   ticket?: { criteria: Field; missing: Field }
   /** Which files it hands over besides that, in words. Without this, none. */
   files?: string
+  /** The skill that starts it, as if you had typed its name. */
+  lead?: Skill
+  /** The other skills that its agents can use. */
+  skills: Skill[]
   /** How many questions its agents may ask in one task. */
   maxQuestions: number
 }

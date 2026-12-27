@@ -10,6 +10,7 @@ import { describeFactory } from './factory/describe.js'
 import { formatProblem } from './factory/problem.js'
 import { readFactory } from './factory/read.js'
 import { createRedactor } from './redact.js'
+import { Imports } from './run/imports.js'
 import { checkSandbox } from './run/sandbox.js'
 import { TaskRunner } from './run/runner.js'
 import { startServer } from './server.js'
@@ -80,8 +81,10 @@ async function serve(port: number): Promise<void> {
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => void stop())
 }
 
-function check(folder: string): void {
-  const result = readFactory(folder)
+async function check(folder: string, home: string): Promise<void> {
+  const imports = new Imports(path.join(home, 'imports'))
+  let result = readFactory(folder, imports.find)
+  if (await imports.settled()) result = readFactory(folder, imports.find)
   if (result.ok) console.log(describeFactory(result.factory))
   else throw new Error(result.problems.map(formatProblem).join('\n'))
 }
@@ -143,7 +146,7 @@ async function main(): Promise<void> {
   const [command, folder, ...rest] = positionals
   if (command === 'serve' && folder === undefined) await serve(parsePort(values.port))
   else if (command === 'setup' && folder === undefined) await setup()
-  else if (command === 'check' && folder !== undefined && rest.length === 0) check(folder)
+  else if (command === 'check' && folder !== undefined && rest.length === 0) await check(folder, kilnHome())
   else if (command === 'add' && folder !== undefined && rest.length === 0) await add(folder, parsePort(values.port), values.repo)
   else throw new Error(USAGE)
 }
