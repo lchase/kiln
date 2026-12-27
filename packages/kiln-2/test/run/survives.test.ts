@@ -177,8 +177,16 @@ interface Point {
   withRun: boolean
 }
 
-/** What went wrong at each of these points. */
-async function stopAtEach(scenario: Scenario, points: Point[]): Promise<string[]> {
+// STOP_SHARD, such as `1/3`, checks every third point from the first on, so that CI can share the points between
+// machines. Without it, all of them are checked.
+const [shard = 1, shards = 1] = (process.env.STOP_SHARD || '1/1').split('/').map(Number)
+if (!(Number.isInteger(shard) && Number.isInteger(shards) && shard >= 1 && shard <= shards)) {
+  throw new Error(`STOP_SHARD must look like 1/3, not ${process.env.STOP_SHARD}`)
+}
+
+/** What went wrong at each of these points, or at this shard's part of them. */
+async function stopAtEach(scenario: Scenario, all: Point[]): Promise<string[]> {
+  const points = all.filter((_, index) => index % shards === shard - 1)
   const problems: string[] = []
   const worker = async () => {
     for (let next = points.shift(); next; next = points.shift()) {
