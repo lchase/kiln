@@ -78,6 +78,7 @@ function buildAdapter(
     step.skillDirs,
     step.skills,
     step.skillPlugin,
+    step.maxSubagents,
   )
 }
 

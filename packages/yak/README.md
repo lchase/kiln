@@ -114,6 +114,9 @@ Pass `runsDir` to keep runs, logs and cache out of `cwd`, for example when
   `<name>:<skill>` and hides every other one, also the checkout's own. A
   prompt that starts with `/<name>:<skill>` starts that skill, also one that
   the model can't start.
+- **Subagents:** with `Task` in `tools`, `maxSubagents: <n>` lets the agent have
+  at most that many others at work at a time. They can't start more, the agent
+  waits for them, and the step's tokens and cost include them.
 
 Full behavior reference: `spec.md`. Release process and commit
 conventions: `CONTRIBUTING.md`.

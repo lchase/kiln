@@ -39,6 +39,7 @@ const rawAgentSchema = z.object({
   skillDirs: z.array(z.string().min(1)).optional(),
   skills: z.array(z.string().min(1)).optional(),
   skillPlugin: z.string().regex(/^[a-z][a-z0-9-]*$/).optional(),
+  maxSubagents: z.number().int().positive().optional(),
 })
 
 const rawExprSchema: z.ZodType<Expr> = z.union([z.string(), z.object({ fn: z.string() })])
@@ -183,6 +184,7 @@ function normalizeStep(raw: RawStep): Step {
       // Kiln searches the installed bundle for `raw.agent.skills`. Keep this property access intact.
       ...(raw.agent.skills !== undefined ? { skills: raw.agent.skills } : {}),
       ...(raw.agent.skillPlugin !== undefined ? { skillPlugin: raw.agent.skillPlugin } : {}),
+      ...(raw.agent.maxSubagents !== undefined ? { maxSubagents: raw.agent.maxSubagents } : {}),
       ...(raw.produces !== undefined ? { produces: raw.produces } : {}),
       ...(raw.skipIf !== undefined ? { skipIf: raw.skipIf } : {}),
       ...(raw.finally !== undefined ? { finally: raw.finally } : {}),
