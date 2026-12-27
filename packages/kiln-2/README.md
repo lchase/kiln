@@ -26,7 +26,8 @@ stops to ask you where you want a say. In the end it opens a draft pull request.
 ## Running a task
 
 Agents work in a [sandbox](#the-sandbox), which needs a Mac with Apple Silicon. `node packages/kiln-2/dist/cli.js setup`
-says what is missing on yours, with the commands to fix it. Until then, tasks stay in the queue and every page says why.
+says what is missing on yours, with the commands to fix it. Until then, tasks stay in the queue and every page says why. Then
+[add the languages and tools](#languages-and-tools) that your project needs.
 
 > [!WARNING]
 > This is new and has done few real tasks yet. Look closely at what it makes before you merge it.
@@ -195,17 +196,57 @@ afterwards. An agent in there:
   filters, because files from an agent could start them. Files in Git LFS stay pointers for that reason. A stage that
   leaves another git repository in the folder fails.
 
-The system that agents start from has git, but no Node.js, Python or other languages. To add some, make a shuru
-checkpoint of your own from `kiln-agent` and name it in `config.json`:
-
-```json
-"sandbox": { "checkpoint": "my-tools", "allow": ["registry.npmjs.org"] }
-```
-
-To give one repository its own checkpoint, websites and setup commands, see
-[What each repository needs](FACTORY.md#what-each-repository-needs).
+The system that agents start from has git, but no programming languages and no browser. Most projects need
+[an image of your own](#languages-and-tools) with more.
 
 `allow` takes exact names, so `example.com` doesn't include `www.example.com`. Restart Kiln after a change.
+
+### Languages and tools
+
+Agents can only use what is in the image they start from, which shuru calls a checkpoint. This makes one named
+`kiln-tools`, with Node.js, Python, Chromium and ffmpeg. Leave out what you don't need, and add what your project does, such
+as a JDK. `kiln2 setup` has to find nothing missing first, because this builds on its `kiln-agent`:
+
+```bash
+shuru checkpoint update kiln-tools --from kiln-agent --allow-net -- sh -c '
+  set -e
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update
+  apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
+    python3 python3-pip python3-venv chromium fonts-liberation ffmpeg
+  curl -fsSL https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-arm64.tar.xz -o /tmp/node.tar.xz
+  tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1
+  rm /tmp/node.tar.xz
+  node --version; python3 --version; chromium --version; ffmpeg -version | head -1
+'
+```
+
+It ends with the four versions. `update` also makes an image that isn't there yet, and keeps the old one when a command
+fails. Run it again to get newer versions or to add a tool.
+
+| In it | What agents need it for |
+| ----- | ----------------------- |
+| Node.js | Projects with npm. Put the version that your project uses in the address, twice |
+| Python | Projects with Python, and the small scripts that agents write to check something |
+| Chromium | Screenshots and browser tests. Agents drive it with `playwright-core`, which they get from npm |
+| ffmpeg | Joining screenshots into a recording. Playwright's own video needs one more download, which the sandbox blocks |
+
+Check that an agent can use the browser. The last line should show the picture and its size:
+
+```bash
+shuru run --from kiln-tools --user agent -- sh -c \
+  'HOME=/home/agent chromium --headless=new --no-sandbox --screenshot=/tmp/a.png "data:text/html,hello" && ls -l /tmp/a.png'
+```
+
+Then name the image in `config.json`, with the websites that your tools download from, and restart Kiln:
+
+```json
+"sandbox": { "checkpoint": "kiln-tools", "allow": ["registry.npmjs.org"] }
+```
+
+Python packages come from `pypi.org` and `files.pythonhosted.org`. The packages of a project itself don't belong in the image.
+Install them with its `setup` commands. Those, and an image or websites for one repository only, are under
+[What each repository needs](FACTORY.md#what-each-repository-needs).
 
 ## The pull request
 

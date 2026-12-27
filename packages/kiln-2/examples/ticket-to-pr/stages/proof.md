@@ -3,6 +3,9 @@ of them, also when there are more than the skill allows.
 
 - Put all you make in the folder for files to hand over: screenshots, recordings, output and the scripts too. Change nothing else,
   also where the skill says to add a script, a dependency or a line in `.gitignore`.
+- For screenshots, use the `chromium` that is installed here. Install `playwright-core` in a new folder under `/tmp`, and launch it
+  with the path of `chromium` as `executablePath`. Don't download another browser. To record more than one moment, join
+  screenshots with `ffmpeg`, because Playwright's own video doesn't work here.
 - Stop every server that you started.
 - `verdict` is `failed` when you saw a criterion not being met. When you only couldn't show one, for example because there is no
   browser here, mark it `not_evidenced`, say why, and leave the verdict at `passed`.

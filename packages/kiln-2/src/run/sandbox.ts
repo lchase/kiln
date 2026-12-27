@@ -84,7 +84,7 @@ export async function checkSandbox(checkpoints: string[] = [DEFAULT_CHECKPOINT],
 
 function missingCheckpoint(checkpoint: string, names: string[]): SetupProblem {
   if (checkpoint !== DEFAULT_CHECKPOINT) {
-    return { problem: `The shuru checkpoint "${checkpoint}" from your settings doesn't exist.`, fix: 'shuru checkpoint list' }
+    return { problem: `The shuru checkpoint "${checkpoint}" from your settings doesn't exist. "Languages and tools" in Kiln's README says how to make one.`, fix: 'shuru checkpoint list' }
   }
   const base = `shuru checkpoint create ${BASE_CHECKPOINT} --recipe claude-code --yes`
   // Claude Code refuses to work without asking when it runs as root.
