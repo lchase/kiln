@@ -6,16 +6,16 @@ import { formatProblem } from '../factory/problem.js'
 import type { Factory, Group } from '../factory/types.js'
 import { GitHubApi } from '../github.js'
 import { toolVersions } from '../versions.js'
-import { ANSWERED, isFinal, type Answer, needsHelp, type FactorySummary, type FileDiff, type Help, type HistoryEntry, type NewTests, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskChanges, type TaskEvent, type TaskStore } from '../store.js'
+import { ANSWERED, isFinal, type Answer, needsHelp, type FactorySummary, type FileDiff, type Help, type HistoryEntry, type MainNews, type NewTests, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskChanges, type TaskEvent, type TaskStore } from '../store.js'
 import { reviewOf, sourcesFor } from '../review.js'
 import { riskOf } from '../risk.js'
 import { describePullRequest } from './description.js'
-import { falseClaims } from './facts.js'
+import { falseClaims, leftConflicts } from './facts.js'
 import { collectFiles, handedOver, HANDOVER, typeOf } from './files.js'
 import { Imports } from './imports.js'
 import { runChecks, type ChecksOptions } from './checks.js'
 import { judge, runsTests } from './new-tests.js'
-import { isWork, nextStep, nextSteps, stagesInOrder, type CheckStep, type NextStep, type WorkStep } from './next.js'
+import { isWork, nextStep, nextSteps, stagesInOrder, type CheckStep, type NextStep, type SyncStep, type WorkStep } from './next.js'
 import { questionsIn, stagePrompt } from './prompt.js'
 import { lastCommit, openPullRequest, whyNoPullRequest } from './pull-request.js'
 import { Repositories } from './repos.js'
@@ -82,12 +82,12 @@ export class RetryRefusedError extends Error {
   override name = 'RetryRefusedError'
 }
 
-/** The approval, question or ticket can't be answered, or no longer. */
 /** Work with unproven criteria was approved without a word on why. */
 export class ReasonNeededError extends Error {
   override name = 'ReasonNeededError'
 }
 
+/** The approval, question or ticket can't be answered, or no longer. */
 export class ApprovalClosedError extends Error {
   override name = 'ApprovalClosedError'
 }
@@ -184,8 +184,14 @@ export class TaskRunner {
 
   /** From where the task started to its newest commit. */
   #rangeOf(task: Task): [string, string] | undefined {
-    const newest = this.#store.history(task.id).findLast((entry) => entry.type === 'visit.finished' && entry.commit !== undefined)
-    return task.baseCommit && newest?.type === 'visit.finished' && newest.commit ? [task.baseCommit, newest.commit] : undefined
+    const newest = lastCommit(this.#store.history(task.id), task)
+    return task.baseCommit && newest && newest !== task.baseCommit ? [task.baseCommit, newest] : undefined
+  }
+
+  /** What is new on the main branch, for a task that waits. */
+  async mainNews(task: Task): Promise<MainNews | undefined> {
+    const newest = lastCommit(this.#store.history(task.id), task)
+    return task.baseCommit && newest ? this.#repositories.mainNews(task.repo, task.baseCommit, newest) : undefined
   }
 
   /** The newest valid factory. Throws when it can't run a task for this repository. */
@@ -428,7 +434,7 @@ export class TaskRunner {
     const worktree = path.join(taskDir, 'worktree')
     if (started.state === 'queued') this.#store.record(id, { state: 'running' })
 
-    const task = started.factoryVersion ? started : await this.#prepare(started, worktree, signal)
+    let task = started.factoryVersion ? started : await this.#prepare(started, worktree, signal)
     const factory = this.#library.get(task.factoryVersion ?? '')
     if (!factory?.workflow) throw new Error(`the saved copy of factory version ${task.factoryVersion} is gone or was changed`)
 
@@ -441,6 +447,8 @@ export class TaskRunner {
     let isCancelled = false
     for (;;) {
       if (this.#closed) return
+      // A merge moves its base.
+      task = this.#store.get(id) ?? task
       const history = this.#store.history(id)
       const steps = signal.aborted || isCancelled || errors.length > 0 ? [] : nextSteps(workflow, history, hasChecks)
       const fresh = steps.filter(isWork).filter(({ visit }) => !going.has(visit))
@@ -453,8 +461,8 @@ export class TaskRunner {
         }
       }
       const [step] = steps
-      if (step?.type === 'check' && !going.has(step.visit)) {
-        const checking = this.#check(task, factory, step, history, taskDir, signal)
+      if ((step?.type === 'check' || step?.type === 'sync') && !going.has(step.visit)) {
+        const checking = (step.type === 'check' ? this.#check(task, factory, step, history, taskDir, signal) : this.#sync(task, step, history, { taskDir, worktree }, signal))
           .then((end) => void (isCancelled ||= end === 'cancelled'), (err: unknown) => void errors.push(err))
           .finally(() => going.delete(step.visit))
         going.set(step.visit, checking)
@@ -536,8 +544,7 @@ export class TaskRunner {
     if (this.#closed) return undefined
 
     const repository = repositoryIn(factory, repo)
-    // Kept outside the worktree, where no agent can reach it.
-    const setUp = path.join(taskDir, 'setup', path.relative(taskDir, worktree).replaceAll(path.sep, '.'))
+    const setUp = setUpFile(taskDir, worktree)
     const mayAsk = questionsIn(history).filter((asked) => placeOf(asked.visit) === placeOf(visit)).length < stage.maxQuestions
     let result = await runVisit({
       visit,
@@ -576,6 +583,7 @@ export class TaskRunner {
           handedOver: () => handedOver(worktree, filesDir(taskDir, runId)),
           history,
         })
+        if (!aside) wrong.push(...leftConflicts(worktree, history))
         if (this.#closed) return undefined
         if (wrong.length > 0) {
           const { output, usage, agent } = result
@@ -613,6 +621,28 @@ export class TaskRunner {
       this.#store.record(id, { events: [{ type: 'visit.finished', visit, output, usage, agent, commit: changed, files: files.length > 0 ? files : undefined, testChanges }] })
       if (aside) rmSync(worktree, { recursive: true, force: true })
     }
+    return undefined
+  }
+
+  /** Brings the task up to date with the main branch, now that you approved it. */
+  async #sync(task: Task, { visit }: SyncStep, history: HistoryEntry[], { taskDir, worktree }: { taskDir: string; worktree: string }, signal: AbortSignal): Promise<'cancelled' | undefined> {
+    const { id, repo, baseCommit } = task
+    const ours = lastCommit(history, task)
+    if (!baseCommit || !ours) throw new Error('the commit that this task started from is unknown')
+    const merged = await this.#repositories.mergeMain(repo, worktree, baseCommit, ours, signal).catch((err: unknown) => {
+      if (signal.aborted) return 'cancelled' as const
+      throw new Error(`Kiln couldn't look whether the main branch moved: ${err instanceof Error ? err.message : String(err)}`)
+    })
+    if (this.#closed) return undefined
+    if (merged === 'cancelled') return merged
+    if (!merged) {
+      this.#store.record(id, { events: [{ type: 'main.unchanged', visit }] })
+      return undefined
+    }
+    // It may need other packages now.
+    rmSync(setUpFile(taskDir, worktree), { force: true })
+    const { commit, base, branch, conflicts } = merged
+    this.#store.record(id, { baseCommit: base, events: [{ type: 'main.merged', visit, commit, base, branch, conflicts: conflicts.length > 0 ? conflicts : undefined }] })
     return undefined
   }
 
@@ -670,15 +700,15 @@ export class TaskRunner {
   /** Runs the tests on the old code, now that they pass on the new one. Not being able to is no reason to stop the task. */
   async #tryNewTests({ repo, baseCommit }: Task, history: HistoryEntry[], options: ChecksOptions, isResumed: boolean): Promise<NewTests | 'cancelled' | undefined> {
     const { checks, setup, folder, taskDir, runId, signal } = options
-    const commit = history.findLast((entry) => entry.type === 'visit.finished' && entry.commit !== undefined)
-    if (!baseCommit || commit?.type !== 'visit.finished' || !commit.commit) return undefined
+    const commit = lastCommit(history, { baseCommit })
+    if (!baseCommit || !commit || commit === baseCommit) return undefined
     try {
-      const old = await this.#repositories.oldCode(repo, baseCommit, commit.commit)
+      const old = await this.#repositories.oldCode(repo, baseCommit, commit)
       if (!old || 'result' in old) return old
       const last = checks.findLastIndex(runsTests)
       if (last === -1) return { result: 'unknown', reason: "None of the repository's checks looks like it runs tests." }
       const isStarted = existsSync(runDirFor({ cwd: folder, runId, runsDir: path.join(taskDir, 'runs') }))
-      if (!isStarted) await this.#repositories.createOldCopy(repo, folder, commit.commit, baseCommit, old, signal)
+      if (!isStarted) await this.#repositories.createOldCopy(repo, folder, commit, baseCommit, old, signal)
       if (this.#closed) return undefined
       // The tests may need what an earlier check made, such as a build.
       const results = await runChecks({ ...options, checks: checks.slice(0, last + 1) })
@@ -712,6 +742,9 @@ export class TaskRunner {
     return this.#store.record(task.id, { factoryVersion: factory.version, branch, baseCommit: base })
   }
 }
+
+/** Says that a worktree is set up. Kept outside of it, where no agent can reach it. */
+const setUpFile = (taskDir: string, worktree: string) => path.join(taskDir, 'setup', path.relative(taskDir, worktree).replaceAll(path.sep, '.'))
 
 const filesDir = (taskDir: string, runId: string) => path.join(taskDir, 'files', runId)
 

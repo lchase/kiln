@@ -64,7 +64,8 @@ says what is missing on yours, with the commands to fix it. Until then, tasks st
      -d '{"approval": "plan#1/plan_ok", "answer": "approve", "note": "Keep it short."}'
    ```
 
-   The next stage starts at once, or as soon as a place is free when `tasksAtOnce` tasks are already running, and it is
+   If the main branch moved in the meantime, Kiln [merges it and checks the work again](FACTORY.md#when-the-main-branch-moved-while-you-were-asked)
+   first. Otherwise the next stage starts at once, or as soon as a place is free when `tasksAtOnce` tasks are already running, and it is
    given your note. `revise` sends the work back, and `reject` ends the task. Both need a note that says why, and so does
    approving [finished work that isn't all proven](FACTORY.md#reviewing-finished-work). Only the first answer counts, and it is saved with your user name on this computer.
 

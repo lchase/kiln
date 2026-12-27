@@ -1,6 +1,6 @@
 // How tasks read on the page. No React in here, so tests can call it directly.
 import {
-  ANSWERED, checkLabel, nameLabel, needsYou, type HistoryEntry, type SourceStatus, type StageFile, type StageSummary, type Task, type TaskDetails, type TaskState, type TaskSummary,
+  ANSWERED, checkLabel, nameLabel, needsYou, type HistoryEntry, type MainNews, type SourceStatus, type StageFile, type StageSummary, type Task, type TaskDetails, type TaskState, type TaskSummary,
   type Usage,
   newTestsLabel,
 } from '../../src/task.js'
@@ -338,13 +338,26 @@ function approvalStep(name: string, visit: string, history: HistoryEntry[], task
   const step = { key: visit, name: nameLabel(name) }
   const answered = history.find((e) => e.type === 'approval.answered' && e.visit === visit)
   if (answered?.type === 'approval.answered') {
-    return { ...step, detail: `${ANSWERED[answered.answer]} by ${answered.by}`, state: answered.answer === 'reject' ? 'failed' : 'done' }
+    const detail = `${ANSWERED[answered.answer]} by ${answered.by}`
+    const since = history.findLast((e) => (e.type === 'main.merged' || e.type === 'checks.started' || e.type === 'checks.finished') && e.visit === visit)
+    if (since?.type === 'main.merged' && since.conflicts) return { ...step, detail: `${detail} · conflicts with ${since.branch}`, state: 'failed' }
+    if (since?.type === 'checks.started' && task.state === 'running') return { ...step, detail: `${detail} · checked again`, state: 'now' }
+    if (since?.type === 'checks.finished' && since.results.some(({ exitCode }) => exitCode !== 0)) return { ...step, detail: `${detail} · checks failed`, state: 'failed' }
+    return { ...step, detail, state: answered.answer === 'reject' ? 'failed' : 'done' }
   }
   const isOpen = task.state === 'waiting' && history.some((e) => e.type === 'approval.opened' && e.visit === visit)
   return { ...step, detail: 'waits for you', state: isOpen ? 'now' : 'later' }
 }
 
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
+
+/** What approving does while the main branch has something new. Undefined when it hasn't. */
+export function mainLabel({ branch, commits, conflicts }: MainNews): { title: string; text: string } | undefined {
+  if (commits === 0) return undefined
+  const title = `${branch} has ${commits === 1 ? '1 new commit' : `${commits} new commits`} since this work was done`
+  if (conflicts.length > 0) return { title, text: `What is new conflicts with it in ${listLabel(conflicts)}. If you approve now, the work goes back to fit both together, and you are asked again.` }
+  return { title, text: 'If you approve now, Kiln merges what is new first and runs the checks again. If those fail, the work goes back and you are asked again.' }
+}
 
 /** One line of the task's history: who, and what happened. Undefined for what another line already says. */
 export function describeEntry(entry: HistoryEntry): { who: string; text: string } | undefined {
@@ -382,6 +395,12 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
     }
     case 'checks.failed':
       return { who: 'Kiln', text: `Couldn't run the checks. ${entry.reason}` }
+    case 'main.unchanged':
+      return { who: 'Kiln', text: 'The main branch has nothing new, so the approved work goes on as it is.' }
+    case 'main.merged': {
+      const { branch, commit, conflicts } = entry
+      return { who: 'Kiln', text: `Merged what is new on ${branch} as commit ${commit.slice(0, 7)}.${conflicts ? ` It conflicts in ${listLabel(conflicts)}, so the work goes back.` : ''}` }
+    }
     case 'retried':
       return { who: entry.by, text: `${entry.visit ? `Had ${visitLabel(entry.visit)} done again` : 'Tried again'}.${entry.note ? ` ${entry.note}` : ''}` }
     case 'rounds.added':

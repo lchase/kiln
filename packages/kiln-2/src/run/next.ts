@@ -47,9 +47,13 @@ export type WorkStep =
 /** Kiln runs the repository's checks on what this visit left. Without `runId`, they haven't started. */
 export type CheckStep = { type: 'check'; visit: string; runId?: string }
 
+export type SyncStep = { type: 'sync'; visit: string }
+
 export type NextStep =
   | WorkStep
   | CheckStep
+  /** You approved, so Kiln looks whether the main branch moved while the task waited. `visit` is the approval. */
+  | SyncStep
   /** Waits until you have it done again. `ofChecks` when only the checks are to be done again. */
   | { type: 'failed'; visit: string; reason: string; ofChecks?: true }
   /** An agent asked you something. */
@@ -68,7 +72,7 @@ export type NextStep =
  * remembered, so a restart needs no recovery of its own. `hasChecks` when the repository names commands that check it.
  */
 export function nextSteps(workflow: Group, history: HistoryEntry[], hasChecks = false): NextStep[] {
-  const steps = walk(workflow, '', 1, history, {}, hasChecks)
+  const steps = walk(workflow, '', 1, history, {}, { hasChecks, aside: false })
   return steps.length > 0 ? steps : [{ type: 'done' }]
 }
 
@@ -80,6 +84,8 @@ export function nextStep(workflow: Group, history: HistoryEntry[], hasChecks = f
 
 /** Who sends work back when the repository's own commands fail. */
 const CHECKS = "Kiln's own run of the checks"
+/** Who sends it back when it no longer fits the main branch. */
+const MAIN = 'Kiln, which merged the main branch into it,'
 /** How often in a row the same stage may be sent back for them. */
 const MAX_CHECK_ROUNDS = 3
 
@@ -88,13 +94,20 @@ export const isWork = (step: NextStep): step is WorkStep => step.type === 'start
 /** The results a rule can read, by name. */
 type Outputs = Record<string, unknown>
 
+/** What holds everywhere inside a group. `aside` when its stages run next to others, so the task's files must stay as they are. */
+interface Mode {
+  hasChecks: boolean
+  aside: boolean
+}
+
 /** Follows one visit to a group. Empty when it has reached the group's end. */
-function walk(group: Group, prefix: string, round: number, history: HistoryEntry[], entered: Arrival, hasChecks: boolean): NextStep[] {
+function walk(group: Group, prefix: string, round: number, history: HistoryEntry[], entered: Arrival, mode: Mode): NextStep[] {
+  const { hasChecks, aside } = mode
   if (group.parallel) {
     // Each stage goes its own way, as if it were alone in the group.
     return group.stages.flatMap((stage) => {
       const alone: Group = { ...group, parallel: false, start: [{ to: stage.name, otherwise: false }], stages: [{ ...stage, to: [{ to: 'end', otherwise: false }] }] }
-      return walk(alone, prefix, round, history, entered, false).map((step) => (isWork(step) ? { ...step, aside: true as const } : step))
+      return walk(alone, prefix, round, history, entered, { hasChecks: false, aside: true }).map((step) => (isWork(step) ? { ...step, aside: true as const } : step))
     })
   }
   // Both start from zero on every visit to the group.
@@ -105,7 +118,7 @@ function walk(group: Group, prefix: string, round: number, history: HistoryEntry
   const order = stagesInOrder(group).map(({ name }) => name)
   let arrival = entered
 
-  let next = choose(group.start, { entry: { reason: round === 1 ? 'new' : 'changes_requested' } }, taken, 'start', ['entry'])
+  let next = choose(group.start, { entry: { reason: entered.sentBack?.from === MAIN ? 'main_moved' : round === 1 ? 'new' : 'changes_requested' } }, taken, 'start', ['entry'])
   let from: string | undefined
   for (;;) {
     if ('stuck' in next) return [{ type: 'stuck', reason: next.stuck, visit: from, atLimit: next.atLimit }]
@@ -118,7 +131,7 @@ function walk(group: Group, prefix: string, round: number, history: HistoryEntry
     visits.set(stage.name, count)
     const visit = `${prefix}${stage.name}#${count}`
 
-    const working = visitStage(stage, visit, count, history, arrival, hasChecks)
+    const working = visitStage(stage, visit, count, history, arrival, mode)
     if (working.length > 0) return working
     from = visit
 
@@ -143,7 +156,7 @@ function walk(group: Group, prefix: string, round: number, history: HistoryEntry
       next = { to: stage.name }
       continue
     }
-    const isFix = arrival.sentBack?.from === CHECKS
+    const isFix = arrival.sentBack?.from === CHECKS || arrival.sentBack?.from === MAIN
     arrival = {}
 
     if (hasChecks && stage.kind === 'work' && !stage.skipsChecks && (isFix || hasCommit(visit, history))) {
@@ -202,19 +215,33 @@ function walk(group: Group, prefix: string, round: number, history: HistoryEntry
       }
     }
 
+    let sentBackFrom = visit
+    const lastGate = stage.gates.at(-1)
+    if (lastGate && sentBackBy === undefined && !aside) {
+      const news = lookAtMain(`${visit}/${lastGate.name}`, history, hasChecks)
+      if (news && 'step' in news) return [news.step]
+      if (news) {
+        // You approved another version than there is now, so this goes the way of Send back.
+        outputs[lastGate.name] = { answer: 'revise' }
+        note = news.problem
+        sentBackBy = lastGate.name
+        sentBackFrom = MAIN
+      }
+    }
+
     // Without a route for it, the same stage does it again. You decide each time, so that has no limit.
     const added = roundsAdded(visit, history)
     const hasRoute = stage.to.some(({ rule }) => rule?.output === sentBackBy)
     next = sentBackBy && !hasRoute ? { to: stage.name } : choose(stage.to, outputs, taken, stage.name, stage.gates.map(({ name }) => name), added?.rounds)
     if (added?.note) arrival.note = added.note
     // On round two the stages after this one were visited before too, but for them the work moves on.
-    if ('to' in next && visits.has(next.to) && order.indexOf(next.to) <= order.indexOf(stage.name)) arrival.sentBack = { from: visit, reason: note ?? next.when ?? '' }
+    if ('to' in next && visits.has(next.to) && order.indexOf(next.to) <= order.indexOf(stage.name)) arrival.sentBack = { from: sentBackFrom, reason: note ?? next.when ?? '' }
   }
 }
 
 /** What is left to do inside this visit, before its approvals. */
-function visitStage(stage: Stage, visit: string, count: number, history: HistoryEntry[], arrival: Arrival, hasChecks: boolean): NextStep[] {
-  if (stage.kind === 'group') return walk(stage.group, `${visit}/`, count, history, arrival, hasChecks)
+function visitStage(stage: Stage, visit: string, count: number, history: HistoryEntry[], arrival: Arrival, mode: Mode): NextStep[] {
+  if (stage.kind === 'group') return walk(stage.group, `${visit}/`, count, history, arrival, mode)
   if (stage.kind !== 'work') throw new Error(`Kiln can't run the stage "${stage.name}" yet`)
 
   const at = history.findIndex((entry) => entry.type === 'visit.started' && entry.visit === visit)
@@ -227,6 +254,33 @@ function visitStage(stage: Stage, visit: string, count: number, history: History
   const reason = failureOf(visit, history)
   if (reason !== undefined) return [{ type: 'failed', visit, reason }]
   return [{ type: 'running', visit, stage, ...arrival, note, runId: started.runId }]
+}
+
+/** What the main branch means for work that you approved: something to do first, a problem, or nothing. */
+function lookAtMain(approval: string, history: HistoryEntry[], hasChecks: boolean): { step: NextStep } | { problem: string } | undefined {
+  const at = history.findIndex((entry) => (entry.type === 'main.unchanged' || entry.type === 'main.merged') && entry.visit === approval)
+  const found = history[at]
+  if (found === undefined) {
+    // Before Kiln did this, the task simply went on.
+    const answered = history.findIndex((entry) => entry.type === 'approval.answered' && entry.visit === approval)
+    const hasGoneOn = history.slice(answered).some((entry) => entry.type === 'visit.started' || entry.type === 'approval.opened' || entry.type === 'pull_request.opened')
+    return hasGoneOn ? undefined : { step: { type: 'sync', visit: approval } }
+  }
+  if (found.type !== 'main.merged') return undefined
+  const { branch, conflicts } = found
+  if (conflicts) {
+    return {
+      problem:
+        `\`${branch}\` changed while this waited. Kiln merged it, and these files conflict:\n\n${conflicts.map((name) => `- ${name}`).join('\n')}\n\n` +
+        `They have git's conflict markers now. Edit each one so that both changes work together, and leave no marker. One without markers was deleted on one side, or isn't text: decide which version is right.`,
+    }
+  }
+  const hasWork = history.slice(0, at).some((entry) => entry.type === 'visit.finished' && entry.commit !== undefined)
+  if (!hasChecks || !hasWork) return undefined
+  const step = checkStep(approval, history)
+  if (step) return { step }
+  const failure = checkFailure(approval, history)
+  return failure === undefined ? undefined : { problem: `\`${branch}\` changed while this waited. Kiln merged it, and now the checks fail. ${failure}` }
 }
 
 interface Failing {
