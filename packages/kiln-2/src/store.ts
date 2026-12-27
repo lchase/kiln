@@ -198,8 +198,9 @@ export class TaskStore {
   }
 
   /** How many tasks a source has added since then. */
-  countAdded(source: string, since: Date): number {
-    return Number(this.db.prepare('SELECT COUNT(*) AS n FROM tasks WHERE source = ? AND created_at > ?').get(source, since.toISOString())?.n)
+  whenAdded(source: string, since: Date): string[] {
+    const rows = this.db.prepare('SELECT created_at FROM tasks WHERE source = ? AND created_at > ? ORDER BY created_at').all(source, since.toISOString())
+    return rows.map(({ created_at: at }) => String(at))
   }
 
   /** The text without secrets, for what is kept outside the database. */

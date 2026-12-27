@@ -63,7 +63,7 @@ interface PageProps {
 }
 
 function Page({ path, tasks, sources }: PageProps) {
-  if (path === '/') return tasks ? <TasksPage tasks={tasks} /> : <Loading />
+  if (path === '/') return tasks ? <TasksPage tasks={tasks} sources={sources.data?.sources ?? []} /> : <Loading />
   if (path === '/inbox') return tasks ? <InboxPage tasks={tasks} /> : <Loading />
   if (path === '/sources') return <SourcesPage {...sources} />
   if (path === '/tasks/new') return <NewTaskPage />

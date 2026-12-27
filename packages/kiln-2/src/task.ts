@@ -425,6 +425,8 @@ export interface SourceStatus {
   newTasksPerDay: number
   /** How many tasks it added in the last 24 hours. */
   addedToday: number
+  /** When it may add the next one, once the limit is reached. */
+  nextAt?: string
   /** Missing until its first check has ended. */
   checkedAt?: string
   /** Why the whole source can't be used now. The rest is then from the last check that worked. */

@@ -93,6 +93,12 @@ export function whenLabel(iso: string, now: Date): string {
   return at.toLocaleDateString([], { day: 'numeric', month: 'short', year })
 }
 
+/** A time in the next 24 hours, such as `at 14:05` or `tomorrow at 09:12`. */
+export function soonLabel(iso: string, now: Date): string {
+  const at = new Date(iso)
+  return `${at.getDate() === now.getDate() ? '' : 'tomorrow '}at ${clock(at)}`
+}
+
 export function durationLabel(ms: number): string {
   const seconds = Math.max(0, Math.round(ms / 1000))
   if (seconds < 60) return `${seconds}s`
@@ -656,6 +662,12 @@ function pullRequestChecksLabel(checks: PullRequestCheck[]): string {
 export const roundsLabel = (rounds: number) => (rounds === 1 ? '1 more round' : `${rounds} more rounds`)
 
 export const heldLabel = (held: number) => (held === 1 ? '1 more is ready, and waits for its turn' : `${held} more are ready, and wait for their turn`)
+
+/** What a source's daily limit means right now. */
+export function limitLabel({ addedToday, newTasksPerDay, held, nextAt }: SourceStatus, now: Date): string {
+  if (!nextAt) return `Kiln can take in ${newTasksPerDay - addedToday} more now.`
+  return `Limit reached. The next one can come in ${soonLabel(nextAt, now)}.${held > 0 ? ` ${held} more ${held === 1 ? 'is' : 'are'} waiting.` : ''}`
+}
 
 export const hasProblem = ({ down, problems, updates }: SourceStatus) =>
   Boolean(down || problems.length > 0 || updates?.down || updates?.problems.length)

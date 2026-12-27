@@ -65,7 +65,7 @@ export class Intake {
   }
 
   status(): SourceStatus[] {
-    return this.#watched.map(({ source, status, updates }) => ({ ...status, addedToday: this.#addedToday(source), updates: updates?.status() }))
+    return this.#watched.map(({ source, status, updates }) => ({ ...status, ...this.#today(source, status.newTasksPerDay), updates: updates?.status() }))
   }
 
   /** Checks every source once. */
@@ -110,7 +110,7 @@ export class Intake {
     for (const listed of fresh) {
       const { key } = listed
       if (Date.now() - (skipped.get(key)?.at ?? 0) < LOOK_AGAIN_MS) continue
-      if (this.#addedToday(source) >= newTasksPerDay) {
+      if (this.#today(source, newTasksPerDay).nextAt !== undefined) {
         // Not looked at now, so it still counts as skipped if it was.
         if (!skipped.has(key)) held += 1
         continue
@@ -169,8 +169,12 @@ export class Intake {
     return undefined
   }
 
-  #addedToday({ name }: Source): number {
-    return this.#opts.store.countAdded(name, new Date(Date.now() - DAY_MS))
+  /** How much of the limit is used. A task no longer counts 24 hours after it was added. */
+  #today({ name }: Source, limit: number): Pick<SourceStatus, 'addedToday' | 'nextAt'> {
+    const added = this.#opts.store.whenAdded(name, new Date(Date.now() - DAY_MS))
+    // With a limit that was lowered since, more than one has to fall out first.
+    const last = added.at(-limit)
+    return { addedToday: added.length, nextAt: last && new Date(Date.parse(last) + DAY_MS).toISOString() }
   }
 }
 
