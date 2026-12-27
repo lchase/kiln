@@ -3,7 +3,7 @@ import type { HistoryEntry, Task } from '../store.js'
 import { describeCheck } from './facts.js'
 import { HANDOVER } from './files.js'
 import type { Arrival } from './next.js'
-import { SKILLS, TEXT } from './visit.js'
+import { MAX_HELPERS, SKILLS, TEXT } from './visit.js'
 
 /** Everything an agent is told for one visit to a stage. It starts with no
  * memory of earlier stages, so their outputs are part of it. */
@@ -45,7 +45,9 @@ export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, histor
     earlier.length > 0 && `## What earlier stages produced\n\n${earlier.join('\n\n')}`,
     stage.skills.length > 0 &&
       `## Skills\n\nYou can use ${stage.skills.map(({ name }) => `\`${SKILLS}:${name}\``).join(', ')}. When something here names one of them without \`${SKILLS}:\`, it means the same one. ` +
-        `If a skill tells you to use another one that isn't in this list, go on without it.`,
+        `If a skill tells you to use another one that isn't in this list, go on without it.\n\n` +
+        `You can start other agents with the Agent tool, for example when a skill asks for it, at most ${MAX_HELPERS} at a time. They work in this same folder, and can't start others. ` +
+        `They don't see this text, so tell each one what it needs to know, and give it the rules below. Never let two of them change the same files.`,
     `## Rules\n\n` +
       (aside
         ? `You are in your own copy of this task's files, while other agents look at theirs. Stay in this folder. Don't commit: git is read-only here. Nothing you change here is kept. Only your answer counts. `

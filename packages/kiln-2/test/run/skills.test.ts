@@ -91,8 +91,9 @@ describe('a task with skills', () => {
     )
     expect(steps.plan).not.toHaveProperty('skillDirs')
     expect(steps.plan?.tools).not.toContain('Skill')
+    expect(steps.plan?.tools).not.toContain('Task')
     expect(steps.build?.prompt.inline).toMatch(/^\/kiln:implement /)
-    expect(steps.build).toMatchObject({ skillPlugin: 'kiln', tools: expect.arrayContaining(['Skill']) })
+    expect(steps.build).toMatchObject({ skillPlugin: 'kiln', maxSubagents: 8, tools: expect.arrayContaining(['Skill', 'Task']) })
     const [folder] = steps.build!.skillDirs!
     expect(readdirSync(folder!).sort()).toEqual(['implement', 'tdd'])
     expect(readFileSync(path.join(folder!, 'implement', 'SKILL.md'), 'utf8')).toContain('The first implement.')

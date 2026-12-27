@@ -12,6 +12,10 @@ import { isAlive, stopProcessTree, waitForExit } from './process-tree.js'
 const TOOLS = ['Read', 'Grep', 'Glob', 'Bash', 'Write', 'Edit']
 /** Lets an agent start a skill by itself. */
 const SKILL_TOOL = 'Skill'
+/** Lets an agent start others, which many skills do. They run in its sandbox. */
+const AGENT_TOOL = 'Task'
+/** How many of them one agent may have at work at a time. */
+export const MAX_HELPERS = 8
 const STEP = 'work'
 const OUTPUT = 'output'
 /** What a stage without a defined output gives. */
@@ -158,7 +162,8 @@ export function visitWorkflow({ stage, prompt, model, sandbox, mayAsk, skillDir,
         produces: OUTPUT,
         agent: {
           prompt: { inline: escapeTemplate(prompt) },
-          tools: stage.skills.length > 0 ? [...TOOLS, SKILL_TOOL] : TOOLS,
+          tools: stage.skills.length > 0 ? [...TOOLS, SKILL_TOOL, AGENT_TOOL] : TOOLS,
+          ...(stage.skills.length > 0 ? { maxSubagents: MAX_HELPERS } : {}),
           ...(skillDir !== undefined ? { skillDirs: [skillDir], skillPlugin: SKILLS } : {}),
           ...(sandbox ? sandboxStep(sandbox) : {}),
           ...(model !== undefined ? { model } : {}),
@@ -250,6 +255,8 @@ export function readAgent(file: string): AgentInfo | undefined {
   const models = new Set<string>()
   let first: string | undefined
   let claudeCode: string | undefined
+  let helpers = 0
+  const allModels = new Set<string>()
   for (const line of readFileSync(file, 'utf8').split('\n')) {
     let entry: SessionMessage
     try {
@@ -262,12 +269,16 @@ export function readAgent(file: string): AgentInfo | undefined {
       first ??= entry.model
       claudeCode = entry.claude_code_version ?? claudeCode
     }
+    if (entry.type === 'system' && entry.subtype === 'task_started' && entry.task_type === 'local_agent') helpers++
+    for (const name of Object.keys(entry.modelUsage ?? {})) allModels.add(name)
     // Claude Code's own helpers can use another model, and it names a made-up one for its own messages.
     const model = entry.type === 'assistant' && !entry.parent_tool_use_id ? entry.message?.model : undefined
     if (model && !model.startsWith('<')) models.add(model)
   }
   if (models.size === 0 && first) models.add(first)
-  return models.size > 0 || claudeCode ? { models: [...models], claudeCode } : undefined
+  if (models.size === 0 && !claudeCode) return undefined
+  const others = [...allModels].filter((name) => !models.has(name))
+  return { models: [...models], claudeCode, ...(helpers > 0 ? { helpers: { count: helpers, models: others } } : {}) }
 }
 
 interface SessionMessage {
@@ -275,6 +286,8 @@ interface SessionMessage {
   subtype?: string
   model?: string
   claude_code_version?: string
+  task_type?: string
+  modelUsage?: Record<string, unknown>
   parent_tool_use_id?: string | null
   message?: { model?: string }
 }

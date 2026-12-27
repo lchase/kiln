@@ -18,6 +18,14 @@ it('takes the model that answered, not the one that was asked for or that a help
   })
 })
 
+it('counts the agents that it started, and names the other models', () => {
+  const started = { type: 'system', subtype: 'task_started', task_type: 'local_agent' }
+  const shell = { ...started, task_type: 'local_bash' }
+  expect(read(init('opus', '1'), said('opus'), started, started, shell, { type: 'result', modelUsage: { opus: {}, sonnet: {} } })).toEqual({
+    models: ['opus'], claudeCode: '1', helpers: { count: 2, models: ['sonnet'] },
+  })
+})
+
 it('names every model when it changed', () => {
   expect(read(init('a', '1'), said('a'), said('b'), said('a'))).toEqual({ models: ['a', 'b'], claudeCode: '1' })
 })

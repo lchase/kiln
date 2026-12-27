@@ -72,6 +72,8 @@ export interface AgentInfo {
   /** More than one when it changed on the way. */
   models?: string[]
   claudeCode?: string
+  /** The agents that it started itself, and the models used besides its own. */
+  helpers?: { count: number; models: string[] }
 }
 
 /** Something a stage handed over, such as a screenshot. */

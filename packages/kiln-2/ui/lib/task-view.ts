@@ -128,6 +128,9 @@ export interface RanWith {
   visits: { visit: string; models: string }[]
 }
 
+const helpersLabel = ({ count, models }: { count: number; models: string[] }) =>
+  `, with ${count === 1 ? '1 agent' : `${count} agents`} that it started${models.length > 0 ? ` (also used ${models.join(', ')})` : ''}`
+
 /** What each visit ran with. Visits in a row with the same tools are together. Older ones without a record are left out. */
 export function ranWith(history: HistoryEntry[]): RanWith[] {
   const groups: RanWith[] = []
@@ -140,7 +143,7 @@ export function ranWith(history: HistoryEntry[]): RanWith[] {
     // Known once the visit has ended. Until then it is most likely the same.
     claudeCode = agent?.claudeCode ?? claudeCode
     const tools = [`Kiln ${versions.kiln}`, `yak ${versions.yak}`, ...(claudeCode ? [`Claude Code ${claudeCode}`] : [])].join(', ')
-    const models = agent?.models?.join(', then ') || 'model not known'
+    const models = (agent?.models?.join(', then ') || 'model not known') + (agent?.helpers ? helpersLabel(agent.helpers) : '')
     const last = groups.at(-1)
     if (last?.tools === tools) last.visits.push({ visit, models })
     else groups.push({ tools, visits: [{ visit, models }] })
