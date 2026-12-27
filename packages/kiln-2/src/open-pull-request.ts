@@ -1,5 +1,5 @@
 // What an open pull request still needs, and from whom. The page and the server both use it, so nothing here may need Node.js.
-import { type CommentAnswer, isFinal, isTakenOver, lastCommit, needsYou, openRound, ownFailures, type HistoryEntry, type Task } from './task.js'
+import { type CommentAnswer, isFinal, isTakenOver, lastCommit, needsYou, openRound, ownFailures, type HistoryEntry, type Task, type TaskSummary } from './task.js'
 
 type Commented = Extract<HistoryEntry, { type: 'pull_request.commented' }>
 type Reviewed = Extract<HistoryEntry, { type: 'pull_request.reviewed' }>
@@ -12,6 +12,8 @@ export interface Turn {
   who: Actor
   /** Such as `maria asked for changes`. */
   why: string
+  /** Nothing is left to do but to merge it. */
+  canMerge?: true
 }
 
 /** One thing that has to be so before the pull request can be merged. */
@@ -172,6 +174,8 @@ function reviewStep(history: HistoryEntry[]): MergeStep {
   return approved.length > 0 ? { text: `${names(approved)} approved it` } : { who: 'reviewer', text: 'Nobody has approved it yet' }
 }
 
+const IS_DRAFT = 'It is still a draft'
+
 /** What has to be so before it can be merged, in the order to look at it. */
 export function stepsToMerge(task: Pick<Task, 'baseCommit'>, history: HistoryEntry[]): MergeStep[] {
   const steps = [checksStep(task, history)]
@@ -181,7 +185,7 @@ export function stepsToMerge(task: Pick<Task, 'baseCommit'>, history: HistoryEnt
   const ofKiln = threads.filter(({ state }) => state === 'kiln').length
   if (ofKiln > 0) steps.push({ who: 'kiln', text: `${count(ofKiln, 'comment waits', 'comments wait')} for Kiln to answer` })
   const answers: MergeStep[] = open === 0 && (ofKiln > 0 || threads.length === 0) ? [] : [open > 0 ? { who: 'you', text: `${count(open, 'thread waits', 'threads wait')} for an answer` } : { text: 'No thread waits for an answer' }]
-  const draft: MergeStep = statusOf(history).draft ? { who: 'you', text: 'It is still a draft' } : { text: 'It is ready for review' }
+  const draft: MergeStep = statusOf(history).draft ? { who: 'you', text: IS_DRAFT } : { text: 'It is ready for review' }
   // Nobody is asked to review a draft.
   return [...steps, ...answers, ...(review.who === 'you' ? [review, draft] : [draft, review])]
 }
@@ -189,6 +193,7 @@ export function stepsToMerge(task: Pick<Task, 'baseCommit'>, history: HistoryEnt
 /** Who has to act next on the task's pull request. Undefined while there is none, or when it is over. */
 export function turnOf(task: Task, history: HistoryEntry[]): Turn | undefined {
   if (!task.pullRequest || isFinal(task.state)) return undefined
+  if (isReadyAsked(task, history)) return { who: 'you', why: READY_QUESTION }
   if (needsYou(task.state)) return { who: 'you', why: task.state === 'waiting' ? 'Kiln waits for your answer' : 'Kiln needs your help' }
   if (task.state !== 'in_review') {
     const round = openRound(history)
@@ -196,5 +201,21 @@ export function turnOf(task: Task, history: HistoryEntry[]): Turn | undefined {
   }
   if (isTakenOver(history)) return { who: 'you', why: 'You took it over' }
   const next = stepsToMerge(task, history).find(({ who }) => who !== undefined)
-  return next?.who ? { who: next.who, why: next.text } : { who: 'you', why: 'You can merge it' }
+  return next?.who ? { who: next.who, why: next.text } : { who: 'you', why: 'It is approved and its checks have passed, so you can merge it', canMerge: true }
+}
+
+/** Whether the task needs you now: for an answer, for help, or to merge its pull request. */
+export const isForYou = ({ state, turn }: Pick<TaskSummary, 'state' | 'turn'>): boolean => needsYou(state) || turn?.canMerge === true
+
+export const READY_QUESTION = 'Is this pull request ready for review?'
+
+/** Whether the task waits for you to say that its draft is ready. */
+export function isReadyAsked({ state }: Pick<Task, 'state'>, history: HistoryEntry[]): boolean {
+  const last = history.findLast(({ type }) => type === 'pull_request.ready_asked' || type === 'pull_request.ready_answered' || type === 'round.started')
+  return state === 'waiting' && last?.type === 'pull_request.ready_asked'
+}
+
+/** Whether being a draft is what stands in the way now: the checks have passed, and no comment waits for an answer. */
+export function canBeReady(task: Pick<Task, 'baseCommit'>, history: HistoryEntry[]): boolean {
+  return !openRound(history) && !isTakenOver(history) && stepsToMerge(task, history).find(({ who }) => who !== undefined)?.text === IS_DRAFT
 }

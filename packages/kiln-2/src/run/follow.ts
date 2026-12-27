@@ -2,7 +2,7 @@ import { type Answers, type GitHubApi, orNone } from '../github.js'
 import { SourceDownError } from '../sources/source.js'
 import { isFinal, isTakenOver, lastCommit, openRound, ownFailures, pullRequestChecks, type FollowInfo, type HistoryEntry, type PullRequestCheck, type Task, type TaskChange, type TaskEvent, type TaskStore } from '../store.js'
 import { findChecks, lookIntoFailures, type FoundCheck } from './pull-request-checks.js'
-import { commentsForKiln, statusOf, threadsOf } from '../open-pull-request.js'
+import { canBeReady, commentsForKiln, isReadyAsked, READY_QUESTION, statusOf, threadsOf } from '../open-pull-request.js'
 import type { AnsweredComments } from '../factory/types.js'
 import { type GitHubThread, isAnswered, readReplied, readThreads, sendReply } from './comments.js'
 import { countRounds, haveComeBack } from './rounds.js'
@@ -205,9 +205,10 @@ export class Follower {
       if (change) this.#record(task, (now) => (isTakenOver(now) ? change : { ...change, state: 'in_review' }), signal)
     }
     const checks = await this.#endedChecks(task, head, known, signal)
-    if (!checks) return
+    if (!checks) return this.#askWhetherReady(task, known, false, signal)
     if (!isNews(store.history(task.id), head, checks)) {
       if (rounds) this.#record(task, (now) => (isTakenOver(now) ? {} : reactToComments(store.get(task.id)!, now, head, rounds.max)), signal)
+      this.#askWhetherReady(task, known, true, signal)
       onQueued()
       return
     }
@@ -216,7 +217,25 @@ export class Follower {
       const { events = [], ...change } = rounds && !isTakenOver(now) ? react(now, head, kept, rounds.max) : {}
       return { ...change, events: [{ type: 'pull_request.checked', commit: head, checks: kept }, ...events] }
     }, signal)
+    this.#askWhetherReady(task, known, true, signal)
     onQueued()
+  }
+
+  /** Asks you once a draft has nothing else left to do, and takes the question back when that changes or you did it on GitHub. */
+  #askWhetherReady({ id }: Task, { checks }: Known, mayAsk: boolean, signal: AbortSignal): void {
+    const { store } = this.#opts
+    if (signal.aborted) return
+    const task = store.get(id)!
+    this.#record(task, (now) => {
+      // One that was started again on GitHub.
+      const isRunning = checks?.all.some(({ result }) => result === undefined)
+      const can = !isRunning && canBeReady(task, now)
+      if (isReadyAsked(task, now)) return can ? {} : { state: 'in_review' }
+      const commit = lastCommit(now, task)
+      const isDeclined = now.some((entry) => entry.type === 'pull_request.ready_answered' && !entry.isReady && entry.commit === commit)
+      if (!can || !mayAsk || !commit || isDeclined || task.state !== 'in_review') return {}
+      return { state: 'waiting', reason: READY_QUESTION, events: [{ type: 'pull_request.ready_asked', commit }] }
+    }, signal)
   }
 
   /** Notes which threads are resolved, and sends the replies that are ready. When GitHub refuses, the rest still goes on. */
@@ -346,10 +365,11 @@ function react(history: HistoryEntry[], commit: string, checks: PullRequestCheck
 }
 
 /** The same when the checks are as before, but a bot commented, or you resolved what it said. */
-function reactToComments({ state }: Task, history: HistoryEntry[], commit: string, maxRounds: number): TaskChange {
+function reactToComments(task: Task, history: HistoryEntry[], commit: string, maxRounds: number): TaskChange {
   const checks = pullRequestChecks(history)
   const hasOpen = commentsForKiln(history).open.length > 0
-  if (state === 'in_review' && hasOpen) return react(history, commit, checks, maxRounds)
+  const { state } = task
+  if ((state === 'in_review' || isReadyAsked(task, history)) && hasOpen) return react(history, commit, checks, maxRounds)
   return state === 'stuck' && !hasOpen && ownFailures(checks).length === 0 && !openRound(history) ? react(history, commit, checks, maxRounds) : {}
 }
 

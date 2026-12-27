@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { CheckIcon, CircleDotIcon, CircleIcon, LoaderCircleIcon, XIcon, type LucideIcon } from 'lucide-react'
 import { isFinal, isTakenOver, needsHelp, openRound, pullRequestChecks, type HistoryEntry, type Task, type TaskDetails, type TaskSummary } from '../../src/task.js'
 import { allStages, sourcesFor } from '../../src/review.js'
+import { isReadyAsked, READY_QUESTION } from '../../src/open-pull-request.js'
 import { LiveActivity, PastActivity } from '@/components/activity'
 import { AnswerForm } from '@/components/answer-form'
 import { CancelButton } from '@/components/cancel-button'
@@ -13,6 +14,7 @@ import { BackLink, PageHeader } from '@/components/page-header'
 import { InReview, PullRequestTab } from '@/components/pull-request'
 import { reviewFor, ReviewGlance, ReviewTab } from '@/components/review'
 import { Reason } from '@/components/reason'
+import { ReadyForm } from '@/components/ready-form'
 import { ReplyForm } from '@/components/reply-form'
 import { StageFiles } from '@/components/stage-files'
 import { StageOutput } from '@/components/stage-output'
@@ -40,7 +42,7 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
   // The findings to send back, for the approval that is open.
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
   const pick = (key: string) => setPicked((before) => new Set(before.has(key) ? [...before].filter((other) => other !== key) : [...before, key]))
-  const stage = summary.visit && !isFinal(summary.state) && summary.state !== 'in_review' && !data?.help?.startsRound ? ` · ${visitLabel(summary.visit)}` : ''
+  const stage = summary.visit && !isFinal(summary.state) && summary.state !== 'in_review' && !data?.help?.startsRound && !(data && isReadyAsked(data.task, data.history)) ? ` · ${visitLabel(summary.visit)}` : ''
 
   return (
     <>
@@ -92,6 +94,17 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
           <CardContent className="flex flex-col gap-5">
             <ChecksForApproval history={data.history} />
             <AnswerForm key={approval.visit} taskId={summary.id} approval={approval.visit} />
+          </CardContent>
+        </Card>
+      )}
+      {data && isReadyAsked(data.task, data.history) && (
+        <Card>
+          <CardHeader>
+            <CardTitle>{READY_QUESTION}</CardTitle>
+            <CardDescription>GitHub's checks have passed, and no comment waits for an answer.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ReadyForm key={data.task.position} details={data} hideRounds />
           </CardContent>
         </Card>
       )}

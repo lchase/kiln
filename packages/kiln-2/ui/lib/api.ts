@@ -27,6 +27,7 @@ export const fileUrl = (task: number, visit: string, name: string) => `/api/file
 export const retryTask = (id: number, how: { position: number; note: string; rounds?: number }) => post(`tasks/${id}/retry`, how)
 export const cancelTask = (id: number) => post(`tasks/${id}/cancel`, {})
 export const takeOver = (id: number) => post(`tasks/${id}/take-over`, {})
+export const answerReady = (id: number, ready: boolean) => post(`tasks/${id}/ready`, { ready })
 export const handBack = (id: number) => post(`tasks/${id}/hand-back`, {})
 
 export interface LiveTasks {

@@ -66,7 +66,7 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
     onOpened: () => {},
     /** Refuses every push, with these words. */
     refusesPush: undefined as string | undefined,
-    /** Refuses to mark a thread as resolved. */
+    /** Refuses to mark a thread as resolved, or a pull request as ready. */
     refusesResolve: false,
     /** Where its repositories are, for `git`. */
     root: mkdtempSync(path.join(tmpdir(), 'kiln2-github-')),
@@ -117,7 +117,7 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
     return issue && toJson(repo, issue)
   }
 
-  const pullToJson = (repo: string, { number, draft, sha, head, base }: FakePullRequest) => ({ number, html_url: `https://github.com/${repo}/pull/${number}`, draft, state: 'open', head: { sha, ref: head }, base: { ref: base } })
+  const pullToJson = (repo: string, { number, draft, sha, head, base }: FakePullRequest) => ({ number, node_id: `PR_${number}`, html_url: `https://github.com/${repo}/pull/${number}`, draft, state: 'open', head: { sha, ref: head }, base: { ref: base } })
   const said = (all: object[] = []) => all.map((one, index) => ({ id: index + 1, user: { login: 'maria', type: 'User' }, body: '', html_url: `https://github.com/said/${index + 1}`, ...one }))
   /** One pull request, with what its branch has now. */
   const onePull = (repo: string, pull: FakePullRequest, more: string | undefined) => {
@@ -225,7 +225,7 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
     return said
   }
 
-  /** The two things that Kiln asks GraphQL. */
+  /** The few things that Kiln asks GraphQL. */
   const graph = async (req: IncomingMessage) => {
     const { query, variables } = JSON.parse(await textOf(req)) as { query: string; variables: { id?: string; pull?: number } }
     if (query.startsWith('query')) {
@@ -234,6 +234,11 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
       return { data: { repository: { pullRequest: { reviewThreads: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } } }
     }
     if (github.refusesResolve) return { data: null, errors: [{ type: 'FORBIDDEN', message: 'Resource not accessible by personal access token' }] }
+    if (query.includes('markPullRequestReadyForReview')) {
+      github.change(Number(variables.id!.slice('PR_'.length)), { draft: false })
+      github.written.push(`ready ${variables.id}`)
+      return { data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } } }
+    }
     const [number, comment] = variables.id!.split('/').map(Number)
     const pull = github.pulls.find((candidate) => candidate.number === number)!
     pull.resolved = [...(pull.resolved ?? []), comment!]

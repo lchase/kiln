@@ -135,6 +135,8 @@ describe('/api/tasks', () => {
     await call('', { repo: REPO, title: 'Fix export', text: '' })
     await kiln.runner.idle()
     expect(await call('/1/take-over', {})).toMatchObject({ status: 409, body: { error: 'Task 1 has no open pull request to take over' } })
+    expect(await call('/1/ready', {})).toMatchObject({ status: 400 })
+    expect(await call('/1/ready', { ready: true })).toMatchObject({ status: 409, body: { error: expect.stringContaining("doesn't ask") } })
     kiln.store.record(1, { state: 'in_review', pullRequest: `https://github.com/${REPO}/pull/1` })
     expect((await call('/1/hand-back', {})).status).toBe(409)
     expect(await call('/1/take-over', {})).toMatchObject({ status: 200, body: { task: { state: 'in_review', reason: expect.stringContaining('You took over') } } })

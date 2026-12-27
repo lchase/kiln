@@ -100,8 +100,8 @@ process died, for example because the computer restarted, fails its task with th
 
 ## The pages
 
-- **Inbox** has everything that waits for you: approvals, questions from agents, tickets that lack something, and tasks
-  that failed or are stuck. The number beside it says how many there are.
+- **Inbox** has everything that waits for you: approvals, questions from agents, tickets that lack something, drafts that
+  [are ready for review](#when-a-draft-is-ready), pull requests that you can merge, and tasks that failed or are stuck. The number beside it says how many there are.
 - **Tasks** lists the tasks that aren't finished, those that need you first and those in review last. For a pull
   request it says [who acts next](#who-acts-next). Below them are the
   finished ones. It also shows what each has cost so far, and how many of the issues that Kiln may take in
@@ -308,7 +308,7 @@ The task's page, its *Pull request* tab and the list of tasks say who has to do 
 | ---- | ---- |
 | Checks | GitHub's checks on the newest commit haven't all ended |
 | Kiln | It works on a [round](#when-checks-fail), or comments of [Copilot](#when-copilot-comments) wait for its answer |
-| You | Kiln needs your help, or you took over. A check failed that Kiln leaves alone. Someone asked for changes, or a thread waits for an answer. It is still a draft. Or everything is done, and you can merge it |
+| You | Kiln needs your help, or you took over. A check failed that Kiln leaves alone. Someone asked for changes, or a thread waits for an answer. It is still [a draft](#when-a-draft-is-ready). Or everything is done, and you can merge it |
 | Reviewer | Nobody has approved it yet, or someone asked for changes and hasn't looked again since your new commit |
 
 The tab lists everything that is left before you can merge, and not only what comes next. Each failed check and each thread links
@@ -365,6 +365,22 @@ If you run the check again on GitHub and it passes, the task goes back to review
   Passwords and tokens are taken out first, as everywhere in Kiln.
 - For the checks of other apps, such as code scanners, Kiln reads their report on GitHub instead of a log.
 - A round takes up one of the `tasksAtOnce` places while it runs. The task's source still sees it as in review.
+
+### When a draft is ready
+
+Kiln opens its pull requests as drafts, so nobody is asked to review one too early. Once GitHub's checks on the newest commit have
+all passed and no comment waits for an answer, Kiln asks you in the Inbox whether the draft is ready for review. The question shows
+how the checks went, the rounds, and what Kiln answered to [Copilot](#when-copilot-comments).
+
+- **Mark as ready** takes the draft mark away on GitHub, which asks people to review it. Your GitHub token needs write access to
+  pull requests for that.
+- **Not yet** keeps it a draft. Kiln asks again once there is another commit and its checks have passed.
+- The question goes away by itself when you mark it as ready on GitHub, a check runs again or fails, or someone comments.
+- A draft with a check that fails is never offered, also when that check fails on the main branch too. You can still mark it on
+  GitHub.
+
+Once people have approved it, all checks have passed and no thread waits for an answer, the Inbox says that you can merge it. You
+do that on GitHub. A script answers with `{ "ready": true }` or `{ "ready": false }` sent to `/api/tasks/1/ready`.
 
 ### When Copilot comments
 
