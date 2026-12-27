@@ -305,8 +305,8 @@ The task's page, its *Pull request* tab and the list of tasks say who has to do 
 | Next | When |
 | ---- | ---- |
 | Checks | GitHub's checks on the newest commit haven't all ended |
-| Kiln | It works on a [round](#when-checks-fail), or comments of [Copilot](#when-copilot-comments) or [people](#when-people-comment) wait for it |
-| You | Kiln needs your help, or you took over. A check failed that Kiln leaves alone. Someone asked for changes, or a thread waits for an answer. It is still [a draft](#when-a-draft-is-ready). Or everything is done, and you can merge it |
+| Kiln | It works on a [round](#when-checks-fail), has to [bring in the main branch](#when-the-main-branch-moves-on), or comments of [Copilot](#when-copilot-comments) or [people](#when-people-comment) wait for it |
+| You | Kiln needs your help, or you took over. A check failed that Kiln leaves alone. Someone asked for changes, or a thread waits for an answer. It is still [a draft](#when-a-draft-is-ready). It conflicts with the main branch and Kiln isn't on it. Or everything is done, and you can merge it |
 | Reviewer | Nobody has approved it yet, or someone asked for changes and hasn't looked again since your new commit or Kiln's answer |
 
 The tab lists everything that is left before you can merge, and not only what comes next. Each failed check and each thread links
@@ -364,6 +364,32 @@ If you run the check again on GitHub and it passes, the task goes back to review
   Passwords and tokens are taken out first, as everywhere in Kiln.
 - For the checks of other apps, such as code scanners, Kiln reads their report on GitHub instead of a log.
 - A round takes up one of the `tasksAtOnce` places while it runs. The task's source still sees it as in review.
+
+### When the main branch moves on
+
+Other work gets merged while a pull request is open. Kiln merges the main branch into yours in two cases:
+
+- **They conflict.** Kiln does this at once, because GitHub runs no checks until the conflict is solved.
+- **The repository wants the newest main branch in it before a merge**, and GitHub says that yours is behind. Kiln waits until
+  nothing else is left: the checks have passed, no comment is open, and everyone who has to approve did. Main can move many
+  times before that, and each push can cost you an approval.
+
+In any other case Kiln pushes nothing when main moves, so no review is dismissed for nothing.
+
+This is a [round](#when-checks-fail) that starts with the merge. If nothing conflicts and the repository's checks pass, Kiln
+pushes the merge and no agent runs. If files conflict or a check fails, the round's agents work on it, and Kiln pushes what comes
+out. It doesn't ask you first. The task's page shows which files conflicted.
+
+| What happens | What Kiln does |
+| ------------ | -------------- |
+| The merge needed no agent | Doesn't count it towards the limit of rounds |
+| The limit is reached | Comes to your Inbox. Allow more rounds, or merge the main branch yourself |
+| You take over, or someone pushes meanwhile | Drops its merge, and starts from the newest commit if it is still needed |
+| GitHub says it conflicts, but there is nothing new to merge | Pushes nothing, says so on the task's page, and waits for GitHub to change its mind |
+
+Kiln only adds commits. It never rebases or force-pushes, so nobody's copy of the branch breaks. It leaves a pull request alone
+whose base is another branch than the repository's main one, and one that [you took over](#when-checks-fail). A factory without a
+`round` doesn't do any of this. The *Pull request* tab then says that it is up to you.
 
 ### When a draft is ready
 

@@ -284,12 +284,13 @@ export type TaskEvent =
   /** Someone else changed the pull request's branch, and Kiln goes on from there. `commits` is missing when they rewrote
    * what was there. */
   | { type: 'pull_request.pushed'; commit: string; commits?: number; by: string[] }
-  /** What GitHub says about the pull request itself. `author` is who opened it there, which is you. */
-  | { type: 'pull_request.status'; draft: boolean; author?: string }
+  /** What GitHub says about the pull request itself. `author` is who opened it there, which is you. `conflicts`: with the main
+   * branch. `behind`: the repository wants the newest main branch in it before a merge, and who has to see to that. */
+  | { type: 'pull_request.status'; draft: boolean; author?: string; conflicts?: true; behind?: 'kiln' | 'you' }
   /** All of GitHub's checks on this commit have ended. Empty when GitHub ran none for a while. */
   | { type: 'pull_request.checked'; commit: string; checks: PullRequestCheck[] }
   /** Kiln works on the open pull request again, from this commit on. Its visits have names such as `round#1/fix#1`. */
-  | { type: 'round.started'; round: number; commit: string; /** What it answers. */ comments?: number[]; /** Nothing of it leaves Kiln until you agree, because it answers people. */ needsApproval?: true }
+  | { type: 'round.started'; round: number; commit: string; /** What it answers. */ comments?: number[]; /** Nothing of it leaves Kiln until you agree, because it answers people. */ needsApproval?: true; /** It starts by merging the main branch, for this reason. Its stages only run when that needs work. */ update?: 'conflicts' | 'behind'; /** What the task had of the main branch before. */ base?: string }
   /** The round is ready, with these replies to people. Kiln waits until you have looked at them. */
   | { type: 'round.asked'; round: number; commit: string; answers: CommentAnswer[] }
   /** `answers` are the replies to post, as you left them. With `revise`, the round's stages start again with your note. */

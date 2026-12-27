@@ -2,10 +2,10 @@ import { type Answers, type GitHubApi, mayWrite, orNone, RefusedError } from '..
 import { SourceDownError } from '../sources/source.js'
 import { isFinal, isTakenOver, lastCommit, openRound, ownFailures, pullRequestChecks, type FollowInfo, type HistoryEntry, type PullRequestCheck, type Task, type TaskChange, type TaskEvent, type TaskStore } from '../store.js'
 import { findChecks, lookIntoFailures, type FoundCheck } from './pull-request-checks.js'
-import { canBeReady, commentsForKiln, isReadyAsked, nextRound, READY_QUESTION, statusOf, threadsOf } from '../open-pull-request.js'
+import { canBeReady, commentsForKiln, isOnlyBehind, isReadyAsked, nextRound, READY_QUESTION, statusOf, threadsOf } from '../open-pull-request.js'
 import type { AnsweredComments } from '../factory/types.js'
 import { type GitHubThread, isAnswered, isOfKiln, readReplied, readThreads, sendReply } from './comments.js'
-import { countRounds, haveComeBack } from './rounds.js'
+import { countRounds, haveComeBack, nextNumber } from './rounds.js'
 
 const CHECK_EVERY_MS = 60_000
 /** While little of GitHub's limit is left, so that opening pull requests still works. */
@@ -34,7 +34,10 @@ interface PullRequest {
   merge_commit_sha: string | null
   updated_at: string
   head: { sha: string }
-  base: { ref: string }
+  base: { ref: string; repo?: { default_branch: string } }
+  /** Null while GitHub is still finding out. */
+  mergeable?: boolean | null
+  mergeable_state?: string
 }
 interface Review {
   id: number
@@ -169,7 +172,11 @@ export class Follower {
   async #lookAt(task: Task, known: Known, signal: AbortSignal): Promise<void> {
     const { github, store, catchUp, stopRound, roundsFor, onQueued } = this.#opts
     const factory = roundsFor(task)
-    const rounds = factory && { max: factory.max, quietMs: this.#opts.quietMs ?? QUIET_MS }
+    const rounds: RoundRules | undefined = factory && {
+      max: factory.max,
+      quietMs: this.#opts.quietMs ?? QUIET_MS,
+      base: () => store.get(task.id)?.baseCommit,
+    }
     known.trouble = undefined
     const pull = pullNumber(task)
     const repo = `/repos/${task.repo}`
@@ -193,7 +200,7 @@ export class Follower {
     if (found.merged) return end({ events: [{ type: 'pull_request.merged', by: found.merged_by?.login, commit: found.merge_commit_sha ?? undefined }], state: 'done' })
     if (found.state === 'closed') return end({ events: [{ type: 'pull_request.closed' }], state: 'cancelled', reason: 'The pull request was closed without being merged.' })
 
-    this.#record(task, (now) => ({ events: statusNews(now, found) }), signal)
+    this.#record(task, (now) => ({ events: statusNews(now, found, lastCommit(now, store.get(task.id)!), rounds !== undefined) }), signal)
     await this.#answer(task, pull, known, signal)
     if (signal.aborted) return
     const history = store.history(task.id)
@@ -208,11 +215,15 @@ export class Follower {
       const change = await catchUp(task, pull, signal)
       if (change) this.#record(task, (now) => (isTakenOver(now) ? change : { ...change, state: 'in_review' }), signal)
     }
+    // GitHub starts no checks while there is a conflict, so there may be none to wait for.
+    if (rounds) this.#record(task, (now) => (mayStart(store.get(task.id)!, now) && nextRound(now).update ? react(now, head, [], rounds) : {}), signal)
+    if (store.get(task.id)?.state === 'queued') return onQueued()
     const checks = await this.#endedChecks(task, head, known, signal)
     if (!checks) return this.#askWhetherReady(task, known, false, signal)
     if (!isNews(store.history(task.id), head, checks)) {
       if (rounds) this.#record(task, (now) => (isTakenOver(now) ? {} : reactToComments(store.get(task.id)!, now, head, rounds)), signal)
       this.#askWhetherReady(task, known, true, signal)
+      if (rounds) await this.#bringUpToDate(task, pull, rounds, signal)
       onQueued()
       return
     }
@@ -222,7 +233,25 @@ export class Follower {
       return { ...change, events: [{ type: 'pull_request.checked', commit: head, checks: kept }, ...events] }
     }, signal)
     this.#askWhetherReady(task, known, true, signal)
+    if (rounds) await this.#bringUpToDate(task, pull, rounds, signal)
     onQueued()
+  }
+
+  /** Merges the main branch when the repository asks for that and nothing else is left. Any earlier, reviews could be dismissed for nothing. */
+  async #bringUpToDate({ id, repo }: Task, pull: number, rules: RoundRules, signal: AbortSignal): Promise<void> {
+    const { github, store } = this.#opts
+    const isDue = () => {
+      const task = store.get(id)!
+      const history = store.history(id)
+      return task.state === 'in_review' && !isTakenOver(history) && isOnlyBehind(task, history)
+    }
+    if (signal.aborted || !isDue()) return
+    const [owner, name] = repo.split('/')
+    const answer = await github.askGraph<{ repository: { pullRequest: { reviewDecision: string | null } | null } | null }>(DECISION, { owner, name, pull }, signal)
+    // Null where nobody has to review.
+    const decision = answer.repository?.pullRequest?.reviewDecision ?? null
+    if (signal.aborted || !isDue() || (decision !== null && decision !== 'APPROVED')) return
+    this.#record(store.get(id)!, (now) => startUpdate(now, lastCommit(now, store.get(id)!)!, 'behind', rules), signal)
   }
 
   /** Asks you once a draft has nothing else left to do, and takes the question back when that changes or you did it on GitHub. */
@@ -333,10 +362,16 @@ export class Follower {
 }
 
 /** What GitHub says about the pull request itself, when that is new. */
-function statusNews(history: HistoryEntry[], { draft = false, user }: PullRequest): TaskEvent[] {
+function statusNews(history: HistoryEntry[], { draft = false, user, mergeable, mergeable_state: state, base, head }: PullRequest, ours: string | undefined, hasRounds: boolean): TaskEvent[] {
   const author = user?.login
   const known = statusOf(history)
-  return known.draft === draft && known.author === author ? [] : [{ type: 'pull_request.status', draft, author }]
+  // Until GitHub knows about this very commit, it is as before. With another base than the main branch, that is yours to look after.
+  const isKnown = typeof mergeable === 'boolean' && state !== 'unknown' && head.sha === ours
+  const isOnMain = base.repo === undefined || base.repo.default_branch === base.ref
+  const conflicts = isKnown ? (isOnMain && !mergeable ? (true as const) : undefined) : known.conflicts
+  const behind = isKnown ? (isOnMain && state === 'behind' ? (hasRounds ? ('kiln' as const) : ('you' as const)) : undefined) : known.behind
+  const isSame = known.draft === draft && known.author === author && known.conflicts === conflicts && known.behind === behind
+  return isSame ? [] : [{ type: 'pull_request.status', draft, author, conflicts, behind }]
 }
 
 /** The threads that are resolved now, when that is new. */
@@ -363,12 +398,30 @@ function hasStoodFor(history: HistoryEntry[], ms: number): boolean {
 interface RoundRules {
   max: number
   quietMs: number
+  /** What the task has of the main branch now. */
+  base: () => string | undefined
 }
 
+const DECISION = 'query($owner: String!, $name: String!, $pull: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $pull) { reviewDecision } } }'
+
+/** Whether a round can start by itself now. */
+const mayStart = (task: Task, history: HistoryEntry[]) => !isTakenOver(history) && !openRound(history) && (task.state === 'in_review' || isReadyAsked(task, history))
+
+/** A round that merges the main branch, unless the limit is reached. */
+function startUpdate(history: HistoryEntry[], commit: string, update: 'conflicts' | 'behind', { max, base }: RoundRules): TaskChange {
+  const { count, limit } = countRounds(history, max)
+  if (count >= limit) return { state: 'stuck', reason: `${limitReached(count)} ${update === 'conflicts' ? 'it conflicts with the main branch' : 'it has to be brought up to date with the main branch'}` }
+  return { state: 'queued', events: [{ type: 'round.started', round: nextNumber(history), commit, update, base: base() }] }
+}
+
+const limitReached = (count: number) => `Kiln worked on this pull request in ${count === 1 ? '1 round' : `${count} rounds`}, which is the limit, and`
+
 /** What to do about checks that have all ended: nothing, a round, or to tell you. */
-function react(history: HistoryEntry[], commit: string, checks: PullRequestCheck[], { max: maxRounds, quietMs }: RoundRules): TaskChange {
+function react(history: HistoryEntry[], commit: string, checks: PullRequestCheck[], rules: RoundRules): TaskChange {
+  const { max: maxRounds, quietMs } = rules
   const failed = checks.filter(({ result }) => result === 'failed')
-  const { failed: ours, comments, needsApproval } = nextRound(history, checks, quietMs)
+  const { failed: ours, comments, needsApproval, update } = nextRound(history, checks, quietMs)
+  if (update) return startUpdate(history, commit, update, rules)
   if (failed.length === 0 && comments.length === 0) return { state: 'in_review' }
   if (ours.length === 0 && comments.length === 0) {
     const [fails, it] = failed.length === 1 ? ['fails', 'it'] : ['fail', 'them']
@@ -379,13 +432,13 @@ function react(history: HistoryEntry[], commit: string, checks: PullRequestCheck
   }
   const { count, limit } = countRounds(history, maxRounds)
   if (count >= limit) {
-    return { state: 'stuck', reason: `Kiln worked on this pull request in ${count === 1 ? '1 round' : `${count} rounds`}, which is the limit, and ${whatIsLeft(ours, comments.length)}` }
+    return { state: 'stuck', reason: `${limitReached(count)} ${whatIsLeft(ours, comments.length)}` }
   }
   // Rounds that you allowed on top are yours to use up.
   if (comments.length === 0 && limit === maxRounds && haveComeBack(ours, history)) {
     return { state: 'stuck', reason: `${ours.length === 1 ? 'This check fails' : 'These checks fail'} in the same way as before Kiln worked on ${ours.length === 1 ? 'it' : 'them'}, so another round may not help: ${namesOf(ours)}` }
   }
-  return { state: 'queued', events: [{ type: 'round.started', round: count + 1, commit, comments: idsOf(comments), needsApproval }] }
+  return { state: 'queued', events: [{ type: 'round.started', round: nextNumber(history), commit, comments: idsOf(comments), needsApproval }] }
 }
 
 /** The same when the checks are as before, but someone commented, or you resolved what they said. */
@@ -394,7 +447,8 @@ function reactToComments(task: Task, history: HistoryEntry[], commit: string, ru
   const { ofBots, ofPeople } = commentsForKiln(history)
   const { state } = task
   if ((state === 'in_review' || isReadyAsked(task, history)) && nextRound(history, checks, rules.quietMs).comments.length > 0) return react(history, commit, checks, rules)
-  return state === 'stuck' && ofBots.length + ofPeople.length === 0 && ownFailures(checks).length === 0 && !openRound(history) ? react(history, commit, checks, rules) : {}
+  const needsMain = nextRound(history, checks).update !== undefined || isOnlyBehind(task, history)
+  return state === 'stuck' && ofBots.length + ofPeople.length === 0 && ownFailures(checks).length === 0 && !openRound(history) && !needsMain ? react(history, commit, checks, rules) : {}
 }
 
 /** The comments as a round notes them. */

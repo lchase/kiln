@@ -304,7 +304,7 @@ export function roundsOf({ task, history }: Pick<TaskDetails, 'task' | 'history'
     const visits = history.flatMap((entry) => (entry.type === 'visit.finished' && entry.visit.startsWith(`round#${round}/`) ? [entry] : []))
     const isPushed = end?.result === 'pushed'
     const comments = started.comments?.length ?? 0
-    const reasons = [failed.length > 0 && `${failed.map(({ name }) => name).join(', ')} failed`, comments > 0 && (comments === 1 ? '1 comment to answer' : `${comments} comments to answer`)].filter((reason) => reason !== false)
+    const reasons = [started.update && (started.update === 'conflicts' ? 'It conflicted with the main branch' : 'It had to be brought up to date with the main branch'), !started.update && failed.length > 0 && `${failed.map(({ name }) => name).join(', ')} failed`, comments > 0 && (comments === 1 ? '1 comment to answer' : `${comments} comments to answer`)].filter((reason) => typeof reason === 'string')
     const answers = (end?.answers ?? []).map((answer) => {
       const about = findComment(history, answer.comment)
       const { file, line } = about?.type === 'pull_request.commented' ? about : {}
@@ -432,7 +432,8 @@ export function pathOf({ stages, round, history, task }: TaskDetails, now: Date)
     }),
     ...ahead.map(({ place, chance }) => {
       const step = inRound(stepAt(place, `${place.path} ahead`), open?.round)
-      return chance === 'maybe' ? { ...step, detail: `${step.detail} · if needed` } : step
+      // Bringing it up to date only needs an agent when something doesn't fit.
+      return chance === 'maybe' || (isRoundNew && open.update) ? { ...step, detail: `${step.detail} · if needed` } : step
     }),
   ]
 }
@@ -641,7 +642,7 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
     case 'pull_request.checked':
       return { who: 'GitHub', text: `${pullRequestChecksLabel(entry.checks)} On commit ${entry.commit.slice(0, 7)}.` }
     case 'round.started':
-      return { who: 'Kiln', text: `Started round ${entry.round} on the pull request, from commit ${entry.commit.slice(0, 7)}.` }
+      return { who: 'Kiln', text: `Started round ${entry.round} on the pull request, from commit ${entry.commit.slice(0, 7)}.${entry.update ? ' It merges the main branch first.' : ''}` }
     case 'round.asked':
       return { who: 'Kiln', text: `Round ${entry.round} answers people, so Kiln asked you to look at it first.` }
     case 'round.answered':
