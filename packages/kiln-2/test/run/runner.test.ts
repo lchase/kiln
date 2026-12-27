@@ -278,6 +278,8 @@ describe('TaskRunner with several outputs and files', () => {
     k.runner.wake()
     await until(() => existsSync(path.join(k.worktree(id), 'child.pid')))
     mkdirSync(path.join(k.worktree(id), '.kiln-files'))
+    mkdirSync(path.join(k.worktree(id), 'sub', '.kiln-files'), { recursive: true })
+    writeFileSync(path.join(k.worktree(id), 'sub', '.kiln-files', 'copy.txt'), 'x')
     writeFileSync(path.join(k.worktree(id), '.kiln-files', 'log.txt'), 'token: ghp_abcdefghijklmnopqrstuvwxyz')
     const runs = path.join(k.home, 'tasks', String(id), 'runs')
     const sessions = path.join(runs, readdirSync(runs)[0]!, 'sessions')
@@ -290,7 +292,7 @@ describe('TaskRunner with several outputs and files', () => {
 
     expect(k.store.history(id).find((e) => e.type === 'visit.finished')).toMatchObject({ files: [{ name: 'log.txt' }], agent: { models: ['claude-opus'], claudeCode: '2.1.0' } })
     expect(readdirSync(k.worktree(id))).not.toContain('.kiln-files')
-    expect(execFileSync('git', ['show', '--name-only', '--format=', 'HEAD'], { cwd: k.worktree(id), encoding: 'utf8' })).not.toContain('log.txt')
+    expect(execFileSync('git', ['show', '--name-only', '--format=', 'HEAD'], { cwd: k.worktree(id), encoding: 'utf8' })).not.toMatch(/log\.txt|copy\.txt/)
     const task = k.store.get(id)!
     expect(k.runner.readFile(task, 'build#1', 'log.txt')?.content.toString()).toBe('token: [redacted]')
     for (const name of ['../log.txt', 'other.txt']) expect(k.runner.readFile(task, 'build#1', name)).toBeUndefined()

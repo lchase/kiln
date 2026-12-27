@@ -13,6 +13,8 @@ export interface Facts {
   /** The files that the visit changed, when a check needs them. */
   changed: () => Promise<string[]>
   handedOver: () => string[]
+  /** Files to hand over that are in the wrong folder, by their path from the top of the worktree. */
+  misplaced: () => Promise<string[]>
   /** For what earlier stages produced. */
   history: HistoryEntry[]
 }
@@ -28,7 +30,7 @@ export async function falseClaims(stage: WorkStage, output: Record<string, unkno
   return rest > 0 ? [...wrong.slice(0, MAX_NAMED), `And ${rest} more.`] : wrong
 }
 
-async function lookInto(check: Check, output: Record<string, unknown>, { ticket, worktree, changed, handedOver, history }: Facts): Promise<string[]> {
+async function lookInto(check: Check, output: Record<string, unknown>, { ticket, worktree, changed, handedOver, misplaced, history }: Facts): Promise<string[]> {
   const { field } = check
   const claimed = [...new Set(read(field, output).map(String))]
   switch (check.kind) {
@@ -63,7 +65,13 @@ async function lookInto(check: Check, output: Record<string, unknown>, { ticket,
     case 'handedOver': {
       const files = handedOver()
       const nameOf = (name: string) => path.posix.normalize(name).replace(`${HANDOVER}/`, '')
-      return claimed.filter((name) => !files.includes(nameOf(name))).map((name) => `${field.text} has ${quote(name)}, but there is no such file in ${HANDOVER}/.`)
+      const missing = claimed.filter((name) => !files.includes(nameOf(name)))
+      if (missing.length === 0) return []
+      const elsewhere = await misplaced()
+      return missing.map((name) => {
+        const found = elsewhere.find((file) => file === path.posix.normalize(name) || file.endsWith(`/${HANDOVER}/${nameOf(name)}`))
+        return `${field.text} has ${quote(name)}, but there is no such file in ${HANDOVER}/.${found === undefined ? '' : ` It is at ${quote(found)}. Move it to ${HANDOVER}/ at the top of the worktree.`}`
+      })
     }
   }
 }

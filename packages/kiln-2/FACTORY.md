@@ -220,10 +220,14 @@ A stage can define several outputs. An agent has to give all of them, each is ch
 agent is told which one is wrong. In the delivery example, `build` also reports how it read the ticket and which gaps it
 filled itself.
 
-With `files`, a stage can also hand over files that aren't part of the change. The agent puts them in `.kiln-files/`, and
-Kiln moves them out of its reach and removes secrets from text. Pictures are shown on the task page, and everything else
-opens as text or is downloaded. A stage may hand over 100 files, each up to 10 MB, and 50 MB together. With more than
-that, it fails. Later stages can't open them yet.
+With `files`, a stage can also hand over files that aren't part of the change. The agent puts them in `.kiln-files/` at
+the top of its worktree, and Kiln moves them out of its reach and removes secrets from text. Pictures are shown on the
+task page, and everything else opens as text or is downloaded. A stage may hand over 100 files, each up to 10 MB, and 50
+MB together. With more than that, it fails. Later stages can't open them yet.
+
+A `.kiln-files/` further down, such as `packages/app/.kiln-files/`, is a mistake. With a `handedOver` check, Kiln tells the
+agent where its files are and has it move them. What is still there when the stage is done is deleted. It is never
+committed, and doesn't count as a change.
 
 ## Stages at the same time
 

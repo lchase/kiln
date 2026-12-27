@@ -13,7 +13,7 @@ import { riskOf } from '../risk.js'
 import { readActivity } from './activity.js'
 import { describePullRequest } from './description.js'
 import { falseClaims, leftConflicts } from './facts.js'
-import { collectFiles, handedOver, HANDOVER, typeOf } from './files.js'
+import { collectFiles, handedOver, typeOf } from './files.js'
 import { Imports } from './imports.js'
 import { runChecks, type ChecksOptions } from './checks.js'
 import { judge, runsTests } from './new-tests.js'
@@ -806,15 +806,16 @@ export class TaskRunner {
           ticket: `${task.title}\n${task.text}`,
           worktree,
           // Compared with the commit before this visit, so it is the same after a stop during the commit.
-          changed: async () => (await this.#repositories.changes(repo, worktree, lastCommit(history, task) ?? 'HEAD')).filter((name) => !name.startsWith(`${HANDOVER}/`)),
+          changed: () => this.#repositories.changes(repo, worktree, lastCommit(history, task) ?? 'HEAD'),
           handedOver: () => handedOver(worktree, filesDir(taskDir, runId)),
+          misplaced: () => this.#repositories.misplaced(repo, worktree),
           history,
         })
         if (!aside) wrong.push(...leftConflicts(worktree, history))
         const open = openRound(history)
         if (open && factory.comments && factory.comments.answers.output in result.output) {
           const last = lastCommit(history, task) ?? 'HEAD'
-          const hasChanged = last !== open.commit || (await this.#repositories.changes(repo, worktree, last)).some((name) => !name.startsWith(`${HANDOVER}/`))
+          const hasChanged = last !== open.commit || (await this.#repositories.changes(repo, worktree, last)).length > 0
           wrong.push(...wrongAnswers(factory.comments, result.output, open.comments ?? [], hasChanged))
         }
         if (this.#closed) return undefined
