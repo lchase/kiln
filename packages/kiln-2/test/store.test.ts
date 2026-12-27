@@ -131,6 +131,18 @@ describe('TaskStore', () => {
     expect(store.get(id)?.reason).toBeUndefined()
   })
 
+  it('follows the pull requests of tasks that had ended with one in an older Kiln', () => {
+    const [withOne, without] = ['a', 'b'].map((dedupeKey) => store.add({ ...TASK, dedupeKey }).task.id) as [number, number]
+    store.record(withOne, { state: 'done', pullRequest: 'https://github.com/me/app/pull/2' })
+    store.record(without, { state: 'done' })
+    store.close()
+    const db = new DatabaseSync(file)
+    db.exec('PRAGMA user_version = 7')
+    db.close()
+    store = open()
+    expect([withOne, without].map((id) => store.get(id)?.state)).toEqual(['in_review', 'done'])
+  })
+
   it('refuses a database from a newer version', () => {
     store.close()
     const db = new DatabaseSync(file)

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { AddedFile, Answer, FactorySummary, FileDiff, MainNews, SetupProblem, SourceStatus, Task, TaskChanges, TaskDetails, TaskSummary, VisitActivity } from '../../src/task.js'
+import type { AddedFile, Answer, FactorySummary, FileDiff, FollowInfo, MainNews, SetupProblem, SourceStatus, Task, TaskChanges, TaskDetails, TaskSummary, VisitActivity } from '../../src/task.js'
 
 /** Asks Kiln, and throws with its own explanation when it refuses. */
 async function call<T>(target: string, init?: RequestInit): Promise<T> {
@@ -110,6 +110,8 @@ export const useActivity = (id: number, visit: string) => useLoaded<VisitActivit
 
 /** What is new on the main branch, for a task that waits. */
 export const useMainNews = (id: number) => usePolled<{ news?: MainNews }>(`tasks/${id}/main`)
+/** How following the task's pull request is going. */
+export const useFollowInfo = (id: number) => usePolled<FollowInfo>(`tasks/${id}/pull-request`)
 export const useSources = () => usePolled<{ sources: SourceStatus[] }>('sources')
 export const useSetup = () => usePolled<{ problems: SetupProblem[] }>('setup')
 

@@ -21,7 +21,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { useChanges, useNow, useTask } from '@/lib/api'
+import { useChanges, useFollowInfo, useNow, useTask } from '@/lib/api'
 import {
   costLabel, describeEntry, durationLabel, eventsOf, filesOf, historyLines, openApproval, openQuestion, openTicket, outputsOf, pathOf, pullRequestLabel, ranWith, sourceLabel,
   stateLabel, stateTone, stepToShow, TABS, tabIn, tokensLabel, visitLabel, whenLabel, type PathStep, type Tab,
@@ -38,7 +38,7 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
   // The findings to send back, for the approval that is open.
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
   const pick = (key: string) => setPicked((before) => new Set(before.has(key) ? [...before].filter((other) => other !== key) : [...before, key]))
-  const stage = summary.visit && !isFinal(summary.state) ? ` · ${visitLabel(summary.visit)}` : ''
+  const stage = summary.visit && !isFinal(summary.state) && summary.state !== 'in_review' ? ` · ${visitLabel(summary.visit)}` : ''
 
   return (
     <>
@@ -47,7 +47,7 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
         above={
           <BackLink />
         }
-        actions={!isFinal(summary.state) && !data?.help && <CancelButton id={summary.id} />}
+        actions={!isFinal(summary.state) && !data?.help && <CancelButton id={summary.id} isInReview={summary.state === 'in_review'} />}
       >
         <Badge variant={stateTone(summary.state)}>
           {stateLabel(summary.state)}
@@ -69,6 +69,7 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
         <span>added {whenLabel(summary.createdAt, now)}</span>
       </PageHeader>
       <Outcome task={summary} />
+      {summary.state === 'in_review' && <InReview id={summary.id} now={now} />}
       {approval && isReview && <ReviewCard key={approval.visit} details={data} approval={approval} picked={picked} />}
       {approval && !isReview && (
         <Card>
@@ -124,6 +125,23 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
       {!data && !error && <Loading />}
       {data && <TaskTabs key={isReview ? `tabs ${approval.visit}` : 'task'} details={data} summary={summary} now={now} about={isReview ? approval.about : undefined} isReview={isReview} picked={picked} onPick={isReview ? pick : undefined} />}
     </>
+  )
+}
+
+/** What Kiln waits for, once the pull request is open. */
+function InReview({ id, now }: { id: number; now: Date }) {
+  const { data } = useFollowInfo(id)
+  return (
+    <Alert variant={data?.problem ? 'destructive' : 'default'}>
+      <AlertTitle>{data?.problem ? "Kiln can't follow the pull request now" : 'The pull request is open'}</AlertTitle>
+      <AlertDescription>
+        {data?.problem && <p>{data.problem} It tries again by itself.</p>}
+        <p>
+          Merge it on GitHub to finish this task, or close it to end the task. Kiln looks about once a minute
+          {data?.lookedAt && `, last at ${whenLabel(data.lookedAt, now)}`}.
+        </p>
+      </AlertDescription>
+    </Alert>
   )
 }
 

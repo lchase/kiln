@@ -258,12 +258,14 @@ describe.each([
     await vi.waitFor(() => expect(statusOf(intake).updates).toEqual({ supported: PROGRESS, unsent: 0, problems: [] }))
   })
 
-  it('is told that a task with a pull request is in review', async () => {
+  it('is told when a task is in review, and when that is over', async () => {
     world.put(1)
     intakeOf([world.source]).start()
     await vi.waitFor(() => expect(store.list()).toHaveLength(1))
-    store.record(1, { state: 'done', pullRequest: 'https://github.com/me/app/pull/2' })
+    store.record(1, { state: 'in_review', pullRequest: 'https://github.com/me/app/pull/2' })
     await vi.waitFor(() => expect(world.shown(1)).toBe('in review'))
+    store.record(1, { state: 'done' })
+    await vi.waitFor(() => expect(world.shown(1)).toBe('done'))
   })
 
   it('shows no status any more when the task was cancelled', async () => {

@@ -3,6 +3,8 @@ import { promisify } from 'node:util'
 import { SourceDownError } from './sources/source.js'
 
 const TIMEOUT_MS = 20_000
+/** The most that GitHub puts on one page. */
+const PAGE = 100
 
 /** GitHub answered, but not with what Kiln asked for. */
 export class RefusedError extends Error {
@@ -23,6 +25,16 @@ export interface GitHubAccess {
 
 const TOKEN_NAMES = ['GH_TOKEN', 'GITHUB_TOKEN']
 
+/** What GitHub answered before, by address. */
+export type Answers = Map<string, { etag: string; body: unknown }>
+
+interface Question {
+  method?: string
+  body?: object
+  /** Asks only for what is new since these answers. GitHub doesn't count a question whose answer is still the same. */
+  known?: Answers
+}
+
 /** The environment for anything that agents come near. */
 export const withoutTokens = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
   Object.fromEntries(Object.entries(env).filter(([name]) => !TOKEN_NAMES.includes(name)))
@@ -33,6 +45,8 @@ export class GitHubApi {
   readonly #api: string
   readonly #findToken: () => Promise<string | undefined>
   #token: string | undefined
+  /** Until when to go easy, because little of GitHub's limit is left. */
+  #lowUntil = 0
 
   constructor({ api = 'https://api.github.com', web = 'https://github.com', token = findToken }: GitHubAccess = {}) {
     this.web = web
@@ -46,9 +60,15 @@ export class GitHubApi {
     throw new SourceDownError('Kiln has no access to GitHub. Run "gh auth login", or start Kiln with GITHUB_TOKEN set.')
   }
 
+  /** Less than a fifth of what GitHub answers in an hour is left. */
+  get isRunningLow(): boolean {
+    return this.#lowUntil > Date.now()
+  }
+
   /** Throws `RefusedError` when GitHub says no, and `SourceDownError` when it can't be used at all. */
-  async ask<T>(target: string, signal: AbortSignal, { method = 'GET', body: sent }: { method?: string; body?: object } = {}): Promise<T> {
+  async ask<T>(target: string, signal: AbortSignal, { method = 'GET', body: sent, known }: Question = {}): Promise<T> {
     const token = await this.token()
+    const before = known?.get(target)
     let res: Response
     let body: unknown
     try {
@@ -60,6 +80,7 @@ export class GitHubApi {
           authorization: `Bearer ${token}`,
           'user-agent': 'kiln2',
           'x-github-api-version': '2022-11-28',
+          ...(before ? { 'if-none-match': before.etag } : {}),
         },
         signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
       })
@@ -70,7 +91,13 @@ export class GitHubApi {
     } catch {
       throw new SourceDownError("GitHub can't be reached. Check your connection, or https://www.githubstatus.com.")
     }
-    if (res.ok) return body as T
+    this.#noteLimit(res.headers)
+    if (before && res.status === 304) return before.body as T
+    if (res.ok) {
+      const etag = res.headers.get('etag')
+      if (etag) known?.set(target, { etag, body })
+      return body as T
+    }
 
     if (res.status === 401) {
       // Look for a new one next time.
@@ -84,6 +111,21 @@ export class GitHubApi {
     // The first is often only "Validation Failed".
     const why = [message, ...errors.map((error) => error.message)].filter(Boolean).join('. ')
     throw new RefusedError(res.status, `GitHub answered ${res.status}${why ? `: ${why}` : ''}`)
+  }
+
+  /** Every page of a list. `target` has a query already. */
+  async askAll<T>(target: string, signal: AbortSignal, known?: Answers): Promise<T[]> {
+    const all: T[] = []
+    for (let page = 1; ; page++) {
+      const more = await this.ask<T[]>(`${target}&per_page=${PAGE}&page=${page}`, signal, { known })
+      all.push(...more)
+      if (more.length < PAGE) return all
+    }
+  }
+
+  #noteLimit(headers: Headers): void {
+    const [limit, left, reset] = ['limit', 'remaining', 'reset'].map((name) => Number(headers.get(`x-ratelimit-${name}`)))
+    if (limit && reset) this.#lowUntil = left! < limit / 5 ? reset * 1000 : 0
   }
 }
 

@@ -1,6 +1,6 @@
 // How tasks read on the page. No React in here, so tests can call it directly.
 import {
-  ANSWERED, checkLabel, isFinal, nameLabel, needsYou, type HistoryEntry, type MainNews, type SourceStatus, type StageFile, type StageSummary, type Task, type TaskDetails, type TaskState, type TaskSummary,
+  ANSWERED, checkLabel, isFinal, nameLabel, needsYou, type HistoryEntry, type MainNews, type PullRequestCheck, type SourceStatus, type StageFile, type StageSummary, type Task, type TaskDetails, type TaskState, type TaskSummary,
   type Usage, type VisitActivity,
   newTestsLabel,
 } from '../../src/task.js'
@@ -12,6 +12,7 @@ const STATES: Record<TaskState, { label: string; tone: Tone }> = {
   running: { label: 'Running', tone: 'live' },
   waiting: { label: 'Needs you', tone: 'changes' },
   stuck: { label: 'Stuck', tone: 'destructive' },
+  in_review: { label: 'In review', tone: 'live' },
   done: { label: 'Done', tone: 'pass' },
   rejected: { label: 'Rejected', tone: 'outline' },
   failed: { label: 'Failed', tone: 'destructive' },
@@ -268,7 +269,7 @@ export function pathOf({ stages, history, task }: TaskDetails, now: Date): PathS
     const group = last.split('/').slice(0, beside.split('/').length).join('/')
     return been.some((visit) => placeName(visit) === path && visit.startsWith(`${group}/`))
   }
-  const ahead = task.state === 'done' ? [] : places.slice(last === undefined ? 0 : placeOf(last) + 1).filter((place) => !isOver(place))
+  const ahead = task.state === 'done' || task.state === 'in_review' ? [] : places.slice(last === undefined ? 0 : placeOf(last) + 1).filter((place) => !isOver(place))
   const tries = new Map<Place, number>()
   return [
     ...been.flatMap((visit) => {
@@ -389,7 +390,7 @@ export function historyLines(history: HistoryEntry[]): HistoryEntry[] {
 
 /** Tasks that still have something ahead of them, and those that are over. */
 export function splitTasks(tasks: TaskSummary[]): { open: TaskSummary[]; over: TaskSummary[] } {
-  const rank = ({ state }: TaskSummary) => (needsYou(state) ? 0 : state === 'running' ? 1 : 2)
+  const rank = ({ state }: TaskSummary) => (needsYou(state) ? 0 : state === 'running' ? 1 : state === 'in_review' ? 3 : 2)
   return {
     // What needs you comes first. The rest keeps its order.
     open: tasks.filter(({ state }) => !isFinal(state)).sort((a, b) => rank(a) - rank(b)),
@@ -445,13 +446,53 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
       return { who: entry.by, text: `Allowed ${roundsLabel(entry.rounds)}.${entry.note ? ` ${entry.note}` : ''}` }
     case 'pull_request.opened':
       return { who: 'Kiln', text: `Opened ${entry.draft ? 'a draft pull request' : 'a pull request'}: ${entry.url}` }
+    case 'pull_request.pushed': {
+      const { by, commit, commits } = entry
+      const did = commits === undefined ? 'Rewrote the branch' : `Pushed ${commits === 1 ? '1 commit' : `${commits} commits`}`
+      return { who: by.length > 0 ? listLabel(by) : 'Someone', text: `${did}. Kiln goes on from commit ${commit.slice(0, 7)}.` }
+    }
+    case 'pull_request.checked':
+      return { who: 'GitHub', text: `${pullRequestChecksLabel(entry.checks)} On commit ${entry.commit.slice(0, 7)}.` }
+    case 'pull_request.reviewed': {
+      const did = { approved: 'Approved the pull request', 'changes requested': 'Asked for changes', commented: 'Reviewed the pull request' }[entry.verdict]
+      return { who: entry.by, text: entry.text ? `${did}: ${shorten(entry.text)}` : `${did}.` }
+    }
+    case 'pull_request.commented': {
+      const where = entry.file ? ` on ${entry.file}${entry.line ? `, line ${entry.line}` : ''}` : ''
+      return { who: entry.by, text: `${entry.replyTo ? 'Replied' : 'Commented'}${where}: ${shorten(entry.text)}` }
+    }
+    case 'pull_request.merged':
+      return { who: entry.by ?? 'GitHub', text: `Merged the pull request${entry.commit ? ` as commit ${entry.commit.slice(0, 7)}` : ''}.` }
+    case 'pull_request.closed':
+      // The end of the task says the same.
+      return undefined
     case 'state': {
+      // The pull request has a line of its own.
+      if (entry.to === 'in_review' || (entry.from === 'in_review' && entry.to === 'done')) return undefined
       if (entry.to === 'waiting' || entry.to === 'rejected' || entry.to === 'queued') return undefined
       // A failed stage has its own line. A failure outside any stage has only this one.
       const reason = entry.reason ? ` ${entry.reason}` : ''
       return { who: 'Kiln', text: `${stateLabel(entry.to)}.${reason}` }
     }
   }
+}
+
+const SHORT = 200
+
+/** The start of what someone wrote, on one line. The whole of it is on GitHub. */
+function shorten(text: string): string {
+  const line = text.replace(/\s+/g, ' ').trim()
+  return line.length > SHORT ? `${line.slice(0, SHORT).trimEnd()}…` : line
+}
+
+/** Such as `2 checks failed: lint, test. 5 passed.` */
+function pullRequestChecksLabel(checks: PullRequestCheck[]): string {
+  const failed = checks.filter(({ result }) => result === 'failed')
+  const passed = checks.filter(({ result }) => result === 'passed').length
+  if (failed.length === 0 && passed === 0) return 'Every check was skipped.'
+  if (failed.length === 0) return passed === 1 ? 'The check passed.' : `All ${passed} checks passed.`
+  const names = failed.map(({ name }) => name).join(', ')
+  return `${failed.length === 1 ? '1 check' : `${failed.length} checks`} failed: ${names}.${passed > 0 ? ` ${passed} passed.` : ''}`
 }
 
 export const roundsLabel = (rounds: number) => (rounds === 1 ? '1 more round' : `${rounds} more rounds`)

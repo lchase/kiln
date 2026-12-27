@@ -11,6 +11,8 @@ export type TaskState =
   | 'stuck'
   /** Something went wrong. It can be tried again. */
   | 'failed'
+  /** Its pull request is open. Kiln follows it until it is merged or closed. */
+  | 'in_review'
   | 'done'
   | 'rejected'
   | 'cancelled'
@@ -194,6 +196,21 @@ export interface TestChanges {
   problem?: string
 }
 
+/** How one of GitHub's checks on a pull request ended. */
+export interface PullRequestCheck {
+  name: string
+  result: 'passed' | 'failed' | 'skipped'
+  url?: string
+}
+
+/** How following a pull request is going. */
+export interface FollowInfo {
+  /** Missing until Kiln has looked for the first time since it started. */
+  lookedAt?: string
+  /** Why the last look didn't work, or not fully. */
+  problem?: string
+}
+
 /** `revise` sends the work back. */
 export type Answer = 'approve' | 'revise' | 'reject'
 export const ANSWERED: Record<Answer, string> = { approve: 'approved', revise: 'sent back', reject: 'rejected' }
@@ -237,6 +254,17 @@ export type TaskEvent =
   | { type: 'rounds.added'; visit: string; rounds: number; by: string; note?: string }
   /** Not a draft where GitHub doesn't offer them. */
   | { type: 'pull_request.opened'; url: string; draft: boolean }
+  /** Someone else changed the pull request's branch, and Kiln goes on from there. `commits` is missing when they rewrote
+   * what was there. */
+  | { type: 'pull_request.pushed'; commit: string; commits?: number; by: string[] }
+  /** All of GitHub's checks on this commit have ended. */
+  | { type: 'pull_request.checked'; commit: string; checks: PullRequestCheck[] }
+  | { type: 'pull_request.reviewed'; id: number; by: string; isBot?: true; verdict: 'approved' | 'changes requested' | 'commented'; text: string; url: string }
+  /** With `file`, it is about a line of the change. `replyTo` is the comment that it answers. */
+  | { type: 'pull_request.commented'; id: number; by: string; isBot?: true; text: string; url: string; file?: string; line?: number; replyTo?: number }
+  | { type: 'pull_request.merged'; by?: string; commit?: string }
+  /** Without a merge. */
+  | { type: 'pull_request.closed' }
 
 export type HistoryEvent = { type: 'added' } | { type: 'state'; from: TaskState; to: TaskState; reason?: string } | TaskEvent
 
@@ -399,7 +427,7 @@ export function newTestsLabel({ result, reason }: NewTests): string {
 /** How the newest change did in the repository's own checks. `results` is missing when Kiln ran none on it, which must
  * never look like a pass. Undefined when nothing has changed yet. */
 export function checksOf(history: HistoryEntry[]): { results?: CheckResult[]; newTests?: NewTests } | undefined {
-  const changed = history.findLastIndex((entry) => entry.type === 'visit.finished' && entry.commit !== undefined)
+  const changed = history.findLastIndex((entry) => (entry.type === 'visit.finished' && entry.commit !== undefined) || entry.type === 'pull_request.pushed')
   if (changed === -1) return undefined
   const finished = history.slice(changed).findLast((entry) => entry.type === 'checks.finished')
   return finished?.type === 'checks.finished' ? { results: finished.results, newTests: finished.newTests } : {}

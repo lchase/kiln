@@ -10,11 +10,13 @@ interface CancelButtonProps {
   id: number
   label?: string
   /** Called once the task has ended. */
+  /** Its pull request is open, and stays as it is. */
+  isInReview?: boolean
   onCancelled?: () => void
 }
 
 /** Stopping can't be undone, so it asks once more. */
-export function CancelButton({ id, label = 'Cancel task', onCancelled }: CancelButtonProps) {
+export function CancelButton({ id, label = 'Cancel task', isInReview = false, onCancelled }: CancelButtonProps) {
   const [isOpen, setOpen] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [problem, setProblem] = useState<string>()
@@ -47,7 +49,11 @@ export function CancelButton({ id, label = 'Cancel task', onCancelled }: CancelB
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Stop this task for good?</AlertDialogTitle>
-          <AlertDialogDescription>It can't be started again. You can still look at what it did.</AlertDialogDescription>
+          <AlertDialogDescription>
+            {isInReview
+              ? "Kiln stops following the pull request. It stays open on GitHub, and nothing there changes. The task can't be started again."
+              : "It can't be started again. You can still look at what it did."}
+          </AlertDialogDescription>
         </AlertDialogHeader>
         {problem && (
           <Alert variant="destructive">

@@ -307,10 +307,28 @@ describe('the task page', () => {
     expect(reasonParts('Setup failed.\n\n$ npm ci\n\nnpm error')).toEqual({ words: 'Setup failed.', printed: '$ npm ci\n\nnpm error' })
   })
 
+  it('says what happened on GitHub', () => {
+    const line = (event: object) => {
+      const { who, text } = describeEntry({ position: 1, taskId: 1, at: '', ...event } as HistoryEntry) ?? {}
+      return `${who}: ${text}`
+    }
+    const commit = 'abcdef1234567'
+    const checks = (...results: string[]) => line({ type: 'pull_request.checked', commit, checks: results.map((result, index) => ({ name: `check ${index + 1}`, result })) })
+    expect(checks('passed', 'passed', 'skipped')).toBe('GitHub: All 2 checks passed. On commit abcdef1.')
+    expect(checks('passed', 'failed')).toBe('GitHub: 1 check failed: check 2. 1 passed. On commit abcdef1.')
+    expect(checks('skipped')).toBe('GitHub: Every check was skipped. On commit abcdef1.')
+    expect(line({ type: 'pull_request.pushed', commit, commits: 1, by: ['Maria'] })).toBe('Maria: Pushed 1 commit. Kiln goes on from commit abcdef1.')
+    expect(line({ type: 'pull_request.pushed', commit, by: [] })).toBe('Someone: Rewrote the branch. Kiln goes on from commit abcdef1.')
+    expect(line({ type: 'pull_request.commented', by: 'Copilot', text: `This\n\ncan be ${'x'.repeat(300)}`, file: 'a.ts', line: 3 })).toMatch(/^Copilot: Commented on a\.ts, line 3: This can be x{188}…$/)
+    expect(line({ type: 'pull_request.reviewed', by: 'maria', verdict: 'approved', text: '' })).toBe('maria: Approved the pull request.')
+    expect(line({ type: 'pull_request.merged', by: 'maria', commit })).toBe('maria: Merged the pull request as commit abcdef1.')
+    expect(describeEntry({ position: 1, taskId: 1, at: '', type: 'state', from: 'in_review', to: 'done' })).toBeUndefined()
+  })
+
   it('lists what needs you first, then what runs, and finished tasks apart', () => {
-    const tasks = (['done', 'queued', 'running', 'waiting', 'cancelled', 'failed'] as const).map((state) => ({ state }) as TaskSummary)
+    const tasks = (['done', 'in_review', 'queued', 'running', 'waiting', 'cancelled', 'failed'] as const).map((state) => ({ state }) as TaskSummary)
     const { open, over } = splitTasks(tasks)
-    expect(open.map(({ state }) => state)).toEqual(['waiting', 'failed', 'running', 'queued'])
+    expect(open.map(({ state }) => state)).toEqual(['waiting', 'failed', 'running', 'queued', 'in_review'])
     expect(over.map(({ state }) => state)).toEqual(['done', 'cancelled'])
   })
 
