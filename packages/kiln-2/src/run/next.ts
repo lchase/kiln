@@ -62,10 +62,11 @@ export type NextStep =
   /** The ticket lacks something. `opened` is false until this is in the history. */
   | { type: 'unready'; visit: string; missing: string[]; opened: boolean }
   /** `opened` is false until the approval is in the history. */
-  | { type: 'waiting'; approval: Approval; opened: boolean }
+  | { type: 'waiting'; approval: Approval; opened: boolean; /** Kiln doesn't look at the main branch once you approve. */ skipsMain?: true }
   /** No route may be taken from this visit. Without `visit`, from a group's start. `atLimit` when you can allow more rounds. */
   | { type: 'stuck'; reason: string; visit?: string; atLimit: boolean }
-  | { type: 'done' }
+  /** With `pullRequest: false`, nothing is to be pushed. */
+  | { type: 'done'; pullRequest?: false }
 
 /**
  * Works out what comes next, which is one step except inside a parallel group, by replaying a task's history over its workflow.
@@ -128,7 +129,7 @@ function walk(group: Group, prefix: string, round: number, history: HistoryEntry
   for (;;) {
     if ('stuck' in next) return [{ type: 'stuck', reason: next.stuck, visit: from, atLimit: next.atLimit }]
     const { to } = next
-    if (to === 'end') return []
+    if (to === 'end') return next.pullRequest === false ? [{ type: 'done', pullRequest: false }] : []
     const stage = group.stages.find(({ name }) => name === to)
     if (!stage) throw new Error(`there is no stage "${to}"`)
 
@@ -204,12 +205,14 @@ function walk(group: Group, prefix: string, round: number, history: HistoryEntry
     }
     let note: string | undefined
     let sentBackBy: string | undefined
+    // What is never pushed doesn't have to fit the main branch.
+    const skipsMain = aside || stage.to.every(({ pullRequest }) => pullRequest === false)
     for (const gate of stage.gates) {
       const approval = { visit: `${visit}/${gate.name}`, about: visit, question: gate.prompt }
       const answered = history.find((entry) => entry.type === 'approval.answered' && entry.visit === approval.visit)
       if (answered?.type !== 'approval.answered') {
         const opened = history.some((entry) => entry.type === 'approval.opened' && entry.visit === approval.visit)
-        return [{ type: 'waiting', approval, opened }]
+        return [{ type: 'waiting', approval, opened, skipsMain: skipsMain || undefined }]
       }
       outputs[gate.name] = { answer: answered.answer }
       if (answered.answer === 'revise') {
@@ -222,7 +225,7 @@ function walk(group: Group, prefix: string, round: number, history: HistoryEntry
 
     let sentBackFrom = visit
     const lastGate = stage.gates.at(-1)
-    if (lastGate && sentBackBy === undefined && !aside) {
+    if (lastGate && sentBackBy === undefined && !skipsMain) {
       const news = lookAtMain(`${visit}/${lastGate.name}`, history, hasChecks)
       if (news && 'step' in news) return [news.step]
       if (news) {
@@ -348,7 +351,7 @@ function outputsOf(visit: string, history: HistoryEntry[]): Outputs {
   return outputs
 }
 
-type Choice = { to: string; when?: string } | { stuck: string; atLimit: boolean }
+type Choice = { to: string; when?: string; pullRequest?: false } | { stuck: string; atLimit: boolean }
 
 interface Use {
   count: number
@@ -389,7 +392,7 @@ function choose(routes: Route[], outputs: Outputs, taken: Taken, from: string, d
     if (use) use.failure = undefined
   }
   taken.set(route, { count: count + 1, added, free: Math.max(0, free - 1), failure })
-  return { to: route.to, when: route.when }
+  return { to: route.to, when: route.when, pullRequest: route.pullRequest }
 }
 
 function holds({ output, field, operator, value }: Rule, outputs: Outputs): boolean {

@@ -127,4 +127,6 @@ export interface Route {
   rule?: Rule
   maxVisits?: number
   otherwise: boolean
+  /** Only on a way out of the blueprint: the task ends there without a pull request. */
+  pullRequest?: false
 }

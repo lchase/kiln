@@ -1,0 +1,37 @@
+{
+  "type": "object",
+  "required": ["summary", "answers", "places", "next"],
+  "additionalProperties": false,
+  "properties": {
+    "summary": { "description": "The answer first, then what it rests on, as markdown. A reader should be done in two minutes.", "type": "string", "minLength": 1 },
+    "answers": {
+      "description": "One for each question in the ticket.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["question", "answer", "certainty"],
+        "additionalProperties": false,
+        "properties": {
+          "question": { "description": "The id of the question in `ticket.criteria`.", "type": "string" },
+          "answer": { "type": "string", "minLength": 1 },
+          "certainty": { "description": "\"seen\" when you ran it or read it in the code, \"likely\" when you concluded it, and \"open\" when you couldn't find out.", "enum": ["seen", "likely", "open"] }
+        }
+      }
+    },
+    "places": {
+      "description": "The places in the code that the answers rest on.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["file", "line", "shows"],
+        "additionalProperties": false,
+        "properties": {
+          "file": { "type": "string" },
+          "line": { "type": "integer", "minimum": 1 },
+          "shows": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "next": { "description": "What could be done about it, each as the title of a ticket. Empty when nothing should be.", "type": "array", "items": { "type": "string" } }
+  }
+}

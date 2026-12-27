@@ -41,7 +41,7 @@ const FINDING = { severity: 'P1', lens: 'correctness', file: 'README.md', line: 
 const review = (more: object = {}) => ({ verdict: 'pass', users_notice: true, users_notice_why: 'The export page changes.', findings: [], report: '## Smart Review', ...more })
 const built = { change: { summary: 'Built it.', files: [] }, reading: { understood: 'Exports fail.', gaps: [] } }
 const proof = (status: string) => ({ verdict: status === 'failed' ? 'failed' : 'passed', entries: [{ criterion: 'saves', status, shows: 'It did.', files: [] }] })
-const TICKET = { criteria: [{ id: 'saves', text: 'use {{ braces }}', test: 'The export page' }], missing: [] }
+const TICKET = { kind: 'feature', criteria: [{ id: 'saves', text: 'use {{ braces }}', test: 'The export page' }], missing: [] }
 
 async function run(answers: Record<string, unknown[]>) {
   const { root, repos } = example()
@@ -96,6 +96,43 @@ describe('the ticket-to-pr example', () => {
     k!.runner.answer(t.id, { ...answer, note: 'I looked myself.' })
     await k!.runner.idle()
     expect(k!.store.get(t.id)!.state).toBe('done')
+  }, 30_000)
+
+  const bug = (reproduced: boolean) => ({ reproduced, summary: 'Export with an empty name.', cause: 'src/export.ts', files: [] })
+  const report = { summary: 'It is the cache.', answers: [{ question: 'saves', answer: 'Yes.', certainty: 'seen' }], places: [{ file: 'README.md', line: 1, shows: 'The cache.' }], next: ['Clear the cache'] }
+
+  it('reproduces a bug before it is fixed', async () => {
+    const t = await run({ check_ticket: [{ ...TICKET, kind: 'bug' }], reproduce: [bug(true)], review: [review()], proof: [proof('proven')] })
+    expect(t.visits).toEqual(['check_ticket#1', 'reproduce#1', 'build#1', 'review#1', 'proof#1', 'finish#1'])
+    expect(t.promptOf('delivery#1/build#1')).toContain('Export with an empty name.')
+  }, 30_000)
+
+  it('reports on a bug that it cannot reproduce, instead of guessing a fix', async () => {
+    const t = await run({ check_ticket: [{ ...TICKET, kind: 'bug' }], reproduce: [bug(false)], investigate: [report] })
+    expect(t.visits).toEqual(['check_ticket#1', 'reproduce#1', 'investigate#1'])
+    expect(t.task).toMatchObject({ state: 'waiting', reason: 'Does this report answer the ticket?' })
+  }, 30_000)
+
+  it('ends an investigation with a report and no pull request, once you approve it', async () => {
+    const t = await run({ check_ticket: [{ ...TICKET, kind: 'investigation' }], investigate: [report], 'investigate-2': [report] })
+    expect(t.visits).toEqual(['check_ticket#1', 'investigate#1'])
+    // Nothing of this is pushed, so it doesn't matter what is new there.
+    expect(await k!.runner.mainNews(t.task)).toBeUndefined()
+    k!.runner.answer(t.id, { approval: 'investigate#1/answered', answer: 'revise', by: 'lawrence', note: 'And on Windows?' })
+    await k!.runner.idle()
+    // What an agent left in the files changes nothing.
+    k!.store.record(t.id, { events: [{ type: 'visit.finished', visit: 'aside#1', output: {}, commit: 'c'.repeat(40) }] })
+    k!.runner.answer(t.id, { approval: 'investigate#2/answered', answer: 'approve', by: 'lawrence' })
+    await k!.runner.idle()
+    expect(k!.store.get(t.id)).toMatchObject({ state: 'done', reason: expect.stringContaining('without a pull request') })
+    expect(k!.store.get(t.id)).not.toHaveProperty('pullRequest')
+    expect(k!.store.history(t.id).filter(({ type }) => type.startsWith('main.'))).toEqual([])
+  }, 30_000)
+
+  it('asks again when a report leaves out a question', async () => {
+    const t = await run({ check_ticket: [{ ...TICKET, kind: 'investigation' }], investigate: [{ ...report, answers: [] }], 'investigate-2': [report] })
+    expect(t.visits).toEqual(['check_ticket#1', 'investigate#1', 'investigate#2'])
+    expect(t.promptOf('investigate#2')).toContain('leaves out')
   }, 30_000)
 
   it('asks a reviewer again who names a line that is not there', async () => {

@@ -55,7 +55,7 @@ function describeRoutes(from: string, routes: Route[], indent: string): string[]
     `${indent}${from}`,
     ...routes.map((route) => {
       const why = route.rule ? `if ${route.rule.text}` : route.otherwise ? 'otherwise' : `foreman decides: ${route.when}`
-      return `${indent}  -> ${route.to} (${why}${route.maxVisits ? `, at most ${route.maxVisits} times` : ''})`
+      return `${indent}  -> ${route.to}${route.pullRequest === false ? ', without a pull request' : ''} (${why}${route.maxVisits ? `, at most ${route.maxVisits} times` : ''})`
     }),
   ]
 }

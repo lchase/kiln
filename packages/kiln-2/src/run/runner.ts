@@ -221,6 +221,8 @@ export class TaskRunner {
 
   /** What is new on the main branch, for a task that waits. */
   async mainNews(task: Task): Promise<MainNews | undefined> {
+    const next = this.#nextFor(task)
+    if (next?.type === 'waiting' && next.skipsMain) return undefined
     const newest = lastCommit(this.#store.history(task.id), task)
     return task.baseCommit && newest ? this.#repositories.mainNews(task.repo, task.baseCommit, newest) : undefined
   }
@@ -611,6 +613,10 @@ export class TaskRunner {
     switch (next?.type) {
       case 'done': {
         if (openRound(history)) return this.#finishRound(task, history, signal)
+        if (next.pullRequest === false) {
+          this.#store.record(id, { state: 'done', reason: 'It ends without a pull request, as the factory says for this kind of work.' })
+          return
+        }
         const change = await this.#publish(task, workflow, history, signal)
         if (!this.#closed) this.#store.record(id, { state: change.pullRequest ? 'in_review' : 'done', ...change })
         return
@@ -915,12 +921,15 @@ function summarizeStages({ workflow }: Factory): StageSummary[] {
 }
 
 function summarizeGroup(group: Group): StageSummary[] {
-  return stagesInOrder(group).flatMap((stage) => {
+  const order = stagesInOrder(group)
+  return order.flatMap((stage, index) => {
     if (stage.kind === 'shared') return []
     const { name, displayName, gates } = stage
+    const onward = stage.to.map(({ to }) => to).filter((to) => to === 'end' || order.findIndex((other) => other.name === to) > index)
+    const next = group.parallel ? undefined : [...new Set(onward)]
     const approvals = gates.map((gate) => ({ name: gate.name, question: gate.prompt, review: gate.review }))
-    if (stage.kind === 'work') return [{ name, displayName, worker: stage.worker, approvals }]
-    return [{ name, displayName, worker: stage.group.worker, approvals, stages: summarizeGroup(stage.group), parallel: stage.group.parallel || undefined }]
+    if (stage.kind === 'work') return [{ name, displayName, worker: stage.worker, approvals, next }]
+    return [{ name, displayName, worker: stage.group.worker, approvals, next, stages: summarizeGroup(stage.group), parallel: stage.group.parallel || undefined }]
   })
 }
 

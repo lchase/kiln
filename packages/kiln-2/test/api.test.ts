@@ -177,8 +177,8 @@ describe('/api/tasks', () => {
         name: 'Simple',
         repositories: [REPO],
         stages: [
-          { name: 'plan', worker: 'planner', approvals: [{ name: 'plan_ok', question: 'Is this plan right?' }] },
-          { name: 'build', worker: 'builder', approvals: [] },
+          { name: 'plan', worker: 'planner', approvals: [{ name: 'plan_ok', question: 'Is this plan right?' }], next: ['build'] },
+          { name: 'build', worker: 'builder', approvals: [], next: ['end'] },
         ],
         problems: [],
       },

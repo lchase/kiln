@@ -313,6 +313,8 @@ export interface StageSummary {
   approvals: { name: string; question: string; review?: ReviewSources }[]
   /** The stages inside, when it is a group. Its worker leads them. */
   stages?: StageSummary[]
+  /** The stages beside it that can come after it, or `end`. Routes that go back are left out. Missing when they run at the same time. */
+  next?: string[]
   /** The stages inside run at the same time. */
   parallel?: true
 }
