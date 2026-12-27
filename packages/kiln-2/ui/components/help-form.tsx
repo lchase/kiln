@@ -12,12 +12,14 @@ import { roundsLabel, triesOf, visitLabel } from '@/lib/task-view'
 
 interface HelpFormProps {
   details: TaskDetails
+  /** For a page that shows what each stage did anyway. */
+  hideTries?: boolean
   /** Called once Kiln has taken it. */
   onHelped?: () => void
 }
 
 /** What was tried on a stuck or failed task, and what you can do about it. */
-export function HelpForm({ details: { task, history, help }, onHelped }: HelpFormProps) {
+export function HelpForm({ details: { task, history, help }, hideTries = false, onHelped }: HelpFormProps) {
   const id = useId()
   const [note, setNote] = useState('')
   const [rounds, setRounds] = useState('1')
@@ -44,7 +46,7 @@ export function HelpForm({ details: { task, history, help }, onHelped }: HelpFor
 
   return (
     <div className="flex flex-col gap-5">
-      {tries.length > 0 && (
+      {!hideTries && tries.length > 0 && (
         <section className="flex flex-col gap-3">
           <h3 className="text-sm font-semibold">What was tried</h3>
           {tries.map((attempt) =>

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { inlineTokens, shapeOf } from '../../ui/lib/output-view.js'
+import { nameLabel } from '../../src/task.js'
+import { hostOf, shapeOf } from '../../ui/lib/output-view.js'
 
 describe('shapeOf', () => {
   it('shows a plan as a numbered list of strings', () => {
@@ -38,26 +39,14 @@ describe('shapeOf', () => {
   })
 })
 
-describe('inlineTokens', () => {
-  it('finds code, bold and italic', () => {
-    expect(inlineTokens('Edit `a.ts` **now**, *then* test')).toEqual([
-      { kind: 'text', text: 'Edit ' },
-      { kind: 'code', text: 'a.ts' },
-      { kind: 'text', text: ' ' },
-      { kind: 'strong', text: 'now' },
-      { kind: 'text', text: ', ' },
-      { kind: 'em', text: 'then' },
-      { kind: 'text', text: ' test' },
-    ])
-  })
+it('turns names from a schema into words', () => {
+  expect(['files_to_change', 'filesToChange', 'test-results', 'plan', 'openURLs', '_'].map(nameLabel)).toEqual([
+    'Files to change', 'Files to change', 'Test results', 'Plan', 'OpenURLs', '_',
+  ])
+})
 
-  it('leaves HTML, scripts and links as plain text', () => {
-    const text = '<script>alert(1)</script> <a href="javascript:x">[go](javascript:x)</a>'
-    expect(inlineTokens(text)).toEqual([{ kind: 'text', text }])
-    expect(inlineTokens('`<img onerror=x>`')).toEqual([{ kind: 'code', text: '<img onerror=x>' }])
-  })
-
-  it('leaves lone marks and line breaks alone', () => {
-    expect(inlineTokens('2 * 3 = 6\n`open')).toEqual([{ kind: 'text', text: '2 * 3 = 6\n`open' }])
-  })
+it('names the website of a link, and of nothing else', () => {
+  expect(hostOf('https://github.com/me/app')).toBe('github.com')
+  expect(hostOf('https://github.com@evil.example/me')).toBe('evil.example')
+  expect(['javascript:alert(1)', '/etc/passwd', 'docs/a.md', '#top', 'https://', undefined].map(hostOf)).toEqual(Array(6).fill(undefined))
 })

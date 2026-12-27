@@ -12,5 +12,5 @@
     "types": ["vite/client"],
     "paths": { "@/*": ["./ui/*"] }
   },
-  "include": ["ui/**/*.ts", "ui/**/*.tsx", "vite.config.ts"]
+  "include": ["ui/**/*.ts", "ui/**/*.tsx", "test/ui/**/*.tsx", "vite.config.ts"]
 }

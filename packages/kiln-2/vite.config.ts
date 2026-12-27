@@ -7,5 +7,6 @@ export default defineConfig({
   root: 'ui',
   plugins: [react(), tailwindcss()],
   resolve: { alias: { '@': path.resolve(import.meta.dirname, 'ui') } },
-  build: { outDir: '../dist/ui', emptyOutDir: true },
+  // The page is only served from your own computer, so one larger file is fine.
+  build: { outDir: '../dist/ui', emptyOutDir: true, chunkSizeWarningLimit: 1000 },
 })

@@ -38,22 +38,8 @@ export function shapeOf(value: unknown): OutputShape {
   return { kind: 'scalar', text: value === undefined ? 'undefined' : JSON.stringify(value) }
 }
 
-/** A piece of inline markdown. Only plain text, so nothing in it can become HTML. */
-export type InlineToken = { kind: 'text' | 'code' | 'strong' | 'em'; text: string }
-
-const INLINE = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|\*([^*\s][^*\n]*)\*/g
-
-/** Splits a string into text, `code`, **bold** and *italic* pieces. */
-export function inlineTokens(text: string): InlineToken[] {
-  const tokens: InlineToken[] = []
-  let last = 0
-  for (const match of text.matchAll(INLINE)) {
-    if (match.index > last) tokens.push({ kind: 'text', text: text.slice(last, match.index) })
-    if (match[1] !== undefined) tokens.push({ kind: 'code', text: match[1] })
-    else if (match[2] !== undefined) tokens.push({ kind: 'strong', text: match[2] })
-    else tokens.push({ kind: 'em', text: match[3] ?? '' })
-    last = match.index + match[0].length
-  }
-  if (last < text.length) tokens.push({ kind: 'text', text: text.slice(last) })
-  return tokens
+/** Where a link in someone's text leads. Undefined for one that isn't to a website. */
+export function hostOf(href: string | undefined): string | undefined {
+  if (!href || !/^https?:\/\//i.test(href)) return undefined
+  return URL.canParse(href) ? new URL(href).host : undefined
 }

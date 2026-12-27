@@ -1,6 +1,6 @@
 // How tasks read on the page. No React in here, so tests can call it directly.
 import {
-  ANSWERED, needsYou, type HistoryEntry, type SourceStatus, type StageFile, type StageSummary, type Task, type TaskDetails, type TaskState, type TaskSummary,
+  ANSWERED, nameLabel, needsYou, type HistoryEntry, type SourceStatus, type StageFile, type StageSummary, type Task, type TaskDetails, type TaskState, type TaskSummary,
   type Usage,
 } from '../../src/task.js'
 
@@ -24,7 +24,8 @@ export function visitLabel(visit: string): string {
   return visit
     .split('/')
     .map((part) => {
-      const [name, count] = part.split('#')
+      const [id = '', count] = part.split('#')
+      const name = id.replaceAll('_', ' ')
       return Number(count ?? 1) > 1 ? `${name}, try ${count}` : name
     })
     .join(' / ')
@@ -275,8 +276,31 @@ export function pathOf({ stages, history, task }: TaskDetails, now: Date): PathS
   ]
 }
 
+/** The step to show first: the one that needs you, or else the last one that has something to show. */
+export function stepToShow(steps: PathStep[], details: TaskDetails): PathStep | undefined {
+  const { history, help } = details
+  const wanted = openApproval(details)?.about ?? openQuestion(details)?.visit ?? openTicket(details)?.visit ?? help?.visit
+  // A visit to a group has no step of its own, only the visits inside it.
+  const within = wanted && (steps.find(({ key }) => key === wanted) ?? steps.findLast(({ key }) => key.startsWith(`${wanted}/`)))
+  const hasResult = ({ key }: PathStep) => history.some((entry) => (entry.type === 'visit.finished' || entry.type === 'visit.failed') && entry.visit === key)
+  return within || (steps.findLast(hasResult) ?? steps.find(({ state }) => state !== 'later'))
+}
+
+/** What happened during one step, apart from its start, its end and what it produced. */
+export const eventsOf = (history: HistoryEntry[], key: string): HistoryEntry[] =>
+  history.filter((entry) => 'visit' in entry && entry.visit === key && entry.type !== 'visit.started' && entry.type !== 'visit.finished')
+
+export const TABS = ['stages', 'ticket', 'history', 'details'] as const
+export type Tab = (typeof TABS)[number]
+
+/** The tab in a page's address, such as `?tab=history`. */
+export function tabIn(search: string): Tab {
+  const tab = new URLSearchParams(search).get('tab')
+  return TABS.find((name) => name === tab) ?? 'stages'
+}
+
 function stageStep(stage: StageSummary, visit: string, history: HistoryEntry[], task: Task, now: Date): PathStep {
-  const step = { key: visit, name: stage.displayName ?? stage.name }
+  const step = { key: visit, name: stage.displayName ?? nameLabel(stage.name) }
   const started = history.find((e) => e.type === 'visit.started' && e.visit === visit)
   if (!started) return { ...step, detail: stage.worker, state: 'later' }
   const ended = history.find((e) => (e.type === 'visit.finished' || e.type === 'visit.failed') && e.visit === visit)
@@ -298,7 +322,7 @@ function stageStep(stage: StageSummary, visit: string, history: HistoryEntry[], 
 }
 
 function approvalStep(name: string, visit: string, history: HistoryEntry[], task: Task): PathStep {
-  const step = { key: visit, name }
+  const step = { key: visit, name: nameLabel(name) }
   const answered = history.find((e) => e.type === 'approval.answered' && e.visit === visit)
   if (answered?.type === 'approval.answered') {
     return { ...step, detail: `${ANSWERED[answered.answer]} by ${answered.by}`, state: answered.answer === 'reject' ? 'failed' : 'done' }

@@ -1,7 +1,9 @@
+import { useEffect, useRef, useState } from 'react'
 import { isFinal, needsHelp, type HistoryEntry, type Task, type TaskDetails, type TaskSummary } from '../../src/task.js'
 import { AnswerForm } from '@/components/answer-form'
 import { CancelButton } from '@/components/cancel-button'
 import { HelpForm } from '@/components/help-form'
+import { Markdown } from '@/components/markdown'
 import { PageHeader } from '@/components/page-header'
 import { ReplyForm } from '@/components/reply-form'
 import { StageFiles } from '@/components/stage-files'
@@ -10,11 +12,12 @@ import { TicketForm } from '@/components/ticket-form'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useNow, useTask } from '@/lib/api'
 import { Link } from '@/lib/router'
 import {
-  costLabel, describeEntry, durationLabel, openApproval, openQuestion, openTicket, outputsOf, pathOf, pullRequestLabel, ranWith, sourceLabel, stateLabel, stateTone,
-  tokensLabel, visitLabel, whenLabel, type PathStep,
+  costLabel, describeEntry, durationLabel, eventsOf, filesOf, openApproval, openQuestion, openTicket, outputsOf, pathOf, pullRequestLabel, ranWith, sourceLabel,
+  stateLabel, stateTone, stepToShow, TABS, tabIn, tokensLabel, visitLabel, whenLabel, type PathStep, type Tab,
 } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
 
@@ -97,7 +100,7 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
             <CardDescription>Nothing runs until you decide.</CardDescription>
           </CardHeader>
           <CardContent>
-            <HelpForm key={data.task.position} details={data} />
+            <HelpForm key={data.task.position} details={data} hideTries />
           </CardContent>
         </Card>
       )}
@@ -107,26 +110,46 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
-      {data && (
-        <div className="grid items-start gap-5 lg:grid-cols-[15rem_1fr] xl:grid-cols-[15rem_1fr_16rem]">
-          <Path steps={pathOf(data, now)} />
-          <div className="flex min-w-0 flex-col gap-5">
-            <Outputs taskId={summary.id} history={data.history} />
-            <History history={data.history} now={now} />
-            <Card>
-              <CardHeader>
-                <CardTitle>The task</CardTitle>
-              </CardHeader>
-              <CardContent className="text-sm wrap-anywhere whitespace-pre-wrap">{data.task.text || 'No description.'}</CardContent>
-            </Card>
-          </div>
-          <div className="flex min-w-0 flex-col gap-5">
-            <Facts details={data} summary={summary} now={now} />
-            <RanWithCard history={data.history} />
-          </div>
-        </div>
-      )}
+      {data && <TaskTabs details={data} summary={summary} now={now} />}
     </>
+  )
+}
+
+const TAB_NAMES: Record<Tab, string> = { stages: 'Stages', ticket: 'Ticket', history: 'History', details: 'Run details' }
+
+function TaskTabs({ details, summary, now }: { details: TaskDetails; summary: TaskSummary; now: Date }) {
+  const [tab, setTab] = useState(() => tabIn(location.search))
+  // In the address, so that a reload or a shared link opens the same one.
+  const show = (next: string) => {
+    const search = next === 'stages' ? '' : `?tab=${next}`
+    history.replaceState(null, '', `${location.pathname}${search}`)
+    setTab(tabIn(search))
+  }
+  return (
+    <Tabs value={tab} onValueChange={show}>
+      <TabsList aria-label="About this task">
+        {TABS.map((name) => (
+          <TabsTrigger key={name} value={name}>
+            {TAB_NAMES[name]}
+          </TabsTrigger>
+        ))}
+      </TabsList>
+      <TabsContent value="stages">
+        <Stages details={details} now={now} />
+      </TabsContent>
+      <TabsContent value="ticket">
+        <Card>
+          <CardContent>{details.task.text ? <Markdown text={details.task.text} /> : <p className="text-sm text-muted-foreground">No description.</p>}</CardContent>
+        </Card>
+      </TabsContent>
+      <TabsContent value="history">
+        <History history={details.history} now={now} />
+      </TabsContent>
+      <TabsContent value="details" className="grid items-start gap-4 lg:grid-cols-2">
+        <Facts details={details} summary={summary} now={now} />
+        <RanWithCard history={details.history} />
+      </TabsContent>
+    </Tabs>
   )
 }
 
@@ -154,49 +177,73 @@ const DOTS: Record<PathStep['state'], string> = {
 }
 const STEP_NAMES: Record<PathStep['state'], string> = { done: 'done', now: 'now', failed: 'did not finish', later: 'not yet' }
 
-function Path({ steps }: { steps: PathStep[] }) {
+/** The path of the task, and what one step of it did. */
+function Stages({ details, now }: { details: TaskDetails; now: Date }) {
+  // Until you pick a step, the page follows the work.
+  const [picked, setPicked] = useState<string>()
+  const steps = pathOf(details, now)
+  const open = steps.find(({ key, state }) => key === picked && state !== 'later') ?? stepToShow(steps, details)
+  if (!open) return <p className="text-sm text-muted-foreground">No stage has started yet.</p>
   return (
-    <Card className="gap-4">
-      <CardHeader>
-        <CardTitle>Path</CardTitle>
-      </CardHeader>
-      <CardContent>
-        {steps.length === 0 && <p className="text-sm text-muted-foreground">No stage has started yet.</p>}
-        <ol>
-          {steps.map((step) => (
-            <li key={step.key} className="group flex gap-3">
-              <div className="flex flex-col items-center">
-                <span className={cn('mt-1 size-3.5 shrink-0 rounded-full', DOTS[step.state])} />
-                <span className="w-0.5 flex-1 bg-border group-last:hidden" />
-              </div>
-              <div className="flex min-w-0 flex-col pb-4 text-sm group-last:pb-0">
-                <span className={cn('font-semibold wrap-anywhere', step.state === 'later' && 'text-muted-foreground')}>
-                  {step.name} <span className="sr-only">{STEP_NAMES[step.state]}</span>
-                </span>
-                <span className="text-xs text-muted-foreground">{step.detail}</span>
-              </div>
-            </li>
-          ))}
-        </ol>
-      </CardContent>
-    </Card>
+    <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-[16rem_minmax(0,1fr)]">
+      <Path steps={steps} open={open.key} onOpen={setPicked} />
+      <StepCard key={open.key} step={open} details={details} now={now} />
+    </div>
   )
 }
 
-function Outputs({ taskId, history }: { taskId: number; history: HistoryEntry[] }) {
-  const outputs = outputsOf(history)
+function Path({ steps, open, onOpen }: { steps: PathStep[]; open: string; onOpen: (key: string) => void }) {
+  const list = useRef<HTMLOListElement>(null)
+  // On a phone the path is one row, wider than the screen. `scrollIntoView` would move the whole page too.
+  useEffect(() => {
+    const current = list.current?.querySelector<HTMLElement>('[aria-current]')
+    if (list.current && current) list.current.scrollLeft = current.offsetLeft - (list.current.clientWidth - current.offsetWidth) / 2
+  }, [open])
   return (
-    <Card className="gap-4">
+    <ol ref={list} aria-label="Path" className="relative flex min-w-0 gap-1 overflow-x-auto p-1 lg:flex-col lg:overflow-visible">
+      {steps.map((step) => (
+        <li key={step.key} className="shrink-0">
+          <button
+            type="button"
+            disabled={step.state === 'later'}
+            aria-current={step.key === open ? 'step' : undefined}
+            onClick={() => onOpen(step.key)}
+            className={cn(
+              'flex w-full cursor-pointer gap-3 rounded-md px-3 py-2 text-left text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 enabled:hover:bg-accent disabled:cursor-default',
+              step.key === open && 'bg-accent',
+            )}
+          >
+            <span className={cn('mt-1 size-3 shrink-0 rounded-full', DOTS[step.state])} />
+            <span className="flex min-w-0 flex-col">
+              <span className={cn('font-semibold wrap-anywhere', step.state === 'later' && 'text-muted-foreground')}>
+                {step.name} <span className="sr-only">{STEP_NAMES[step.state]}</span>
+              </span>
+              <span className="text-xs text-muted-foreground">{step.detail}</span>
+            </span>
+          </button>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+function StepCard({ step, details: { task, history }, now }: { step: PathStep; details: TaskDetails; now: Date }) {
+  const outputs = outputsOf(history, step.key)
+  const events = eventsOf(history, step.key)
+  const isEmpty = outputs.length === 0 && events.length === 0 && filesOf(history, step.key).length === 0
+  return (
+    <Card className="min-w-0 gap-4">
       <CardHeader>
-        <CardTitle>What each stage produced</CardTitle>
-        <CardDescription>Checked by Kiln before work moves on, where the stage defines its output</CardDescription>
+        <CardTitle className="wrap-anywhere">{step.name}</CardTitle>
+        <CardDescription>{step.detail}</CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-col gap-4">
-        {outputs.length === 0 && <p className="text-sm text-muted-foreground">Nothing yet.</p>}
+      <CardContent className="flex flex-col gap-5">
+        {isEmpty && <p className="text-sm text-muted-foreground">{step.state === 'now' ? 'What it produces shows up here once it is finished.' : 'It left nothing to show.'}</p>}
+        {events.length > 0 && <Events entries={events} now={now} />}
         {outputs.map((output) => (
-          <StageOutput key={`${output.visit}/${output.name}`} {...output} />
+          <StageOutput key={output.name} {...output} isAlone />
         ))}
-        <StageFiles taskId={taskId} history={history} />
+        <StageFiles taskId={task.id} history={history} visit={step.key} />
       </CardContent>
     </Card>
   )
@@ -204,35 +251,34 @@ function Outputs({ taskId, history }: { taskId: number; history: HistoryEntry[] 
 
 function History({ history, now }: { history: HistoryEntry[]; now: Date }) {
   return (
-    <Card className="gap-4">
-      <CardHeader>
-        <CardTitle>History</CardTitle>
-      </CardHeader>
+    <Card>
       <CardContent>
-        <ol className="flex flex-col gap-3">
-          {history.map((entry) => {
-            const line = describeEntry(entry)
-            return (
-              line && (
-                <li key={entry.position} className="flex gap-3 text-sm">
-                  <time
-                    dateTime={entry.at}
-                    title={new Date(entry.at).toLocaleString()}
-                    className="w-20 shrink-0 font-mono text-xs leading-5 text-muted-foreground"
-                  >
-                    {whenLabel(entry.at, now)}
-                  </time>
-                  <div className="flex min-w-0 flex-col">
-                    <span className="text-xs font-semibold text-muted-foreground">{line.who}</span>
-                    <span className="wrap-anywhere">{line.text}</span>
-                  </div>
-                </li>
-              )
-            )
-          })}
-        </ol>
+        <Events entries={history} now={now} />
       </CardContent>
     </Card>
+  )
+}
+
+function Events({ entries, now }: { entries: HistoryEntry[]; now: Date }) {
+  return (
+    <ol className="flex flex-col gap-3">
+      {entries.map((entry) => {
+        const line = describeEntry(entry)
+        return (
+          line && (
+            <li key={entry.position} className="flex gap-3 text-sm">
+              <time dateTime={entry.at} title={new Date(entry.at).toLocaleString()} className="w-20 shrink-0 font-mono text-xs leading-5 text-muted-foreground">
+                {whenLabel(entry.at, now)}
+              </time>
+              <div className="flex min-w-0 flex-col">
+                <span className="text-xs font-semibold text-muted-foreground">{line.who}</span>
+                <span className="wrap-anywhere whitespace-pre-line">{line.text}</span>
+              </div>
+            </li>
+          )
+        )
+      })}
+    </ol>
   )
 }
 
