@@ -31,7 +31,7 @@ export interface Config {
 
 const STATUS_LABEL = { type: 'string', minLength: 1, pattern: '^[^,]+$', nullable: true } as const
 
-const SCHEMA: JSONSchemaType<Config> = {
+export const SCHEMA: JSONSchemaType<Config> = {
   type: 'object',
   required: ['factory'],
   additionalProperties: false,

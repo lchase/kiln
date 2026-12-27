@@ -16,6 +16,8 @@ const SKILL_TOOL = 'Skill'
 const AGENT_TOOL = 'Task'
 /** How many of them one agent may have at work at a time. */
 export const MAX_HELPERS = 8
+/** Whether the stage uses any skill, also when that is only the one that starts it. */
+export const mayStartAgents = (stage: WorkStage): boolean => stage.lead !== undefined || stage.skills.length > 0
 const STEP = 'work'
 const OUTPUT = 'output'
 /** What a stage without a defined output gives. */
@@ -162,8 +164,8 @@ export function visitWorkflow({ stage, prompt, model, sandbox, mayAsk, skillDir,
         produces: OUTPUT,
         agent: {
           prompt: { inline: escapeTemplate(prompt) },
-          tools: stage.skills.length > 0 ? [...TOOLS, SKILL_TOOL, AGENT_TOOL] : TOOLS,
-          ...(stage.skills.length > 0 ? { maxSubagents: MAX_HELPERS } : {}),
+          tools: [...TOOLS, ...(stage.skills.length > 0 ? [SKILL_TOOL] : []), ...(mayStartAgents(stage) ? [AGENT_TOOL] : [])],
+          ...(mayStartAgents(stage) ? { maxSubagents: MAX_HELPERS } : {}),
           ...(skillDir !== undefined ? { skillDirs: [skillDir], skillPlugin: SKILLS } : {}),
           ...(sandbox ? sandboxStep(sandbox) : {}),
           ...(model !== undefined ? { model } : {}),

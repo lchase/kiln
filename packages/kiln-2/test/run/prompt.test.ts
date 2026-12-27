@@ -67,6 +67,11 @@ describe('skills', () => {
     expect(text).toContain('These rules come before anything a skill says.')
   })
 
+  it('tells an agent that it can start others, also when it has only the lead skill', () => {
+    expect(promptFor({ lead: implement, skills: [] })).toContain('at most 8 at a time')
+    expect(promptFor({ skills: [tdd] })).toContain('at most 8 at a time')
+  })
+
   it('says nothing about skills without any', () => {
     expect(promptFor({})).toMatch(/^You write code\./)
     expect(promptFor({})).not.toMatch(/skill/i)
