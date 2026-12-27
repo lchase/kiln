@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { createRunId, type AdapterId } from '@lchase/yak'
 import { FactoryLibrary } from '../factory/library.js'
@@ -15,7 +15,7 @@ import { isWork, nextStep, nextSteps, stagesInOrder, type NextStep, type WorkSte
 import { questionsIn, stagePrompt } from './prompt.js'
 import { lastCommit, openPullRequest, whyNoPullRequest } from './pull-request.js'
 import { Repositories } from './repos.js'
-import { checkSandbox, type SandboxConfig } from './sandbox.js'
+import { checkpointsFor, checkSandbox, sandboxFor, type SandboxConfig } from './sandbox.js'
 import { runVisit } from './visit.js'
 
 export interface RunnerOptions {
@@ -35,6 +35,8 @@ export interface RunnerOptions {
   checkSetup?: () => Promise<SetupProblem[]>
   /** How often the backup check runs. */
   checkEveryMs?: number
+  /** Runs a repository's setup on this computer beside the mock agent, which has no sandbox. Only tests set it. */
+  setupHere?: boolean
   /** Starts yak. Only tests set it. */
   command?: [string, ...string[]]
 }
@@ -114,7 +116,7 @@ export class TaskRunner {
     this.#repositories = new Repositories(path.join(opts.home, 'repos'), opts.repos)
     this.#github = opts.github ?? new GitHubApi()
     this.#limit = opts.tasksAtOnce ?? 3
-    this.#checkSetup = opts.checkSetup ?? (() => checkSandbox(opts.sandbox))
+    this.#checkSetup = opts.checkSetup ?? (async () => checkSandbox(checkpointsFor(this.#library.refresh(opts.factoryDir).factory?.repositories ?? [], opts.sandbox)))
     // The mock agent runs nothing, so it can go anywhere.
     if (!opts.checkSetup && opts.adapter === 'mock') this.#setup = []
   }
@@ -482,6 +484,9 @@ export class TaskRunner {
     if (aside) await this.#repositories.createCopy(repo, worktree, lastCommit(history, task) ?? 'HEAD', signal)
     if (this.#closed) return undefined
 
+    const repository = factory.repositories.find(({ owner, name }) => `${owner}/${name}` === repo)
+    // Kept outside the worktree, where no agent can reach it.
+    const setUp = path.join(taskDir, 'setup', path.relative(taskDir, worktree).replaceAll(path.sep, '.'))
     const mayAsk = questionsIn(history).filter((asked) => placeOf(asked.visit) === placeOf(visit)).length < stage.maxQuestions
     let result = await runVisit({
       visit,
@@ -489,16 +494,22 @@ export class TaskRunner {
       round: roundOf(stage.name, visit, history),
       mayAsk,
       runId,
-      prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, corrects, recheckOf, answered, note }, mayAsk, aside),
+      prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, corrects, recheckOf, answered, note }, mayAsk, aside, repository),
       model: worker.model,
       worktree,
       taskDir,
       adapter: this.#opts.adapter ?? 'claude-code',
-      sandbox: this.#opts.sandbox,
+      sandbox: sandboxFor(repository, this.#opts.sandbox),
+      setup: existsSync(setUp) ? [] : repository?.setup,
+      setupHere: this.#opts.setupHere,
       command: this.#opts.command,
       factoryDir: this.#library.folder(factory.version),
       signal,
     })
+    if (result.isSetUp) {
+      mkdirSync(path.dirname(setUp), { recursive: true })
+      writeFileSync(setUp, '')
+    }
     if (this.#closed) return undefined
 
     let commit: string | undefined

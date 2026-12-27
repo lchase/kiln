@@ -75,6 +75,33 @@ A rule compares one required field with a number, `true`, `false`, or text in qu
 stage's outputs, and on a group the outputs of the stages inside it. For an approval it reads `<approval>.answer`: `approve`,
 or `revise` for Send back. On a group's `start` it reads `entry.reason`: `new`, `changes_requested` or `main_moved`.
 
+## What each repository needs
+
+An entry in `repositories` can say how to work on that repository:
+
+```yaml
+repositories:
+  - owner: your-name
+    name: your-app
+    x-kiln:
+      checkpoint: with-node
+      allow: [registry.npmjs.org]
+      setup: [npm ci, npm run build]
+      checks: [npm run typecheck, npm test]
+```
+
+- `checkpoint` is the shuru checkpoint that its agents start from, with its languages and tools. It comes before the one in
+  `config.json`.
+- `allow` names the websites that its agents and commands may reach. Those in `config.json` are open for every
+  repository, so put only what all of them need there.
+- `setup` prepares a fresh copy of the files. Kiln runs the commands itself, in the sandbox and without your Claude token,
+  before the first agent works on that copy. If one fails, the stage fails with its output, and no agent starts. Choose
+  commands that change no file that git tracks, or the change becomes part of the work. `npm ci` is one, `npm install` isn't.
+- `checks` are the commands that show whether the work is right. Every agent is told to have them pass.
+
+All of it is optional. It is in the factory, not in the repository, so an agent can't give itself more websites or change its
+own checks. A task keeps the settings it started with. `kiln2 check` shows them, and `kiln2 setup` looks for every checkpoint.
+
 ## What a stage produces
 
 A stage can define several outputs. An agent has to give all of them, each is checked against its own schema, and the

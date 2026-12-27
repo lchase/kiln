@@ -5,7 +5,7 @@ import { Ajv2020 } from 'ajv/dist/2020.js'
 import type { WorkStage } from '../factory/types.js'
 import { withoutTokens } from '../github.js'
 import type { AgentInfo, Usage } from '../store.js'
-import { sandboxStep, type SandboxConfig } from './sandbox.js'
+import { sandboxCommand, sandboxStep, type SandboxConfig } from './sandbox.js'
 import { isAlive, stopProcessTree, waitForExit } from './process-tree.js'
 
 /** The spec has no list of tools per worker, so every worker gets these. */
@@ -20,6 +20,9 @@ export const MAX_HELPERS = 8
 export const mayStartAgents = (stage: WorkStage): boolean => stage.lead !== undefined || stage.skills.length > 0
 const STEP = 'work'
 const OUTPUT = 'output'
+const SETUP = 'setup'
+/** How much of a failed command's output is worth reading. Errors come last. */
+const OUTPUT_LINES = 40
 /** What a stage without a defined output gives. */
 export const TEXT = 'text'
 
@@ -45,12 +48,18 @@ export interface VisitOptions {
   adapter: AdapterId
   /** Where Claude Code runs. The mock agent runs nothing, so it needs none. */
   sandbox?: SandboxConfig
+  /** The repository's own commands to run first, when this copy of the files hasn't had them yet. */
+  setup?: string[]
+  /** Runs `setup` on this computer when there is no sandbox. Only tests set it. */
+  setupHere?: boolean
   /** Starts yak. Only tests set it. */
   command?: [string, ...string[]]
   signal: AbortSignal
 }
 
-export type VisitResult =
+/** `isSetUp` says that the commands to run first all worked. */
+export type VisitResult = VisitEnd & { isSetUp?: boolean }
+type VisitEnd =
   | { status: 'finished'; output: Record<string, unknown>; usage: Usage; agent?: AgentInfo }
   | { status: 'asked'; question: string; options: string[]; usage: Usage; agent?: AgentInfo }
   | { status: 'failed'; reason: string; usage: Usage; agent?: AgentInfo }
@@ -81,7 +90,9 @@ export async function runVisit(opts: VisitOptions): Promise<VisitResult> {
   if (stopping) return { status: 'cancelled' }
   // yak was killed, but its agent can still be at work.
   if (wasAlive && events.at(-1)?.t !== 'run.finished') await stopProcessTree(pid, async () => {}, 0)
-  const result = readResult(ref, opts.stage, events)
+  const setup = readSetup(ref)
+  if (setup?.failure) return { status: 'failed', usage: { tokens: 0 }, reason: `${opts.stage.name}: ${setup.failure}` }
+  const result = { ...readResult(ref, opts.stage, events), isSetUp: setup !== undefined }
   return result.status === 'cancelled' ? result : { ...result, agent: readAgent(path.join(runDirFor(ref), 'sessions', `${STEP}.jsonl`)) }
 }
 
@@ -96,7 +107,10 @@ async function start(ref: RunRef, opts: VisitOptions): Promise<Followed> {
   const workflow = path.join(opts.taskDir, 'visits', `${opts.runId}.json`)
   mkdirSync(path.dirname(workflow), { recursive: true })
   const skillDir = giveSkills(opts)
-  writeFileSync(workflow, JSON.stringify(visitWorkflow({ ...opts, skillDir, sandbox: opts.adapter === 'mock' ? undefined : (opts.sandbox ?? {}), name: workflowName(opts) })))
+  const isMock = opts.adapter === 'mock'
+  // The mock agent has no sandbox, and a repository's commands never run outside one.
+  const setup = isMock && !opts.setupHere ? undefined : opts.setup
+  writeFileSync(workflow, JSON.stringify(visitWorkflow({ ...opts, skillDir, setup, sandbox: isMock ? undefined : (opts.sandbox ?? {}), name: workflowName(opts) })))
   try {
     const run = await startRun({ ...ref, workflow, adapter: opts.adapter, input: { visit: opts.visit }, command: opts.command, env: withoutTokens(process.env) })
     return { ...run, wasAlive: true }
@@ -150,17 +164,21 @@ function workflowName({ adapter, stage, round, worktree }: VisitOptions): string
   return stage.name
 }
 
-/** The one-step yak workflow for a visit. */
-export function visitWorkflow({ stage, prompt, model, sandbox, mayAsk, skillDir, name = stage.name }: Pick<VisitOptions, 'stage' | 'prompt' | 'model' | 'sandbox' | 'mayAsk'> & { name?: string; skillDir?: string }): object {
+/** The yak workflow for a visit: its agent, after the repository's setup when that is still to be done. */
+export function visitWorkflow({ stage, prompt, model, sandbox, mayAsk, skillDir, setup = [], name = stage.name }: Pick<VisitOptions, 'stage' | 'prompt' | 'model' | 'sandbox' | 'mayAsk' | 'setup'> & { name?: string; skillDir?: string }): object {
   return {
     name,
     version: '1',
     steps: [
+      ...(setup.length > 0
+        ? [{ id: SETUP, needs: ['input'], produces: SETUP, command: { run: inOrder(setup), failOn: 'never', ...(sandbox ? sandboxCommand(sandbox) : {}) } }]
+        : []),
       {
         id: STEP,
         // yak reuses a result when a step and its inputs are the same. The input holds the visit's name, so a
         // second visit never gets the first one's result.
-        needs: ['input'],
+        needs: setup.length > 0 ? ['input', SETUP] : ['input'],
+        ...(setup.length > 0 ? { skipIf: `${SETUP}.exitCode != 0` } : {}),
         produces: OUTPUT,
         agent: {
           prompt: { inline: escapeTemplate(prompt) },
@@ -174,6 +192,24 @@ export function visitWorkflow({ stage, prompt, model, sandbox, mayAsk, skillDir,
       },
     ],
   }
+}
+
+/** Runs the commands one after the other, up to the first that fails. */
+export function inOrder(commands: string[]): string {
+  const quoted = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`
+  // Each has its own shell, so one can't change what the next one sees, and `&&` or a comment in it stays its own.
+  return ['exec 2>&1', ...commands.map((command) => `printf '$ %s\\n' ${quoted(command)}\nsh -c ${quoted(command)} || exit $?`)].join('\n')
+}
+
+/** How the repository's commands went. Undefined when there were none, or they were cut off. */
+function readSetup(ref: RunRef): { failure?: string } | undefined {
+  const file = path.join(runDirFor(ref), 'artifacts', `${SETUP}.json`)
+  if (!existsSync(file)) return undefined
+  const { exitCode, stdout = '' } = JSON.parse(readFileSync(file, 'utf8')) as { exitCode: number; stdout?: string }
+  if (exitCode === 0) return {}
+  const lines = stdout.trimEnd().split('\n')
+  const end = lines.length > OUTPUT_LINES ? ['…', ...lines.slice(-OUTPUT_LINES)] : lines
+  return { failure: `the repository's setup failed with exit code ${exitCode}, so no agent was started.\n\n${end.join('\n')}` }
 }
 
 /** yak fills in `{{ name }}` in prompts. Text from a ticket or a file must reach the agent as it is. */

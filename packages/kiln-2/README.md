@@ -181,6 +181,9 @@ checkpoint of your own from `kiln-agent` and name it in `config.json`:
 "sandbox": { "checkpoint": "my-tools", "allow": ["registry.npmjs.org"] }
 ```
 
+To give one repository its own checkpoint, websites and setup commands, see
+[What each repository needs](FACTORY.md#what-each-repository-needs).
+
 `allow` takes exact names, so `example.com` doesn't include `www.example.com`. Restart Kiln after a change.
 
 ## The pull request

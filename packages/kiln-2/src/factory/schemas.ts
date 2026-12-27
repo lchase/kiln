@@ -17,6 +17,7 @@ const validators = {
   factory: ajv.compile(factorySchema),
   worker: ajv.compile(workerSchema),
   import: ajv.compile({ $ref: 'import.schema.json' }),
+  repository: ajv.compile({ $ref: 'x-kiln.schema.json#/$defs/repository' }),
   route: ajv.compile({ $ref: 'x-kiln.schema.json#/$defs/route' }),
   stage: ajv.compile({ $ref: 'x-kiln.schema.json#/$defs/stage' }),
   group: ajv.compile({ $ref: 'x-kiln.schema.json#/$defs/group' }),

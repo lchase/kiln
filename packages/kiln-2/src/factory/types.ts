@@ -21,6 +21,14 @@ export interface Repository {
   owner: string
   name: string
   codeForge?: string
+  /** The shuru checkpoint that its agents start from. Default: the one in `config.json`. */
+  checkpoint?: string
+  /** Websites that may be reached for it, besides those in `config.json`. */
+  allow?: string[]
+  /** Commands that Kiln runs before the first agent works on a copy of the files. */
+  setup?: string[]
+  /** Commands that show whether the work is right. */
+  checks?: string[]
 }
 
 export interface Worker {

@@ -3,6 +3,39 @@
   "$id": "x-kiln.schema.json",
   "title": "Kiln's additions to Open Factory Spec 0.2.0, under the key x-kiln",
   "$defs": {
+    "repository": {
+      "description": "On an entry of `repositories` in factory.yaml: what work on this repository needs.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "checkpoint": {
+          "description": "The shuru checkpoint that agents start from here, with this repository's languages and tools.",
+          "type": "string",
+          "pattern": "^\\w[\\w.-]*$"
+        },
+        "allow": {
+          "description": "Websites that agents and the commands below may reach, by exact host name.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+)+$" }
+        },
+        "setup": {
+          "description": "Commands that Kiln runs in the sandbox, in this order, before the first agent works on a copy of the files.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/command" }
+        },
+        "checks": {
+          "description": "Commands that show whether the work is right.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/command" }
+        }
+      }
+    },
+    "command": { "type": "string", "pattern": "\\S" },
     "route": {
       "description": "On one entry of a `to` list.",
       "type": "object",

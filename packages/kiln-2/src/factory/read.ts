@@ -31,7 +31,7 @@ const LATER_WORKER_KEYS = [
   'networkPolicy',
 ]
 
-type RawRepository = Repository & { deferred?: boolean }
+type RawRepository = Pick<Repository, 'owner' | 'name' | 'codeForge'> & { deferred?: boolean; 'x-kiln'?: Omit<Repository, 'owner' | 'name' | 'codeForge'> }
 type RawWorkerDefaults = Record<string, unknown> & { model?: string; runner?: string | null }
 
 /** Reads and checks a factory folder. Reports every mistake it can find, not only the first. `find` gives the files that
@@ -69,7 +69,8 @@ function read(files: FactoryFiles, problems: Problem[], find: FindImport | undef
 
   const notYet: Problem[] = []
   const hasBlueprint = source.value.blueprint !== undefined
-  const repositories = mistakes.length === 0 ? readRepositories(source, problems, notYet) : undefined
+  let kilnKeys: Path[] = []
+  const repositories = mistakes.length === 0 ? readRepositories(source, problems, notYet, kilnKeys) : undefined
   const own = readSkills(files, 'skills', problems)
   const imported = readImports(files, find, problems, notYet)
   const shared = withoutTwins([...own.skills, ...imported.skills], problems)
@@ -84,7 +85,6 @@ function read(files: FactoryFiles, problems: Problem[], find: FindImport | undef
 
   const blueprint = source.value.blueprint as Record<string, unknown> | undefined
   let workflow: Factory['workflow']
-  let kilnKeys: Path[] = []
   if (!blueprint) {
     notYet.push({ file: FACTORY, message: "has no blueprint, and Kiln can't run a factory without one yet" })
   } else if (blueprint.extends !== undefined) {
@@ -94,7 +94,7 @@ function read(files: FactoryFiles, problems: Problem[], find: FindImport | undef
     problems.push(...result.problems)
     notYet.push(...result.notYet)
     workflow = result.workflow
-    kilnKeys = result.kilnKeys
+    kilnKeys = [...kilnKeys, ...result.kilnKeys]
   }
   problems.push(...misplacedKilnKeys(source, kilnKeys))
 
@@ -105,14 +105,14 @@ function read(files: FactoryFiles, problems: Problem[], find: FindImport | undef
   return {
     version: files.version(),
     name: source.value.name as string,
-    repositories: repositories.map(({ owner, name, codeForge }) => ({ owner, name, codeForge })),
+    repositories: repositories.map(({ owner, name, codeForge, 'x-kiln': needs }) => ({ owner, name, codeForge, ...needs })),
     workers: workers.map((worker) => ({ ...worker, model: worker.model ?? defaults.model })),
     workflow,
     notYet,
   }
 }
 
-function readRepositories(source: YamlSource, problems: Problem[], notYet: Problem[]): RawRepository[] {
+function readRepositories(source: YamlSource, problems: Problem[], notYet: Problem[], kilnKeys: Path[]): RawRepository[] {
   const forges = (source.value.codeForges ?? []) as string[]
   const repositories = source.value.repositories as RawRepository[]
   const seen = new Set<string>()
@@ -127,6 +127,11 @@ function readRepositories(source: YamlSource, problems: Problem[], notYet: Probl
     seen.add(key)
     if (repo.codeForge && repo.codeForge !== 'github') {
       notYet.push(source.problem(raw.codeForge ? [...at, 'codeForge'] : ['codeForges'], 'Kiln only works with github yet'))
+    }
+    if (raw['x-kiln'] !== undefined) {
+      const path = [...at, 'x-kiln']
+      kilnKeys.push(path)
+      problems.push(...checkSchema('repository', source, raw['x-kiln'], path))
     }
     if (raw.deferred) notYet.push(source.problem([...at, 'deferred'], "Kiln can't defer checking out a repository yet"))
     return repo
@@ -259,7 +264,7 @@ function misplacedKilnKeys(source: YamlSource, expected: Path[]): Problem[] {
     return Object.entries(value).flatMap(([key, child]) => {
       const path = [...at, key]
       if (key !== 'x-kiln') return walk(child, path)
-      return known.has(path.join('\0')) ? [] : [source.problem(path, 'does nothing here. It belongs on a stage or on a route in a list')]
+      return known.has(path.join('\0')) ? [] : [source.problem(path, 'does nothing here. It belongs on a stage, on a route in a list, or on a repository')]
     })
   }
   return walk(source.value, [])

@@ -13,23 +13,23 @@ const failing = (error: object) => async () => {
 
 describe('checkSandbox', () => {
   it('finds nothing wrong on a computer that has it all', async () => {
-    expect(await checkSandbox({}, mac())).toEqual([])
-    expect(await checkSandbox({ checkpoint: 'with-node' }, mac({ run: async () => table('with-node') }))).toEqual([])
+    expect(await checkSandbox(undefined, mac())).toEqual([])
+    expect(await checkSandbox(['with-node'], mac({ run: async () => table('with-node') }))).toEqual([])
   })
 
   it('says that another computer will not do', async () => {
-    expect(await checkSandbox({}, mac({ platform: 'linux', arch: 'x64' }))).toEqual([{ problem: expect.stringContaining('Mac with Apple Silicon') }])
+    expect(await checkSandbox(undefined, mac({ platform: 'linux', arch: 'x64' }))).toEqual([{ problem: expect.stringContaining('Mac with Apple Silicon') }])
   })
 
   it('names each missing part with the command that fixes it, and never the token', async () => {
-    const nothing = await checkSandbox({}, mac({ env: {}, run: failing({ code: 'ENOENT' }) }))
+    const nothing = await checkSandbox(undefined, mac({ env: {}, run: failing({ code: 'ENOENT' }) }))
     expect(nothing.map(({ fix }) => fix)).toEqual(['brew install superhq-ai/tap/shuru', 'claude setup-token'])
-    const [noSystem] = await checkSandbox({}, mac({ run: async () => table() }))
+    const [noSystem] = await checkSandbox(undefined, mac({ run: async () => table() }))
     expect(noSystem?.fix).toMatch(/create claude-code .* && shuru checkpoint create kiln-agent --from claude-code/)
-    const [halfDone] = await checkSandbox({}, mac({ run: async () => table('claude-code') }))
+    const [halfDone] = await checkSandbox(undefined, mac({ run: async () => table('claude-code') }))
     expect(halfDone?.fix).toMatch(/^shuru checkpoint create kiln-agent --from claude-code/)
-    expect(await checkSandbox({ checkpoint: 'mine' }, mac())).toMatchObject([{ problem: expect.stringContaining('"mine"') }])
-    const broken = await checkSandbox({}, mac({ run: failing({ code: 1 }) }))
+    expect(await checkSandbox(['mine'], mac())).toMatchObject([{ problem: expect.stringContaining('"mine"') }])
+    const broken = await checkSandbox(undefined, mac({ run: failing({ code: 1 }) }))
     expect(broken).toEqual([{ problem: "shuru doesn't work: it broke" }])
     expect(JSON.stringify([nothing, broken])).not.toContain('secret-token')
   })
@@ -43,4 +43,8 @@ it('puts the agent in a virtual machine that reaches only Claude and the website
     image: 'with-node', allowedDomains: ['api.anthropic.com', 'registry.npmjs.org'],
   })
   expect(agent()).not.toHaveProperty('sandbox')
+
+  const [command] = (visitWorkflow({ stage, prompt: 'x', sandbox: { allow: ['registry.npmjs.org'] }, mayAsk: true, setup: ['npm ci'] }) as { steps: { command: object }[] }).steps
+  // Without the token, a command has no use for Claude.
+  expect(command?.command).toMatchObject({ sandbox: 'microvm', image: 'kiln-agent', allowedDomains: ['registry.npmjs.org'] })
 })
