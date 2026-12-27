@@ -108,7 +108,7 @@ export function HelpForm({ details, hideTries = false, onHelped }: HelpFormProps
           {task.pullRequest && <TakeOverButton id={task.id} onDone={onHelped} />}
           {help.canRetry && (
             <Button variant={help.canAddRounds ? 'outline' : 'default'} disabled={sending} onClick={() => void send()}>
-              {help.startsRound ? 'Start a round' : stage ? `Run ${stage} again` : help.hasNextAgent ? 'Try again' : 'Try the pull request again'}
+              {help.startsAnyway ? 'Start it anyway' : help.startsRound ? 'Start a round' : stage ? `Run ${stage} again` : help.hasNextAgent ? 'Try again' : 'Try the pull request again'}
             </Button>
           )}
           {help.canAddRounds && (

@@ -34,7 +34,7 @@ describe('TaskStore', () => {
   it('keeps a task and its history when reopened', () => {
     const { task, created } = store.add(TASK)
     expect(created).toBe(true)
-    expect(task).toMatchObject({ ...TASK, state: 'queued' })
+    expect(task).toMatchObject({ ...TASK, state: 'blocked' })
     store.record(task.id, { state: 'running', events: [started('implement#1')] })
     const history = store.history(task.id)
 
@@ -66,7 +66,7 @@ describe('TaskStore', () => {
     expect(store.history(id)).toMatchObject([
       { type: 'added' },
       { type: 'visit.started', visit: 'delivery#1/implement#1', runId: 'run-delivery#1/implement#1' },
-      { type: 'state', from: 'queued', to: 'running' },
+      { type: 'state', from: 'blocked', to: 'running' },
       { type: 'visit.finished', visit: 'delivery#1/implement#1', output: { commit: 'abc' } },
       { type: 'visit.started', visit: 'delivery#1/implement#2' },
     ])

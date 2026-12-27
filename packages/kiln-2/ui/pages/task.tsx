@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { CheckIcon, CircleDotIcon, CircleIcon, LoaderCircleIcon, XIcon, type LucideIcon } from 'lucide-react'
-import { isFinal, isTakenOver, needsHelp, openRound, pullRequestChecks, type HistoryEntry, type Task, type TaskDetails, type TaskSummary } from '../../src/task.js'
+import { isFinal, isTakenOver, needsHelp, openRound, pullRequestChecks, type HistoryEntry, type Task, type TaskDetails, type TaskSummary, type WaitsFor } from '../../src/task.js'
 import { allStages, sourcesFor } from '../../src/review.js'
 import { isReadyAsked, isRoundAsked, READY_QUESTION, ROUND_QUESTION } from '../../src/open-pull-request.js'
 import { LiveActivity, PastActivity } from '@/components/activity'
@@ -27,6 +27,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useChanges, useNow, useTask } from '@/lib/api'
+import { Link } from '@/lib/router'
 import {
   costLabel, describeEntry, durationLabel, eventsOf, filesOf, historyLines, openApproval, openQuestion, openTicket, outputsOf, pathOf, pullRequestLabel, ranWith, sourceLabel,
   stateLabel, stateTone, stepToShow, TABS, tabIn, tokensLabel, visitLabel, whenLabel, type PathStep, type Tab,
@@ -83,6 +84,7 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
         <span>added {whenLabel(summary.createdAt, now)}</span>
       </PageHeader>
       <Outcome task={summary} />
+      {data?.waitsFor && <WaitsForCard waitsFor={data.waitsFor} isHeldUp={data.help !== undefined} />}
       {data?.task.state === 'in_review' && <InReview task={data.task} history={data.history} now={now} />}
       {data && <TestsInRounds history={data.history} />}
       {approval && isReview && <ReviewCard key={approval.visit} details={data} approval={approval} picked={picked} />}
@@ -255,7 +257,8 @@ function TaskTabs({ details, summary, now, isReview, about, picked, onPick }: Ta
 
 function Outcome({ task: { state, reason } }: { task: Pick<Task, 'state' | 'reason'> }) {
   // An open question has its own form, and an open pull request its own box.
-  if (!reason || state === 'waiting' || state === 'in_review') return null
+  // What it waits for has a box of its own.
+  if (!reason || state === 'waiting' || state === 'in_review' || state === 'blocked') return null
   const titles: Partial<Record<Task['state'], string>> = {
     failed: 'Why it failed',
     stuck: 'Why it is stuck',
@@ -268,6 +271,35 @@ function Outcome({ task: { state, reason } }: { task: Pick<Task, 'state' | 'reas
         <Reason text={reason} />
       </AlertDescription>
     </Alert>
+  )
+}
+
+/** What has to be done before the task starts. */
+function WaitsForCard({ waitsFor, isHeldUp }: { waitsFor: WaitsFor[]; isHeldUp: boolean }) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>It waits for other work</CardTitle>
+        <CardDescription>{isHeldUp ? 'It only starts by itself again once that has changed.' : 'It starts by itself once all of this is done, from code that has it.'}</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <ul className="flex flex-col divide-y text-sm">
+          {waitsFor.map(({ name, task }) => (
+            <li key={name} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 first:pt-0 last:pb-0">
+              {task ? (
+                <Link href={`/tasks/${task.id}`} className="font-semibold wrap-anywhere hover:underline">
+                  {task.title}
+                </Link>
+              ) : (
+                <span className="font-semibold wrap-anywhere">{name}</span>
+              )}
+              {task && <span className="text-muted-foreground wrap-anywhere">{name}</span>}
+              {task ? <Badge variant={stateTone(task.state)}>{stateLabel(task.state)}</Badge> : <span className="text-muted-foreground">Kiln doesn't work on this one</span>}
+            </li>
+          ))}
+        </ul>
+      </CardContent>
+    </Card>
   )
 }
 
@@ -285,7 +317,7 @@ function Stages({ details, now }: { details: TaskDetails; now: Date }) {
   const [picked, setPicked] = useState<string>()
   const steps = pathOf(details, now)
   const open = steps.find(({ key, state }) => key === picked && state !== 'later') ?? stepToShow(steps, details)
-  if (!open) return <p className="text-sm text-muted-foreground">{details.task.state === 'queued' ? 'It waits for its turn. You can follow its stages here once it starts.' : 'No stage has started.'}</p>
+  if (!open) return <p className="text-sm text-muted-foreground">{details.task.state === 'queued' || details.task.state === 'blocked' ? 'It waits for its turn. You can follow its stages here once it starts.' : 'No stage has started.'}</p>
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-[16rem_minmax(0,1fr)]">
       <Path steps={steps} open={open.key} isRunning={details.task.state === 'running'} onOpen={setPicked} />

@@ -50,6 +50,28 @@ describe('/api/tasks', () => {
     expect(kiln.store.list()).toHaveLength(1)
   })
 
+  it('has a markdown file wait for another one, and refuses what it can not place', async () => {
+    const add = (name: string, text: string) => call('', { repo: REPO, file: { name, text } })
+    await add('01-set-up-export.md', '# Set up export')
+    const second = await add('02-fix-export.md', '# Fix export, fast\n\nBlocked by: 01')
+    expect(second.body).toMatchObject({ result: 'added', task: { state: 'blocked', reason: 'It waits for 01-set-up-export.md' } })
+    expect((await call('/2')).body.waitsFor).toMatchObject([{ name: '01-set-up-export.md', task: { id: 1, title: 'Set up export' } }])
+    for (const words of ['01-set-up-export.md, 2', '- [Set up export](01-set-up-export.md)\n- 02: Fix export, fast (all of it)', 'Fix export, fast', '`issues/02-fix-export.md` and ticket 01']) {
+      const { body } = await add(`${words.length}-more.md`, `Blocked by:\n\n${words.startsWith('-') ? words : `- ${words}`}`)
+      expect(body.task.blockedBy, words).toHaveLength(words === 'Fix export, fast' ? 1 : 2)
+    }
+    expect((await add('09-x.md', 'Blocked by: 2 other things')).body.error).toContain('Kiln has no task for that')
+    expect((await add('10-x.md', 'Blocked by #77')).status).toBe(422)
+    expect((await add('11-x.md', 'Blocked by: 01, the new server')).status).toBe(422)
+
+    // A file that still waits can be changed.
+    const loop = await add('02-fix-export.md', `# Fix export, fast\n\nBlocked by: 16-more.md`)
+    expect(loop).toMatchObject({ status: 422, body: { error: 'These wait for each other, so none of them can start: 02-fix-export.md → 16-more.md → 02-fix-export.md' } })
+    expect((await add('02-fix-export.md', '# Fix export, fast\n\nBlocked by: none')).body).toMatchObject({ result: 'checked again', task: { id: 2, blockedBy: [] } })
+    await kiln.runner.idle()
+    expect(kiln.store.get(2)).toMatchObject({ state: 'waiting', reason: 'Is this plan right?' })
+  })
+
   it('gives what a task changed, one file at a time', async () => {
     const file = path.join(kiln.factoryDir, 'factory.yaml')
     writeFileSync(file, readFileSync(file, 'utf8').replace('start: { to: plan }', 'start: { to: build }'))
@@ -213,7 +235,7 @@ describe('/api/tasks', () => {
     const ask = async (url: string) => (await (await fetch(`${url}/api/sources`)).json()) as { sources: unknown[] }
     expect(await ask(server.url)).toEqual({ sources: [] })
 
-    const source = { name: 'made-up', title: 'Made up', ready: 'Everything', list: async () => ({ items: [], problems: ['One part is broken'] }), read: async () => undefined }
+    const source = { name: 'made-up', title: 'Made up', ready: 'Everything', list: async () => ({ items: [], problems: ['One part is broken'] }), read: async () => undefined, blockersOf: async () => [] }
     const intake = new Intake({ store: kiln.store, runner: kiln.runner, sources: [{ source, newTasksPerDay: 3 }] })
     await intake.check()
     const withSource = await startServer({ port: 0, uiDir: kiln.home, api: { store: kiln.store, runner: kiln.runner, intake, user: 'lawrence' } })

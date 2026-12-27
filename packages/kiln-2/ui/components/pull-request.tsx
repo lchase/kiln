@@ -9,7 +9,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { useFollowInfo } from '@/lib/api'
-import { ACTORS, listLabel, shorten, THREAD_STATES, threadsLabel, waitLabel, whenLabel } from '@/lib/task-view'
+import { ACTORS, costLabel, listLabel, shorten, THREAD_STATES, threadsLabel, waitLabel, whenLabel } from '@/lib/task-view'
 
 /** Who acts next, once the pull request is open. */
 export function InReview({ task, history, now }: { task: Task; history: HistoryEntry[]; now: Date }) {
@@ -84,9 +84,12 @@ function Steps({ task, history }: { task: Task; history: HistoryEntry[] }) {
 
 function Facts({ history, rounds, until }: { history: HistoryEntry[]; rounds: number; until: Date }) {
   const opened = history.find(({ type }) => type === 'pull_request.opened')
+  const ended = history.findLast((entry) => entry.type === 'pull_request.merged' || entry.type === 'pull_request.closed')
+  const outcome = ended && 'outcome' in ended ? ended.outcome : undefined
   const facts = [
     ['Open for', opened ? waitLabel(until.getTime() - Date.parse(opened.at)) : '–'],
     ['Rounds', String(rounds)],
+    ...(outcome ? [['Since it was added', waitLabel(outcome.totalMs)], ['Agents worked', waitLabel(outcome.workMs)], ['Cost', costLabel(outcome.usage)]] : []),
     ...(isTakenOver(history) ? [['In your hands', 'Yes']] : []),
   ]
   return (

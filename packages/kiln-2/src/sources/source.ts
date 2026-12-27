@@ -15,8 +15,8 @@ export interface ReadyItem {
 export interface Blocker {
   /** Named like an item of the same source. */
   key: string
-  /** `missing` when the source can't find it. */
-  state: 'open' | 'done' | 'missing'
+  /** `dropped` when it was closed without being done, and `missing` when the source can't find it. */
+  state: 'open' | 'done' | 'dropped' | 'missing'
 }
 
 export interface SourceItem extends ReadyItem {
@@ -61,6 +61,8 @@ export interface Source {
   list(repositories: string[], signal: AbortSignal): Promise<ReadyList>
   /** One item as it is now. Undefined when it is gone or not ready any more. */
   read(key: string, signal: AbortSignal): Promise<SourceItem | undefined>
+  /** What has to be done before this item, whether it is ready or not. */
+  blockersOf(key: string, signal: AbortSignal): Promise<Blocker[]>
   /** Missing when it is turned off, or the source has no way to show it. */
   readonly report?: StatusReport
 }

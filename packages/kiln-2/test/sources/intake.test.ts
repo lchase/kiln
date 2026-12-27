@@ -15,12 +15,14 @@ const REPO = 'your-name/your-repo'
 
 let store: TaskStore
 let changeTicket: ReturnType<typeof vi.fn<() => boolean>>
+let changeBlockers: ReturnType<typeof vi.fn<IntakeOptions['runner']['changeBlockers']>>
 let wake: ReturnType<typeof vi.fn<() => void>>
 const intakes: Intake[] = []
 beforeEach(() => {
   store = new TaskStore(path.join(mkdtempSync(path.join(tmpdir(), 'kiln2-intake-')), 'kiln.db'), createRedactor({}))
   wake = vi.fn<() => void>()
   changeTicket = vi.fn<() => boolean>()
+  changeBlockers = vi.fn<IntakeOptions['runner']['changeBlockers']>()
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -34,6 +36,8 @@ function intakeOf(sources: (Source | [Source, number])[], options: Partial<Intak
     factoryFor: () => ({ name: 'Simple' }),
     wake,
     waitingForTicket: () => [],
+    waitingForOthers: () => store.list().filter(({ state }) => state === 'blocked' || state === 'stuck'),
+    changeBlockers,
     changeTicket,
     ...more,
   } as unknown as IntakeOptions['runner']
@@ -84,6 +88,10 @@ class MadeUpSource implements Source {
     if (this.down) throw new SourceDownError('It is down.')
     return this.items.get(key)
   }
+
+  async blockersOf(key: string) {
+    return this.items.get(key)?.blockedBy ?? []
+  }
 }
 
 async function madeUpWorld(): Promise<World> {
@@ -120,7 +128,7 @@ async function githubWorld(): Promise<World> {
     put(number, { title, text, ready = true, blockedBy, blockerDone } = {}) {
       changes += 1
       put({ number, title, body: text, updatedAt: new Date(Date.UTC(2026, 0, 2, 0, changes)).toISOString(), labels: ready ? ['ready'] : [], blockedBy: blockedBy === undefined ? [] : [`${REPO}#${blockedBy}`] })
-      if (blockedBy !== undefined) put({ number: blockedBy, labels: [], state: blockerDone ? 'closed' : 'open' })
+      if (blockedBy !== undefined && (blockerDone !== undefined || !issues.some((issue) => issue.number === blockedBy))) put({ number: blockedBy, labels: [], state: blockerDone ? 'closed' : 'open' })
     },
     setDown: (down) => void (github.broken = down ? { status: 502, body: '<html>' } : undefined),
     shown(number) {
@@ -198,25 +206,56 @@ describe.each([
     expect(statusOf(intake)).toMatchObject({ held: 0, addedToday: 2 })
   })
 
-  it('skips something blocked, says by what, and adds it once the blocker is done', async () => {
+  it('adds something blocked as a task that waits, and passes on what its ticket says later', async () => {
     world.put(2, { blockedBy: 1 })
+    const intake = intakeOf([world.source])
+    await intake.check()
+    const { name } = world.source
+    expect(store.list()).toMatchObject([{ title: 'Issue 2', state: 'blocked', blockedBy: [`${name}:${world.key(1)}`], reason: `It waits for ${world.key(1)}` }])
+    expect(statusOf(intake)).toMatchObject({ skipped: [], addedToday: 1 })
+
+    world.put(2, { title: 'Changed', blockedBy: 1, blockerDone: true })
+    await intake.check()
+    expect(changeBlockers).toHaveBeenLastCalledWith(1, { title: 'Changed', text: expect.any(String), blockers: [{ key: `${name}:${world.key(1)}`, state: 'done' }] })
+    world.put(2, { ready: false })
+    await intake.check()
+    expect(changeBlockers).toHaveBeenLastCalledWith(1, { trouble: expect.stringContaining('no longer marked as ready') })
+  })
+
+  it('adds something whose blocker is done like any other', async () => {
+    world.put(2, { blockedBy: 1, blockerDone: true })
+    await intakeOf([world.source]).check()
+    expect(store.list()).toMatchObject([{ state: 'queued', blockedBy: [] }])
+  })
+
+  it('refuses what waits for itself, and names the loop', async () => {
+    world.put(1, { blockedBy: 2 })
+    world.put(2, { blockedBy: 1 })
+    world.put(3, { blockedBy: 2 })
     const intake = intakeOf([world.source])
     await intake.check()
     expect(store.list()).toEqual([])
-    const blocked = { key: world.key(2), title: 'Issue 2', reason: `Blocked by ${world.key(1)}, which is still open` }
-    expect(statusOf(intake).skipped).toMatchObject([blocked])
+    const [one, two] = [world.key(1), world.key(2)]
+    const reasons = Object.fromEntries(statusOf(intake).skipped.map(({ key, reason }) => [key, reason]))
+    expect(reasons).toEqual({
+      [one]: `These wait for each other, so none of them can start: ${one} → ${two} → ${one}`,
+      [two]: `These wait for each other, so none of them can start: ${two} → ${one} → ${two}`,
+      [world.key(3)]: `These wait for each other, so none of them can start: ${two} → ${one} → ${two}`,
+    })
 
-    world.put(2, { blockedBy: 1, blockerDone: true })
+    world.put(1)
     vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 6 * 60 * 1000 })
     await intake.check()
-    expect(store.list()).toHaveLength(1)
-    expect(statusOf(intake).skipped).toEqual([])
+    expect(store.list().map(({ title, state }) => [title, state]).sort()).toEqual([['Issue 1', 'queued'], ['Issue 2', 'blocked'], ['Issue 3', 'blocked']])
   })
 
   it('forgets a skipped one that is no longer ready', async () => {
+    world.put(1, { blockedBy: 2 })
     world.put(2, { blockedBy: 1 })
     const intake = intakeOf([world.source])
     await intake.check()
+    expect(statusOf(intake).skipped).toHaveLength(2)
+    world.put(1, { ready: false })
     world.put(2, { ready: false })
     await intake.check()
     expect(statusOf(intake).skipped).toEqual([])

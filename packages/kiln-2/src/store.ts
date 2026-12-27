@@ -16,6 +16,8 @@ export interface TaskChange {
   /** What the ticket says now, in its source. */
   title?: string
   text?: string
+  /** What it still waits for. */
+  blockedBy?: string[]
 }
 
 /** The same event was already recorded for the same visit. */
@@ -181,9 +183,9 @@ export class TaskStore {
       const { lastInsertRowid } = this.db
         .prepare(
           `INSERT INTO tasks (source, dedupe_key, repo, title, text, url, workflow, blocked_by, state, created_at, updated_at, position)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, 0)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
         )
-        .run(task.source, task.dedupeKey, task.repo, task.title, task.text, task.url ?? null, task.workflow, JSON.stringify(task.blockedBy), at, at)
+        .run(task.source, task.dedupeKey, task.repo, task.title, task.text, task.url ?? null, task.workflow, JSON.stringify(task.blockedBy), task.blockedBy.length > 0 ? 'blocked' : 'queued', at, at)
       const id = Number(lastInsertRowid)
       this.append(id, at, { type: 'added' })
       return { task: this.require(id), created: true }
@@ -192,9 +194,10 @@ export class TaskStore {
     return added
   }
 
-  /** Whether a task was ever added for this key. Ignores case, as repository names and issue keys do. */
-  has(dedupeKey: string): boolean {
-    return this.db.prepare('SELECT 1 FROM tasks WHERE dedupe_key = ? COLLATE NOCASE').get(this.redactor.text(dedupeKey)) !== undefined
+  /** The task for this key. Ignores case, as repository names and issue keys do. */
+  byKey(dedupeKey: string): Task | undefined {
+    const row = this.db.prepare('SELECT * FROM tasks WHERE dedupe_key = ? COLLATE NOCASE').get(this.redactor.text(dedupeKey))
+    return row && toTask(row)
   }
 
   /** How many tasks a source has added since then. */
@@ -232,7 +235,7 @@ export class TaskStore {
 
   /** Records what happened to a task and its new state, all or nothing. */
   record(id: number, change: TaskChange): Task {
-    const { events = [], state, reason, factoryVersion, branch, baseCommit, pullRequest, title, text } = this.redactor.json(change)
+    const { events = [], state, reason, factoryVersion, branch, baseCommit, pullRequest, title, text, blockedBy } = this.redactor.json(change)
     const task = this.transaction(() => {
       const before = this.require(id)
       const at = new Date().toISOString()
@@ -240,9 +243,10 @@ export class TaskStore {
         .prepare(
           `UPDATE tasks SET factory_version = COALESCE(?, factory_version), branch = COALESCE(?, branch),
              base_commit = COALESCE(?, base_commit), pull_request = COALESCE(?, pull_request),
-             title = COALESCE(?, title), text = COALESCE(?, text) WHERE id = ?`,
+             title = COALESCE(?, title), text = COALESCE(?, text),
+             blocked_by = COALESCE(?, blocked_by) WHERE id = ?`,
         )
-        .run(factoryVersion ?? null, branch ?? null, baseCommit ?? null, pullRequest ?? null, title ?? null, text ?? null, id)
+        .run(factoryVersion ?? null, branch ?? null, baseCommit ?? null, pullRequest ?? null, title ?? null, text ?? null, blockedBy ? JSON.stringify(blockedBy) : null, id)
       for (const event of events) this.append(id, at, event)
 
       if (state !== undefined && (state !== before.state || reason !== before.reason)) {

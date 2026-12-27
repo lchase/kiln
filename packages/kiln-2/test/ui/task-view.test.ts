@@ -59,8 +59,8 @@ describe('labels', () => {
 
 it('counts tasks by state and adds up what they cost', () => {
   const task = (state: string, usage: object) => ({ state, usage }) as TaskSummary
-  expect(totals([task('running', { tokens: 1, usd: 0.5 }), task('waiting', { tokens: 2, usd: 0.25 }), task('queued', { tokens: 0 })])).toEqual({
-    running: 1, queued: 1, waiting: 1, usage: { tokens: 3, usd: 0.75 },
+  expect(totals([task('running', { tokens: 1, usd: 0.5 }), task('waiting', { tokens: 2, usd: 0.25 }), task('queued', { tokens: 0 }), task('blocked', { tokens: 0 })])).toEqual({
+    running: 1, queued: 1, blocked: 1, waiting: 1, usage: { tokens: 3, usd: 0.75 },
   })
 })
 

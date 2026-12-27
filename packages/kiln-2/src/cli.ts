@@ -113,7 +113,7 @@ async function add(file: string, port: number, repo?: string): Promise<void> {
   }
   const { task, result } = await ask<AddedFile>('tasks', { repo, file: { name: path.basename(file), text } })
   const said = {
-    added: `Added task ${task.id}: ${task.title}`,
+    added: `Added task ${task.id}: ${task.title}${task.blockedBy.length > 0 ? `\n${task.reason}` : ''}`,
     'checked again': `Task ${task.id} has the changed file, and Kiln checks it again: ${task.title}`,
     'already added': `This file is already task ${task.id}, so nothing was added: ${task.title}`,
   }
