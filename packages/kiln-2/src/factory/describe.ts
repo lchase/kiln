@@ -16,6 +16,7 @@ export function describeFactory(factory: Factory): string {
   }
 
   if (factory.workflow) lines.push('', 'Stages', ...describeGroup(factory.workflow, '  '))
+  if (factory.round) lines.push('', 'A round on the open pull request', ...describeGroup(factory.round, '  '))
   if (factory.notYet.length > 0) {
     lines.push('', "Kiln can't run this factory yet, because it uses:")
     lines.push(...factory.notYet.map((problem) => `  ${formatProblem(problem)}`))

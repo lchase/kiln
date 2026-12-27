@@ -279,18 +279,48 @@ at the pull request on GitHub, and puts what is new in the task's History:
 | It is merged | The task is done |
 | It is closed without a merge | The task ends as cancelled, with that reason. Kiln doesn't notice when you open it again |
 | Someone pushes to its branch | Kiln goes on from their commit, also when they rewrote the branch, and never overwrites it |
-| Its checks have all ended | How each one went. After that, only when a result changes |
+| Its checks have all ended | How each one went. When one failed, [Kiln fixes it](#when-checks-fail) |
 | Someone reviews or comments, a bot too | Who it was and what they wrote |
 
-For now Kiln only takes note of checks, reviews and comments. It doesn't fix or answer anything yet.
+For now Kiln only takes note of reviews and comments. It doesn't answer them yet.
 
 - Kiln can be off, or GitHub down, for as long as you like. The next look finds everything that happened, and nothing is
   noted twice. The task's page says when a look didn't work, and why.
 - A look at a pull request with nothing new doesn't count against the number of requests that GitHub allows in an hour. When
   less than a fifth of that number is left, Kiln looks every ten minutes.
-- Your GitHub token also has to be able to read checks and commit statuses. The login of the GitHub CLI can.
+- Your GitHub token also has to be able to read checks, commit statuses and the logs of GitHub Actions. The login of the GitHub
+  CLI can.
 - *Cancel task* makes Kiln stop following. The pull request stays open.
 - Tasks that ended with a pull request in an older Kiln are followed too. They show as in review until the first look.
+
+### When checks fail
+
+Once all of GitHub's checks on the newest commit have ended, Kiln starts a **round** for all that failed, together:
+
+1. It reads the end of each log and gives it to an agent, which fixes the cause.
+2. The repository's own checks run in the sandbox, and another agent reviews the fix.
+3. Kiln pushes the fix to the pull request, without asking you. Then GitHub's checks run again.
+
+[The factory says which stages a round has](FACTORY.md#rounds-on-the-pull-request), and which skills and models they use. Without
+that part, Kiln only takes note of the checks. A task keeps the factory it started with, so a task from before you added it gets
+no rounds.
+
+| What Kiln finds | What it does |
+| --------------- | ------------ |
+| A check also fails on the main branch | Leaves it alone. The task's page says so |
+| Kiln can't find out why a check failed, such as one that was cancelled or gives no log | Comes to your Inbox with its link, unless there is another failure to fix first |
+| A round changed nothing | Comes to your Inbox with the checks that still fail |
+| Checks still fail after 4 rounds | Comes to your Inbox. Each round after that is your choice |
+| A round removes or skips tests, or changes how they run | Pushes it, and shows a warning with the lines on the task's page |
+| You push to the branch during a round | Drops the round and goes on from your commit. Kiln never overwrites a commit that it doesn't know |
+| The pull request is merged or closed during a round | Stops the round and ends the task |
+
+- In the Inbox, *Start a round* has an agent try anyway. Say in the note what you know. You can also push a fix yourself, or run
+  the check again on GitHub: once it passes, the task is back in review.
+- A log can hold text from anyone, so agents are told to use it only to find out what failed. They still have no access to GitHub.
+  Passwords and tokens are taken out first, as everywhere in Kiln.
+- For the checks of other apps, such as code scanners, Kiln reads their report on GitHub instead of a log.
+- A round takes up one of the `tasksAtOnce` places while it runs. The task's source still sees it as in review.
 
 ## Taking in GitHub issues
 

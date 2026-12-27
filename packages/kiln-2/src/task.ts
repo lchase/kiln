@@ -201,6 +201,12 @@ export interface PullRequestCheck {
   name: string
   result: 'passed' | 'failed' | 'skipped'
   url?: string
+  /** The end of what a failed one printed. Anyone who can change what runs there can have written it. */
+  log?: string
+  /** Why Kiln doesn't know what a failed one found. */
+  problem?: string
+  /** It fails on the main branch too, so this change isn't the reason. */
+  alsoOnMain?: true
 }
 
 /** How following a pull request is going. */
@@ -259,6 +265,11 @@ export type TaskEvent =
   | { type: 'pull_request.pushed'; commit: string; commits?: number; by: string[] }
   /** All of GitHub's checks on this commit have ended. */
   | { type: 'pull_request.checked'; commit: string; checks: PullRequestCheck[] }
+  /** Kiln works on the open pull request again, from this commit on. Its visits have names such as `round#1/fix#1`. */
+  | { type: 'round.started'; round: number; commit: string }
+  /** `commit` is what the pull request has now. `stopped`: someone else changed the pull request meanwhile, so what the
+   * round did is dropped. `testChanges` is only about this round. */
+  | { type: 'round.finished'; round: number; commit: string; result: 'pushed' | 'unchanged' | 'stopped'; testChanges?: TestChanges }
   | { type: 'pull_request.reviewed'; id: number; by: string; isBot?: true; verdict: 'approved' | 'changes requested' | 'commented'; text: string; url: string }
   /** With `file`, it is about a line of the change. `replyTo` is the comment that it answers. */
   | { type: 'pull_request.commented'; id: number; by: string; isBot?: true; text: string; url: string; file?: string; line?: number; replyTo?: number }
@@ -305,6 +316,8 @@ export interface Help {
   hasNextAgent: boolean
   /** Only when it is stuck at a limit. */
   canAddRounds: boolean
+  /** Its pull request is open, and trying again starts a round on it. */
+  startsRound?: true
 }
 
 /** The most rounds that can be added at once. */
@@ -322,6 +335,8 @@ export interface TaskDetails {
   history: HistoryEntry[]
   /** In the order they run. Empty until the task has started. */
   stages: StageSummary[]
+  /** The stages of a round on the open pull request, when the factory has them. */
+  round?: StageSummary
   /** Only while it is stuck or failed. */
   help?: Help
 }
@@ -431,6 +446,20 @@ export function checksOf(history: HistoryEntry[]): { results?: CheckResult[]; ne
   if (changed === -1) return undefined
   const finished = history.slice(changed).findLast((entry) => entry.type === 'checks.finished')
   return finished?.type === 'checks.finished' ? { results: finished.results, newTests: finished.newTests } : {}
+}
+
+type RoundStarted = Extract<HistoryEntry, { type: 'round.started' }>
+
+/** The round on the pull request that hasn't ended yet. */
+export function openRound(history: HistoryEntry[]): RoundStarted | undefined {
+  const last = history.findLast((entry) => entry.type === 'round.started' || entry.type === 'round.finished')
+  return last?.type === 'round.started' ? last : undefined
+}
+
+/** How GitHub's checks went the last time that all had ended, before `position`. */
+export function pullRequestChecks(history: HistoryEntry[], position = Infinity): PullRequestCheck[] {
+  const last = history.findLast((entry) => entry.type === 'pull_request.checked' && entry.position < position)
+  return last?.type === 'pull_request.checked' ? last.checks : []
 }
 
 /** What the whole task did to the tests, up to its newest change. Undefined when there is nothing to look at. */

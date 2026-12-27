@@ -152,7 +152,7 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
   const task = /^\d{1,15}$/.test(idText) ? store.get(Number(idText)) : undefined
   if (!task) return error(404, `There is no task ${idText}`)
   if (action === undefined && req.method === 'GET') {
-    const details: TaskDetails = { task, history: store.history(task.id), stages: runner?.stagesOf(task) ?? [], help: runner?.helpFor(task) }
+    const details: TaskDetails = { task, history: store.history(task.id), stages: runner?.stagesOf(task) ?? [], round: runner?.roundOf(task), help: runner?.helpFor(task) }
     return { status: 200, body: details }
   }
   if (action === 'changes' && req.method === 'GET') {

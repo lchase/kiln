@@ -152,9 +152,9 @@ export const quoted = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`
 const OUTPUT_LINES = 60
 const OUTPUT_LENGTH = 8_000
 
-export function endOf(output: string): string {
+export function endOf(output: string, maxLines = OUTPUT_LINES, maxLength = OUTPUT_LENGTH): string {
   const lines = output.trimEnd().split('\n')
-  const end = lines.slice(-OUTPUT_LINES).join('\n').slice(-OUTPUT_LENGTH)
+  const end = lines.slice(-maxLines).join('\n').slice(-maxLength)
   return end.length < lines.join('\n').length ? `…\n${end}` : end
 }
 

@@ -23,7 +23,7 @@ const TITLE_LENGTH = 256
 
 /** The branch's newest commit, as far as the history goes. */
 export const lastCommit = (history: HistoryEntry[], { baseCommit }: Pick<Task, 'baseCommit'>) =>
-  history.reduce((last, entry) => ((entry.type === 'visit.finished' || entry.type === 'main.merged' || entry.type === 'pull_request.pushed') && entry.commit ? entry.commit : last), baseCommit)
+  history.reduce((last, entry) => ((entry.type === 'visit.finished' || entry.type === 'main.merged' || entry.type === 'pull_request.pushed' || entry.type === 'round.finished') && entry.commit ? entry.commit : last), baseCommit)
 
 /** Why a task that went through its whole workflow gets no pull request. Undefined when it gets one. */
 export function whyNoPullRequest(task: Task, history: HistoryEntry[], source: string | undefined, web: string): string | undefined {
@@ -58,8 +58,7 @@ export async function openPullRequest(
   const free = await findBranch(github, repo, branch, commit, signal)
   if (typeof free !== 'string') return toOpened(free)
 
-  const login = Buffer.from(`x-access-token:${await github.token()}`).toString('base64')
-  const to = { url: `${github.web}/${repo}.git`, header: `Authorization: Basic ${login}` }
+  const to = await pushAccess(github, repo)
   try {
     await repositories.push(repo, commit, free, to, signal)
   } catch (err) {
@@ -79,6 +78,39 @@ export async function openPullRequest(
     throw err
   })
   return toOpened(await explain(repo, created))
+}
+
+/**
+ * Pushes what a round did, on top of the commit `from` that it started with. `stopped` when the pull request has
+ * something else by now, or is over: nobody's commit is ever replaced. It can be done again after a stop.
+ */
+export async function pushRound(
+  github: GitHubApi,
+  repositories: Repositories,
+  { repo, pull, from, commit }: { repo: string; pull: number; from: string; commit: string },
+  signal: AbortSignal,
+): Promise<'pushed' | 'stopped'> {
+  const look = async () => {
+    const { head, state } = await explain(repo, github.ask<PullRequest & { state: string; head: { ref: string } }>(`/repos/${repo}/pulls/${pull}`, signal))
+    return { branch: head.ref, end: head.sha === commit ? ('pushed' as const) : state !== 'open' || head.sha !== from ? ('stopped' as const) : undefined }
+  }
+  const { branch, end } = await look()
+  if (end) return end
+  try {
+    await repositories.push(repo, commit, branch, await pushAccess(github, repo), signal, from)
+    return 'pushed'
+  } catch (err) {
+    if (!(err instanceof PushRefusedError)) throw err
+    // Someone can have pushed just now.
+    const now = await look()
+    if (now.end) return now.end
+    throw new Error(whyRefused(err.message, branch))
+  }
+}
+
+async function pushAccess(github: GitHubApi, repo: string): Promise<{ url: string; header: string }> {
+  const login = Buffer.from(`x-access-token:${await github.token()}`).toString('base64')
+  return { url: `${github.web}/${repo}.git`, header: `Authorization: Basic ${login}` }
 }
 
 const toOpened = ({ html_url, draft }: PullRequest): OpenedPullRequest => ({ url: html_url, draft: draft ?? false })

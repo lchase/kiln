@@ -1,13 +1,14 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { createRunId, runDirFor, type AdapterId } from '@lchase/yak'
+import { ROUND } from '../factory/blueprint.js'
 import { FactoryLibrary } from '../factory/library.js'
 import { formatProblem } from '../factory/problem.js'
 import type { Factory, Group } from '../factory/types.js'
 import { GitHubApi } from '../github.js'
 import { toolVersions } from '../versions.js'
-import { ANSWERED, isFinal, type Answer, needsHelp, type FactorySummary, type FileDiff, type FollowInfo, type Help, type HistoryEntry, type MainNews, type NewTests, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskChanges, type TaskEvent, type TaskStore, type VisitActivity } from '../store.js'
-import { reviewOf, sourcesFor } from '../review.js'
+import { ANSWERED, isFinal, openRound, pullRequestChecks, type Answer, needsHelp, type FactorySummary, type FileDiff, type FollowInfo, type Help, type HistoryEntry, type MainNews, type NewTests, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskChanges, type TaskEvent, type TaskStore, type VisitActivity } from '../store.js'
+import { allStages, reviewOf, sourcesFor } from '../review.js'
 import { riskOf } from '../risk.js'
 import { readActivity } from './activity.js'
 import { describePullRequest } from './description.js'
@@ -18,8 +19,8 @@ import { runChecks, type ChecksOptions } from './checks.js'
 import { judge, runsTests } from './new-tests.js'
 import { isWork, nextStep, nextSteps, stagesInOrder, type CheckStep, type NextStep, type SyncStep, type WorkStep } from './next.js'
 import { questionsIn, stagePrompt } from './prompt.js'
-import { Follower } from './follow.js'
-import { lastCommit, openPullRequest, whyNoPullRequest } from './pull-request.js'
+import { Follower, namesOf, pullNumber } from './follow.js'
+import { lastCommit, openPullRequest, pushRound, whyNoPullRequest } from './pull-request.js'
 import { Repositories } from './repos.js'
 import { checkpointsFor, checkSandbox, sandboxFor, type SandboxConfig } from './sandbox.js'
 import { runVisit, SETUP, STEP } from './visit.js'
@@ -94,6 +95,8 @@ export class ApprovalClosedError extends Error {
   override name = 'ApprovalClosedError'
 }
 
+const CANCELLED: TaskChange = { state: 'cancelled' }
+
 /** How often a stage may correct an answer that isn't true. A wrong shape gets as many tries from yak. */
 const MAX_CORRECTIONS = 2
 
@@ -110,7 +113,8 @@ export class TaskRunner {
   readonly #github: GitHubApi
   readonly #follower: Follower
   readonly #limit: number
-  readonly #active = new Map<number, { cancel: AbortController; ended: Promise<void> }>()
+  /** `end` is what to save when it is cancelled. */
+  readonly #active = new Map<number, { cancel: AbortController; ended: Promise<void>; end: TaskChange }>()
   readonly #checkSetup: () => Promise<SetupProblem[]>
   /** What the last check found. Undefined when it is to be checked again. */
   #setup: SetupProblem[] | undefined
@@ -131,6 +135,9 @@ export class TaskRunner {
       store: opts.store,
       github: this.#github,
       takeOver: (task, pull, signal) => this.#takeOver(task, pull, signal),
+      hasRounds: (task) => this.#factoryOf(task)?.round !== undefined,
+      stopRound: (task, round, change) => this.#stopRound(task, round, change),
+      onQueued: () => this.wake(),
       checkEveryMs: opts.checkEveryMs,
     })
     this.#limit = opts.tasksAtOnce ?? 3
@@ -157,8 +164,14 @@ export class TaskRunner {
 
   /** The stages of the version that a task runs on. */
   stagesOf(task: Task): StageSummary[] {
-    const factory = task.factoryVersion ? this.#library.get(task.factoryVersion) : undefined
+    const factory = this.#factoryOf(task)
     return factory ? summarizeStages(factory) : []
+  }
+
+  /** A round on the task's open pull request, as a stage that holds its stages. */
+  roundOf(task: Task): StageSummary | undefined {
+    const round = this.#factoryOf(task)?.round
+    return round && { name: ROUND, worker: round.worker, approvals: [], stages: summarizeGroup(round) }
   }
 
   /** A file that a visit handed over, and how a browser may show it. */
@@ -289,14 +302,28 @@ export class TaskRunner {
   async cancel(id: number): Promise<boolean> {
     const active = this.#active.get(id)
     if (active) {
+      active.end = CANCELLED
       active.cancel.abort()
       await active.ended
       return this.#store.get(id)?.state === 'cancelled'
     }
     const task = this.#store.get(id)
     if (!task || isFinal(task.state)) return false
-    this.#store.record(id, { state: 'cancelled' })
+    this.#store.record(id, CANCELLED)
     return true
+  }
+
+  /** Does nothing when the round has ended by itself meanwhile. */
+  async #stopRound({ id }: Task, round: number, change: TaskChange): Promise<void> {
+    const active = this.#active.get(id)
+    if (active) {
+      active.end = change
+      active.cancel.abort()
+      await active.ended
+    }
+    if (this.#closed) return
+    const task = this.#store.get(id)
+    if (task && !isFinal(task.state) && openRound(this.#store.history(id))?.round === round) this.#store.record(id, change)
   }
 
   /**
@@ -313,7 +340,7 @@ export class TaskRunner {
     const task = this.#store.get(id)
     if (task?.state !== 'waiting') throw new ApprovalClosedError(`task ${id} is ${task?.state ?? 'gone'}, so it has no open approval`)
     if (!isOpened(history, approval)) throw new ApprovalClosedError(`task ${id} has no approval "${approval}"`)
-    const sources = answer === 'approve' && !note ? sourcesFor(this.stagesOf(task), approval) : undefined
+    const sources = answer === 'approve' && !note ? sourcesFor(allStages({ stages: this.stagesOf(task), round: this.roundOf(task) }), approval) : undefined
     const unproven = sources ? reviewOf(history, sources).unproven : []
     if (unproven.length > 0) throw new ReasonNeededError(`Say in the note why you approve this without proof for: ${unproven.map(({ text }) => text).join('; ')}`)
 
@@ -367,6 +394,9 @@ export class TaskRunner {
   /** What can be done for a stuck or failed task. */
   helpFor(task: Task): Help | undefined {
     if (!needsHelp(task.state)) return undefined
+    if (task.pullRequest && !openRound(this.#store.history(task.id))) {
+      return { canRetry: this.#factoryOf(task)?.round !== undefined, hasNextAgent: true, canAddRounds: false, startsRound: true }
+    }
     const next = this.#nextFor(task)
     if (next?.type === 'stuck') return { visit: next.visit, canRetry: next.visit !== undefined, hasNextAgent: true, canAddRounds: next.atLimit && next.visit !== undefined }
     // Only the checks are done again, and not the stage.
@@ -388,6 +418,12 @@ export class TaskRunner {
     if (rounds !== undefined) {
       if (!help?.canAddRounds || visit === undefined) throw new RetryRefusedError(`task ${id} isn't stuck at a limit`)
       events.push({ type: 'rounds.added', visit, rounds, by, note })
+    } else if (help?.canRetry && help.startsRound) {
+      const history = this.#store.history(id)
+      const commit = lastCommit(history, task)
+      if (!commit) throw new RetryRefusedError(`task ${id} has no commit to go on from`)
+      const round = history.filter(({ type }) => type === 'round.started').length + 1
+      events.push({ type: 'retried', by, note }, { type: 'round.started', round, commit })
     } else {
       if (!help?.canRetry) throw new RetryRefusedError(`task ${id} can't go on, because no route from the start applies`)
       // Its run couldn't be followed to an end, so nothing says yet that it failed.
@@ -404,23 +440,24 @@ export class TaskRunner {
 
   /** Undefined when the task hasn't got a factory version yet, or its saved copy is gone. */
   #nextFor(task: Task): NextStep | undefined {
-    const workflow = this.#workflowOf(task)
-    return workflow && nextStep(workflow, this.#store.history(task.id), this.#hasChecks(task))
+    const { workflow, round } = this.#factoryOf(task) ?? {}
+    return workflow && nextStep(workflow, this.#store.history(task.id), this.#hasChecks(task), round)
   }
 
   #stepsFor(task: Task): NextStep[] {
-    const workflow = this.#workflowOf(task)
-    return workflow ? nextSteps(workflow, this.#store.history(task.id), this.#hasChecks(task)) : []
+    const { workflow, round } = this.#factoryOf(task) ?? {}
+    return workflow ? nextSteps(workflow, this.#store.history(task.id), this.#hasChecks(task), round) : []
   }
 
   /** Whether Kiln checks the work itself. The mock agent has no sandbox, and a repository's commands never run outside one. */
-  #hasChecks({ factoryVersion, repo }: Task, factory = factoryVersion ? this.#library.get(factoryVersion) : undefined): boolean {
+  #hasChecks(task: Task, factory = this.#factoryOf(task)): boolean {
     if (this.#opts.adapter === 'mock' && !this.#opts.commandsHere) return false
-    return repositoryIn(factory, repo)?.checks !== undefined
+    return repositoryIn(factory, task.repo)?.checks !== undefined
   }
 
-  #workflowOf({ factoryVersion }: Task): Group | undefined {
-    return factoryVersion ? this.#library.get(factoryVersion)?.workflow : undefined
+  /** The version that the task runs on. */
+  #factoryOf({ factoryVersion }: Task): Factory | undefined {
+    return factoryVersion ? this.#library.get(factoryVersion) : undefined
   }
 
   /** Starts nothing more. Runs in progress keep going, and the next start of Kiln picks them up. */
@@ -440,7 +477,7 @@ export class TaskRunner {
     const ended = this.#run(task, cancel.signal)
       .catch((err: unknown) => {
         if (this.#closed) return
-        if (cancel.signal.aborted) this.#store.record(task.id, { state: 'cancelled' })
+        if (cancel.signal.aborted) this.#store.record(task.id, this.#endOf(task.id))
         else this.#store.record(task.id, { state: 'failed', reason: err instanceof Error ? err.message : String(err) })
       })
       .then(
@@ -454,7 +491,11 @@ export class TaskRunner {
           console.error(`task ${task.id}:`, err)
         },
       )
-    this.#active.set(task.id, { cancel, ended })
+    this.#active.set(task.id, { cancel, ended, end: CANCELLED })
+  }
+
+  #endOf(id: number): TaskChange {
+    return this.#active.get(id)?.end ?? CANCELLED
   }
 
   async #run(started: Task, signal: AbortSignal): Promise<void> {
@@ -467,7 +508,7 @@ export class TaskRunner {
     const factory = this.#library.get(task.factoryVersion ?? '')
     if (!factory?.workflow) throw new Error(`the saved copy of factory version ${task.factoryVersion} is gone or was changed`)
 
-    const { workflow } = factory
+    const { workflow, round } = factory
     const hasChecks = this.#hasChecks(task, factory)
     /** The visits that Kiln is looking after now, by name. More than one only in a parallel group. */
     const going = new Map<string, Promise<void>>()
@@ -479,7 +520,7 @@ export class TaskRunner {
       // A merge moves its base.
       task = this.#store.get(id) ?? task
       const history = this.#store.history(id)
-      const steps = signal.aborted || isCancelled || errors.length > 0 ? [] : nextSteps(workflow, history, hasChecks)
+      const steps = signal.aborted || isCancelled || errors.length > 0 ? [] : nextSteps(workflow, history, hasChecks, round)
       const fresh = steps.filter(isWork).filter(({ visit }) => !going.has(visit))
       if (fresh.length > 0) {
         for (const [step, runId] of this.#saveStart(task, worktree, history, fresh)) {
@@ -501,7 +542,7 @@ export class TaskRunner {
         continue
       }
       if (signal.aborted || isCancelled) {
-        this.#store.record(id, { state: 'cancelled' })
+        this.#store.record(id, this.#endOf(id))
         return
       }
       if (errors.length > 0) throw errors[0]
@@ -533,6 +574,7 @@ export class TaskRunner {
     const [next] = steps
     switch (next?.type) {
       case 'done': {
+        if (openRound(history)) return this.#finishRound(task, history, signal)
         const change = await this.#publish(task, workflow, history, signal)
         if (!this.#closed) this.#store.record(id, { state: change.pullRequest ? 'in_review' : 'done', ...change })
         return
@@ -645,7 +687,7 @@ export class TaskRunner {
     } else {
       const { output, usage, agent } = result
       const changed = commit !== lastCommit(history, task) ? commit : undefined
-      const testChanges = changed && task.baseCommit ? await this.#repositories.testChanges(repo, task.baseCommit, changed, [...(repository?.setup ?? []), ...(repository?.checks ?? [])]) : undefined
+      const testChanges = changed && task.baseCommit ? await this.#repositories.testChanges(repo, task.baseCommit, changed, this.#commandsFor(task)) : undefined
       if (this.#closed) return undefined
       this.#store.record(id, { events: [{ type: 'visit.finished', visit, output, usage, agent, commit: changed, files: files.length > 0 ? files : undefined, testChanges }] })
       if (aside) rmSync(worktree, { recursive: true, force: true })
@@ -773,6 +815,31 @@ export class TaskRunner {
     const text = describePullRequest(task, workflow, history)
     const { url, draft } = await openPullRequest(this.#github, this.#repositories, { repo, branch, commit, text }, signal)
     return { pullRequest: url, events: [{ type: 'pull_request.opened', url, draft }] }
+  }
+
+  /** Pushes what a round changed. When it changed nothing, the checks would only fail again, so that comes to you. */
+  async #finishRound(task: Task, history: HistoryEntry[], signal: AbortSignal): Promise<void> {
+    const { id, repo } = task
+    const open = openRound(history)!
+    const { round, commit: from } = open
+    const commit = lastCommit(history, task) ?? from
+    if (commit === from) {
+      const failed = pullRequestChecks(history, open.position).filter(({ result, alsoOnMain }) => result === 'failed' && !alsoOnMain)
+      const reason = `Round ${round} on the pull request changed nothing, so ${failed.length === 1 ? 'this check still fails' : 'these checks still fail'}: ${namesOf(failed)}`
+      this.#store.record(id, { events: [{ type: 'round.finished', round, commit, result: 'unchanged' }], state: 'stuck', reason })
+      return
+    }
+    const result = await pushRound(this.#github, this.#repositories, { repo, pull: pullNumber(task), from, commit }, signal)
+    const testChanges = result === 'pushed' ? await this.#repositories.testChanges(repo, from, commit, this.#commandsFor(task)) : undefined
+    if (this.#closed) return
+    // Someone else's commit counts. The next look at the pull request goes on from there.
+    this.#store.record(id, { events: [{ type: 'round.finished', round, commit: result === 'pushed' ? commit : from, result, testChanges }], state: 'in_review' })
+  }
+
+  /** What the repository names to set it up and check it. */
+  #commandsFor(task: Task): string[] {
+    const { setup = [], checks = [] } = repositoryIn(this.#factoryOf(task), task.repo) ?? {}
+    return [...setup, ...checks]
   }
 
   async #prepare(task: Task, worktree: string, signal: AbortSignal): Promise<Task> {

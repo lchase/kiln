@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { ArrowLeftIcon } from 'lucide-react'
-import { sourcesFor } from '../../src/review.js'
-import { needsHelp, needsYou, type TaskDetails, type TaskSummary } from '../../src/task.js'
+import { allStages, sourcesFor } from '../../src/review.js'
+import { needsHelp, needsYou, pullRequestChecks, type TaskDetails, type TaskSummary } from '../../src/task.js'
 import { AnswerForm } from '@/components/answer-form'
-import { ChecksForApproval } from '@/components/checks'
+import { ChecksForApproval, FailedChecks } from '@/components/checks'
 import { HelpForm } from '@/components/help-form'
 import { Loading } from '@/components/loading'
 import { PageHeader } from '@/components/page-header'
@@ -160,7 +160,7 @@ function Question({ task, now, onAnswered }: { task: TaskSummary; now: Date; onA
               <StageOutput key={output.name} {...output} />
             ))}
             <StageFiles taskId={task.id} history={data.history} visit={approval.about} />
-            {sourcesFor(data.stages, approval.visit) ? (
+            {sourcesFor(allStages(data), approval.visit) ? (
               <ReviewToAnswer details={data} approval={approval.visit} onAnswered={onAnswered} />
             ) : (
               <>
@@ -181,6 +181,7 @@ function Question({ task, now, onAnswered }: { task: TaskSummary; now: Date; onA
                 <Reason text={data.task.reason ?? ''} />
               </AlertDescription>
             </Alert>
+            {data.help.startsRound && <FailedChecks checks={pullRequestChecks(data.history)} />}
             <HelpForm key={data.task.position} details={data} onHelped={onAnswered} />
           </>
         ) : (

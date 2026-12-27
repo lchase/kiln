@@ -29,7 +29,8 @@ The [ticket-to-pr](examples/ticket-to-pr) example takes a ticket through these s
 | Proof | Starts with `show-evidence`, runs the software and hands over what shows that each criterion is met | Back to Build when one isn't met, at most 2 times |
 | Pull request | An agent writes the description, with what is still open | You approve it, send it back or reject it |
 
-Then Kiln opens the pull request and [follows it until it is merged](README.md#until-it-is-merged).
+Then Kiln opens the pull request and [follows it until it is merged](README.md#until-it-is-merged). When GitHub's checks fail
+there, it goes through [a round](#rounds-on-the-pull-request) of two stages: Fix, by the builder, and a review of the fix.
 
 Proof is left out when the review says that nobody who uses the software could notice the change. Its reason is kept, and is in
 the description that you approve.
@@ -92,6 +93,7 @@ Kiln adds these keys under `x-kiln`, so the file still passes the spec's own sch
 
 | Key         | Where              | What it does                                                                                      |
 | ----------- | ------------------ | ------------------------------------------------------------------------------------------------- |
+| `round`     | The top of the file | The stages for more work on the open pull request. [See below](#rounds-on-the-pull-request)      |
 | `if`        | A route in a list  | A fixed rule, such as `tests.failed > 0`. Kiln decides it, before any route the foreman decides   |
 | `maxVisits` | A route in a list  | How often the route may be taken. After that the task stops as stuck, and never takes another route |
 | `otherwise` | The last route     | Taken when no other route applies                                                                 |
@@ -110,6 +112,7 @@ A rule compares one required field with a number, `true`, `false`, or text in qu
 stage's outputs, and on a group the outputs of the stages inside it. For an approval it reads `<approval>.answer`: `approve`,
 or `revise` for Send back. It can also read `newTests.result`, which Kiln
 [finds out itself](#when-new-tests-show-nothing). On a group's `start` it reads `entry.reason`: `new`, `changes_requested` or `main_moved`.
+On the `start` of a round that is `checks_failed`.
 
 ## What each repository needs
 
@@ -409,3 +412,38 @@ Without them, a merge that has no conflict goes on unchecked. An approval inside
 doesn't look at the main branch. The next one after the group does.
 
 To send this work somewhere else than other work, use `entry.reason == 'main_moved'` on the group's `start`.
+
+## Rounds on the pull request
+
+When GitHub's checks fail on the open pull request, [Kiln starts a round](README.md#when-checks-fail). `round` says what happens
+in it, in the same way as `blueprint` does for the task. It goes at the top level of `factory.yaml`:
+
+```yaml
+x-kiln:
+  round:
+    worker: lead
+    start: { to: fix }
+    stages:
+      fix:
+        worker: builder
+        prompt: { file: stages/fix.md }
+        to: review
+      review:
+        worker: reviewer
+        prompt: { file: stages/review-fix.md }
+        x-kiln: { artifacts: { review: { schema: schemas/review.json } } }
+        to:
+          - { stage: fix, when: The review found problems., x-kiln: { if: review.verdict == 'changes', maxVisits: 3 } }
+          - { stage: end, when: Anything else., x-kiln: { otherwise: true } }
+```
+
+- Kiln pushes what comes out **without asking you**. So let one stage review what another one changed. If you want to be asked
+  first, give the last stage an approval under `gates`.
+- Every stage can have its own worker, model, skills, checks and approvals, and there can be groups and loops.
+- Every stage is told which checks failed and the end of each log, and which ones to leave alone because they fail on the main
+  branch too. Your prompts only need to say how to go about it.
+- [The repository's checks](#what-each-repository-needs) run after a stage that changed files, as always.
+- A round that changes nothing pushes nothing, and the failed checks come to you. In the ticket-to-pr example, Fix does this when
+  a failure has nothing to do with the change.
+- Its stages can use the outputs of the blueprint, and the same names for stages and outputs. Only `round` can't be the name of a
+  stage in the blueprint then.

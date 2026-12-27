@@ -67,7 +67,7 @@ export function HelpForm({ details: { task, history, help }, hideTries = false, 
           <Field>
             <FieldLabel htmlFor={id}>Note</FieldLabel>
             <Textarea id={id} value={note} onChange={(event) => setNote(event.target.value)} aria-describedby={`${id}-help`} />
-            <FieldDescription id={`${id}-help`}>The next agent reads it. You can leave it empty.</FieldDescription>
+            <FieldDescription id={`${id}-help`}>{help.startsRound ? 'Say what an agent should do about it. You can leave it empty.' : 'The next agent reads it. You can leave it empty.'}</FieldDescription>
           </Field>
         )}
         {help.canAddRounds && (
@@ -95,10 +95,10 @@ export function HelpForm({ details: { task, history, help }, hideTries = false, 
           </Alert>
         )}
         <div className="flex flex-wrap items-center justify-end gap-2">
-          <CancelButton id={task.id} label="End task" onCancelled={onHelped} />
+          <CancelButton id={task.id} label="End task" isInReview={task.pullRequest !== undefined} onCancelled={onHelped} />
           {help.canRetry && (
             <Button variant={help.canAddRounds ? 'outline' : 'default'} disabled={sending} onClick={() => void send()}>
-              {stage ? `Run ${stage} again` : help.hasNextAgent ? 'Try again' : 'Try the pull request again'}
+              {help.startsRound ? 'Start a round' : stage ? `Run ${stage} again` : help.hasNextAgent ? 'Try again' : 'Try the pull request again'}
             </Button>
           )}
           {help.canAddRounds && (

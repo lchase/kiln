@@ -1,0 +1,18 @@
+Review only what this round has changed, not the whole pull request. That was reviewed before. The failed checks are what it has to
+fix, and the builder's `fix` is the claim to check. Don't change any files, and don't make another worktree, because git is
+read-only here.
+
+Look hardest at these:
+
+- Does it fix the cause, or only hide it? A removed, skipped or weakened test, a longer timeout or a swallowed error is P1, unless
+  the ticket calls for it.
+- Does the change still do what the ticket asks for?
+- Did anything change that the failed checks don't need?
+
+Then turn your report into `review`:
+
+- `report` is the whole report, in the format that the skill gives.
+- `findings` has every finding from P0 to P3 in that report, one entry each. Leave none out, and add none.
+- `verdict` is `changes` when there is a P0 or P1 finding, and `pass` otherwise.
+- `users_notice` says whether anyone who uses this software could notice what the whole task changed, not only this round. Take it
+  from the earlier review, unless this round changes the answer.

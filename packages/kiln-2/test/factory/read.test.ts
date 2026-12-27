@@ -184,7 +184,7 @@ describe('mistakes in groups and routes', () => {
     ['a review of a field that no stage gives', 'proof: proof.entries\n', 'proof: proof.nothing\n', /x-kiln\.review\.proof/],
     ['a review of findings without a file', 'findings: [correctness.findings, security.findings]', 'findings: [ticket.criteria]', /x-kiln\.review\.findings/],
     ['a review of an output that no stage gives', 'findings: [correctness.findings, security.findings]', 'reading: nothing', /no stage produces "nothing"/],
-    ['a Kiln key where it does nothing', 'name: Delivery', 'name: Delivery\nx-kiln: { parallel: true }', /^factory\.yaml:4: x-kiln: does nothing here/],
+    ['a Kiln key where it does nothing', 'name: Delivery', 'name: Delivery\nx-kiln: { parallel: true }', /^factory\.yaml:4: x-kiln\.parallel: isn't a known key/],
     ['a fallback that is not last', "x-kiln: { if: security.verdict == 'changes', maxVisits: 3 }", 'x-kiln: { otherwise: true }', /^factory\.yaml:79: .*must be on the last route/],
     ['a loop without a limit', 'if: tests.failed > 0, maxVisits: 3', 'if: tests.failed > 0', /^factory\.yaml:44: .*can go back to "build" forever/],
     ['a loop over plain routes', '          to: end\n      to: finish', '          to: reviews\n      to: finish', /can go back to "reviews" forever/],
@@ -204,6 +204,39 @@ describe('mistakes in groups and routes', () => {
     expect(factory.problems()).toEqual([])
     factory.replace('factory.yaml', "'main_moved'", "'moved'")
     expect(factory.problems()).toEqual([expect.stringMatching(/entry\.reason is never "moved"/)])
+  })
+
+  it('reads what a round on the pull request goes through', () => {
+    const factory = copyExample('simple')
+    expect(factory.load().round).toBeUndefined()
+    factory.replace('factory.yaml', 'blueprint:', "x-kiln: { round: { worker: lead, start: { to: fix }, stages: { fix: { worker: builder, prompt: Fix it., to: end } } } }\n\nblueprint:")
+    const { round, notYet } = factory.load()
+    expect(notYet).toEqual([])
+    expect(round).toMatchObject({ worker: 'lead', start: [{ to: 'fix' }], stages: [{ name: 'fix', worker: 'builder', prompt: 'Fix it.' }] })
+  })
+
+  it.each([
+    ['a missing part', 'start: { to: fix }\n', '\n', /x-kiln\.round: is missing "start"/],
+    ['a shape that the spec does not have', '    start: { to: fix }\n', '    start: { to: fix }\n    begin: fix\n', /x-kiln\.round\.begin: isn't a known key/],
+    ['a stage that is not there', 'start: { to: fix }', 'start: { to: fixes }', /x-kiln\.round\.start\.to: "fixes" isn't a stage/],
+    ['a Kiln key where it does nothing', '    start: { to: fix }\n', '    start: { to: fix, x-kiln: { if: a } }\n', /x-kiln\.round\.start\.x-kiln/],
+    ['a name that rounds need', '    finish:\n      displayName', '    round: { worker: lead, prompt: Hi., to: end }\n    finish:\n      displayName', /blueprint\.stages\.round: needs another name/],
+    ['a rule on a reason that rounds never have', 'start: { to: fix }', "start: { to: [{ stage: fix, when: New., x-kiln: { if: entry.reason == 'new' } }] }", /entry\.reason is never "new"/],
+  ])('finds %s in a round', (_, from, to, expected) => {
+    const factory = copyExample('ticket-to-pr')
+    factory.replace('factory.yaml', from, to)
+    expect(factory.problems()).toContainEqual(expect.stringMatching(expected))
+  })
+
+  it('lets a round use what the blueprint produced', () => {
+    const factory = copyExample('ticket-to-pr')
+    const check = '- { exists: review.findings.file, line: review.findings.line }\n        to:\n          - stage: fix'
+    factory.replace('factory.yaml', check, check.replace('\n', '\n            - { every: ticket.criteria.id, in: review.findings.lens }\n'))
+    // The skills that it takes from elsewhere aren't here.
+    const problems = () => factory.problems().filter((problem) => problem.startsWith('factory.yaml'))
+    expect(problems()).toEqual([])
+    factory.replace('factory.yaml', 'in: review.findings.lens', 'in: ticket.criteria.id')
+    expect(problems()).toContainEqual(expect.stringMatching(/this stage never produces "ticket"/))
   })
 
   it('rejects a rule after a route the foreman decides', () => {

@@ -103,3 +103,41 @@ blueprint:
         - stage: end
           when: You approved it.
           x-kiln: { otherwise: true }
+
+# A round on the open pull request, for when GitHub's checks fail there. Kiln pushes what comes out, without asking you.
+x-kiln:
+  round:
+    worker: lead
+    start: { to: fix }
+    stages:
+      # Kiln runs the repository's checks after this one too.
+      fix:
+        worker: builder
+        prompt: { file: stages/fix.md }
+        outputs: The fix. Say why each check failed, and what you changed.
+        x-kiln:
+          skills: [tdd]
+          artifacts: { fix: { schema: schemas/fix.json } }
+        to:
+          - stage: end
+            when: The failure has nothing to do with this change, so nothing was changed.
+            x-kiln: { if: fix.fixed == false }
+          - stage: review
+            when: Anything else.
+            x-kiln: { otherwise: true }
+      review:
+        worker: reviewer
+        prompt: { file: stages/review-fix.md }
+        x-kiln:
+          skill: smart-review
+          skills: []
+          artifacts: { review: { schema: schemas/review.json } }
+          checks:
+            - { exists: review.findings.file, line: review.findings.line }
+        to:
+          - stage: fix
+            when: The review found P0 or P1 problems.
+            x-kiln: { if: review.verdict == 'changes', maxVisits: 3 }
+          - stage: end
+            when: Anything else.
+            x-kiln: { otherwise: true }

@@ -20,6 +20,13 @@ export interface FakeIssue {
   blockedBy?: string[]
 }
 
+export interface FakeCheck {
+  name: string
+  status: string
+  conclusion: string | null
+  [more: string]: unknown
+}
+
 export interface FakePullRequest {
   number: number
   title: string
@@ -34,7 +41,7 @@ export interface FakePullRequest {
   reviews?: object[]
   comments?: object[]
   lineComments?: object[]
-  checks?: { name: string; status: string; conclusion: string | null }[]
+  checks?: FakeCheck[]
   statuses?: { context: string; state: string }[]
 }
 
@@ -72,6 +79,10 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
     /** How many questions count against the limit. Those with an unchanged answer don't. */
     counted: 0,
     left: 5000,
+    /** GitHub's checks on commits other than what a pull request says, by commit. */
+    checks: {} as Record<string, FakeCheck[]>,
+    /** What the jobs of GitHub Actions printed, by number. */
+    logs: {} as Record<number, string>,
     /** Changes a pull request, which gives it a new time. */
     change(number: number, more: Partial<FakePullRequest>) {
       const pull = github.pulls.find((candidate) => candidate.number === number)!
@@ -101,7 +112,7 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
     return issue && toJson(repo, issue)
   }
 
-  const pullToJson = (repo: string, { number, draft, sha }: FakePullRequest) => ({ number, html_url: `https://github.com/${repo}/pull/${number}`, draft, head: { sha } })
+  const pullToJson = (repo: string, { number, draft, sha, head, base }: FakePullRequest) => ({ number, html_url: `https://github.com/${repo}/pull/${number}`, draft, state: 'open', head: { sha, ref: head }, base: { ref: base } })
   const said = (all: object[] = []) => all.map((one, index) => ({ id: index + 1, user: { login: 'maria', type: 'User' }, body: '', html_url: `https://github.com/said/${index + 1}`, ...one }))
   /** One pull request, with what its branch has now. */
   const onePull = (repo: string, pull: FakePullRequest, more: string | undefined) => {
@@ -133,8 +144,13 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
       const pull = github.pulls.find(({ number }) => number === Number(id))
       return pull && onePull(repo, pull, more)
     }
+    if (kind === 'commits' && id === undefined) {
+      const count = url.searchParams.get('per_page') ?? '30'
+      return github.git(repo, 'log', '--format=%H', `-${count}`, url.searchParams.get('sha') ?? 'HEAD').split('\n').map((sha) => ({ sha }))
+    }
+    if (kind === 'check-runs' && more === 'annotations') return Object.values(github.checks).flat().find((check) => check.id === Number(id))?.annotations
     if (kind === 'commits') {
-      const { checks = [], statuses = [] } = github.pulls.find(({ sha }) => sha === id) ?? {}
+      const { checks = github.checks[id ?? ''] ?? [], statuses = [] } = github.pulls.find(({ sha }) => sha === id) ?? {}
       return more === 'status' ? { statuses } : { total_count: checks.length, check_runs: checks }
     }
     if (kind === 'issues' && more === 'comments') return said(github.pulls.find(({ number }) => number === Number(id))?.comments)
@@ -219,6 +235,12 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
       res.writeHead(status, { 'content-type': 'application/json', ...headers }).end(typeof body === 'string' ? body : JSON.stringify(body))
     if (github.broken) return void send(github.broken.status, github.broken.body ?? { message: 'broken' }, github.broken.headers)
     if (req.headers.authorization !== `Bearer ${github.token}`) return void send(401, { message: 'Bad credentials' })
+    const job = /\/actions\/jobs\/(\d+)\/logs$/.exec(url.pathname)?.[1]
+    if (job !== undefined) {
+      const log = github.logs[Number(job)]
+      if (log === undefined) return void send(410, { message: 'Gone' })
+      return void res.writeHead(200, { 'content-type': 'text/plain' }).end(log)
+    }
     if (req.method !== 'GET') github.written.push(`${req.method} ${decodeURIComponent(url.pathname)}`)
     if (req.method === 'POST' && url.pathname.endsWith('/pulls')) {
       const { status, body } = await open(url.pathname.split('/').slice(2, 4).join('/'), req)
