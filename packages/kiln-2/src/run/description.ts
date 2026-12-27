@@ -1,5 +1,5 @@
 import type { Group } from '../factory/types.js'
-import { nameLabel, type HistoryEntry, type Task } from '../task.js'
+import { checkLabel, checksOf, nameLabel, type HistoryEntry, type Task } from '../task.js'
 import { newest } from './prompt.js'
 import type { PullRequestText } from './pull-request.js'
 
@@ -15,7 +15,7 @@ export function describePullRequest(task: Task, workflow: Group, history: Histor
   const outputs = newest(history).flatMap((entry) => (entry.type === 'visit.finished' ? [entry] : []))
   const summary = outputs.pop()
   // First, so no text of an agent can swallow it.
-  let body = [linkTo(task), summary && show(summary.output)].filter(Boolean).join('\n\n')
+  let body = [linkTo(task), summary && show(summary.output), describeChecks(history)].filter(Boolean).join('\n\n')
   for (const { visit, output } of outputs) {
     const section = `\n\n<details>\n<summary>${stageName(workflow, visit)}</summary>\n\n${show(output)}\n\n</details>`
     if (body.length + section.length > BODY_LENGTH) {
@@ -27,6 +27,13 @@ export function describePullRequest(task: Task, workflow: Group, history: Histor
   const files = history.flatMap((entry) => (entry.type === 'visit.finished' ? (entry.files ?? []) : []))
   if (files.length > 0) body += `\n\nKiln has ${files.length === 1 ? '1 file' : `${files.length} files`} from this task, such as screenshots, on its task page.`
   return { title: task.title, body }
+}
+
+function describeChecks(history: HistoryEntry[]): string | undefined {
+  const checks = checksOf(history)
+  if (!checks) return undefined
+  if (!checks.results) return '**Checks:** Kiln ran none on this change.'
+  return `**Checks**, run by Kiln on a fresh copy:\n\n${checks.results.map((result) => bullet(`\`${result.command}\` ${checkLabel(result)}`)).join('\n')}`
 }
 
 /** GitHub shows the pull request on an issue that it closes. */

@@ -81,6 +81,8 @@ export interface WorkStage extends StageBase {
   skills: Skill[]
   /** How many questions its agents may ask in one task. */
   maxQuestions: number
+  /** The repository's checks may fail after this stage. */
+  skipsChecks?: boolean
 }
 
 export interface GroupStage extends StageBase {

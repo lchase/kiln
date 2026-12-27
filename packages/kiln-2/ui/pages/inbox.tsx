@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { needsHelp, needsYou, type TaskSummary } from '../../src/task.js'
 import { AnswerForm } from '@/components/answer-form'
+import { ChecksForApproval } from '@/components/checks'
 import { HelpForm } from '@/components/help-form'
 import { PageHeader } from '@/components/page-header'
 import { ReplyForm } from '@/components/reply-form'
@@ -123,6 +124,7 @@ function Question({ task, now, onAnswered }: { task: TaskSummary; now: Date; onA
               <StageOutput key={output.name} {...output} />
             ))}
             <StageFiles taskId={task.id} history={data.history} visit={approval.about} />
+            <ChecksForApproval history={data.history} />
             <AnswerForm key={approval.visit} taskId={task.id} approval={approval.visit} onAnswered={onAnswered} />
           </>
         ) : asked ? (

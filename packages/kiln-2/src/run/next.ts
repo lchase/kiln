@@ -1,6 +1,6 @@
 import type { Group, Route, Stage, WorkStage } from '../factory/types.js'
 import type { Rule, RuleValue } from '../factory/rules.js'
-import type { HistoryEntry } from '../store.js'
+import { checkLabel, type HistoryEntry } from '../store.js'
 import { missingIn } from './facts.js'
 import { failureId } from './same-failure.js'
 
@@ -15,7 +15,7 @@ export interface Approval {
 
 /** Why work goes back to a stage. */
 export interface SentBack {
-  /** The visit that sent it. */
+  /** The visit that sent it, or Kiln's own checks. */
   from: string
   /** The route's own words, or yours. */
   reason: string
@@ -44,10 +44,14 @@ export type WorkStep =
   /** Started and not finished: running, or cut off when Kiln stopped. */
   | ({ type: 'running'; runId: string } & Work)
 
+/** Kiln runs the repository's checks on what this visit left. Without `runId`, they haven't started. */
+export type CheckStep = { type: 'check'; visit: string; runId?: string }
+
 export type NextStep =
   | WorkStep
-  /** Waits until you have it done again. */
-  | { type: 'failed'; visit: string; reason: string }
+  | CheckStep
+  /** Waits until you have it done again. `ofChecks` when only the checks are to be done again. */
+  | { type: 'failed'; visit: string; reason: string; ofChecks?: true }
   /** An agent asked you something. */
   | { type: 'asking'; visit: string; question: string }
   /** The ticket lacks something. `opened` is false until this is in the history. */
@@ -61,18 +65,23 @@ export type NextStep =
 /**
  * Works out what comes next, which is one step except inside a parallel group, by replaying a task's history over its workflow.
  * The same history always gives the same answer, and nothing else is
- * remembered, so a restart needs no recovery of its own.
+ * remembered, so a restart needs no recovery of its own. `hasChecks` when the repository names commands that check it.
  */
-export function nextSteps(workflow: Group, history: HistoryEntry[]): NextStep[] {
-  const steps = walk(workflow, '', 1, history, {})
+export function nextSteps(workflow: Group, history: HistoryEntry[], hasChecks = false): NextStep[] {
+  const steps = walk(workflow, '', 1, history, {}, hasChecks)
   return steps.length > 0 ? steps : [{ type: 'done' }]
 }
 
 /** The one that matters most. What waits for you can wait until the agents next to it are done. */
-export function nextStep(workflow: Group, history: HistoryEntry[]): NextStep {
-  const steps = nextSteps(workflow, history)
+export function nextStep(workflow: Group, history: HistoryEntry[], hasChecks = false): NextStep {
+  const steps = nextSteps(workflow, history, hasChecks)
   return steps.find(isWork) ?? steps.find(({ type }) => type === 'failed') ?? steps[0]!
 }
+
+/** Who sends work back when the repository's own commands fail. */
+const CHECKS = "Kiln's own run of the checks"
+/** How often in a row the same stage may be sent back for them. */
+const MAX_CHECK_ROUNDS = 3
 
 export const isWork = (step: NextStep): step is WorkStep => step.type === 'start' || step.type === 'running'
 
@@ -80,17 +89,19 @@ export const isWork = (step: NextStep): step is WorkStep => step.type === 'start
 type Outputs = Record<string, unknown>
 
 /** Follows one visit to a group. Empty when it has reached the group's end. */
-function walk(group: Group, prefix: string, round: number, history: HistoryEntry[], entered: Arrival): NextStep[] {
+function walk(group: Group, prefix: string, round: number, history: HistoryEntry[], entered: Arrival, hasChecks: boolean): NextStep[] {
   if (group.parallel) {
     // Each stage goes its own way, as if it were alone in the group.
     return group.stages.flatMap((stage) => {
       const alone: Group = { ...group, parallel: false, start: [{ to: stage.name, otherwise: false }], stages: [{ ...stage, to: [{ to: 'end', otherwise: false }] }] }
-      return walk(alone, prefix, round, history, entered).map((step) => (isWork(step) ? { ...step, aside: true as const } : step))
+      return walk(alone, prefix, round, history, entered, false).map((step) => (isWork(step) ? { ...step, aside: true as const } : step))
     })
   }
   // Both start from zero on every visit to the group.
   const visits = new Map<string, number>()
   const taken: Taken = new Map()
+  /** How often in a row each stage left work that fails the checks. */
+  const failing = new Map<string, Failing>()
   const order = stagesInOrder(group).map(({ name }) => name)
   let arrival = entered
 
@@ -107,7 +118,7 @@ function walk(group: Group, prefix: string, round: number, history: HistoryEntry
     visits.set(stage.name, count)
     const visit = `${prefix}${stage.name}#${count}`
 
-    const working = visitStage(stage, visit, count, history, arrival)
+    const working = visitStage(stage, visit, count, history, arrival, hasChecks)
     if (working.length > 0) return working
     from = visit
 
@@ -126,13 +137,41 @@ function walk(group: Group, prefix: string, round: number, history: HistoryEntry
     }
     const retried = history.find((entry) => entry.type === 'retried' && entry.visit === visit)
     if (retried?.type === 'retried') {
-      const failure = failureOf(visit, history)
+      const failure = failureOf(visit, history) ?? checkFailure(visit, history)
       // What it was sent back for still has to be fixed.
       arrival = { sentBack: arrival.sentBack, retryOf: { visit, reason: failure }, note: retried.note }
       next = { to: stage.name }
       continue
     }
+    const isFix = arrival.sentBack?.from === CHECKS
     arrival = {}
+
+    if (hasChecks && stage.kind === 'work' && !stage.skipsChecks && (isFix || hasCommit(visit, history))) {
+      const step = checkStep(visit, history)
+      if (step) return [step]
+      const failure = checkFailure(visit, history)
+      if (failure === undefined) failing.delete(stage.name)
+      else {
+        const { rounds: before, allowed, free, last } = failing.get(stage.name) ?? { rounds: 0, allowed: MAX_CHECK_ROUNDS, free: 0 }
+        const added = roundsAdded(visit, history)
+        const id = failureId({ failure }, ['exitCode'])
+        if (!added && before >= allowed) {
+          return [{ type: 'stuck', visit, atLimit: true, reason: `The checks still fail after "${stage.name}" was sent back ${before} times, which is the limit. ${failure}` }]
+        }
+        if (!added && free === 0 && id !== undefined && id === last) {
+          return [{ type: 'stuck', visit, atLimit: true, reason: `The checks fail in exactly the same way after "${stage.name}" worked on it, so another round may not help. ${failure}` }]
+        }
+        failing.set(stage.name, {
+          rounds: before + 1,
+          allowed: added ? Math.max(allowed, before + added.rounds) : allowed,
+          free: added ? added.rounds - 1 : Math.max(0, free - 1),
+          last: id,
+        })
+        arrival = { sentBack: { from: CHECKS, reason: failure }, note: added?.note }
+        next = { to: stage.name }
+        continue
+      }
+    }
 
     const outputs = outputsOf(visit, history)
     const missing = stage.kind === 'work' ? missingIn(stage, outputs) : []
@@ -174,8 +213,8 @@ function walk(group: Group, prefix: string, round: number, history: HistoryEntry
 }
 
 /** What is left to do inside this visit, before its approvals. */
-function visitStage(stage: Stage, visit: string, count: number, history: HistoryEntry[], arrival: Arrival): NextStep[] {
-  if (stage.kind === 'group') return walk(stage.group, `${visit}/`, count, history, arrival)
+function visitStage(stage: Stage, visit: string, count: number, history: HistoryEntry[], arrival: Arrival, hasChecks: boolean): NextStep[] {
+  if (stage.kind === 'group') return walk(stage.group, `${visit}/`, count, history, arrival, hasChecks)
   if (stage.kind !== 'work') throw new Error(`Kiln can't run the stage "${stage.name}" yet`)
 
   const at = history.findIndex((entry) => entry.type === 'visit.started' && entry.visit === visit)
@@ -189,6 +228,35 @@ function visitStage(stage: Stage, visit: string, count: number, history: History
   if (reason !== undefined) return [{ type: 'failed', visit, reason }]
   return [{ type: 'running', visit, stage, ...arrival, note, runId: started.runId }]
 }
+
+interface Failing {
+  rounds: number
+  allowed: number
+  /** The rounds you allowed although the failure may stay the same. */
+  free: number
+  last?: string
+}
+
+/** What is left to do for the checks on this visit. Undefined once they have a result. */
+function checkStep(visit: string, history: HistoryEntry[]): NextStep | undefined {
+  const last = history.findLast((entry) => (entry.type === 'checks.started' || entry.type === 'checks.finished' || entry.type === 'checks.failed') && entry.visit === visit)
+  if (last?.type === 'checks.finished') return undefined
+  if (last?.type === 'checks.started') return { type: 'check', visit, runId: last.runId }
+  if (last?.type !== 'checks.failed') return { type: 'check', visit }
+  const isRetried = history.slice(history.indexOf(last)).some((entry) => entry.type === 'retried')
+  return isRetried ? { type: 'check', visit } : { type: 'failed', visit, reason: last.reason, ofChecks: true }
+}
+
+/** What the agent has to know about the checks that failed. Undefined when none did. */
+function checkFailure(visit: string, history: HistoryEntry[]): string | undefined {
+  const finished = history.findLast((entry) => entry.type === 'checks.finished' && entry.visit === visit)
+  const failed = finished?.type === 'checks.finished' ? finished.results.filter(({ exitCode }) => exitCode !== 0) : []
+  if (failed.length === 0) return undefined
+  return failed.map((result) => `\`${result.command}\` ${checkLabel(result)}:\n\n${result.output}`).join('\n\n')
+}
+
+const hasCommit = (visit: string, history: HistoryEntry[]) =>
+  history.some((entry) => entry.type === 'visit.finished' && entry.visit === visit && entry.commit !== undefined)
 
 /** Notes you gave when the task failed between visits. They are for the next one. */
 function looseNotes(history: HistoryEntry[]): string[] {

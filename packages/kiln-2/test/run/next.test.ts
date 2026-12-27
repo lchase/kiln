@@ -271,3 +271,29 @@ it('lists stages as work moves through them, without going back', () => {
   const flow = workflow('b', work('d', to('end')), work('c', [when('b', 'x.y == 1', 1), when('end', 'x.y == 2'), otherwise('d')]), work('b', to('c')))
   expect(stagesInOrder(flow).map(({ name }) => name)).toEqual(['b', 'c', 'd'])
 })
+
+describe("the repository's own checks", () => {
+  const flow = workflow('build', work('build', to('end'), [gate('ok')]))
+  const log = (...events: object[]) => events.map((event, index) => ({ position: index + 1, taskId: 1, at: '', ...event }) as HistoryEntry)
+  const built = [{ type: 'visit.started', visit: 'build#1', runId: 'a' }, { type: 'visit.finished', visit: 'build#1', output: {}, commit: 'c1' }]
+  const next = (...events: object[]) => nextStep(flow, log(...built, ...events), true)
+  const failed = { type: 'checks.failed', visit: 'build#1', reason: 'No sandbox.' }
+
+  it('come before the approval, and only for a repository that has some', () => {
+    expect(next()).toEqual({ type: 'check', visit: 'build#1' })
+    expect(next({ type: 'checks.started', visit: 'build#1', runId: 'x' })).toEqual({ type: 'check', visit: 'build#1', runId: 'x' })
+    expect(nextStep(flow, log(...built))).toMatchObject({ type: 'waiting' })
+  })
+
+  it('are done again alone when they could not be run', () => {
+    expect(next(failed)).toEqual({ type: 'failed', visit: 'build#1', reason: 'No sandbox.', ofChecks: true })
+    expect(next(failed, { type: 'retried', by: 'me' })).toEqual({ type: 'check', visit: 'build#1' })
+  })
+
+  it('look again after a fix that changed nothing', () => {
+    const results = [{ command: 'npm test', exitCode: 1, output: 'no' }]
+    const again = [{ type: 'checks.finished', visit: 'build#1', results }, { type: 'visit.started', visit: 'build#2', runId: 'b' }, { type: 'visit.finished', visit: 'build#2', output: {} }]
+    expect(next(...again)).toEqual({ type: 'check', visit: 'build#2' })
+    expect(next(...again, { type: 'checks.finished', visit: 'build#2', results })).toMatchObject({ type: 'stuck', visit: 'build#2', atLimit: true })
+  })
+})

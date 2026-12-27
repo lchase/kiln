@@ -46,7 +46,7 @@ export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, histor
     repository?.setup &&
       `## Setup\n\nKiln already ran these commands in this folder. Run them again only when your changes call for it, such as a new dependency:\n\n${commandList(repository.setup)}`,
     repository?.checks &&
-      `## What shows that the work is right\n\nThese commands check this repository. If you change files, they must all pass before you finish:\n\n${commandList(repository.checks)}`,
+      `## What shows that the work is right\n\nThese commands check this repository. If you change files, they must all pass before you finish${stage.skipsChecks ? ', except where your stage says otherwise' : '. Kiln then runs them itself on a fresh copy, and sends the work back when one fails'}:\n\n${commandList(repository.checks)}`,
     stage.skills.length > 0 &&
       `## Skills\n\nYou can use ${stage.skills.map(({ name }) => `\`${SKILLS}:${name}\``).join(', ')}. When something here names one of them without \`${SKILLS}:\`, it means the same one. ` +
         `If a skill tells you to use another one that isn't in this list, go on without it.`,

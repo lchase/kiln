@@ -1,6 +1,6 @@
 // How tasks read on the page. No React in here, so tests can call it directly.
 import {
-  ANSWERED, nameLabel, needsYou, type HistoryEntry, type SourceStatus, type StageFile, type StageSummary, type Task, type TaskDetails, type TaskState, type TaskSummary,
+  ANSWERED, checkLabel, nameLabel, needsYou, type HistoryEntry, type SourceStatus, type StageFile, type StageSummary, type Task, type TaskDetails, type TaskState, type TaskSummary,
   type Usage,
 } from '../../src/task.js'
 
@@ -291,7 +291,9 @@ export function stepToShow(steps: PathStep[], details: TaskDetails): PathStep | 
 
 /** What happened during one step, apart from its start, its end and what it produced. */
 export const eventsOf = (history: HistoryEntry[], key: string): HistoryEntry[] =>
-  history.filter((entry) => 'visit' in entry && entry.visit === key && entry.type !== 'visit.started' && entry.type !== 'visit.finished')
+  history.filter((entry) => 'visit' in entry && entry.visit === key && !SHOWN_ELSEWHERE.includes(entry.type))
+
+const SHOWN_ELSEWHERE: HistoryEntry['type'][] = ['visit.started', 'visit.finished', 'checks.started', 'checks.finished']
 
 export const TABS = ['stages', 'ticket', 'history', 'details'] as const
 export type Tab = (typeof TABS)[number]
@@ -312,7 +314,14 @@ function stageStep(stage: StageSummary, visit: string, history: HistoryEntry[], 
     return { ...step, detail: 'waits for a better ticket', state: task.state === 'waiting' ? 'now' : 'failed' }
   }
   const took = (until: number) => `${stage.worker} · ${durationLabel(until - Date.parse(started.at))}`
-  if (ended) return { ...step, detail: took(Date.parse(ended.at)), state: ended.type === 'visit.finished' ? 'done' : 'failed' }
+  if (ended?.type === 'visit.finished') {
+    const detail = took(Date.parse(ended.at))
+    const checked = history.findLast((e) => (e.type === 'checks.started' || e.type === 'checks.finished' || e.type === 'checks.failed') && e.visit === visit)
+    if (checked?.type === 'checks.started' && task.state === 'running') return { ...step, detail: `${detail} · being checked`, state: 'now' }
+    if (checked?.type === 'checks.finished' && checked.results.some(({ exitCode }) => exitCode !== 0)) return { ...step, detail: `${detail} · checks failed`, state: 'failed' }
+    return { ...step, detail, state: 'done' }
+  }
+  if (ended) return { ...step, detail: took(Date.parse(ended.at)), state: 'failed' }
   if (history.some((e) => e.type === 'question.asked' && e.visit === visit)) {
     const isAnswered = history.some((e) => e.type === 'question.answered' && e.visit === visit)
     if (isAnswered) return { ...step, detail: `${stage.worker} · asked you`, state: 'done' }
@@ -363,6 +372,15 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
       return { who: visitLabel(entry.visit), text: `Asked: ${entry.question}` }
     case 'approval.answered':
       return { who: entry.by, text: `${capitalize(ANSWERED[entry.answer])}.${entry.note ? ` ${entry.note}` : ''}` }
+    case 'checks.started':
+      return { who: 'Kiln', text: `Runs the repository's checks on what ${visitLabel(entry.visit)} changed.` }
+    case 'checks.finished': {
+      const failed = entry.results.filter(({ exitCode }) => exitCode !== 0)
+      if (failed.length === 0) return { who: 'Kiln', text: `All checks passed: ${entry.results.map(({ command }) => command).join(', ')}.` }
+      return { who: 'Kiln', text: `Checks failed. ${failed.map((result) => `${result.command} ${checkLabel(result)}`).join(', ')}.` }
+    }
+    case 'checks.failed':
+      return { who: 'Kiln', text: `Couldn't run the checks. ${entry.reason}` }
     case 'retried':
       return { who: entry.by, text: `${entry.visit ? `Had ${visitLabel(entry.visit)} done again` : 'Tried again'}.${entry.note ? ` ${entry.note}` : ''}` }
     case 'rounds.added':

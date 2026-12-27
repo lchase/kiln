@@ -74,6 +74,12 @@ const MIGRATIONS = [
   `
   ALTER TABLE tasks ADD COLUMN pull_request TEXT;
   `,
+  // Checks that couldn't be run are done again on the same visit.
+  `
+  DROP INDEX history_once_per_visit;
+  CREATE UNIQUE INDEX history_once_per_visit ON history (task_id, visit, type)
+    WHERE visit IS NOT NULL AND type NOT IN ('checks.started', 'checks.failed');
+  `,
 ]
 
 /** What a task's source should be told. A task that ended without a result takes its last status back. */

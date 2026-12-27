@@ -20,6 +20,7 @@ interface StageKeys {
   skills?: string[]
   files?: string
   maxQuestions?: number
+  runChecks?: boolean
 }
 
 const END = 'end'
@@ -188,7 +189,7 @@ class BlueprintReader {
     if (ticket) checks.push({ kind: 'quoted', field: ticket.criteria })
     // What a ticket lacks comes to you as a list, not as one question after the other.
     const maxQuestions = kiln?.maxQuestions ?? (ticket ? 0 : MAX_QUESTIONS)
-    return { ...base, kind: 'work', worker, prompt, artifacts, checks, ticket, files: kiln?.files, lead, skills, maxQuestions, to: routes() }
+    return { ...base, kind: 'work', worker, prompt, artifacts, checks, ticket, files: kiln?.files, lead, skills, maxQuestions, skipsChecks: kiln?.runChecks === false || undefined, to: routes() }
   }
 
   #routes(raw: RawEdges, at: Path, siblings: string[], canEnd: boolean, outputs: Map<string, JsonSchema[]>): Route[] {

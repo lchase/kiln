@@ -69,6 +69,7 @@ Kiln adds these keys under `x-kiln`, so the file still passes the spec's own sch
 | `skills`    | A stage            | The other skills that its agents can use. Without it, all that its worker has                     |
 | `files`     | A stage            | Which files it hands over, such as screenshots, in words for its agent. Without it, none          |
 | `ticket`    | A stage            | Makes it check the ticket before work starts. See below                                           |
+| `runChecks` | A stage            | `false` leaves out [the repository's checks](#what-each-repository-needs) after this stage        |
 | `checks`    | A stage            | Claims in its answer that Kiln looks into itself. See below                                       |
 | `maxQuestions` | A stage         | How many questions its agents may ask you in one task. 3 without it, and 0 for none               |
 
@@ -96,11 +97,19 @@ repositories:
 | `checkpoint` | The shuru checkpoint that its agents start from, with its languages and tools. Used instead of the one in `config.json` |
 | `allow` | The websites that its agents and commands may reach, together with those in `config.json`. Put a website there only when every repository needs it |
 | `setup` | Commands that prepare a fresh copy of the files, such as `npm ci` |
-| `checks` | Commands that show whether the work is right. Every agent is told to have them pass |
+| `checks` | Commands that show whether the work is right. Every agent is told to have them pass, and then Kiln finds out itself |
 
 Kiln runs the `setup` commands itself, in the sandbox and without your Claude token, before the first agent works on a copy of
 the files. If one fails, the stage fails with its output, and no agent starts. Choose commands that change no file that git
 tracks, or the change becomes part of the work. `npm ci` is one, `npm install` isn't.
+
+After each stage that changed files, Kiln makes a fresh copy of the commit, runs `setup` and then every check in the sandbox,
+and goes by their exit codes. When one fails, the same stage does its work again and gets the output. After three times in a
+row, or when the checks fail in exactly the same way twice, the task stops as stuck. A command that takes more than 20 minutes
+is stopped and counts as failed. The approval and the pull request show how each check went. Without `checks`, they say that
+the change is unchecked.
+
+A stage that writes the tests first leaves the checks failing. Give it `x-kiln: { runChecks: false }`.
 
 All of it is optional. It is in the factory, not in the repository, so an agent can't give itself more websites or change its
 own checks. A task keeps the settings it started with. `kiln2 check` shows them, and `kiln2 setup` looks for every checkpoint.

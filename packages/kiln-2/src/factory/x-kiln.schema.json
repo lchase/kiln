@@ -65,6 +65,10 @@
       "additionalProperties": false,
       "minProperties": 1,
       "properties": {
+        "runChecks": {
+          "description": "False when the repository's checks may fail after this stage, such as one that writes the tests first.",
+          "type": "boolean"
+        },
         "maxQuestions": {
           "description": "How many questions the stage's agents may ask you in one task. 0 for none.",
           "type": "integer",
