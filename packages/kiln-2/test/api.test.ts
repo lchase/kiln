@@ -72,6 +72,30 @@ describe('/api/tasks', () => {
     expect(kiln.store.get(2)).toMatchObject({ state: 'waiting', reason: 'Is this plan right?' })
   })
 
+  it('saves a folder of tickets as a plan, starts nothing, and removes it', async () => {
+    const plans = async (target = '', body?: unknown) => {
+      const init = body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }
+      const res = await fetch(`${server.url}/api/plans${target}`, init)
+      return { status: res.status, body: (await res.json()) as Record<string, any> }
+    }
+    const files = [{ name: '02-b.md', text: 'Blocked by: 01, #5' }, { name: '01-a.md', text: '# First' }]
+    kiln.store.add({ source: 'github', dedupeKey: `github:${REPO}#5`, repo: REPO, title: 'An issue', text: '', workflow: 'w', blockedBy: ['github:x/y#1'] })
+    expect(await plans('', { repo: REPO, folder: 'export', files })).toMatchObject({ status: 201, body: { result: 'added', plan: { id: 1, title: 'Export' } } })
+    expect(await plans('', { repo: REPO, folder: 'export', files })).toMatchObject({ status: 200, body: { result: 'already added' } })
+    expect((await plans()).body.plans).toMatchObject([{ id: 1, title: 'Export', repo: REPO, tickets: 2 }])
+    const { plan, tasks } = (await plans('/1')).body
+    expect(plan.tickets[1].blockedBy).toEqual([plan.tickets[0].key, `github:${REPO}#5`])
+    expect(tasks).toEqual({ [`github:${REPO}#5`]: { id: 1, title: 'An issue', state: 'blocked' } })
+    expect(kiln.store.list()).toHaveLength(1)
+
+    expect((await plans('', { repo: 'other/repo', folder: 'export', files })).status).toBe(422)
+    expect((await plans('', { repo: REPO, folder: 'export', files: [] })).body.error).toContain('has no tickets')
+    expect((await plans('', { repo: REPO, files })).status).toBe(400)
+    expect((await plans('/2')).status).toBe(404)
+    expect((await plans('/1/remove', {})).status).toBe(200)
+    expect((await plans()).body.plans).toEqual([])
+  })
+
   it('gives what a task changed, one file at a time', async () => {
     const file = path.join(kiln.factoryDir, 'factory.yaml')
     writeFileSync(file, readFileSync(file, 'utf8').replace('start: { to: plan }', 'start: { to: build }'))

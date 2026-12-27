@@ -21,7 +21,7 @@ stops to ask you where you want a say. In the end it opens a draft pull request,
 | How to describe your workers, stages and approvals | [Factory folders](FACTORY.md) |
 | How to give stages skills | [Skills](FACTORY.md#skills) |
 | What agents can and can't do on your computer | [The sandbox](#the-sandbox) |
-| Where work can come from | [GitHub issues](#taking-in-github-issues), [markdown files](#adding-a-markdown-file) |
+| Where work can come from | [GitHub issues](#taking-in-github-issues), [markdown files](#adding-a-markdown-file), one at a time or [a folder of them](#adding-a-folder-of-tickets) |
 
 ## Running a task
 
@@ -146,6 +146,7 @@ gives the same to a script. With an API key there are no such limits, and nothin
   - *History*: everything that happened, with who did it and when.
   - *Run details*: the models and tool versions that each stage really ran with, how many agents it started itself, the
     branch, and the version of the factory.
+- **A plan's page** shows the tickets of a [folder](#adding-a-folder-of-tickets), what each waits for, and which files were left out.
 - **Sources** shows whether Kiln can read your GitHub issues, and which ones it left out and why.
 
 ### Watching an agent
@@ -197,6 +198,7 @@ Start each with `node packages/kiln-2/dist/cli.js`:
 | `setup` | Says what is missing on this computer for the sandbox, and how to fix it |
 | `check <factory folder>` | Lists a factory's workers, stages, skills and paths, and reports mistakes with their file and line |
 | `add <file.md> [--repo <owner/name>]` | Makes a task from a [markdown file](#adding-a-markdown-file), in the Kiln that is running |
+| `add <folder> [--repo <owner/name>]` | Makes a plan from a [folder of tickets](#adding-a-folder-of-tickets), in the Kiln that is running |
 
 ## Kiln's home folder
 
@@ -205,7 +207,7 @@ Start each with `node packages/kiln-2/dist/cli.js`:
 | In it | What it is |
 | ----- | ---------- |
 | `config.json` | Your [settings](#settings). The only file here that you write |
-| `kiln.db` | All tasks and their history |
+| `kiln.db` | All tasks and their history, and your plans |
 | `factories/` | A copy of each version of your factory, so that a task can finish on the one it started with |
 | `imports/` | Skills from other repositories, by commit |
 | `repos/` | Kiln's own copies of your repositories |
@@ -559,6 +561,26 @@ node packages/kiln-2/dist/cli.js add .scratch/export/issues/01-fix-export.md --r
   name, title or number, such as `01`. Add the first ones first: a file is refused when Kiln has no task for what it names,
   because nothing would tell Kiln when that is done. `#12` and `owner/repo#12` stand for the task of a GitHub issue. "None" is fine.
 - Numbers start again with every set of files, so `01` means a task that isn't over, or else the newest. Write the file name to be sure.
+
+## Adding a folder of tickets
+
+Tickets that belong together, such as those Matt Pocock's `to-tickets` skill writes for one feature, can go in as one *plan*:
+
+```bash
+node packages/kiln-2/dist/cli.js add .scratch/export --repo your-name/your-repo
+```
+
+You can also pick the folder on the New task page. **Kiln can't start a plan yet.** For now it reads the tickets, saves them, and shows on
+the plan's page what each one waits for. The Tasks page lists your plans.
+
+- Kiln reads the markdown files at the top of the folder, and those in a folder named `issues` or `tickets` inside it.
+- A ticket has a number in front of its name, such as `01-set-up.md`, or a "Blocked by" line. Other files, and always `spec.md` and
+  `prd.md`, are left out, and the page names them. The plan gets its name from the spec's title, or else from the folder.
+- The files can be in any order. "Blocked by: 01" always means the file in the same folder, never one of an older set. For something
+  outside it, write the name of the file, its title, or an issue such as `#12`. Kiln needs a task for it.
+- What Kiln can't place is shown on the ticket.
+- Add the folder again after you changed files. Kiln knows the plan by its tickets and takes over what they say now. A ticket is
+  only ever in one plan.
 
 ## When a task waits for another one
 

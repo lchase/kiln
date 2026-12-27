@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
-import { FileTextIcon, PencilIcon } from 'lucide-react'
+import { FileTextIcon, FolderIcon, PencilIcon } from 'lucide-react'
+import { isRead } from '../../src/plan.js'
 import { nameLabel, type FactorySummary, type StageSummary, type Task } from '../../src/task.js'
 import { Loading } from '@/components/loading'
 import { BackLink, PageHeader } from '@/components/page-header'
@@ -11,7 +12,7 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import { addFile, addTask, useFactory } from '@/lib/api'
+import { addFile, addFolder, addTask, useFactory } from '@/lib/api'
 import { Link, navigate } from '@/lib/router'
 
 export function NewTaskPage() {
@@ -48,7 +49,10 @@ export function NewTaskPage() {
                 <PencilIcon aria-hidden /> Write it here
               </TabsTrigger>
               <TabsTrigger value="file">
-                <FileTextIcon aria-hidden /> Add a markdown file
+                <FileTextIcon aria-hidden /> Add a file
+              </TabsTrigger>
+              <TabsTrigger value="folder">
+                <FolderIcon aria-hidden /> Add a folder
               </TabsTrigger>
             </TabsList>
             <TabsContent value="write" forceMount className="data-[state=inactive]:hidden">
@@ -56,6 +60,9 @@ export function NewTaskPage() {
             </TabsContent>
             <TabsContent value="file" forceMount className="data-[state=inactive]:hidden">
               <FileForm factory={factory} />
+            </TabsContent>
+            <TabsContent value="folder" forceMount className="data-[state=inactive]:hidden">
+              <FolderForm factory={factory} />
             </TabsContent>
           </Tabs>
           <NextSteps factory={factory} />
@@ -171,6 +178,61 @@ function FileForm({ factory }: { factory: FactorySummary }) {
             )}
             <Button type="submit" className="self-end" disabled={sending}>
               Add file
+            </Button>
+          </FieldGroup>
+        </form>
+      </CardContent>
+    </Card>
+  )
+}
+
+function FolderForm({ factory }: { factory: FactorySummary }) {
+  const [problem, setProblem] = useState<string>()
+  const [sending, setSending] = useState(false)
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    setSending(true)
+    setProblem(undefined)
+    try {
+      // The browser gives every file with its path, starting with the folder that you picked.
+      const picked = (form.getAll('folder') as File[]).map((file) => ({ file, name: file.webkitRelativePath.replace(/^[^/]*\//, '') }))
+      const files = await Promise.all(picked.filter(({ name }) => isRead(name)).map(async ({ file, name }) => ({ name, text: await file.text() })))
+      const folder = picked[0]?.file.webkitRelativePath.split('/')[0] ?? ''
+      const { plan } = await addFolder(String(form.get('repo')), folder, files)
+      navigate(`/plans/${plan.id}`)
+    } catch (err) {
+      setProblem((err as Error).message)
+      setSending(false)
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Add a folder of tickets</CardTitle>
+        <CardDescription>Kiln reads them together as one plan. Nothing starts yet</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form onSubmit={(event) => void submit(event)}>
+          <FieldGroup>
+            <Field>
+              <FieldLabel htmlFor="folder">Folder</FieldLabel>
+              <Input id="folder" name="folder" type="file" webkitdirectory="" required aria-describedby="folder-help" />
+              <FieldDescription id="folder-help">
+                Such as the one that the to-tickets skill writes. Kiln reads the markdown files at its top, and in a folder named issues or tickets inside it.
+              </FieldDescription>
+            </Field>
+            <RepoField id="folder-repo" factory={factory} />
+            {problem && (
+              <Alert variant="destructive">
+                <AlertTitle>The folder wasn't added</AlertTitle>
+                <AlertDescription>{problem}</AlertDescription>
+              </Alert>
+            )}
+            <Button type="submit" className="self-end" disabled={sending}>
+              Add folder
             </Button>
           </FieldGroup>
         </form>

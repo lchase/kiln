@@ -1,4 +1,5 @@
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
+import type { NewTicketPlan, TicketPlan } from './plan.js'
 import type { Redactor } from './redact.js'
 import { turnOf } from './open-pull-request.js'
 import { isFinal, type HistoryEntry, type HistoryEvent, type NewTask, type PlanLimits, type Progress, type CurrentCheck, type Task, type TaskEvent, type TaskState, type TaskSummary } from './task.js'
@@ -91,6 +92,15 @@ const MIGRATIONS = [
   `
   CREATE TABLE plan_limits (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL) STRICT;
   `,
+  // Tickets that were handed over together.
+  `
+  CREATE TABLE ticket_plans (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    data       TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  ) STRICT;
+  `,
 ]
 
 /** What a task's source should be told. A task that ended without a result takes its last status back. */
@@ -139,6 +149,8 @@ function toEntry(row: Row): HistoryEntry {
     at: row.at,
   } as HistoryEntry
 }
+
+const toPlan = (row: Row): TicketPlan => ({ ...(JSON.parse(row.data as string) as NewTicketPlan), id: row.id as number, createdAt: row.created_at as string, updatedAt: row.updated_at as string })
 
 const isUniqueViolation = (err: unknown) => (err as { errcode?: number }).errcode === 2067
 
@@ -214,6 +226,11 @@ export class TaskStore {
   /** The text without secrets, for what is kept outside the database. */
   clean(text: string): string {
     return this.redactor.text(text)
+  }
+
+  /** The same without secrets, as the database would have it. */
+  cleanAll<T>(value: T): T {
+    return this.redactor.json(value)
   }
 
   /** From now on, keeps track of what this source was told about its unfinished tasks. */
@@ -331,6 +348,33 @@ export class TaskStore {
 
   savePlanLimits(limits: PlanLimits): void {
     this.db.prepare('INSERT INTO plan_limits (id, data) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data').run(JSON.stringify(limits))
+  }
+
+  /** Oldest first. */
+  plans(): TicketPlan[] {
+    return this.db.prepare('SELECT * FROM ticket_plans ORDER BY id').all().map(toPlan)
+  }
+
+  plan(id: number): TicketPlan | undefined {
+    const row = this.db.prepare('SELECT * FROM ticket_plans WHERE id = ?').get(id)
+    return row && toPlan(row)
+  }
+
+  addPlan(plan: NewTicketPlan): TicketPlan {
+    const at = new Date().toISOString()
+    const row = this.db.prepare('INSERT INTO ticket_plans (data, created_at, updated_at) VALUES (?, ?, ?) RETURNING *').get(JSON.stringify(this.redactor.json(plan)), at, at)
+    return toPlan(row!)
+  }
+
+  changePlan(id: number, plan: NewTicketPlan): TicketPlan {
+    const row = this.db.prepare('UPDATE ticket_plans SET data = ?, updated_at = ? WHERE id = ? RETURNING *').get(JSON.stringify(this.redactor.json(plan)), new Date().toISOString(), id)
+    if (!row) throw new Error(`no plan ${id}`)
+    return toPlan(row)
+  }
+
+  /** False when there is none. */
+  removePlan(id: number): boolean {
+    return this.db.prepare('DELETE FROM ticket_plans WHERE id = ?').run(id).changes > 0
   }
 
   private changed(): void {

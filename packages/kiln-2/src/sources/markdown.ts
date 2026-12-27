@@ -22,16 +22,8 @@ export class FileRefusedError extends Error {
  * waits for other work, adding the changed file has it checked again.
  */
 export function addIssueFile(repo: string, file: IssueFile, { store, runner }: { store: TaskStore; runner: TaskRunner }): AddedFile {
-  const name = path.basename(file.name.replaceAll('\\', '/')).trim()
-  if (!/\.(md|markdown)$/i.test(name)) throw new FileRefusedError(`${name || 'It'} isn't a markdown file. Its name must end in .md`)
-  if (file.text.includes('\0')) throw new FileRefusedError(`${name} isn't a text file`)
-  const text = file.text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim()
-  if (text === '') throw new FileRefusedError(`${name} is empty`)
-
   const workflow = runner.factoryFor(repo).name
-  const title = titleOf(name, text)
-  const id = createHash('sha256').update(JSON.stringify([repo, name, title])).digest('hex').slice(0, 12)
-  const dedupeKey = `markdown:${name}#${id}`
+  const { name, title, text, dedupeKey } = readIssueFile(repo, file)
   const before = store.byKey(dedupeKey)
   // Once it has started, what the file says about others no longer counts.
   const blockers = before?.factoryVersion || (before && isFinal(before.state)) ? [] : findBlockers(name, text, dedupeKey, store.list().filter((other) => other.repo === repo && other.id !== before?.id), store)
@@ -46,11 +38,31 @@ export function addIssueFile(repo: string, file: IssueFile, { store, runner }: {
   return { task: store.get(task.id) ?? task, result }
 }
 
+interface ReadFile {
+  name: string
+  title: string
+  text: string
+  dedupeKey: string
+}
+
+/** What a file is as a ticket. */
+export function readIssueFile(repo: string, file: IssueFile): ReadFile {
+  const name = path.basename(file.name.replaceAll('\\', '/')).trim()
+  if (!/\.(md|markdown)$/i.test(name)) throw new FileRefusedError(`${name || 'It'} isn't a markdown file. Its name must end in .md`)
+  if (file.text.includes('\0')) throw new FileRefusedError(`${name} isn't a text file`)
+  const text = file.text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim()
+  if (text === '') throw new FileRefusedError(`${name} is empty`)
+
+  const title = titleOf(name, text)
+  const id = createHash('sha256').update(JSON.stringify([repo, name, title])).digest('hex').slice(0, 12)
+  return { name, title, text, dedupeKey: `markdown:${name}#${id}` }
+}
+
 /** The tasks that the file is blocked by. Throws when Kiln has none for one of them, because nothing could tell it when that is done. */
 function findBlockers(name: string, text: string, dedupeKey: string, others: Task[], store: TaskStore): Blocker[] {
   const found = new Map<string, Blocker>()
   for (const words of blockersInFile(text)) {
-    const parts = words.split(/[,;&]|\band\b/).filter((part) => /\w/.test(part)).map((part) => matches(part, others))
+    const parts = partsOf(words).map((part) => matches(part, others))
     // A title can have a comma of its own.
     const tasks = parts.every((some) => some.length > 0) ? parts : [matches(words, others)]
     if (tasks.length === 0 || tasks.some((some) => some.length === 0)) {
@@ -68,8 +80,11 @@ function findBlockers(name: string, text: string, dedupeKey: string, others: Tas
   return [...found.values()]
 }
 
+/** The names in a list such as `01, 02 and 03`. */
+export const partsOf = (words: string): string[] => words.split(/[,;&]|\band\b/).filter((part) => /\w/.test(part))
+
 /** The tasks that these words can mean: a file by its name, number or title, or a GitHub issue as `#12`. */
-function matches(words: string, tasks: Task[]): Task[] {
+export function matches<T extends Pick<Task, 'source' | 'dedupeKey' | 'title' | 'repo' | 'state'>>(words: string, tasks: T[]): T[] {
   const issue = /^(?:([\w.-]+\/[\w.-]+)?#|https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/)(\d+)$/.exec(words.trim())
   if (issue) {
     const [, short, long, number] = issue
@@ -133,6 +148,9 @@ export function blockersInFile(text: string): string[] {
   }
   return found
 }
+
+/** Whether the file says anything about what comes before it, also when that is "None". */
+export const namesBlockers = (text: string): boolean => withoutCode(text).some((line) => LABEL.test(line))
 
 /** Without list marks, bold marks and the colon after a label. */
 const plain = (text: string) =>
