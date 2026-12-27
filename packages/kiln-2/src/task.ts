@@ -237,3 +237,12 @@ export interface SourceStatus {
   /** Missing when Kiln sends no status back. */
   updates?: StatusUpdatesInfo
 }
+
+/** `filesToChange` and `files_to_change` both read as `Files to change`. */
+export function nameLabel(name: string): string {
+  const words = name
+    .replace(/([a-z\d])([A-Z])(?=[a-z])/g, (_, before: string, after: string) => `${before} ${after.toLowerCase()}`)
+    .replace(/[_-]+/g, ' ')
+    .trim()
+  return words === '' ? name : words.charAt(0).toUpperCase() + words.slice(1)
+}

@@ -1,5 +1,5 @@
 import type { Group } from '../factory/types.js'
-import type { HistoryEntry, Task } from '../task.js'
+import { nameLabel, type HistoryEntry, type Task } from '../task.js'
 import { newest } from './prompt.js'
 import type { PullRequestText } from './pull-request.js'
 
@@ -37,16 +37,30 @@ function linkTo({ source, dedupeKey, url }: Task): string | undefined {
 
 function show(output: Record<string, unknown>): string {
   return Object.entries(output)
-    .map(([name, value]) => {
-      const isText = typeof value === 'string'
-      const text = shorten(isText ? value : JSON.stringify(value, null, 2))
-      if (isText) return calm(text)
-      // A fence ends at the first one that is as long, so it has to be longer than any inside.
-      const fence = '`'.repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map(([ticks]) => ticks.length + 1)))
-      return `**${name}**\n\n${fence}json\n${text}\n${fence}`
-    })
+    .map(([name, value]) => (typeof value === 'string' ? calm(shorten(value)) : `**${calm(nameLabel(name))}**\n\n${shorten(layOut(value))}`))
     .join('\n\n')
 }
+
+/** Any value as nested lists: what is in a list gets a bullet, and what has a name gets that in front. */
+function layOut(value: unknown): string {
+  if (Array.isArray(value)) return value.length === 0 ? 'None' : value.map((item) => bullet(layOut(item))).join('\n')
+  if (typeof value === 'object' && value !== null) {
+    const entries = Object.entries(value)
+    if (entries.length === 0) return 'None'
+    return entries
+      .map(([name, item]) => {
+        const text = layOut(item)
+        const isShort = !text.includes('\n') && !text.startsWith('- ')
+        return bullet(`**${calm(nameLabel(name))}:**${isShort ? ' ' : '\n\n'}${text}`)
+      })
+      .join('\n')
+  }
+  // Before it is indented, because `calm` finds a code block by its first column.
+  return typeof value === 'string' ? calm(value) : String(value)
+}
+
+/** Further lines belong to the bullet only when they are indented as far as its text. */
+const bullet = (text: string) => `- ${text.replace(/\n(?=[^\n])/g, '\n  ')}`
 
 const shorten = (text: string) => (text.length > OUTPUT_LENGTH ? `${text.slice(0, OUTPUT_LENGTH)}\n\n(shortened)` : text)
 

@@ -12,12 +12,12 @@ it('closes the issue, starts with what the last stage wrote, and adds the newest
   const { title, body } = describeIt([
     finished('delivery#1/build#1', { text: 'First try.' }),
     finished('delivery#1/build#2', { text: 'Exports work.' }),
-    finished('delivery#1/test#2', { tests: { failed: 0, output: 'use ``` here' } }),
+    finished('delivery#1/test#2', { tests: { failed: 0, output: 'use this' } }),
     finished('finish#1', { text: 'The export button works again.' }),
   ])
   expect(title).toBe('Fix export')
   expect(body.startsWith('Closes me/app#12\n\nThe export button works again.\n\n<details>\n<summary>build</summary>\n\nExports work.')).toBe(true)
-  expect(body).toContain('<summary>test</summary>\n\n**tests**\n\n````json\n{\n  "failed": 0')
+  expect(body).toContain('<summary>test</summary>\n\n**Tests**\n\n- **Failed:** 0\n- **Output:** use this')
   expect(body).not.toContain('First try.')
 })
 
@@ -44,4 +44,14 @@ it("stays within GitHub's limit", () => {
   expect(body.length).toBeLessThan(65_536)
   expect(body).toContain('(shortened)')
   expect(body).toContain('The rest is too long to show here.')
+})
+
+it('lays a plan out as lists, with the same care for names and numbers in it', () => {
+  const plan = { steps: ['Ask @ann about #7', 'Run:\n\n```sh\nnpm i @types/node\n```'], files_to_change: [], notes: { risk: 'low' } }
+  const { body } = describeIt([finished('delivery#1/build#1', { plan }), finished('finish#1', { text: 'Done.' })])
+  expect(body.replaceAll('\u200B', '')).toContain(
+    '**Plan**\n\n- **Steps:**\n\n  - Ask @ann about #7\n  - Run:\n\n    ```sh\n    npm i @types/node\n    ```\n- **Files to change:** None\n- **Notes:**\n\n  - **Risk:** low',
+  )
+  expect(body).toContain('npm i @types/node')
+  expect(body).not.toMatch(/@ann|#7/)
 })

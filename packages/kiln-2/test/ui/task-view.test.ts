@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { HistoryEntry, StageSummary, Task, TaskSummary } from '../../src/task.js'
-import { costLabel, describeEntry, durationLabel, filesOf, isPicture, listLabel, openApproval, openQuestion, outputsOf, pathOf, pullRequestLabel, sizeLabel, sourceLabel, totals, triesOf, visitLabel, whenLabel, whyClosed, openTicket, ranWith } from '../../ui/lib/task-view.js'
+import type { HistoryEntry, StageSummary, Task, TaskDetails, TaskSummary } from '../../src/task.js'
+import { costLabel, describeEntry, durationLabel, filesOf, isPicture, eventsOf, listLabel, openApproval, openQuestion, outputsOf, pathOf, pullRequestLabel, sizeLabel, sourceLabel, stepToShow, tabIn, totals, triesOf, visitLabel, whenLabel, whyClosed, openTicket, ranWith } from '../../ui/lib/task-view.js'
 
 const NOW = new Date(2026, 11, 23, 14, 30)
 const at = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000).toISOString()
@@ -11,7 +11,7 @@ describe('labels', () => {
     expect(visitLabel('plan#1')).toBe('plan')
     expect(visitLabel('delivery#1/build#2')).toBe('delivery / build, try 2')
     expect(visitLabel('delivery#2/build#1')).toBe('delivery, try 2 / build')
-    expect(visitLabel('plan#1/plan_ok')).toBe('plan / plan_ok')
+    expect(visitLabel('plan#1/plan_ok')).toBe('plan / plan ok')
   })
 
   it('names the source with its key', () => {
@@ -71,14 +71,14 @@ describe('pathOf', () => {
   const finished = entry({ type: 'visit.finished', visit: 'plan#1', output: {} }, -8)
   const opened = entry({ type: 'approval.opened', visit: 'plan#1/plan_ok' }, -8)
   const answered = (answer: string) => entry({ type: 'approval.answered', visit: 'plan#1/plan_ok', answer, by: 'lawrence' })
-  const LATER = ['plan_ok: later, waits for you', 'Build it: later, builder']
+  const LATER = ['Plan ok: later, waits for you', 'Build it: later, builder']
 
   it('follows a task to its end', () => {
-    expect(path('running')).toEqual(['plan: later, planner', ...LATER])
-    expect(path('running', started)).toEqual(['plan: now, planner · 10m 0s, running', ...LATER])
-    expect(path('waiting', started, finished, opened)).toEqual(['plan: done, planner · 2m 0s', 'plan_ok: now, waits for you', LATER[1]])
+    expect(path('running')).toEqual(['Plan: later, planner', ...LATER])
+    expect(path('running', started)).toEqual(['Plan: now, planner · 10m 0s, running', ...LATER])
+    expect(path('waiting', started, finished, opened)).toEqual(['Plan: done, planner · 2m 0s', 'Plan ok: now, waits for you', LATER[1]])
     expect(path('running', started, finished, opened, answered('approve'), entry({ type: 'visit.started', visit: 'build#1' }, -1))).toEqual([
-      'plan: done, planner · 2m 0s', 'plan_ok: done, approved by lawrence', 'Build it: now, builder · 1m 0s, running',
+      'Plan: done, planner · 2m 0s', 'Plan ok: done, approved by lawrence', 'Build it: now, builder · 1m 0s, running',
     ])
   })
 
@@ -91,18 +91,18 @@ describe('pathOf', () => {
     const been = (...visits: string[]) => visits.map((visit) => entry({ type: visit.endsWith('ok') ? 'approval.opened' : 'visit.started', visit }))
     const names = (state: Task['state'], ...visits: string[]) => pathOf({ stages: nested, history: been(...visits), task: { state } as Task }, NOW).map(({ name }) => name)
 
-    expect(names('queued')).toEqual(['build', 'test', 'ok'])
-    expect(names('running', 'delivery#1/build#1', 'delivery#1/test#1', 'delivery#1/build#2')).toEqual(['build', 'test', 'build, try 2', 'test', 'ok'])
-    expect(names('running', 'delivery#1/build#1', 'delivery#1/test#1', 'delivery#1/ok', 'delivery#2/build#1')).toEqual(['build', 'test', 'ok', 'build, try 2', 'test', 'ok'])
-    expect(names('done', 'delivery#1/build#1')).toEqual(['build'])
+    expect(names('queued')).toEqual(['Build', 'Test', 'Ok'])
+    expect(names('running', 'delivery#1/build#1', 'delivery#1/test#1', 'delivery#1/build#2')).toEqual(['Build', 'Test', 'Build, try 2', 'Test', 'Ok'])
+    expect(names('running', 'delivery#1/build#1', 'delivery#1/test#1', 'delivery#1/ok', 'delivery#2/build#1')).toEqual(['Build', 'Test', 'Ok', 'Build, try 2', 'Test', 'Ok'])
+    expect(names('done', 'delivery#1/build#1')).toEqual(['Build'])
   })
 
   it('shows where a task stopped', () => {
-    expect(path('rejected', started, finished, opened, answered('reject'))[1]).toBe('plan_ok: failed, rejected by lawrence')
-    expect(path('cancelled', started)[0]).toBe('plan: failed, planner · stopped')
+    expect(path('rejected', started, finished, opened, answered('reject'))[1]).toBe('Plan ok: failed, rejected by lawrence')
+    expect(path('cancelled', started)[0]).toBe('Plan: failed, planner · stopped')
     expect(path('cancelled', started, finished, opened)[1]).toBe(LATER[0])
-    expect(path('running', started, entry({ type: 'visit.refused', visit: 'plan#1', reason: 'x', output: {} }, -9))[0]).toBe("plan: failed, planner · its answer wasn't true")
-    expect(path('failed', started, entry({ type: 'visit.failed', visit: 'plan#1', reason: 'x' }, -9))[0]).toBe('plan: failed, planner · 1m 0s')
+    expect(path('running', started, entry({ type: 'visit.refused', visit: 'plan#1', reason: 'x', output: {} }, -9))[0]).toBe("Plan: failed, planner · its answer wasn't true")
+    expect(path('failed', started, entry({ type: 'visit.failed', visit: 'plan#1', reason: 'x' }, -9))[0]).toBe('Plan: failed, planner · 1m 0s')
   })
 })
 
@@ -160,7 +160,7 @@ it('describes the history without saying anything twice', () => {
   ].map(describeEntry)
   expect(lines).toEqual([
     { who: 'plan', text: 'Finished. Produced plan.' },
-    { who: 'plan / plan_ok', text: 'Asked: Right?' },
+    { who: 'plan / plan ok', text: 'Asked: Right?' },
     undefined,
     { who: 'lawrence', text: 'Approved. Go.' },
     undefined,
@@ -219,7 +219,7 @@ describe('stages at the same time', () => {
 
   it("aren't shown as still to come when one is done again", () => {
     const steps = pathOf({ stages, history, task: { state: 'running' } as Task }, new Date())
-    expect(steps.map(({ name, state }) => [name, state])).toEqual([['a', 'failed'], ['b', 'done'], ['a, try 2', 'now'], ['finish', 'later']])
+    expect(steps.map(({ name, state }) => [name, state])).toEqual([['A', 'failed'], ['B', 'done'], ['A, try 2', 'now'], ['Finish', 'later']])
   })
 
   it('can each ask something, one after the other', () => {
@@ -248,5 +248,39 @@ describe('ranWith', () => {
 
   it('leaves out visits from before this was recorded', () => {
     expect(ranWith([started('plan#1'), entry({ type: 'visit.finished', visit: 'plan#1', output: {} })])).toEqual([])
+  })
+})
+
+describe('the task page', () => {
+  const stages: StageSummary[] = [
+    { name: 'plan', worker: 'planner', approvals: [{ name: 'ok' }] },
+    { name: 'build', worker: 'builder', approvals: [] },
+  ] as unknown as StageSummary[]
+  const shown = (state: Task['state'], history: HistoryEntry[], more: object = {}) => {
+    const details = { stages, history, task: { state } as Task, ...more } as TaskDetails
+    return stepToShow(pathOf(details, NOW), details)?.key
+  }
+  const started = (visit: string) => entry({ type: 'visit.started', visit, runId: visit })
+  const finished = (visit: string) => entry({ type: 'visit.finished', visit, output: { text: 'x' } })
+  const planned = [started('plan#1'), finished('plan#1'), entry({ type: 'approval.opened', visit: 'plan#1/ok', about: 'plan#1', question: 'Good?' })]
+
+  it('opens at what you are asked to judge, and not at the question', () => {
+    expect(shown('waiting', planned)).toBe('plan#1')
+  })
+
+  it('opens at the last result while the next stage runs, and at the stage that needs help', () => {
+    expect(shown('running', [started('plan#1')])).toBe('plan#1')
+    expect(shown('running', [...planned, started('build#1')])).toBe('plan#1')
+    expect(shown('failed', [...planned, started('build#1'), entry({ type: 'visit.failed', visit: 'build#1', reason: 'No.' })], { help: { visit: 'build#1' } })).toBe('build#1')
+    expect(shown('queued', [])).toBeUndefined()
+  })
+
+  it('keeps with a step only what its state and its results do not say', () => {
+    expect(eventsOf([...planned, entry({ type: 'visit.failed', visit: 'plan#1', reason: 'No.' })], 'plan#1').map(({ type }) => type)).toEqual(['visit.failed'])
+    expect(eventsOf(planned, 'plan#1/ok').map(({ type }) => type)).toEqual(['approval.opened'])
+  })
+
+  it('reads the tab from the address, and falls back to the stages', () => {
+    expect(['?tab=history', '?tab=nonsense', ''].map(tabIn)).toEqual(['history', 'stages', 'stages'])
   })
 })
