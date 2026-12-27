@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { PlusIcon } from 'lucide-react'
 import type { SourceStatus, TaskSummary } from '../../src/task.js'
 import { PageHeader } from '@/components/page-header'
@@ -47,21 +47,21 @@ export function TasksPage({ tasks, sources }: { tasks: TaskSummary[]; sources: S
   )
 }
 
-function Totals({ tasks }: { tasks: TaskSummary[] }) {
+export function Totals({ tasks }: { tasks: TaskSummary[] }) {
   const { running, queued, waiting, usage } = totals(tasks)
-  const tiles = [
-    ['Running', running],
-    ['Queued', queued],
-    ['Waiting on you', waiting],
-    ['Spent so far', costLabel(usage)],
+  const tiles: { label: string; value: ReactNode; className?: string }[] = [
+    { label: 'Running', value: running },
+    { label: 'Queued', value: queued },
+    { label: 'Waiting on you', value: waiting, className: waiting > 0 ? 'text-human' : undefined },
+    { label: 'Spent so far', value: costLabel(usage) },
   ]
   return (
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-      {tiles.map(([label, value]) => (
+      {tiles.map(({ label, value, className }) => (
         <Card key={label} className="gap-1 py-4">
           <CardHeader className="gap-1 px-4">
             <CardDescription>{label}</CardDescription>
-            <CardTitle className={cn('text-2xl tabular-nums', label === 'Waiting on you' && Number(value) > 0 && 'text-human')}>{value}</CardTitle>
+            <CardTitle className={cn('text-2xl tabular-nums', className)}>{value}</CardTitle>
           </CardHeader>
         </Card>
       ))}

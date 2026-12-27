@@ -8,6 +8,9 @@ import { Markdown } from '@/components/markdown'
 import { Badge } from '@/components/ui/badge'
 import { SidebarProvider } from '@/components/ui/sidebar'
 import { ACTORS, stateTone, THREAD_STATES } from '@/lib/task-view'
+import { WaitingLine } from '@/pages/inbox'
+import { Totals } from '@/pages/tasks'
+import type { TaskSummary } from '../../src/task.js'
 
 const UI = path.join(import.meta.dirname, '..', '..', 'ui')
 
@@ -54,4 +57,22 @@ it('puts a small flame beside the product name', () => {
 
 it('shows what an agent wrote as reading text', () => {
   expect(renderToStaticMarkup(<Markdown text="A plan" />)).toContain('text-[15px] leading-6 max-w-[70ch]')
+})
+
+describe('the count of tasks waiting on you', () => {
+  const task = (state: TaskSummary['state']) => ({ state, usage: { tokens: 0 } }) as TaskSummary
+
+  it('is in the human color on Tasks, found by what the tile counts', () => {
+    const page = renderToStaticMarkup(<Totals tasks={[task('waiting'), task('running')]} />)
+    expect(page).toMatch(/text-human[^>]*>1</)
+    expect(page.match(/text-human/g)).toHaveLength(1)
+    expect(renderToStaticMarkup(<Totals tasks={[task('running')]} />)).not.toContain('text-human')
+  })
+
+  it('is the main answer of the Inbox, at the size of a control', () => {
+    const line = renderToStaticMarkup(<WaitingLine count={3} />)
+    expect(line).toMatch(/<span class="[^"]*text-sm[^"]*text-human[^"]*">3 tasks need you<\/span>/)
+    expect(renderToStaticMarkup(<WaitingLine count={1} />)).toContain('1 task needs you')
+    expect(renderToStaticMarkup(<WaitingLine count={0} />)).toBe('Nothing needs you')
+  })
 })

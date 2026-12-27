@@ -23,6 +23,12 @@ import { Link } from '@/lib/router'
 import { openApproval, openQuestion, openTicket, outputsOf, reasonParts, sourceLabel, stateLabel, waitLabel, whyClosed } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
 
+/** The page's answer: how many tasks need you. It is the size of a control, not of the metadata around it. */
+export function WaitingLine({ count }: { count: number }) {
+  if (count === 0) return 'Nothing needs you'
+  return <span className="text-sm font-medium text-human">{`${count} ${count === 1 ? 'task needs' : 'tasks need'} you`}</span>
+}
+
 /** Everything that waits for you, the longest wait first, with one of them open. */
 export function InboxPage({ tasks }: { tasks: TaskSummary[] }) {
   const now = useNow(10_000)
@@ -52,7 +58,7 @@ export function InboxPage({ tasks }: { tasks: TaskSummary[] }) {
   return (
     <>
       <PageHeader title="Inbox">
-        {waiting.length === 0 ? 'Nothing needs you' : <span className="text-human">{`${waiting.length} ${waiting.length === 1 ? 'task needs' : 'tasks need'} you`}</span>}
+        <WaitingLine count={waiting.length} />
       </PageHeader>
       {!open && (
         <Empty className="border">
