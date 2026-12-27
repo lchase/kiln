@@ -31,7 +31,7 @@ export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, histor
     `## Your stage: ${stage.displayName ?? stage.name}\n\n${stage.prompt}`,
     stage.inputs && `## What you are given\n\n${stage.inputs}`,
     `## The task: ${task.title}\n\n${task.text}`,
-    open && whyRound(failing, open.commit),
+    open && (open.update ? whatMerged(open.update, history) : whyRound(failing, open.commit)),
     open?.comments && talk(open.comments, history, open.needsApproval),
     sentBack &&
       `## Why this comes back to you\n\nThis work was done before, and ${sentBack.from} sent it back: ${sentBack.reason}\n\n` +
@@ -104,6 +104,20 @@ function whyRound(failing: PullRequestCheck[], start: string): string {
   }
   if (onMain.length > 0) parts.push(`These fail on the main branch too, so this change isn't the reason. Leave them alone: ${onMain.map(({ name }) => inOneLine(name)).join(', ')}.`)
   return parts.join('\n\n')
+}
+
+/** What the main branch brought in, for every stage of a round that has to fit the pull request to it. */
+function whatMerged(why: 'conflicts' | 'behind', history: HistoryEntry[]): string {
+  const merged = history.findLast((entry) => entry.type === 'main.merged')
+  if (merged?.type !== 'main.merged') return ''
+  const { branch, commit, conflicts } = merged
+  return [
+    `## The main branch was merged into the pull request`,
+    `This work was finished, and its pull request is open on GitHub. Kiln merged \`${branch}\` into it, because ${why === 'conflicts' ? 'the two conflict' : 'the repository wants it up to date before a merge'}. ` +
+      `The task now is to make both changes work together, in the smallest way that is right. Keep what each side wanted. Everything else stays as it is.`,
+    conflicts ? `These files conflicted:\n\n${conflicts.map((name) => `- ${name}`).join('\n')}` : `Nothing conflicted, but the repository's checks failed after it.`,
+    `\`git diff ${commit}\` shows what was changed since the merge, except new files.`,
+  ].join('\n\n')
 }
 
 /** The comments that a round answers, and what was answered before. */

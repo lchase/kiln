@@ -44,6 +44,9 @@ export interface FakePullRequest {
   checks?: FakeCheck[]
   statuses?: { context: string; state: string }[]
   author?: string
+  mergeable?: boolean | null
+  mergeState?: string
+  reviewDecision?: string
   /** The first comments of the threads that are resolved. */
   resolved?: number[]
 }
@@ -119,7 +122,7 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
     return issue && toJson(repo, issue)
   }
 
-  const pullToJson = (repo: string, { number, draft, sha, head, base }: FakePullRequest) => ({ number, node_id: `PR_${number}`, html_url: `https://github.com/${repo}/pull/${number}`, draft, state: 'open', head: { sha, ref: head }, base: { ref: base } })
+  const pullToJson = (repo: string, { number, draft, sha, head, base }: FakePullRequest) => ({ number, node_id: `PR_${number}`, html_url: `https://github.com/${repo}/pull/${number}`, draft, state: 'open', head: { sha, ref: head }, base: { ref: base, repo: { default_branch: 'trunk' } } })
   const said = (all: object[] = []) => all.map((one, index) => ({ id: index + 1, user: { login: 'maria', type: 'User' }, body: '', html_url: `https://github.com/said/${index + 1}`, ...one }))
   /** One pull request, with what its branch has now. */
   const onePull = (repo: string, pull: FakePullRequest, more: string | undefined) => {
@@ -130,7 +133,7 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
       pull.sha = github.git(repo, 'rev-parse', `refs/heads/${pull.head}`)
       github.git(repo, 'update-ref', `refs/pull/${pull.number}/head`, pull.sha)
     }
-    return { ...pullToJson(repo, pull), state, merged, user: { login: pull.author ?? 'lawrence', type: 'User' }, updated_at: updatedAt, merged_by: merged ? { login: 'maria' } : null, merge_commit_sha: merged ? 'f'.repeat(40) : null }
+    return { ...pullToJson(repo, pull), state, merged, mergeable: pull.mergeable ?? null, mergeable_state: pull.mergeState ?? 'unknown', user: { login: pull.author ?? 'lawrence', type: 'User' }, updated_at: updatedAt, merged_by: merged ? { login: 'maria' } : null, merge_commit_sha: merged ? 'f'.repeat(40) : null }
   }
   const branchesOf = async (repo: string, prefix: string) => {
     const { stdout } = await promisify(execFile)('git', ['-C', path.join(github.root, `${repo}.git`), 'for-each-ref', '--format=%(refname) %(objectname)'])
@@ -241,6 +244,7 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
     const { query, variables } = JSON.parse(await textOf(req)) as { query: string; variables: { id?: string; pull?: number } }
     if (query.startsWith('query')) {
       const pull = github.pulls.find(({ number }) => number === variables.pull)!
+      if (query.includes('reviewDecision')) return { data: { repository: { pullRequest: { reviewDecision: pull.reviewDecision ?? null } } } }
       const nodes = linesOf(pull).filter(({ in_reply_to_id }) => in_reply_to_id === undefined).map(({ id }) => ({ id: `${pull.number}/${id}`, isResolved: pull.resolved?.includes(id) ?? false, comments: { nodes: [{ fullDatabaseId: String(id) }] } }))
       return { data: { repository: { pullRequest: { reviewThreads: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } } }
     }

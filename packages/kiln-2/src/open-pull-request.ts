@@ -44,10 +44,14 @@ export interface Thread {
   hasReturned?: true
 }
 
-/** Who opened the pull request on GitHub, and whether it is a draft, as of the last look. */
-export function statusOf(history: HistoryEntry[]): { draft: boolean; author?: string } {
+/** Who opened the pull request on GitHub, whether it is a draft, and how it stands to the main branch, as of the last look. */
+export function statusOf(history: HistoryEntry[]): { draft: boolean; author?: string; conflicts?: true; behind?: 'kiln' | 'you' } {
   const last = history.findLast((entry) => entry.type === 'pull_request.status' || entry.type === 'pull_request.opened')
-  if (last?.type === 'pull_request.status') return { draft: last.draft, author: last.author }
+  if (last?.type === 'pull_request.status') {
+    const { draft, author, conflicts, behind } = last
+    // How it stands to the main branch was about the commit of then. GitHub has to look at a newer one first.
+    return commitAfter(history, last.position) === undefined ? { draft, author, conflicts, behind } : { draft, author }
+  }
   return { draft: last?.type === 'pull_request.opened' && last.draft }
 }
 
@@ -177,11 +181,28 @@ export function commentsForKiln(history: HistoryEntry[]): { ofBots: Said[]; ofPe
   return { ofBots, ofPeople, replies }
 }
 
+/** Whether Kiln has tried already, and found nothing new on the main branch. GitHub can be slow to notice. */
+export function hasNothingToMerge(history: HistoryEntry[]): boolean {
+  const started = history.findLast((entry) => entry.type === 'round.started')
+  const since = started ? history.slice(history.indexOf(started)) : []
+  const isUnchanged = since.some((entry) => entry.type === 'round.finished' && entry.result === 'unchanged')
+  return started?.type === 'round.started' && started.update !== undefined && isUnchanged && !since.some(({ type }) => type === 'pull_request.status' || type === 'pull_request.pushed')
+}
+
+/** Whether nothing is left that Kiln or you can do, except to bring it up to date. */
+export function isOnlyBehind(task: Pick<Task, 'baseCommit'>, history: HistoryEntry[]): boolean {
+  const others = stepsToMerge(task, history).filter(({ text }) => text !== IS_BEHIND)
+  const next = others.find(({ who }) => who !== undefined)?.who
+  return statusOf(history).behind === 'kiln' && !hasNothingToMerge(history) && (next === undefined || next === 'reviewer')
+}
+
 /**
  * What the next round is about. A round is either for checks and bots, which Kiln pushes by itself, or for people, which waits for you.
  * So the first kind never has to wait. With `quietMs`, people get that long to finish what they are writing.
  */
-export function nextRound(history: HistoryEntry[], checks = pullRequestChecks(history), quietMs = 0): { failed: PullRequestCheck[]; comments: Said[]; needsApproval?: true } {
+export function nextRound(history: HistoryEntry[], checks = pullRequestChecks(history), quietMs = 0): { failed: PullRequestCheck[]; comments: Said[]; needsApproval?: true; update?: 'conflicts' } {
+  // GitHub starts no checks on a pull request that conflicts, so this comes first.
+  if (statusOf(history).conflicts && !hasNothingToMerge(history)) return { failed: [], comments: [], update: 'conflicts' }
   const failed = ownFailures(checks)
   const { ofBots, ofPeople } = commentsForKiln(history)
   if (failed.length > 0 || ofBots.length > 0) return { failed, comments: ofBots }
@@ -248,11 +269,15 @@ function reviewStep(history: HistoryEntry[]): MergeStep {
   return approved.length > 0 ? { text: `${names(approved)} approved it` } : { who: 'reviewer', text: 'Nobody has approved it yet' }
 }
 
+const IS_BEHIND = 'It has to be brought up to date with the main branch'
 const IS_DRAFT = 'It is still a draft'
 
 /** What has to be so before it can be merged, in the order to look at it. */
 export function stepsToMerge(task: Pick<Task, 'baseCommit'>, history: HistoryEntry[]): MergeStep[] {
+  const { conflicts, behind } = statusOf(history)
+  const isUpdating = openRound(history)?.update !== undefined
   const steps = [checksStep(task, history)]
+  if (conflicts) steps.unshift({ who: isUpdating ? 'kiln' : 'you', text: 'It conflicts with the main branch' })
   const threads = threadsOf(history)
   const open = threads.filter(({ state }) => state === 'open').length
   const review = reviewStep(history)
@@ -260,8 +285,10 @@ export function stepsToMerge(task: Pick<Task, 'baseCommit'>, history: HistoryEnt
   if (ofKiln > 0) steps.push({ who: 'kiln', text: `${count(ofKiln, 'comment waits', 'comments wait')} for Kiln to answer` })
   const answers: MergeStep[] = open === 0 && (ofKiln > 0 || threads.length === 0) ? [] : [open > 0 ? { who: 'you', text: `${count(open, 'thread waits', 'threads wait')} for an answer` } : { text: 'No thread waits for an answer' }]
   const draft: MergeStep = statusOf(history).draft ? { who: 'you', text: IS_DRAFT } : { text: 'It is ready for review' }
+  // Last, because main can move again until then.
+  const update: MergeStep[] = behind ? [{ who: behind, text: IS_BEHIND }] : []
   // Nobody is asked to review a draft.
-  return [...steps, ...answers, ...(review.who === 'you' ? [review, draft] : [draft, review])]
+  return [...steps, ...answers, ...(review.who === 'you' ? [review, draft] : [draft, review]), ...update]
 }
 
 /** Who has to act next on the task's pull request. Undefined while there is none, or when it is over. */

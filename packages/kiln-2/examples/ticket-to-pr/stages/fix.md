@@ -1,8 +1,13 @@
-Fix what this round is about: the checks that failed on the pull request, the comments on it, or both. You are given each of them.
+Fix what this round is about: the checks that failed on the pull request, the comments on it, or what no longer fits after the main
+branch was merged into it. You are given each of them.
 
 For a failed check, find out why it failed, and fix the cause in this change. Look at how the check runs in the repository, such as
 in `.github/workflows`, and run the same command here when you can. When it passes here, look for what is different there, such as
 a version, a time zone or the order of the tests.
+
+For a conflict, find out what each side wanted, with `git log` and `git blame`, and keep both. Never settle it by dropping what
+someone else merged. When both can't be true at once, the main branch goes first and this change is made to fit it. Leave no
+conflict marker behind.
 
 For a comment, read the code first and find out whether it is right. A bot sees only part of the repository, and is often wrong. A
 person often knows more than the code shows, so take what they say seriously, but don't agree just to be polite.

@@ -53,7 +53,8 @@ export type SyncStep = { type: 'sync'; visit: string }
 export type NextStep =
   | WorkStep
   | CheckStep
-  /** You approved, so Kiln looks whether the main branch moved while the task waited. `visit` is the approval. */
+  /** You approved, so Kiln looks whether the main branch moved while the task waited. `visit` is the approval, or a round
+   * that brings the pull request up to date. */
   | SyncStep
   /** Waits until you have it done again. `ofChecks` when only the checks are to be done again. */
   | { type: 'failed'; visit: string; reason: string; ofChecks?: true }
@@ -79,7 +80,15 @@ export function nextSteps(workflow: Group, history: HistoryEntry[], hasChecks = 
   const open = openRound(history)
   if (open && !round) throw new Error('the factory has no stages for a round on the pull request')
   const again = open ? history.flatMap((entry) => (entry.type === 'round.answered' && entry.round === open.round && entry.answer === 'revise' ? [entry.note ?? ''] : [])) : []
-  const steps = open && round ? walk(round, `${ROUND}#${open.round}/`, 1, history, {}, mode, 'checks_failed', again) : walk(workflow, '', 1, history, {}, mode)
+  let entered: Arrival = {}
+  if (open?.update) {
+    const news = lookAtMain(`${ROUND}#${open.round}`, history, hasChecks)
+    if (news && 'step' in news) return [news.step]
+    // It went in without a conflict, so no agent is needed.
+    if (!news) return [{ type: 'done' }]
+    entered = { sentBack: { from: MAIN, reason: news.problem } }
+  }
+  const steps = open && round ? walk(round, `${ROUND}#${open.round}/`, 1, history, entered, mode, 'checks_failed', again) : walk(workflow, '', 1, history, {}, mode)
   return steps.length > 0 ? steps : [{ type: 'done' }]
 }
 

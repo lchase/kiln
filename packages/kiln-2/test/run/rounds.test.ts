@@ -4,13 +4,13 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { GitHubApi } from '../../src/github.js'
-import { isForYou, turnOf } from '../../src/open-pull-request.js'
-import { haveComeBack } from '../../src/run/rounds.js'
+import { isForYou, statusOf, turnOf } from '../../src/open-pull-request.js'
+import { countRounds, haveComeBack } from '../../src/run/rounds.js'
 import { readJobLog } from '../../src/run/pull-request-checks.js'
 import { pushRound } from '../../src/run/pull-request.js'
 import { Repositories } from '../../src/run/repos.js'
 import type { RunnerOptions } from '../../src/run/runner.js'
-import type { HistoryEntry, PullRequestCheck } from '../../src/store.js'
+import { lastCommit, type HistoryEntry, type PullRequestCheck } from '../../src/store.js'
 import { copyExample, EXAMPLES } from '../factory/helpers.js'
 import { startFakeGitHub, type FakeCheck } from '../sources/fake-github.js'
 import { FAKE_YAK, REPO, setup, until } from './setup.js'
@@ -786,6 +786,150 @@ describe('a round on the pull request', () => {
       await look()
       expect(runner.followInfo(task(id)).problem).toBeUndefined()
       expect(found(id, 'round.started')).toMatchObject([{ comments: [11], needsApproval: true }])
+    }, 60_000)
+  })
+
+  describe('when the main branch has moved', () => {
+    const answered = (id: number) => found(id, 'round.started', 'round.finished')
+    /** Puts this on the main branch of GitHub. */
+    const onMain = (name: string, text: string) => {
+      writeFileSync(path.join(k.repo, name), text)
+      k.git('add', '-A')
+      k.git('commit', '--quiet', '-m', `Meanwhile ${name}`)
+      execFileSync('git', ['-C', k.repo, 'push', '--quiet', github.gitDir(REPO), 'HEAD:refs/heads/trunk'])
+      return k.git('rev-parse', 'HEAD')
+    }
+    const RESOLVES = `case $PWD in *checks*) ;; *) echo both > export.txt;; esac`
+    const parents = (branch: string) => github.git(REPO, 'log', '--format=%P', '-1', branch).split(' ')
+
+    it('merges it when the repository asks for that, once nothing else is left, and without an agent', async () => {
+      beginAgain(undefined, ['test -f new.txt'])
+      const { id, number, commit, branch } = await inReview()
+      const main = onMain('new.txt', 'new\n')
+      github.checks[commit] = [job(1, 'test', 'success')]
+      github.change(number, { mergeable: true, mergeState: 'blocked' })
+      await look()
+      expect(answered(id)).toEqual([])
+      // It isn't approved yet, so a push would only cost a review.
+      github.change(number, { mergeState: 'behind', reviewDecision: 'REVIEW_REQUIRED' })
+      await look()
+      expect(answered(id)).toEqual([])
+      expect(turnOf(task(id), k.store.history(id))?.who).toBe('reviewer')
+
+      github.change(number, { reviewDecision: 'APPROVED' })
+      await look()
+      await runner.idle()
+      const pushed = onGitHub(branch)
+      expect(parents(branch)).toEqual([commit, main])
+      expect(answered(id)).toMatchObject([{ round: 1, update: 'behind' }, { round: 1, result: 'pushed', commit: pushed }])
+      expect(found(id, 'checks.finished')).toMatchObject([{ visit: 'round#1', results: [{ exitCode: 0 }] }])
+      expect(found(id, 'visit.started')).toHaveLength(1)
+      expect(task(id)).toMatchObject({ state: 'in_review', baseCommit: main })
+      // It costs none of the rounds.
+      expect(countRounds(k.store.history(id), 4)).toEqual({ count: 0, limit: 4 })
+    }, 60_000)
+
+    it('gives a conflict to the builder, without waiting for checks', async () => {
+      beginAgain([RESOLVES], ['true'])
+      const { id, number, commit, branch } = await inReview()
+      const main = onMain('export.txt', 'by Maria\n')
+      github.change(number, { mergeable: false, mergeState: 'dirty' })
+      await runner.follow()
+      await runner.idle()
+      expect(answered(id)).toMatchObject([{ update: 'conflicts', commit }, { result: 'pushed', size: { files: 1 } }])
+      expect(found(id, 'main.merged')).toMatchObject([{ visit: 'round#1', conflicts: ['export.txt'] }])
+      const prompt = promptOf(id, 'round#1/fix#1')
+      expect(prompt).toContain('because the two conflict')
+      expect(prompt).toMatch(/These files conflicted:\\n\\n- export\.txt/)
+      expect(promptOf(id, 'round#1/look#1')).toContain('because the two conflict')
+      expect(github.git(REPO, 'show', `${branch}:export.txt`)).toBe('both')
+      // Nothing was rewritten.
+      expect(github.git(REPO, 'merge-base', commit, branch)).toBe(commit)
+      expect(github.git(REPO, 'merge-base', main, branch)).toBe(main)
+      expect(countRounds(k.store.history(id), 4).count).toBe(1)
+      // GitHub takes a moment to find out about the new commit.
+      expect(statusOf(k.store.history(id)).conflicts).toBeUndefined()
+      github.change(number, { mergeable: null, mergeState: 'unknown' })
+      await look()
+      expect(answered(id)).toHaveLength(2)
+      github.change(number, { mergeable: true, mergeState: 'clean' })
+      await look()
+      expect(answered(id)).toHaveLength(2)
+    }, 60_000)
+
+    it('stays with you at the limit until it is up to date', async () => {
+      beginAgain([RESOLVES], ['true'], 1)
+      const { id, number } = await inReview()
+      onMain('export.txt', 'by Maria\n')
+      github.change(number, { mergeable: false, mergeState: 'dirty' })
+      await runner.follow()
+      await runner.idle()
+      onMain('new.txt', 'new\n')
+      github.checks[lastCommit(k.store.history(id), task(id))!] = [job(2, 'test', 'success')]
+      github.change(number, { mergeable: true, mergeState: 'behind' })
+      await look()
+      await look()
+      expect(task(id)).toMatchObject({ state: 'stuck', reason: expect.stringContaining('has to be brought up to date') })
+      expect(found(id, 'state').filter((entry) => entry.type === 'state' && entry.to === 'stuck')).toHaveLength(1)
+      github.change(number, { mergeState: 'clean' })
+      await look()
+      expect(task(id).state).toBe('in_review')
+    }, 60_000)
+
+    it('leaves it alone when the repository does not ask, or its base is another branch', async () => {
+      const { id, number, commit, branch } = await inReview()
+      onMain('new.txt', 'new\n')
+      github.checks[commit] = [job(1, 'test', 'success')]
+      github.change(number, { mergeable: true, mergeState: 'clean' })
+      await look()
+      github.change(number, { mergeable: false, mergeState: 'dirty', base: 'release' })
+      await look()
+      expect(answered(id)).toEqual([])
+      expect(onGitHub(branch)).toBe(commit)
+    }, 30_000)
+
+    it('tries only once when there is nothing to merge after all', async () => {
+      const { id, number, commit } = await inReview()
+      github.change(number, { mergeable: false, mergeState: 'dirty' })
+      await runner.follow()
+      await runner.idle()
+      expect(answered(id)).toMatchObject([{ round: 1 }, { result: 'unchanged' }])
+      expect(task(id)).toMatchObject({ state: 'in_review', reason: expect.stringContaining('nothing new to merge') })
+      await look()
+      expect(answered(id)).toHaveLength(2)
+      expect(task(id).state).toBe('in_review')
+      // GitHub noticed, and later there is a real one.
+      github.change(number, { mergeable: true, mergeState: 'clean' })
+      await runner.follow()
+      onMain('export.txt', 'by Maria\n')
+      github.change(number, { mergeable: false, mergeState: 'dirty' })
+      await runner.follow()
+      expect(answered(id).at(-1)).toMatchObject({ round: 2, commit, update: 'conflicts' })
+    }, 30_000)
+
+    it('comes to you at the limit, and merges again after a merge was dropped', async () => {
+      beginAgain([RESOLVES], ['true'], 1)
+      const { id, number, base } = await inReview()
+      onMain('export.txt', 'by Maria\n')
+      github.change(number, { mergeable: false, mergeState: 'dirty' })
+      await runner.follow()
+      await until(() => found(id, 'main.merged').length > 0)
+      await runner.takeOver(id, 'lawrence')
+      expect(task(id).baseCommit).toBe(base)
+      expect(runner.handBack(id, 'lawrence')).toBe(true)
+      await runner.idle()
+      await look()
+      const isDone = found(id, 'round.finished').some((entry) => entry.type === 'round.finished' && entry.result === 'pushed')
+      if (!isDone) {
+        // Its agent had started by then, so that round counted.
+        expect(task(id)).toMatchObject({ state: 'stuck', reason: 'Kiln worked on this pull request in 1 round, which is the limit, and it conflicts with the main branch' })
+        await look()
+        expect(found(id, 'state').filter((entry) => entry.type === 'state' && entry.to === 'stuck')).toHaveLength(1)
+        runner.retry(id, { position: task(id).position, by: 'lawrence', rounds: 1 })
+        await runner.idle()
+      }
+      expect(answered(id).at(-1)).toMatchObject({ result: 'pushed' })
+      expect(found(id, 'main.merged')).toHaveLength(2)
     }, 60_000)
   })
 

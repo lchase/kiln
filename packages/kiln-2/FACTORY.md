@@ -460,7 +460,7 @@ To send this work somewhere else than other work, use `entry.reason == 'main_mov
 
 ## Rounds on the pull request
 
-When GitHub's checks fail on the open pull request, or [someone has comments](#answering-comments), [Kiln starts a round](README.md#when-checks-fail). `round` says what happens
+When GitHub's checks fail on the open pull request, [the main branch has to go in](README.md#when-the-main-branch-moves-on), or [someone has comments](#answering-comments), [Kiln starts a round](README.md#when-checks-fail). `round` says what happens
 in it, in the same way as `blueprint` does for the task. It goes at the top level of `factory.yaml`:
 
 ```yaml
@@ -489,9 +489,11 @@ x-kiln:
 - Every stage is told which checks failed and the end of each log, and which ones to leave alone because they fail on the main
   branch too. Your prompts only need to say how to go about it.
 - When the round is about comments, every stage is told those too, and what was answered before.
+- When the round is about the main branch, Kiln merges it before the first stage. The stages only run if files conflict or the
+  repository's checks fail after it, and every stage is told which. Without checks, a merge that has no conflict is pushed unchecked.
 - [The repository's checks](#what-each-repository-needs) run after a stage that changed files, as always.
-- `maxRounds` counts all rounds on one pull request, whatever they were for, also those that you started or that were dropped. At the
-  limit the task comes to you, and you can allow more. Without `maxRounds` it is 4.
+- `maxRounds` counts all rounds on one pull request, whatever they were for, also those that you started or that were dropped. Only a
+  merge of the main branch that needed no agent doesn't count. At the limit the task comes to you, and you can allow more. Without `maxRounds` it is 4.
 - A round that changes nothing pushes nothing, and the failed checks come to you. In the ticket-to-pr example, Fix does this when
   a failure has nothing to do with the change.
 - Its stages can use the outputs of the blueprint, and the same names for stages and outputs. Only `round` can't be the name of a

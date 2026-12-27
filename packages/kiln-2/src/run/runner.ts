@@ -22,10 +22,10 @@ import { questionsIn, stagePrompt } from './prompt.js'
 import { Follower, idsOf, pullNumber, whatIsLeft } from './follow.js'
 import { answersOf, wrongAnswers } from './comments.js'
 import { markReady } from './ready.js'
-import { isReadyAsked, isRoundAsked, nextRound, ROUND_QUESTION, roundAsked, statusOf } from '../open-pull-request.js'
+import { isOnlyBehind, isReadyAsked, isRoundAsked, nextRound, ROUND_QUESTION, roundAsked, statusOf } from '../open-pull-request.js'
 import { openPullRequest, pushRound, whyNoPullRequest } from './pull-request.js'
 import { Repositories } from './repos.js'
-import { countRounds } from './rounds.js'
+import { countRounds, nextNumber } from './rounds.js'
 import { checkpointsFor, checkSandbox, sandboxFor, type SandboxConfig } from './sandbox.js'
 import { runVisit, SETUP, STEP } from './visit.js'
 
@@ -95,6 +95,8 @@ export interface Retry {
   /** Raises the limit it is stuck at by this many, instead of doing the last visit again. */
   rounds?: number
 }
+
+const NOTHING_TO_MERGE = "GitHub says that this pull request doesn't fit the main branch any more, but Kiln found nothing new to merge there. It may only be slow to notice."
 
 /** The task can't be helped like this, or no longer. */
 export class RetryRefusedError extends Error {
@@ -368,9 +370,8 @@ export class TaskRunner {
     if (this.#closed) return
     // Someone else can have answered while GitHub did.
     this.#askedForReady(id)
-    const { author } = statusOf(this.#store.history(id))
     const events: TaskEvent[] = [{ type: 'pull_request.ready_answered', commit, by, isReady }]
-    if (isReady) events.push({ type: 'pull_request.status', draft: false, author })
+    if (isReady) events.push({ type: 'pull_request.status', ...statusOf(this.#store.history(id)), draft: false })
     this.#store.record(id, { state: 'in_review', events })
   }
 
@@ -410,15 +411,22 @@ export class TaskRunner {
 
   /** Does nothing when the round has ended by itself meanwhile. */
   async #stopRound({ id }: Task, round: number, change: TaskChange): Promise<void> {
+    const isOpen = () => {
+      const open = openRound(this.#store.history(id))
+      return open?.round === round ? open : undefined
+    }
+    // What it merged is dropped too.
+    const { update, base } = isOpen() ?? {}
+    const end: TaskChange = update ? { baseCommit: base, ...change } : change
     const active = this.#active.get(id)
     if (active) {
-      active.end = change
+      active.end = end
       active.cancel.abort()
       await active.ended
     }
     if (this.#closed) return
     const task = this.#store.get(id)
-    if (task && !isFinal(task.state) && openRound(this.#store.history(id))?.round === round) this.#store.record(id, change)
+    if (task && !isFinal(task.state) && isOpen()) this.#store.record(id, end)
   }
 
   /**
@@ -518,9 +526,8 @@ export class TaskRunner {
       const history = this.#store.history(id)
       const commit = lastCommit(history, task)
       if (!commit) throw new RetryRefusedError(`task ${id} has no commit to go on from`)
-      const round = history.filter(({ type }) => type === 'round.started').length + 1
-      const { comments, needsApproval } = nextRound(history)
-      events.push(rounds === undefined ? { type: 'retried', by, note } : { type: 'rounds.added', rounds, by, note }, { type: 'round.started', round, commit, comments: idsOf(comments), needsApproval })
+      const { comments, needsApproval, update } = nextRound(history)
+      events.push(rounds === undefined ? { type: 'retried', by, note } : { type: 'rounds.added', rounds, by, note }, { type: 'round.started', round: nextNumber(history), commit, comments: idsOf(comments), needsApproval, update: update ?? (isOnlyBehind(task, history) ? 'behind' : undefined), base: task.baseCommit })
     } else if (rounds !== undefined) {
       if (!help?.canAddRounds || visit === undefined) throw new RetryRefusedError(`task ${id} isn't stuck at a limit`)
       events.push({ type: 'rounds.added', visit, rounds, by, note })
@@ -613,7 +620,7 @@ export class TaskRunner {
     const hasChecks = this.#hasChecks(task, factory)
     const before = this.#store.history(id)
     const open = openRound(before)
-    if (open && !before.some((entry) => entry.type === 'visit.started' && entry.position > open.position)) {
+    if (open && !before.some((entry) => (entry.type === 'visit.started' || entry.type === 'main.merged') && entry.position > open.position)) {
       // An earlier round that was dropped can have left something behind. With other files, it may need other packages.
       if (await this.#repositories.reset(task.repo, worktree, open.commit)) rmSync(setUpFile(taskDir, worktree), { force: true })
     }
@@ -949,6 +956,10 @@ export class TaskRunner {
     }
     // What you left out stays with you.
     const given = approved?.type === 'round.answered' ? (approved.answers ?? []) : drafted
+    if (open.update && commit === from) {
+      this.#store.record(id, { events: [{ type: 'round.finished', round, commit, result: 'unchanged' }], state: 'in_review', reason: NOTHING_TO_MERGE })
+      return
+    }
     if (commit === from) {
       const failed = ownFailures(pullRequestChecks(history, open.position))
       const unanswered = open.needsApproval ? 0 : (open.comments?.length ?? 0) - (given?.length ?? 0)
@@ -963,11 +974,15 @@ export class TaskRunner {
     }
     const result = await pushRound(this.#github, this.#repositories, { repo, pull: pullNumber(task), from, commit }, signal)
     const isPushed = result === 'pushed'
-    const testChanges = isPushed ? await this.#repositories.testChanges(repo, from, commit, this.#commandsFor(task)) : undefined
-    const size = isPushed ? sizeOf(await this.#repositories.filesBetween(repo, from, commit)) : undefined
+    // Without what came from the main branch.
+    const merged = open.update && history.findLast((entry) => entry.type === 'main.merged')
+    const since = merged && merged.type === 'main.merged' ? merged.commit : from
+    const hasWork = isPushed && since !== commit
+    const testChanges = hasWork ? await this.#repositories.testChanges(repo, since, commit, this.#commandsFor(task)) : undefined
+    const size = hasWork ? sizeOf(await this.#repositories.filesBetween(repo, since, commit)) : undefined
     if (this.#closed) return
     // Someone else's commit counts. The next look at the pull request goes on from there.
-    this.#store.record(id, { events: [{ type: 'round.finished', round, commit: isPushed ? commit : from, result, size, testChanges, answers: isPushed ? given : undefined }], state: 'in_review' })
+    this.#store.record(id, { ...(open.update && !isPushed && { baseCommit: open.base }), events: [{ type: 'round.finished', round, commit: isPushed ? commit : from, result, size, testChanges, answers: isPushed ? given : undefined }], state: 'in_review' })
     // The replies name this commit, so they go out right after it.
     if (isPushed && given?.length) void this.#follower.look()
   }

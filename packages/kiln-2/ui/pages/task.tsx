@@ -354,7 +354,7 @@ function StepCard({ step, details: { task, history }, now }: { step: PathStep; d
         <CardDescription>{step.detail}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-5">
-        {round && startsRound && (
+        {round && round.type === 'round.started' && startsRound && !round.update && (
           <section className="flex flex-col gap-2">
             <h3 className="text-base font-semibold">What failed on GitHub</h3>
             <FailedChecks checks={pullRequestChecks(history, round.position)} />
