@@ -6,9 +6,10 @@ import { formatProblem } from '../factory/problem.js'
 import type { Factory, Group } from '../factory/types.js'
 import { GitHubApi } from '../github.js'
 import { toolVersions } from '../versions.js'
-import { ANSWERED, isFinal, type Answer, needsHelp, type FactorySummary, type FileDiff, type Help, type HistoryEntry, type MainNews, type NewTests, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskChanges, type TaskEvent, type TaskStore } from '../store.js'
+import { ANSWERED, isFinal, type Answer, needsHelp, type FactorySummary, type FileDiff, type Help, type HistoryEntry, type MainNews, type NewTests, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskChanges, type TaskEvent, type TaskStore, type VisitActivity } from '../store.js'
 import { reviewOf, sourcesFor } from '../review.js'
 import { riskOf } from '../risk.js'
+import { readActivity } from './activity.js'
 import { describePullRequest } from './description.js'
 import { falseClaims, leftConflicts } from './facts.js'
 import { collectFiles, handedOver, HANDOVER, typeOf } from './files.js'
@@ -20,7 +21,7 @@ import { questionsIn, stagePrompt } from './prompt.js'
 import { lastCommit, openPullRequest, whyNoPullRequest } from './pull-request.js'
 import { Repositories } from './repos.js'
 import { checkpointsFor, checkSandbox, sandboxFor, type SandboxConfig } from './sandbox.js'
-import { runVisit } from './visit.js'
+import { runVisit, SETUP, STEP } from './visit.js'
 
 export interface RunnerOptions {
   store: TaskStore
@@ -180,6 +181,14 @@ export class TaskRunner {
     if (!file) return undefined
     const diff = await this.#repositories.diffOf(task.repo, ...range, file)
     return { ...diff, text: this.#store.clean(diff.text) }
+  }
+
+  /** What the agent of a visit did so far. Undefined when there was no such visit. */
+  activityOf(task: Task, visit: string): VisitActivity | undefined {
+    const started = this.#store.history(task.id).find((e) => e.type === 'visit.started' && e.visit === visit)
+    if (started?.type !== 'visit.started') return undefined
+    const runDir = path.join(this.#opts.home, 'tasks', String(task.id), 'runs', started.runId)
+    return readActivity(runDir, { setup: SETUP, agent: STEP }, (text) => this.#store.clean(text))
   }
 
   /** From where the task started to its newest commit. */

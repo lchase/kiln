@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import { MAX_ADDED_ROUNDS, type TaskDetails } from '../../src/task.js'
 import { CancelButton } from '@/components/cancel-button'
+import { Reason } from '@/components/reason'
 import { StageOutput } from '@/components/stage-output'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -42,7 +43,8 @@ export function HelpForm({ details: { task, history, help }, hideTries = false, 
   const stage = help.visit && visitLabel(help.visit.replace(/#\d+$/, ''))
   const count = Number(rounds)
   const isCount = Number.isInteger(count) && count >= 1 && count <= MAX_ADDED_ROUNDS
-  const tries = help.visit ? triesOf(history, help.visit) : []
+  // The page says above what went wrong last.
+  const tries = (help.visit ? triesOf(history, help.visit) : []).filter((attempt) => !('failure' in attempt && attempt.failure === task.reason))
 
   return (
     <div className="flex flex-col gap-5">
@@ -51,9 +53,9 @@ export function HelpForm({ details: { task, history, help }, hideTries = false, 
           <h3 className="text-sm font-semibold">What was tried</h3>
           {tries.map((attempt) =>
             'failure' in attempt ? (
-              <p key={attempt.visit} className="text-sm wrap-anywhere">
-                <span className="text-muted-foreground">{visitLabel(attempt.visit)} failed:</span> {attempt.failure}
-              </p>
+              <div key={attempt.visit} className="text-sm wrap-anywhere">
+                <span className="text-muted-foreground">{visitLabel(attempt.visit)} failed:</span> <Reason text={attempt.failure} />
+              </div>
             ) : (
               attempt.outputs.map((output) => <StageOutput key={`${output.visit}/${output.name}`} {...output} />)
             ),

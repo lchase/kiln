@@ -162,6 +162,12 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
     const diff = await runner.diffOf(task, file)
     return diff ? { status: 200, body: diff } : error(404, `Task ${task.id} didn't change ${file}`)
   }
+  if (action === 'activity' && req.method === 'GET') {
+    if (!runner) return error(409, NOT_SET_UP)
+    const visit = query.get('visit') ?? ''
+    const activity = runner.activityOf(task, visit)
+    return activity ? { status: 200, body: activity } : error(404, `Task ${task.id} has no visit ${visit}`)
+  }
   if (action === 'main' && req.method === 'GET') {
     if (!runner) return error(409, NOT_SET_UP)
     return { status: 200, body: { news: await runner.mainNews(task) } }

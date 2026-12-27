@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { TaskSummary } from '../../src/task.js'
 import { PageHeader } from '@/components/page-header'
 import { Badge } from '@/components/ui/badge'
@@ -7,7 +8,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/u
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useNow } from '@/lib/api'
 import { Link } from '@/lib/router'
-import { costLabel, sourceLabel, stateLabel, stateTone, totals, visitLabel, whenLabel } from '@/lib/task-view'
+import { costLabel, pullRequestLabel, sourceLabel, splitTasks, stateLabel, stateTone, totals, visitLabel, whenLabel } from '@/lib/task-view'
 
 const newTask = (
   <Button asChild>
@@ -16,10 +17,11 @@ const newTask = (
 )
 
 export function TasksPage({ tasks }: { tasks: TaskSummary[] }) {
+  const { open, over } = splitTasks(tasks)
   return (
     <>
       <PageHeader title="Tasks" actions={newTask}>
-        Every piece of work Kiln has taken in, newest first
+        Every piece of work Kiln has taken in
       </PageHeader>
       {tasks.length === 0 ? (
         <Empty className="border">
@@ -31,7 +33,8 @@ export function TasksPage({ tasks }: { tasks: TaskSummary[] }) {
       ) : (
         <>
           <Totals tasks={tasks} />
-          <TaskTable tasks={tasks} />
+          {open.length > 0 && <TaskList title="Not finished" tasks={open} />}
+          {over.length > 0 && <OverTasks tasks={over} />}
         </>
       )}
     </>
@@ -60,46 +63,109 @@ function Totals({ tasks }: { tasks: TaskSummary[] }) {
   )
 }
 
-function TaskTable({ tasks }: { tasks: TaskSummary[] }) {
+/** How many finished tasks show at first. */
+const OVER_AT_FIRST = 20
+
+function OverTasks({ tasks }: { tasks: TaskSummary[] }) {
+  const [showsAll, setShowsAll] = useState(false)
+  const shown = showsAll ? tasks : tasks.slice(0, OVER_AT_FIRST)
+  return (
+    <>
+      <TaskList title="Finished" tasks={shown} />
+      {shown.length < tasks.length && (
+        <Button variant="outline" className="self-center" onClick={() => setShowsAll(true)}>
+          Show the other {tasks.length - shown.length}
+        </Button>
+      )}
+    </>
+  )
+}
+
+/** A table, or on a phone one card for each task. */
+function TaskList({ title, tasks }: { title: string; tasks: TaskSummary[] }) {
   // Only to turn "14:05" into "Yesterday" at midnight.
   const now = useNow(60_000)
   return (
-    <Card className="overflow-hidden py-0">
-      <CardContent className="px-0">
-        <Table className="min-w-3xl">
-          <TableHeader>
-            <TableRow>
-              {['Task', 'Source', 'Stage', 'Status', 'Added'].map((name) => (
-                <TableHead key={name}>{name}</TableHead>
-              ))}
-              <TableHead className="text-right">Cost</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {tasks.map((task) => (
-              <TableRow key={task.id}>
-                <TableCell className="w-2/5">
-                  <Link href={`/tasks/${task.id}`} className="font-semibold wrap-anywhere hover:underline">
-                    {task.title}
-                  </Link>
-                  <div className="text-xs text-muted-foreground">{task.repo}</div>
-                </TableCell>
-                <TableCell>{sourceLabel(task)}</TableCell>
-                <TableCell>{task.visit ? visitLabel(task.visit) : '–'}</TableCell>
-                <TableCell>
-                  <Badge variant={stateTone(task.state)}>{stateLabel(task.state)}</Badge>
-                </TableCell>
-                <TableCell className="whitespace-nowrap">
-                  <time dateTime={task.createdAt} title={new Date(task.createdAt).toLocaleString()}>
-                    {whenLabel(task.createdAt, now)}
-                  </time>
-                </TableCell>
-                <TableCell className="text-right whitespace-nowrap tabular-nums">{costLabel(task.usage)}</TableCell>
+    <section className="flex flex-col gap-3">
+      <h2 className="font-semibold">{title}</h2>
+      <ul className="flex flex-col gap-2 md:hidden">
+        {tasks.map((task) => (
+          <li key={task.id} className="flex flex-col gap-2 rounded-lg border bg-card p-4 text-sm">
+            <TaskName task={task} />
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+              <Badge variant={stateTone(task.state)}>{stateLabel(task.state)}</Badge>
+              {(task.visit || task.pullRequest) && <Where task={task} />}
+              <Added task={task} now={now} />
+              {task.usage.tokens > 0 && <span>{costLabel(task.usage)}</span>}
+            </div>
+          </li>
+        ))}
+      </ul>
+      <Card className="overflow-hidden py-0 max-md:hidden">
+        <CardContent className="px-0">
+          <Table className="min-w-3xl">
+            <TableHeader>
+              <TableRow>
+                {['Task', 'Source', 'Status', 'Where it is', 'Added'].map((name) => (
+                  <TableHead key={name}>{name}</TableHead>
+                ))}
+                <TableHead className="text-right">Cost</TableHead>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </CardContent>
-    </Card>
+            </TableHeader>
+            <TableBody>
+              {tasks.map((task) => (
+                <TableRow key={task.id}>
+                  <TableCell className="w-2/5">
+                    <TaskName task={task} />
+                  </TableCell>
+                  <TableCell>{sourceLabel(task)}</TableCell>
+                  <TableCell>
+                    <Badge variant={stateTone(task.state)}>{stateLabel(task.state)}</Badge>
+                  </TableCell>
+                  <TableCell>
+                    <Where task={task} />
+                  </TableCell>
+                  <TableCell className="whitespace-nowrap">
+                    <Added task={task} now={now} />
+                  </TableCell>
+                  <TableCell className="text-right whitespace-nowrap tabular-nums">{costLabel(task.usage)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+    </section>
+  )
+}
+
+function TaskName({ task }: { task: TaskSummary }) {
+  return (
+    <div>
+      <Link href={`/tasks/${task.id}`} className="font-semibold wrap-anywhere hover:underline">
+        {task.title}
+      </Link>
+      <div className="text-xs text-muted-foreground">{task.repo}</div>
+    </div>
+  )
+}
+
+/** The pull request once there is one, and before that the stage. */
+function Where({ task }: { task: TaskSummary }) {
+  if (task.pullRequest) {
+    return (
+      <a href={task.pullRequest} target="_blank" rel="noreferrer" className="underline underline-offset-4">
+        {pullRequestLabel(task.pullRequest)}
+      </a>
+    )
+  }
+  return <span>{task.visit ? visitLabel(task.visit) : '–'}</span>
+}
+
+function Added({ task, now }: { task: TaskSummary; now: Date }) {
+  return (
+    <time dateTime={task.createdAt} title={new Date(task.createdAt).toLocaleString()}>
+      {whenLabel(task.createdAt, now)}
+    </time>
   )
 }

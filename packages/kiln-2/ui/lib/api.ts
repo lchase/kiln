@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { AddedFile, Answer, FactorySummary, FileDiff, MainNews, SetupProblem, SourceStatus, TaskChanges, TaskDetails, TaskSummary } from '../../src/task.js'
+import type { AddedFile, Answer, FactorySummary, FileDiff, MainNews, SetupProblem, SourceStatus, Task, TaskChanges, TaskDetails, TaskSummary, VisitActivity } from '../../src/task.js'
 
 /** Asks Kiln, and throws with its own explanation when it refuses. */
 async function call<T>(target: string, init?: RequestInit): Promise<T> {
@@ -18,7 +18,7 @@ async function call<T>(target: string, init?: RequestInit): Promise<T> {
 const post = <T>(target: string, body: object) =>
   call<T>(target, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
 
-export const addTask = (task: { repo: string; title: string; text: string }) => post('tasks', task)
+export const addTask = (task: { repo: string; title: string; text: string }) => post<{ task: Task }>('tasks', task)
 export const addFile = (repo: string, file: { name: string; text: string }) => post<AddedFile>('tasks', { repo, file })
 export const answerApproval = (id: number, answer: { approval: string; answer: Answer; note: string }) => post(`tasks/${id}/answer`, answer)
 export const replyToQuestion = (id: number, reply: { question: string; answer: string }) => post(`tasks/${id}/reply`, reply)
@@ -91,16 +91,22 @@ export const useDiff = (id: number, file: string, version: number) => useLoaded<
 export const useFactory = () => useLoaded<FactorySummary>('factory', 0)
 
 /** Asks again now and then, for what changes without a task changing. */
-function usePolled<T>(target: string): Loaded<T> {
+function usePolled<T>(target: string, everyMs = 10_000): Loaded<T> {
   const [version, setVersion] = useState(0)
   useEffect(() => {
     const timer = setInterval(() => {
       if (!document.hidden) setVersion((before) => before + 1)
-    }, 10_000)
+    }, everyMs)
     return () => clearInterval(timer)
-  }, [])
+  }, [everyMs])
   return useLoaded(target, version)
 }
+
+const activity = (id: number, visit: string) => `tasks/${id}/activity?${new URLSearchParams({ visit })}`
+/** What the agent of a visit does, while it is at work. */
+export const useLiveActivity = (id: number, visit: string) => usePolled<VisitActivity>(activity(id, visit), 3000)
+/** The same once it has ended, when nothing changes any more. */
+export const useActivity = (id: number, visit: string) => useLoaded<VisitActivity>(activity(id, visit), 0)
 
 /** What is new on the main branch, for a task that waits. */
 export const useMainNews = (id: number) => usePolled<{ news?: MainNews }>(`tasks/${id}/main`)

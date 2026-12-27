@@ -65,6 +65,8 @@ describe('/api/tasks', () => {
     expect(files.length).toBeGreaterThan(0)
     expect((await call(`/1/changes?file=${encodeURIComponent(files[0].name)}`)).body.text).toMatch(/^@@ /)
     expect((await call('/1/changes?file=../config.json')).status).toBe(404)
+    expect((await call(`/1/activity?${new URLSearchParams({ visit: 'build#1' })}`)).body).toMatchObject({ lines: [], left: 0 })
+    expect((await call('/1/activity?visit=../build')).status).toBe(404)
     expect((await call('/1/main')).body.news).toEqual({ branch: 'trunk', commits: 0, conflicts: [] })
   })
 

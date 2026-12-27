@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { isFinal, needsHelp, type HistoryEntry, type Task, type TaskDetails, type TaskSummary } from '../../src/task.js'
 import { sourcesFor } from '../../src/review.js'
+import { LiveActivity, PastActivity } from '@/components/activity'
 import { AnswerForm } from '@/components/answer-form'
 import { CancelButton } from '@/components/cancel-button'
 import { CheckList, ChecksForApproval, NewTestsResult } from '@/components/checks'
@@ -8,18 +9,20 @@ import { HelpForm } from '@/components/help-form'
 import { Markdown } from '@/components/markdown'
 import { PageHeader } from '@/components/page-header'
 import { reviewFor, ReviewGlance, ReviewTab } from '@/components/review'
+import { Reason } from '@/components/reason'
 import { ReplyForm } from '@/components/reply-form'
 import { StageFiles } from '@/components/stage-files'
 import { StageOutput } from '@/components/stage-output'
 import { TicketForm } from '@/components/ticket-form'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useChanges, useNow, useTask } from '@/lib/api'
 import { Link } from '@/lib/router'
 import {
-  costLabel, describeEntry, durationLabel, eventsOf, filesOf, openApproval, openQuestion, openTicket, outputsOf, pathOf, pullRequestLabel, ranWith, sourceLabel,
+  costLabel, describeEntry, durationLabel, eventsOf, filesOf, historyLines, openApproval, openQuestion, openTicket, outputsOf, pathOf, pullRequestLabel, ranWith, sourceLabel,
   stateLabel, stateTone, stepToShow, TABS, tabIn, tokensLabel, visitLabel, whenLabel, type PathStep, type Tab,
 } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
@@ -208,7 +211,9 @@ function Outcome({ task: { state, reason } }: { task: Pick<Task, 'state' | 'reas
   return (
     <Alert variant={needsHelp(state) ? 'destructive' : 'default'}>
       <AlertTitle>{titles[state] ?? stateLabel(state)}</AlertTitle>
-      <AlertDescription>{reason}</AlertDescription>
+      <AlertDescription>
+        <Reason text={reason} />
+      </AlertDescription>
     </Alert>
   )
 }
@@ -227,7 +232,7 @@ function Stages({ details, now }: { details: TaskDetails; now: Date }) {
   const [picked, setPicked] = useState<string>()
   const steps = pathOf(details, now)
   const open = steps.find(({ key, state }) => key === picked && state !== 'later') ?? stepToShow(steps, details)
-  if (!open) return <p className="text-sm text-muted-foreground">No stage has started yet.</p>
+  if (!open) return <p className="text-sm text-muted-foreground">{details.task.state === 'queued' ? 'It waits for its turn. You can follow its stages here once it starts.' : 'No stage has started.'}</p>
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-[16rem_minmax(0,1fr)]">
       <Path steps={steps} open={open.key} onOpen={setPicked} />
@@ -273,9 +278,14 @@ function Path({ steps, open, onOpen }: { steps: PathStep[]; open: string; onOpen
 
 function StepCard({ step, details: { task, history }, now }: { step: PathStep; details: TaskDetails; now: Date }) {
   const outputs = outputsOf(history, step.key)
-  const events = eventsOf(history, step.key)
+  // The top of the page says already why the task failed.
+  const events = eventsOf(history, step.key).filter((entry) => !(entry.type === 'visit.failed' && needsHelp(task.state) && entry.reason === task.reason))
   const checked = history.findLast((entry) => entry.type === 'checks.finished' && entry.visit === step.key)
-  const isEmpty = outputs.length === 0 && events.length === 0 && filesOf(history, step.key).length === 0
+  const started = history.some((entry) => entry.type === 'visit.started' && entry.visit === step.key)
+  // One that waits for its checks has ended already.
+  const isAtWork = started && step.state === 'now' && task.state === 'running' && !history.some((entry) => entry.type === 'visit.finished' && entry.visit === step.key)
+  const hasFailed = history.some((entry) => entry.type === 'visit.failed' && entry.visit === step.key)
+  const isEmpty = !isAtWork && !hasFailed && outputs.length === 0 && events.length === 0 && filesOf(history, step.key).length === 0
   return (
     <Card className="min-w-0 gap-4">
       <CardHeader>
@@ -283,7 +293,8 @@ function StepCard({ step, details: { task, history }, now }: { step: PathStep; d
         <CardDescription>{step.detail}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-5">
-        {isEmpty && <p className="text-sm text-muted-foreground">{step.state === 'now' ? 'What it produces shows up here once it is finished.' : 'It left nothing to show.'}</p>}
+        {isEmpty && <p className="text-sm text-muted-foreground">{step.state === 'now' ? 'Nothing to show yet.' : 'It left nothing to show.'}</p>}
+        {isAtWork && <LiveActivity taskId={task.id} visit={step.key} now={now} />}
         {events.length > 0 && <Events entries={events} now={now} />}
         {outputs.map((output) => (
           <StageOutput key={output.name} {...output} isAlone />
@@ -296,16 +307,28 @@ function StepCard({ step, details: { task, history }, now }: { step: PathStep; d
             {checked.newTests && <NewTestsResult newTests={checked.newTests} />}
           </section>
         )}
+        {started && !isAtWork && <PastActivity taskId={task.id} visit={step.key} />}
       </CardContent>
     </Card>
   )
 }
 
+/** How many of the newest lines of the history show at first. */
+const LINES_AT_FIRST = 30
+
 function History({ history, now }: { history: HistoryEntry[]; now: Date }) {
+  const [showsAll, setShowsAll] = useState(false)
+  const lines = historyLines(history)
+  const hidden = showsAll ? 0 : Math.max(0, lines.length - LINES_AT_FIRST)
   return (
     <Card>
-      <CardContent>
-        <Events entries={history} now={now} />
+      <CardContent className="flex flex-col gap-4">
+        {hidden > 0 && (
+          <Button variant="outline" size="sm" className="self-start" onClick={() => setShowsAll(true)}>
+            Show {hidden} earlier
+          </Button>
+        )}
+        <Events entries={lines.slice(hidden)} now={now} />
       </CardContent>
     </Card>
   )
@@ -322,9 +345,11 @@ function Events({ entries, now }: { entries: HistoryEntry[]; now: Date }) {
               <time dateTime={entry.at} title={new Date(entry.at).toLocaleString()} className="w-20 shrink-0 font-mono text-xs leading-5 text-muted-foreground">
                 {whenLabel(entry.at, now)}
               </time>
-              <div className="flex min-w-0 flex-col">
-                <span className="text-xs font-semibold text-muted-foreground">{line.who}</span>
-                <span className="wrap-anywhere whitespace-pre-line">{line.text}</span>
+              <div className="flex min-w-0 flex-1 flex-col sm:flex-row sm:gap-3">
+                <span className="shrink-0 text-xs leading-5 font-semibold wrap-anywhere text-muted-foreground sm:w-40">{line.who}</span>
+                <div className="min-w-0 flex-1">
+                  <Reason text={line.text} />
+                </div>
               </div>
             </li>
           )

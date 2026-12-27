@@ -6,6 +6,7 @@ import { ChecksForApproval } from '@/components/checks'
 import { HelpForm } from '@/components/help-form'
 import { PageHeader } from '@/components/page-header'
 import { reviewFor, ReviewGlance } from '@/components/review'
+import { Reason } from '@/components/reason'
 import { ReplyForm } from '@/components/reply-form'
 import { StageFiles } from '@/components/stage-files'
 import { StageOutput } from '@/components/stage-output'
@@ -16,7 +17,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { useChanges, useNow, useTask } from '@/lib/api'
 import { Link } from '@/lib/router'
-import { durationLabel, openApproval, openQuestion, openTicket, outputsOf, sourceLabel, stateLabel, whyClosed } from '@/lib/task-view'
+import { durationLabel, openApproval, openQuestion, openTicket, outputsOf, reasonParts, sourceLabel, stateLabel, whyClosed } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
 
 /** Everything that waits for you, the longest wait first, with one of them open. */
@@ -68,7 +69,7 @@ export function InboxPage({ tasks }: { tasks: TaskSummary[] }) {
                   <span className="flex justify-between gap-3 text-xs">
                     <span className={cn('line-clamp-2 min-w-0 font-semibold wrap-anywhere', needsHelp(task.state) ? 'text-destructive' : 'text-changes')}>
                       {needsHelp(task.state) && `${stateLabel(task.state)}: `}
-                      {task.reason}
+                      {task.reason && reasonParts(task.reason).words}
                     </span>
                     <span className="shrink-0 text-muted-foreground">{waitedFor(task, now)}</span>
                   </span>
@@ -160,7 +161,9 @@ function Question({ task, now, onAnswered }: { task: TaskSummary; now: Date; onA
           <>
             <Alert variant="destructive">
               <AlertTitle>What happened</AlertTitle>
-              <AlertDescription className="wrap-anywhere">{data.task.reason}</AlertDescription>
+              <AlertDescription>
+                <Reason text={data.task.reason ?? ''} />
+              </AlertDescription>
             </Alert>
             <HelpForm key={data.task.position} details={data} onHelped={onAnswered} />
           </>

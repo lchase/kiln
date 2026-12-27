@@ -61,8 +61,8 @@ function TaskForm({ factory }: { factory: FactorySummary }) {
     setSending(true)
     setProblem(undefined)
     try {
-      await addTask({ repo: value('repo'), title: value('title'), text: value('text') })
-      navigate('/')
+      const { task } = await addTask({ repo: value('repo'), title: value('title'), text: value('text') })
+      navigate(`/tasks/${task.id}`)
     } catch (err) {
       setProblem((err as Error).message)
       setSending(false)

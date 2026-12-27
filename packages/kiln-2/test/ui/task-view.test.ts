@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { HistoryEntry, StageSummary, Task, TaskDetails, TaskSummary } from '../../src/task.js'
-import { costLabel, describeEntry, durationLabel, filesOf, isPicture, eventsOf, listLabel, mainLabel, openApproval, openQuestion, outputsOf, pathOf, pullRequestLabel, sizeLabel, sourceLabel, stepToShow, tabIn, totals, triesOf, visitLabel, whenLabel, whyClosed, openTicket, ranWith } from '../../ui/lib/task-view.js'
+import { costLabel, describeEntry, durationLabel, filesOf, isPicture, eventsOf, listLabel, mainLabel, openApproval, openQuestion, outputsOf, pathOf, pullRequestLabel, sizeLabel, sourceLabel, stepToShow, tabIn, totals, triesOf, visitLabel, whenLabel, whyClosed, openTicket, ranWith, historyLines, phaseLabel, reasonParts, splitTasks } from '../../ui/lib/task-view.js'
 
 const NOW = new Date(2026, 11, 23, 14, 30)
 const at = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000).toISOString()
@@ -274,9 +274,10 @@ describe('the task page', () => {
     expect(shown('waiting', planned)).toBe('plan#1')
   })
 
-  it('opens at the last result while the next stage runs, and at the stage that needs help', () => {
+  it('opens at the stage at work, or the last result between two, and at the stage that needs help', () => {
     expect(shown('running', [started('plan#1')])).toBe('plan#1')
-    expect(shown('running', [...planned, started('build#1')])).toBe('plan#1')
+    expect(shown('running', [...planned, started('build#1')])).toBe('build#1')
+    expect(shown('running', planned)).toBe('plan#1')
     expect(shown('failed', [...planned, started('build#1'), entry({ type: 'visit.failed', visit: 'build#1', reason: 'No.' })], { help: { visit: 'build#1' } })).toBe('build#1')
     expect(shown('queued', [])).toBeUndefined()
   })
@@ -284,6 +285,37 @@ describe('the task page', () => {
   it('keeps with a step only what its state and its results do not say', () => {
     expect(eventsOf([...planned, entry({ type: 'visit.failed', visit: 'plan#1', reason: 'No.' })], 'plan#1').map(({ type }) => type)).toEqual(['visit.failed'])
     expect(eventsOf(planned, 'plan#1/ok').map(({ type }) => type)).toEqual(['approval.opened'])
+  })
+
+  it('leaves out of the history what a later line says too', () => {
+    const again = entry({ type: 'visit.started', visit: 'build#2', runId: 'b', because: 'Tests fail.' })
+    const checking = entry({ type: 'checks.started', visit: 'build#2', runId: 'c' })
+    const checked = entry({ type: 'checks.finished', visit: 'build#2', results: [] })
+    const lines = historyLines([started('plan#1'), finished('plan#1'), again, finished('build#2'), checking, checked, started('test#1')])
+    expect(lines.map((line) => ('visit' in line ? `${line.type} ${line.visit}` : line.type))).toEqual([
+      'visit.finished plan#1', 'visit.started build#2', 'visit.finished build#2', 'checks.finished build#2', 'visit.started test#1',
+    ])
+    expect(historyLines([checking])).toHaveLength(1)
+  })
+
+  it('keeps what a command printed apart from the reason', () => {
+    expect(reasonParts('It failed.')).toEqual({ words: 'It failed.' })
+    expect(reasonParts('Setup failed.\n\n$ npm ci\n\nnpm error')).toEqual({ words: 'Setup failed.', printed: '$ npm ci\n\nnpm error' })
+  })
+
+  it('lists what needs you first, then what runs, and finished tasks apart', () => {
+    const tasks = (['done', 'queued', 'running', 'waiting', 'cancelled', 'failed'] as const).map((state) => ({ state }) as TaskSummary)
+    const { open, over } = splitTasks(tasks)
+    expect(open.map(({ state }) => state)).toEqual(['waiting', 'failed', 'running', 'queued'])
+    expect(over.map(({ state }) => state)).toEqual(['done', 'cancelled'])
+  })
+
+  it('says what goes on in a running stage, and when it has gone quiet', () => {
+    const working = (minutes: number) => phaseLabel({ phase: 'working', lines: [], left: 0, lastAt: at(minutes) }, NOW)
+    expect(phaseLabel({ phase: 'setup', lines: [], left: 0 }, NOW)).toContain("repository's own setup")
+    expect(phaseLabel({ phase: 'starting', lines: [], left: 0 }, NOW)).toBe('The agent is being started.')
+    expect(working(0)).toBe('The agent is at work.')
+    expect(working(-5)).toContain('nothing new has come from it for 5m 0s')
   })
 
   it('says what approving does while the main branch has something new', () => {

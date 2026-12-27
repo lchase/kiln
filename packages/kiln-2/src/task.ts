@@ -137,6 +137,32 @@ export interface TaskChanges {
   risk: Risk
 }
 
+/** One thing that an agent said or did. */
+export interface AgentLine {
+  text: string
+  /** It said this. Anything else is something it did. */
+  isSaid?: true
+  /** `text` is a command that it ran. */
+  isCommand?: true
+  /** The end of what the command printed, or the error. */
+  output?: string
+  hasFailed?: true
+  /** An agent that it started itself said or did this. */
+  isHelper?: true
+}
+
+/** What the agent of one visit did so far. */
+export interface VisitActivity {
+  /** `setup`: the repository's own setup runs first. `starting`: the agent hasn't said anything yet. */
+  phase: 'setup' | 'starting' | 'working'
+  /** Oldest first. */
+  lines: AgentLine[]
+  /** How many older lines are left out. */
+  left: number
+  /** When the agent last gave a sign of life. */
+  lastAt?: string
+}
+
 /** What is new on the main branch since the task last had it. */
 export interface MainNews {
   /** The main branch's name. */
