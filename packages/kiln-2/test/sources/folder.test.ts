@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createRedactor } from '../../src/redact.js'
-import { isRead, type FolderFile } from '../../src/plan.js'
+import { isClear, isRead, orderPrompt, type FolderFile } from '../../src/plan.js'
 import { addTicketFolder, readTicketFolder } from '../../src/sources/folder.js'
 import { TaskStore } from '../../src/store.js'
 
@@ -80,6 +80,43 @@ describe('a folder of tickets', () => {
     expect(store.plan(1)?.tickets.map(({ title }) => title)).toContain('Store all refunds')
     expect(store.list()).toEqual([])
     expect(JSON.stringify(add(secret))).not.toContain('ghp_secret')
+  })
+
+  it('finds every ticket whose order is not clear, and says why', () => {
+    const lost = task('markdown', 'markdown:lost.md#aaaaaaaaaaaa', 'Lost')
+    store.record(lost.id, { state: 'cancelled' })
+    const { plan, order } = add([...SET, file('04-x.md', '# No word'), file('05-x.md', 'Blocked by: legal'), file('06-x.md', 'Blocked by: lost.md')])
+    expect(order).toMatchObject({
+      loops: [],
+      unclear: [
+        { file: '04-x.md', saysNothing: true, why: ["It doesn't say what it waits for"] },
+        { file: '05-x.md', saysNothing: false, why: ['It says it is blocked by "legal". Neither this folder nor Kiln has it'] },
+        { file: '06-x.md', saysNothing: false, why: ['It waits for lost.md, whose task was cancelled'] },
+      ],
+    })
+    expect(orderPrompt(plan, order)).toContain("- 04-x.md: It doesn't say what it waits for.\n- 05-x.md")
+    expect(isClear(add(SET).order)).toBe(true)
+  })
+
+  it('names each loop once, also one through a task outside the plan', () => {
+    const a = [file('01-a.md', 'Blocked by: 02'), file('02-b.md', 'Blocked by: 01'), file('03-c.md', 'Blocked by: 01'), file('04-d.md', 'Blocked by: 04')]
+    expect(add(a).order).toEqual({
+      unclear: [],
+      loops: ['These wait for each other, so none of them can start: 01-a.md → 02-b.md → 01-a.md', 'These wait for each other, so none of them can start: 04-d.md → 04-d.md'],
+    })
+    const key = read([file('09-x.md', 'x')]).tickets[0]!.key
+    store.add({ source: 'markdown', dedupeKey: 'markdown:out.md#cccccccccccc', repo: REPO, title: 'Out', text: '', workflow: 'w', blockedBy: [key] })
+    expect(add([file('09-x.md', 'Blocked by: out.md'.replace('Blocked', '# 09 x\n\nBlocked'))], 'other').order.loops).toEqual([])
+    expect(add([file('09-x.md', 'x\n\nBlocked by: out.md')], 'other').order.loops[0]).toContain('09-x.md → out.md → 09-x.md')
+  })
+
+  it('keeps your answer until the ticket changes', () => {
+    const files = [...SET, file('04-x.md', 'No word')]
+    const { plan } = add(files)
+    const { id, createdAt: _, updatedAt: __, ...content } = plan
+    store.changePlan(id, { ...content, waitsForNothing: [plan.tickets[3]!.key] })
+    expect(isClear(add([...files, file('05-y.md', 'Blocked by: 04')]).order)).toBe(true)
+    expect(add([...SET, file('04-x.md', 'Still no word')]).order.unclear).toHaveLength(1)
   })
 
   it('never puts a ticket into two plans', () => {

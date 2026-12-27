@@ -1,4 +1,5 @@
 import { isForYou } from '../src/open-pull-request.js'
+import type { TicketPlanSummary } from '../src/plan.js'
 import type { PlanWindow } from '../src/task.js'
 import { AppSidebar } from '@/components/app-sidebar'
 import { LimitAlert } from '@/components/limit-alert'
@@ -8,7 +9,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
-import { useLimits, useLiveTasks, useSetup, useSources } from '@/lib/api'
+import { useLimits, useLiveTasks, usePlans, useSetup, useSources } from '@/lib/api'
 import { Link, usePath } from '@/lib/router'
 import { hasProblem } from '@/lib/task-view'
 import { InboxPage } from '@/pages/inbox'
@@ -24,8 +25,9 @@ export function App() {
   const sources = useSources()
   const setup = useSetup()
   const limits = useLimits()
+  const plans = usePlans().data?.plans ?? []
   const troubled = sources.data?.sources.filter(hasProblem).length ?? 0
-  const waiting = tasks?.filter(isForYou).length ?? 0
+  const waiting = (tasks?.filter(isForYou).length ?? 0) + plans.filter(({ asks }) => asks).length
 
   return (
     <SidebarProvider defaultOpen={wasOpen()}>
@@ -51,7 +53,7 @@ export function App() {
           )}
           <SetupAlert problems={setup.data?.problems ?? []} />
           {limits.data?.pause && <LimitAlert pause={limits.data.pause} />}
-          <Page path={path} tasks={tasks} sources={sources} windows={limits.data?.windows} />
+          <Page path={path} tasks={tasks} sources={sources} plans={plans} windows={limits.data?.windows} />
         </div>
       </SidebarInset>
     </SidebarProvider>
@@ -65,12 +67,13 @@ interface PageProps {
   path: string
   tasks: ReturnType<typeof useLiveTasks>['tasks']
   sources: ReturnType<typeof useSources>
+  plans: TicketPlanSummary[]
   windows?: PlanWindow[]
 }
 
-function Page({ path, tasks, sources, windows }: PageProps) {
-  if (path === '/') return tasks ? <TasksPage tasks={tasks} sources={sources.data?.sources ?? []} windows={windows} /> : <Loading />
-  if (path === '/inbox') return tasks ? <InboxPage tasks={tasks} /> : <Loading />
+function Page({ path, tasks, sources, plans, windows }: PageProps) {
+  if (path === '/') return tasks ? <TasksPage tasks={tasks} plans={plans} sources={sources.data?.sources ?? []} windows={windows} /> : <Loading />
+  if (path === '/inbox') return tasks ? <InboxPage tasks={tasks} plans={plans} /> : <Loading />
   if (path === '/sources') return <SourcesPage {...sources} />
   if (path === '/tasks/new') return <NewTaskPage />
 

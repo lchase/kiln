@@ -1,16 +1,18 @@
 import { useState, type MouseEvent } from 'react'
-import type { PlannedTicket, TicketPlanDetails } from '../../src/plan.js'
+import { isClear, type PlannedTicket, type TicketPlanDetails } from '../../src/plan.js'
 import { keyLabel } from '../../src/task.js'
 import { Fold } from '@/components/fold'
 import { Loading } from '@/components/loading'
 import { Markdown } from '@/components/markdown'
 import { BackLink, PageHeader } from '@/components/page-header'
+import { PlanOrderForm, UNCLEAR_TITLE } from '@/components/plan-order'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import { removePlan, useNow, usePlan } from '@/lib/api'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { removePlan, useNow, usePlan, waitsForNothing } from '@/lib/api'
 import { Link, navigate } from '@/lib/router'
 import { ticketCount, whenLabel } from '@/lib/task-view'
 
@@ -29,7 +31,8 @@ export function PlanPage({ id }: { id: number }) {
   )
 }
 
-export function Plan({ details: { plan, tasks } }: { details: TicketPlanDetails }) {
+export function Plan({ details }: { details: TicketPlanDetails }) {
+  const { plan, order, tasks } = details
   const now = useNow(60_000)
   const { id, title, repo, tickets, leftOut, createdAt } = plan
   return (
@@ -39,15 +42,24 @@ export function Plan({ details: { plan, tasks } }: { details: TicketPlanDetails 
         <span>{ticketCount(tickets.length)}, none started</span>
         <span>Added {whenLabel(createdAt, now)}</span>
       </PageHeader>
-      <p className="max-w-[70ch] text-[15px] leading-6">
-        This is how Kiln reads your tickets. It can't start a plan yet. If something is wrong, change the files and add the folder again.
-      </p>
+      {isClear(order) ? (
+        <p className="max-w-[70ch] text-[15px] leading-6">The order is clear. Kiln can't start a plan yet. If something is wrong, change the files and add the folder again.</p>
+      ) : (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">{UNCLEAR_TITLE}</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <PlanOrderForm details={details} />
+          </CardContent>
+        </Card>
+      )}
       <section className="flex flex-col gap-3">
         <h2 className="text-base font-semibold">Tickets</h2>
         <ul className="flex flex-col divide-y rounded-md bg-muted/50">
           {tickets.map((ticket) => (
             <li key={ticket.key} className="p-4">
-              <Ticket ticket={ticket} tickets={tickets} tasks={tasks} />
+              <Ticket ticket={ticket} details={details} />
             </li>
           ))}
         </ul>
@@ -67,8 +79,10 @@ export function Plan({ details: { plan, tasks } }: { details: TicketPlanDetails 
   )
 }
 
-function Ticket({ ticket, tickets, tasks }: { ticket: PlannedTicket; tickets: PlannedTicket[]; tasks: TicketPlanDetails['tasks'] }) {
-  const { key, file, title, text, blockedBy, unplaced } = ticket
+function Ticket({ ticket, details: { plan, order, tasks } }: { ticket: PlannedTicket; details: TicketPlanDetails }) {
+  const { key, file, title, text, blockedBy } = ticket
+  const why = order.unclear.find((unclear) => unclear.key === key)?.why ?? []
+  const isYourAnswer = plan.waitsForNothing?.includes(key) ?? false
   const own = tasks[key]
   return (
     <Fold
@@ -76,10 +90,11 @@ function Ticket({ ticket, tickets, tasks }: { ticket: PlannedTicket; tickets: Pl
         <span className="flex min-w-0 flex-col gap-1">
           <span className="font-semibold">{title}</span>
           <span className="font-mono text-xs text-muted-foreground">{file}</span>
-          {blockedBy.length > 0 && <span>Waits for {blockedBy.map((blocker) => nameOf(blocker, tickets, tasks)).join(', ')}</span>}
-          {unplaced.map(({ words, why }) => (
-            <span key={words} className="text-changes">
-              It says it is blocked by "{words}". {why}.
+          {blockedBy.length > 0 && <span>Waits for {blockedBy.map((blocker) => nameOf(blocker, plan.tickets, tasks)).join(', ')}</span>}
+          {blockedBy.length === 0 && why.length === 0 && <span className="text-muted-foreground">Waits for nothing{isYourAnswer && ', as you said'}</span>}
+          {why.map((reason) => (
+            <span key={reason} className="text-changes">
+              {reason}.
             </span>
           ))}
         </span>
@@ -94,9 +109,22 @@ function Ticket({ ticket, tickets, tasks }: { ticket: PlannedTicket; tickets: Pl
             </Link>
           </p>
         )}
+        {isYourAnswer && <TakeBack planId={plan.id} ticket={key} />}
         <Markdown text={text} />
       </div>
     </Fold>
+  )
+}
+
+function TakeBack({ planId, ticket }: { planId: number; ticket: string }) {
+  const [problem, setProblem] = useState<string>()
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <Button variant="outline" size="sm" onClick={() => void waitsForNothing(planId, ticket, false).catch((err: Error) => setProblem(err.message))}>
+        Take back that it waits for nothing
+      </Button>
+      {problem && <span className="text-destructive">{problem}</span>}
+    </div>
   )
 }
 

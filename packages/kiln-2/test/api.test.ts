@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { startServer, type RunningServer } from '../src/server.js'
@@ -88,10 +88,29 @@ describe('/api/tasks', () => {
     expect(tasks).toEqual({ [`github:${REPO}#5`]: { id: 1, title: 'An issue', state: 'blocked' } })
     expect(kiln.store.list()).toHaveLength(1)
 
+    expect((await plans()).body.plans[0].asks).toBe("1 ticket's order isn't clear")
+    const [first, second] = plan.tickets.map(({ key }: { key: string }) => key)
+    expect((await plans('/1/waits-for-nothing', { ticket: second, is: true })).body.error).toContain('says itself what it waits for')
+    expect((await plans('/1/waits-for-nothing', { ticket: 'x', is: true })).status).toBe(404)
+    expect((await plans('/1/waits-for-nothing', { ticket: first })).status).toBe(400)
+    expect((await plans('/1/waits-for-nothing', { ticket: first, is: true })).body.order).toEqual({ unclear: [], loops: [] })
+    expect((await plans()).body.plans[0].asks).toBeUndefined()
+    expect((await plans('/1/waits-for-nothing', { ticket: first, is: false })).body.order.unclear).toHaveLength(1)
+    expect(await plans('/1/check', {})).toMatchObject({ status: 409, body: { error: expect.stringContaining('Add the folder again') } })
+
     expect((await plans('', { repo: 'other/repo', folder: 'export', files })).status).toBe(422)
     expect((await plans('', { repo: REPO, folder: 'export', files: [] })).body.error).toContain('has no tickets')
     expect((await plans('', { repo: REPO, files })).status).toBe(400)
     expect((await plans('/2')).status).toBe(404)
+
+    // A folder that Kiln can read itself is checked again without adding it, also when every file has another name now.
+    const folder = path.join(kiln.home, 'export')
+    mkdirSync(folder)
+    writeFileSync(path.join(folder, '03-c.md'), 'Blocked by: none')
+    expect((await plans('', { repo: REPO, folder: 'export', files, path: folder })).body).toMatchObject({ result: 'already added', plan: { id: 1, path: folder } })
+    expect((await plans('/1/check', {})).body).toMatchObject({ order: { unclear: [], loops: [] }, plan: { id: 1, tickets: [{ file: '03-c.md' }] } })
+    rmSync(folder, { recursive: true })
+    expect(await plans('/1/check', {})).toMatchObject({ status: 422, body: { error: `There is no folder ${folder} any more` } })
     expect((await plans('/1/remove', {})).status).toBe(200)
     expect((await plans()).body.plans).toEqual([])
   })

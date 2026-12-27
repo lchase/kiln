@@ -3,9 +3,11 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Ajv2020, type JSONSchemaType } from 'ajv/dist/2020.js'
 import { ApprovalClosedError, ReasonNeededError, RetryRefusedError, WrongReplyError, type TaskRunner } from './run/runner.js'
 import { waitsFor } from './run/blockers.js'
-import type { FolderFile, TicketPlanDetails, TicketPlanSummary } from './plan.js'
+import { asksOf, type FolderFile, type TicketPlan, type TicketPlanDetails, type TicketPlanSummary } from './plan.js'
 import { addTicketFolder } from './sources/folder.js'
-import { addIssueFile } from './sources/markdown.js'
+import { checkOrder } from './sources/order.js'
+import { readFolder } from './sources/read-folder.js'
+import { addIssueFile, namesBlockers } from './sources/markdown.js'
 import type { Intake } from './sources/intake.js'
 import { MAX_ADDED_ROUNDS, type Answer, type CurrentCheck, type TaskDetails, type TaskStore } from './store.js'
 
@@ -56,6 +58,7 @@ interface NewFolderBody {
   repo: string
   folder: string
   files: FolderFile[]
+  path?: string
 }
 
 const NEW_FOLDER: JSONSchemaType<NewFolderBody> = {
@@ -65,6 +68,7 @@ const NEW_FOLDER: JSONSchemaType<NewFolderBody> = {
   properties: {
     repo: { type: 'string', minLength: 1 },
     folder: { type: 'string', maxLength: 255 },
+    path: { type: 'string', minLength: 1, nullable: true },
     files: {
       type: 'array',
       items: { type: 'object', required: ['name', 'text'], additionalProperties: false, properties: { name: { type: 'string', minLength: 1, maxLength: 1000 }, text: { type: 'string' } } },
@@ -354,25 +358,51 @@ async function handlePlans(req: IncomingMessage, id: string | undefined, action:
   if (req.method === 'POST' && !isJson(req)) return error(415, 'Send JSON')
   if (id === undefined) {
     if (req.method === 'POST') return addPlan(await readJson(req, MAX_FOLDER_BYTES), store, runner)
-    const plans = store.plans().map(({ id, repo, title, createdAt, tickets }): TicketPlanSummary => ({ id, repo, title, createdAt, tickets: tickets.length }))
+    const plans = store.plans().map((plan): TicketPlanSummary => {
+      const { id, repo, title, createdAt, updatedAt, tickets } = plan
+      return { id, repo, title, createdAt, updatedAt, tickets: tickets.length, asks: asksOf(checkOrder(plan, store)) }
+    })
     return { status: 200, body: { plans } }
   }
 
   const plan = /^\d{1,15}$/.test(id) ? store.plan(Number(id)) : undefined
   if (!plan) return error(404, `There is no plan ${id}`)
-  if (action === undefined && req.method === 'GET') {
-    const tasks: TicketPlanDetails['tasks'] = {}
-    for (const key of new Set(plan.tickets.flatMap((ticket) => [ticket.key, ...ticket.blockedBy]))) {
-      const task = store.byKey(key)
-      if (task) tasks[key] = { id: task.id, title: task.title, state: task.state }
+  if (action === undefined && req.method === 'GET') return { status: 200, body: planDetails(plan, store) }
+  if (action === 'check' && req.method === 'POST') {
+    if (!plan.path) return error(409, 'Kiln only got the files of this folder, not where it is. Add the folder again')
+    try {
+      return { status: 200, body: planDetails(addTicketFolder(plan.repo, readFolder(plan.path), store, plan.id).plan, store) }
+    } catch (err) {
+      const isGone = (err as NodeJS.ErrnoException).code === 'ENOENT'
+      return error(422, isGone ? `There is no folder ${plan.path} any more` : err instanceof Error ? err.message : String(err))
     }
-    return { status: 200, body: { plan, tasks } satisfies TicketPlanDetails }
+  }
+  if (action === 'waits-for-nothing' && req.method === 'POST') {
+    const body = await readJson(req)
+    if (body instanceof BadBody) return body.answer
+    const { ticket, is } = (body ?? {}) as { ticket?: unknown; is?: unknown }
+    if (typeof ticket !== 'string' || typeof is !== 'boolean') return error(400, 'Say in "ticket" which one, by its key, and in "is" whether it waits for nothing: true or false')
+    const found = plan.tickets.find(({ key }) => key === ticket)
+    if (!found) return error(404, `Plan ${plan.id} has no such ticket`)
+    if (is && namesBlockers(found.text)) return error(409, `${found.file} says itself what it waits for. Change the file`)
+    const others = (plan.waitsForNothing ?? []).filter((key) => key !== ticket)
+    const { id: _, createdAt: __, updatedAt: ___, ...content } = plan
+    return { status: 200, body: planDetails(store.changePlan(plan.id, { ...content, waitsForNothing: is ? [...others, ticket] : others }), store) }
   }
   if (action === 'remove' && req.method === 'POST') {
     store.removePlan(plan.id)
     return { status: 200, body: {} }
   }
   return error(404, 'Not found')
+}
+
+function planDetails(plan: TicketPlan, store: TaskStore): TicketPlanDetails {
+  const tasks: TicketPlanDetails['tasks'] = {}
+  for (const key of new Set(plan.tickets.flatMap((ticket) => [ticket.key, ...ticket.blockedBy]))) {
+    const task = store.byKey(key)
+    if (task) tasks[key] = { id: task.id, title: task.title, state: task.state }
+  }
+  return { plan, order: checkOrder(plan, store), tasks }
 }
 
 function addPlan(body: unknown, store: TaskStore, runner: TaskRunner | undefined): ApiAnswer {
@@ -382,7 +412,7 @@ function addPlan(body: unknown, store: TaskStore, runner: TaskRunner | undefined
   try {
     // Throws when the factory doesn't have the repository.
     runner.factoryFor(body.repo)
-    const added = addTicketFolder(body.repo, { name: body.folder, files: body.files }, store)
+    const added = addTicketFolder(body.repo, { name: body.folder, files: body.files, path: body.path ?? undefined }, store)
     return { status: added.result === 'added' ? 201 : 200, body: added }
   } catch (err) {
     return error(422, err instanceof Error ? err.message : String(err))
