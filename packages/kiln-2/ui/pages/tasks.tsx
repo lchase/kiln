@@ -1,15 +1,16 @@
 import { useState } from 'react'
 import { PlusIcon } from 'lucide-react'
-import type { TaskSummary } from '../../src/task.js'
+import type { SourceStatus, TaskSummary } from '../../src/task.js'
 import { PageHeader } from '@/components/page-header'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
+import { Progress } from '@/components/ui/progress'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useNow } from '@/lib/api'
 import { Link } from '@/lib/router'
-import { ACTORS, costLabel, pullRequestLabel, sourceLabel, splitTasks, stateLabel, stateTone, totals, visitLabel, whenLabel } from '@/lib/task-view'
+import { ACTORS, costLabel, limitLabel, pullRequestLabel, sourceLabel, splitTasks, stateLabel, stateTone, totals, visitLabel, whenLabel } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
 
 const newTask = (
@@ -20,7 +21,7 @@ const newTask = (
   </Button>
 )
 
-export function TasksPage({ tasks }: { tasks: TaskSummary[] }) {
+export function TasksPage({ tasks, sources }: { tasks: TaskSummary[]; sources: SourceStatus[] }) {
   const { open, over } = splitTasks(tasks)
   return (
     <>
@@ -37,6 +38,7 @@ export function TasksPage({ tasks }: { tasks: TaskSummary[] }) {
       ) : (
         <>
           <Totals tasks={tasks} />
+          <DailyLimits sources={sources} />
           {open.length > 0 && <TaskList title="Not finished" tasks={open} />}
           {over.length > 0 && <OverTasks tasks={over} />}
         </>
@@ -65,6 +67,31 @@ function Totals({ tasks }: { tasks: TaskSummary[] }) {
       ))}
     </div>
   )
+}
+
+/** How much of each source's daily limit is used, because work stops coming in once it is. */
+function DailyLimits({ sources }: { sources: SourceStatus[] }) {
+  const now = useNow(60_000)
+  return sources.map((source) => {
+    const { name, title, addedToday, newTasksPerDay, nextAt } = source
+    return (
+      <Card key={name} className="py-4">
+        <CardContent className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 text-sm">
+          <span>
+            <span className="font-semibold tabular-nums">
+              {addedToday} of {newTasksPerDay}
+            </span>{' '}
+            new tasks from {title} in the last 24 hours
+          </span>
+          <Progress value={Math.min(100, (addedToday / newTasksPerDay) * 100)} aria-label={`Daily limit of ${title}`} className="w-40 max-sm:w-full" />
+          <span className={nextAt ? 'text-changes' : 'text-muted-foreground'}>{limitLabel(source, now)}</span>
+          <Link href="/sources" className="underline underline-offset-4 sm:ml-auto">
+            Sources
+          </Link>
+        </CardContent>
+      </Card>
+    )
+  })
 }
 
 /** How many finished tasks show at first. */

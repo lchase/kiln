@@ -104,7 +104,8 @@ process died, for example because the computer restarted, fails its task with th
   that failed or are stuck. The number beside it says how many there are.
 - **Tasks** lists the tasks that aren't finished, those that need you first and those in review last. For a pull
   request it says [who acts next](#who-acts-next). Below them are the
-  finished ones. It also shows what each has cost so far. You add one here.
+  finished ones. It also shows what each has cost so far, and how many of the issues that Kiln may take in
+  within 24 hours it has [already taken](#taking-in-github-issues). You add one here.
 - **A task's own page** has what needs you at the top, and these tabs below it:
   - *Review*: once files were changed, what you need to judge the work: the proof for each criterion, what reviews found,
     the checks, [how risky it looks](FACTORY.md#the-risk-label), and every changed file. It opens first when
@@ -389,6 +390,10 @@ An issue then has the label for its task's newest status, and Kiln touches no ot
 want. `needsYou` also covers a task that failed or is stuck, and a cancelled or rejected task takes its label away.
 `inReview` is for a task with an open pull request. `done` is for one whose pull request was merged, or that ended without one. This needs write access to issues. When GitHub is down, tasks carry on and
 the newest status is sent later.
+
+The Tasks page shows how much of `newTasksPerDay` is used, such as *3 of 10*, and once it is reached, when the next issue can
+come in. Each one counts for 24 hours from when it was added, so there is no fixed time of day when the count starts again. Only
+issues that Kiln took in itself count, not tasks that you add. To change the limit, edit `config.json` and restart Kiln.
 
 The Sources page shows whether that works, how many issues wait because `newTasksPerDay` is reached, and which ones were
 skipped and why:
