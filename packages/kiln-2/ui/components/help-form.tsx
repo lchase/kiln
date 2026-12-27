@@ -15,7 +15,7 @@ import { roundsLabel, triesOf, visitLabel } from '@/lib/task-view'
 
 interface HelpFormProps {
   details: TaskDetails
-  /** For a page that shows what each stage did anyway. */
+  /** For a page that shows the stages and rounds anyway. */
   hideTries?: boolean
   /** Called once Kiln has taken it. */
   onHelped?: () => void
@@ -51,7 +51,7 @@ export function HelpForm({ details, hideTries = false, onHelped }: HelpFormProps
 
   return (
     <div className="flex flex-col gap-5">
-      {history.some(({ type }) => type === 'round.started') && (
+      {!hideTries && history.some(({ type }) => type === 'round.started') && (
         <section className="flex flex-col gap-3">
           <h3 className="text-sm font-semibold">Rounds so far</h3>
           <RoundList details={details} />

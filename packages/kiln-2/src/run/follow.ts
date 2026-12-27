@@ -1,8 +1,8 @@
 import { type Answers, type GitHubApi, orNone } from '../github.js'
 import { SourceDownError } from '../sources/source.js'
-import { isFinal, isTakenOver, openRound, ownFailures, type FollowInfo, type HistoryEntry, type PullRequestCheck, type Task, type TaskChange, type TaskEvent, type TaskStore } from '../store.js'
+import { isFinal, isTakenOver, lastCommit, openRound, ownFailures, type FollowInfo, type HistoryEntry, type PullRequestCheck, type Task, type TaskChange, type TaskEvent, type TaskStore } from '../store.js'
 import { findChecks, lookIntoFailures, type FoundCheck } from './pull-request-checks.js'
-import { lastCommit } from './pull-request.js'
+import { statusOf } from '../open-pull-request.js'
 import { countRounds, haveComeBack } from './rounds.js'
 
 const CHECK_EVERY_MS = 60_000
@@ -13,6 +13,8 @@ const DAY_MS = 24 * 60 * 60 * 1000
 const SETTLED_MS = 5000
 /** How long GitHub can still show the commit from before a push. */
 const LAG_MS = 2 * 60_000
+/** How long GitHub can take to start the checks of a new commit. Without any after that, it has none. */
+const NO_CHECKS_MS = 5 * 60_000
 
 /** The parts of GitHub's answers that Kiln uses. */
 interface User {
@@ -22,6 +24,8 @@ interface User {
 interface PullRequest {
   state: 'open' | 'closed'
   merged: boolean
+  draft?: boolean
+  user?: User | null
   merged_by: User | null
   merge_commit_sha: string | null
   updated_at: string
@@ -68,6 +72,7 @@ interface Known {
   read?: string
   /** Checks that had all ended at the last look. More can still start. */
   ended?: string
+  checks?: FollowInfo['checks']
   info: FollowInfo
 }
 
@@ -136,7 +141,7 @@ export class Follower {
       try {
         await this.#lookAt(task, known, signal)
         if (signal.aborted) return
-        known.info = { lookedAt: new Date().toISOString() }
+        known.info = { lookedAt: new Date().toISOString(), checks: known.checks }
       } catch (err) {
         if (signal.aborted) return
         const problem = err instanceof Error ? err.message : String(err)
@@ -149,7 +154,7 @@ export class Follower {
           }
           return
         }
-        known.info = { lookedAt: new Date().toISOString(), problem }
+        known.info = { lookedAt: new Date().toISOString(), problem, checks: known.checks }
       }
     }
   }
@@ -178,6 +183,7 @@ export class Follower {
     if (found.merged) return end({ events: [{ type: 'pull_request.merged', by: found.merged_by?.login, commit: found.merge_commit_sha ?? undefined }], state: 'done' })
     if (found.state === 'closed') return end({ events: [{ type: 'pull_request.closed' }], state: 'cancelled', reason: 'The pull request was closed without being merged.' })
 
+    this.#record(task, (now) => ({ events: statusNews(now, found) }), signal)
     const history = store.history(task.id)
     const open = openRound(history)
     if (open) {
@@ -190,7 +196,7 @@ export class Follower {
       const change = await catchUp(task, pull, signal)
       if (change) this.#record(task, (now) => (isTakenOver(now) ? change : { ...change, state: 'in_review' }), signal)
     }
-    const checks = await this.#endedChecks(task.repo, head, known, signal)
+    const checks = await this.#endedChecks(task, head, known, signal)
     if (!checks || !isNews(store.history(task.id), head, checks)) return
     const max = maxRounds(task)
     const kept = max !== undefined ? await lookIntoFailures(github, task.repo, checks, found.base.ref, signal) : checks.flatMap(({ name, result, url }) => (result ? [{ name, result, url }] : []))
@@ -240,15 +246,30 @@ export class Follower {
     }
   }
 
-  /** GitHub's checks on a commit once all have ended. Undefined while one still runs, or more may start. */
-  async #endedChecks(repo: string, commit: string, known: Known, signal: AbortSignal): Promise<FoundCheck[] | undefined> {
+  /** GitHub's checks on a commit once all have ended, or none when it has none. Undefined while one still runs, or more may start. */
+  async #endedChecks({ id, repo }: Task, commit: string, known: Known, signal: AbortSignal): Promise<FoundCheck[] | undefined> {
     const checks = await findChecks(this.#opts.github, repo, commit, signal, known.answers)
+    known.checks = { commit, all: checks.map(({ name, url, result }) => ({ name, url, result })) }
     // A job that waits for another one only shows up once that has ended. So they must look the same twice.
-    const ended = checks.length > 0 && checks.every(({ result }) => result !== undefined) ? resultsOf(commit, checks) : undefined
+    const mayStillStart = checks.length === 0 && !hasStoodFor(this.#opts.store.history(id), NO_CHECKS_MS)
+    const ended = !mayStillStart && checks.every(({ result }) => result !== undefined) ? resultsOf(commit, checks) : undefined
     const isSettled = ended !== undefined && ended === known.ended
     known.ended = ended
     return isSettled ? checks : undefined
   }
+}
+
+/** What GitHub says about the pull request itself, when that is new. */
+function statusNews(history: HistoryEntry[], { draft = false, user }: PullRequest): TaskEvent[] {
+  const author = user?.login
+  const known = statusOf(history)
+  return known.draft === draft && known.author === author ? [] : [{ type: 'pull_request.status', draft, author }]
+}
+
+/** Whether the newest commit has been on the pull request for this long. */
+function hasStoodFor(history: HistoryEntry[], ms: number): boolean {
+  const last = history.findLast(({ type }) => type === 'pull_request.opened' || type === 'pull_request.pushed' || type === 'round.finished')
+  return !last || Date.now() - Date.parse(last.at) >= ms
 }
 
 /** What to do about checks that have all ended: nothing, a round, or to tell you. */

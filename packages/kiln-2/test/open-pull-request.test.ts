@@ -1,0 +1,88 @@
+import { describe, expect, it } from 'vitest'
+import { stepsToMerge, threadsOf, turnOf } from '../src/open-pull-request.js'
+import type { HistoryEntry, Task } from '../src/task.js'
+
+const PULL = 'https://github.com/me/app/pull/7'
+const base = [
+  { type: 'visit.finished', visit: 'build#1', output: {}, commit: 'aaa' },
+  { type: 'pull_request.opened', url: PULL, draft: true },
+  { type: 'pull_request.status', draft: false, author: 'lawrence' },
+]
+const task = { state: 'in_review', pullRequest: PULL, baseCommit: '000' } as Task
+const historyOf = (...events: object[]) => [...base, ...events].map((event, index) => ({ position: index + 1, taskId: 1, at: '2026-12-27T10:00:00Z', ...event }) as HistoryEntry)
+
+const checked = (commit: string, ...checks: object[]) => ({ type: 'pull_request.checked', commit, checks })
+const passed = checked('aaa', { name: 'test', result: 'passed' })
+const failed = checked('aaa', { name: 'test', result: 'failed', log: 'x' })
+const review = (by: string, verdict: string, text = '') => ({ type: 'pull_request.reviewed', id: 1, by, verdict, text, url: `${PULL}#r` })
+const onLine = (id: number, by: string, more: object = {}) => ({ type: 'pull_request.commented', id, by, text: `text ${id}`, file: 'a.ts', line: 3, url: `${PULL}#c${id}`, ...more })
+const comment = (id: number, by: string, more: object = {}) => ({ type: 'pull_request.commented', id, by, text: `text ${id}`, url: `${PULL}#i${id}`, ...more })
+const pushed = { type: 'pull_request.pushed', commit: 'bbb', commits: 1, by: ['Lawrence'] }
+const passedAgain = checked('bbb', { name: 'test', result: 'passed' })
+
+describe('who acts next on a pull request', () => {
+  const turn = (...events: object[]) => turnOf(task, historyOf(...events))
+
+  it('is GitHub until its checks on the newest commit have ended', () => {
+    expect(turn()?.who).toBe('checks')
+    expect(turn(passed, pushed)?.who).toBe('checks')
+    expect(turn(passed)?.who).not.toBe('checks')
+    expect(turn(checked('aaa'))).toMatchObject({ who: 'reviewer' })
+  })
+
+  it('is you when a check failed and Kiln leaves it alone', () => {
+    expect(turn(failed)).toEqual({ who: 'you', why: '1 check failed: test' })
+    expect(turn(checked('aaa', { name: 'test', result: 'failed', alsoOnMain: true }))).toEqual({ who: 'you', why: '1 check failed, on the main branch too: test' })
+  })
+
+  it('is you for a draft, and a reviewer after that', () => {
+    expect(turn(passed, { type: 'pull_request.status', draft: true, author: 'lawrence' })).toEqual({ who: 'you', why: 'It is still a draft' })
+    expect(turn(passed)).toEqual({ who: 'reviewer', why: 'Nobody has approved it yet' })
+  })
+
+  it('is you when a reviewer wants something, and the reviewer once there is a new commit', () => {
+    expect(turn(passed, review('maria', 'changes requested'))).toEqual({ who: 'you', why: 'maria asked for changes' })
+    expect(turn(passed, review('maria', 'changes requested'), pushed, passedAgain)).toMatchObject({ who: 'reviewer', why: expect.stringContaining('maria') })
+    expect(turn(passed, review('maria', 'changes requested'), review('tomas', 'approved'))?.who).toBe('you')
+    expect(turn(passed, onLine(1, 'maria'))).toEqual({ who: 'you', why: '1 thread waits for an answer' })
+    expect(turn(passed, onLine(1, 'maria'), onLine(2, 'lawrence', { replyTo: 1 }))?.who).toBe('reviewer')
+  })
+
+  it('is you to merge it once it is approved', () => {
+    expect(turn(passed, review('maria', 'changes requested'), pushed, passedAgain, review('maria', 'approved'))).toEqual({ who: 'you', why: 'You can merge it' })
+  })
+
+  it('is Kiln in a round, and you when that needs help or you took over', () => {
+    const round = { type: 'round.started', round: 2, commit: 'aaa' }
+    const inState = (state: string, ...events: object[]) => turnOf({ ...task, state } as Task, historyOf(...events))
+    expect(inState('running', failed, round)).toEqual({ who: 'kiln', why: 'Kiln works on round 2' })
+    expect(stepsToMerge(task, historyOf(failed, round))[0]).toEqual({ who: 'kiln', text: '1 check failed: test' })
+    expect(inState('stuck', failed)?.who).toBe('you')
+    expect(inState('in_review', { type: 'pull_request.taken_over', by: 'lawrence' })).toEqual({ who: 'you', why: 'You took it over' })
+    expect(inState('done', passed)).toBeUndefined()
+    expect(turnOf({ ...task, pullRequest: undefined }, historyOf())).toBeUndefined()
+  })
+})
+
+describe('threads', () => {
+  it('puts replies with the comment that started it, whatever the order they were found in', () => {
+    const [first, second] = threadsOf(historyOf(onLine(8, 'lawrence', { replyTo: 5 }), onLine(6, 'Copilot', { file: 'b.ts', isBot: true }), onLine(5, 'maria')))
+    expect(first).toMatchObject({ file: 'a.ts', line: 3, state: 'answered', url: `${PULL}#c8`, comments: [{ id: 5 }, { id: 8 }] })
+    expect(second).toMatchObject({ file: 'b.ts', state: 'open' })
+  })
+
+  it('says which commit came after the last word', () => {
+    expect(threadsOf(historyOf(onLine(1, 'maria'), pushed))).toMatchObject([{ state: 'changed', commit: 'bbb' }])
+    const dropped = { type: 'round.finished', round: 1, commit: 'aaa', result: 'stopped' }
+    expect(threadsOf(historyOf(onLine(1, 'maria'), dropped))).toMatchObject([{ state: 'open' }])
+  })
+
+  it('keeps what is about the whole pull request together, and waits for no answer to a bot or an approval there', () => {
+    const [all, ...rest] = threadsOf(historyOf(comment(1, 'coverage', { isBot: true }), review('maria', 'approved', 'Nice.')))
+    expect(rest).toEqual([])
+    expect(all).toMatchObject({ state: 'quiet', comments: [{ by: 'coverage' }, { by: 'maria' }] })
+    expect(threadsOf(historyOf(comment(1, 'maria')))).toMatchObject([{ state: 'open' }])
+    expect(threadsOf(historyOf(review('maria', 'changes requested', 'Add a test.')))).toMatchObject([{ state: 'open' }])
+    expect(threadsOf(historyOf(comment(1, 'maria'), comment(2, 'lawrence')))).toMatchObject([{ state: 'answered' }])
+  })
+})
