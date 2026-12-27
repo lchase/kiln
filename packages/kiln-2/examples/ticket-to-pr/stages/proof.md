@@ -6,3 +6,5 @@ of them, also when there are more than the skill allows.
 - Stop every server that you started.
 - `verdict` is `failed` when you saw a criterion not being met. When you only couldn't show one, for example because there is no
   browser here, mark it `not_evidenced`, say why, and leave the verdict at `passed`.
+- When something goes wrong on the way, find out why before you call a criterion `proven`. If it could be the software, and you can't
+  tell, the criterion is `not_evidenced`, with what you saw.
