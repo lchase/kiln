@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui/badge'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { useNow, type Loaded } from '@/lib/api'
-import { hasProblem, heldLabel, listLabel, whenLabel } from '@/lib/task-view'
+import { hasProblem, heldLabel, listLabel, soonLabel, whenLabel } from '@/lib/task-view'
 
 export function SourcesPage({ data, error }: Loaded<{ sources: SourceStatus[] }>) {
   return (
@@ -37,7 +37,7 @@ export function SourcesPage({ data, error }: Loaded<{ sources: SourceStatus[] }>
 
 function SourceCard({ source }: { source: SourceStatus }) {
   const now = useNow(60_000)
-  const { title, ready, checkedAt, down, retryAt, problems, held, skipped, addedToday, newTasksPerDay, updates } = source
+  const { title, ready, checkedAt, down, retryAt, problems, held, skipped, addedToday, newTasksPerDay, nextAt, updates } = source
   return (
     <Card>
       <CardHeader>
@@ -73,7 +73,7 @@ function SourceCard({ source }: { source: SourceStatus }) {
           <Alert variant="changes">
             <AlertTitle>{heldLabel(held)}</AlertTitle>
             <AlertDescription>
-              Kiln adds at most {newTasksPerDay} from here in any 24 hours, and takes the oldest first. Change newTasksPerDay in config.json to allow more.
+              Kiln adds at most {newTasksPerDay} from here in any 24 hours, and takes the oldest first.{nextAt && ` The next one can come in ${soonLabel(nextAt, now)}.`} Change newTasksPerDay in config.json to allow more.
             </AlertDescription>
           </Alert>
         )}
