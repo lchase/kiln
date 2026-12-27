@@ -218,6 +218,22 @@ describe('/api/tasks', () => {
     expect(await ask()).toMatchObject({ status: 422, body: { error: expect.stringContaining('secrets') } })
   })
 
+  it('tells how full the Claude plan is, and goes on at once when asked', async () => {
+    const read = async () => (await fetch(`${server.url}/api/limits`)).json()
+    const goOn = (type = 'application/json') => fetch(`${server.url}/api/limits/go-on`, { method: 'POST', headers: { 'content-type': type }, body: '{}' })
+    expect(await read()).toEqual({ windows: [] })
+    expect((await goOn()).status).toBe(409)
+
+    const later = new Date(Date.now() + 3_600_000).toISOString()
+    const weekly = { limit: 'weekly' as const, used: 0.3, resetsAt: later }
+    const known = { windows: [{ limit: '5-hour' as const, used: 1, resetsAt: later }, weekly], pause: { limit: '5-hour' as const, until: later } }
+    kiln.store.savePlanLimits(known)
+    expect(await read()).toEqual(known)
+    expect((await goOn('text/plain')).status).toBe(415)
+    expect((await goOn()).status).toBe(200)
+    expect(await read()).toEqual({ windows: [weekly] })
+  })
+
   it('tells the page what keeps agents from starting', async () => {
     const read = async () => (await fetch(`${server.url}/api/setup`)).json()
     expect(await read()).toEqual({ problems: [] })

@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { TasksPage } from '@/pages/tasks'
-import type { SourceStatus, TaskState, TaskSummary } from '../../src/task.js'
+import type { PlanWindow, SourceStatus, TaskState, TaskSummary } from '../../src/task.js'
 
 const task = (id: number, state: TaskState, more: Partial<TaskSummary> = {}): TaskSummary => ({
   id,
@@ -103,6 +103,15 @@ describe('the Tasks page', () => {
     expect(header).toContain('aria-label="Daily limit of GitHub issues"')
     expect(header).not.toContain('<span>Limit reached')
     expect(limited({ addedToday: 15, nextAt: '2026-12-21T10:00:00.000Z' })).toContain('<span>Limit reached')
+  })
+
+  it('shows how full the limits of the Claude plan are, and nothing without them', () => {
+    const window = { limit: '5-hour', used: 0.42, resetsAt: '2026-12-21T10:00:00.000Z' } as const
+    const shown = (windows?: PlanWindow[]) => renderToStaticMarkup(<TasksPage tasks={[]} sources={[]} windows={windows} />)
+    expect(shown([window])).toContain('5-hour limit: 42% used, resets')
+    expect(shown([window])).not.toContain('text-changes')
+    expect(shown([{ ...window, used: 0.93 }])).toContain('text-changes')
+    expect(shown()).not.toContain('Claude')
   })
 
   it('names the reviewer who wrote again after an answer of Kiln', () => {

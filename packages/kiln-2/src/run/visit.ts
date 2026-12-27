@@ -3,7 +3,8 @@ import path from 'node:path'
 import { runDirFor, type AdapterId, type JournalEnvelope, type RunRef } from '@lchase/yak'
 import { Ajv2020 } from 'ajv/dist/2020.js'
 import type { WorkStage } from '../factory/types.js'
-import type { AgentInfo, Usage } from '../store.js'
+import type { AgentInfo, PlanPause, Usage } from '../store.js'
+import { readLimits, type SessionLimits } from './limits.js'
 import { sandboxCommand, sandboxStep, type SandboxConfig } from './sandbox.js'
 import { followYak } from './yak-run.js'
 
@@ -55,11 +56,13 @@ export interface VisitOptions {
 }
 
 /** `isSetUp` says that the commands to run first all worked. */
-export type VisitResult = VisitEnd & { isSetUp?: boolean }
+export type VisitResult = VisitEnd & { isSetUp?: boolean; limits?: SessionLimits }
 type VisitEnd =
   | { status: 'finished'; output: Record<string, unknown>; usage: Usage; agent?: AgentInfo }
   | { status: 'asked'; question: string; options: string[]; usage: Usage; agent?: AgentInfo }
   | { status: 'failed'; reason: string; usage: Usage; agent?: AgentInfo }
+  /** It ran into a limit of your Claude plan. */
+  | { status: 'paused'; pause: PlanPause; usage: Usage; agent?: AgentInfo }
   | { status: 'cancelled' }
 
 /**
@@ -76,8 +79,17 @@ export async function runVisit(opts: VisitOptions): Promise<VisitResult> {
   const setup = readSetup(ref)
   if (setup?.failure) return { status: 'failed', usage: { tokens: 0 }, reason: `${opts.stage.name}: ${setup.failure}` }
   const result = { ...readResult(ref, opts.stage, events), isSetUp: setup !== undefined }
-  return result.status === 'cancelled' ? result : { ...result, agent: readAgent(path.join(runDirFor(ref), 'sessions', `${STEP}.jsonl`)) }
+  if (result.status === 'cancelled') return result
+  const session = sessionFile(ref)
+  const agent = readAgent(session)
+  const limits = readLimits(session)
+  // For yak, this is a failure like any other.
+  if (result.status === 'failed' && limits.hit) return { status: 'paused', pause: limits.hit, usage: result.usage, agent, limits, isSetUp: result.isSetUp }
+  return { ...result, agent, limits }
 }
+
+/** Where yak writes down what the agent says and does. */
+export const sessionFile = (ref: RunRef) => path.join(runDirFor(ref), 'sessions', `${STEP}.jsonl`)
 
 function workflowFor(opts: VisitOptions): object {
   const isMock = opts.adapter === 'mock'

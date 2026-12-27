@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { AddedFile, Answer, FactorySummary, FileDiff, FollowInfo, MainNews, SetupProblem, SourceStatus, Task, TaskChanges, TaskDetails, TaskSummary, VisitActivity } from '../../src/task.js'
+import type { AddedFile, Answer, FactorySummary, FileDiff, FollowInfo, MainNews, PlanLimits, SetupProblem, SourceStatus, Task, TaskChanges, TaskDetails, TaskSummary, VisitActivity } from '../../src/task.js'
 
 /** Asks Kiln, and throws with its own explanation when it refuses. */
 async function call<T>(target: string, init?: RequestInit): Promise<T> {
@@ -29,6 +29,7 @@ export const cancelTask = (id: number) => post(`tasks/${id}/cancel`, {})
 export const takeOver = (id: number) => post(`tasks/${id}/take-over`, {})
 export const answerReady = (id: number, ready: boolean) => post(`tasks/${id}/ready`, { ready })
 export const answerRound = (id: number, answer: { asked: number; answer: 'approve' | 'revise'; note?: string; replies?: { comment: number; reply: string }[] }) => post(`tasks/${id}/round`, answer)
+export const goOnNow = () => post('limits/go-on', {})
 export const handBack = (id: number) => post(`tasks/${id}/hand-back`, {})
 
 export interface LiveTasks {
@@ -119,6 +120,8 @@ export const useMainNews = (id: number) => usePolled<{ news?: MainNews }>(`tasks
 /** How following the task's pull request is going. */
 export const useFollowInfo = (id: number) => usePolled<FollowInfo>(`tasks/${id}/pull-request`)
 export const useSources = () => usePolled<{ sources: SourceStatus[] }>('sources')
+/** The limits of your Claude plan. Nothing with an API key. */
+export const useLimits = () => usePolled<PlanLimits>('limits')
 export const useSetup = () => usePolled<{ problems: SetupProblem[] }>('setup')
 
 /** `position` is the task's latest history entry. A new one loads it again. */

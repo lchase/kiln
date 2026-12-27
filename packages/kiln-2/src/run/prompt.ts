@@ -8,7 +8,7 @@ import { MAX_HELPERS, mayStartAgents, SKILLS, TEXT } from './visit.js'
 
 /** Everything an agent is told for one visit to a stage. It starts with no
  * memory of earlier stages, so their outputs are part of it. */
-export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, history: HistoryEntry[], { sentBack, retryOf, corrects, recheckOf, answered, note }: Arrival = {}, mayAsk = false, aside = false, repository?: Repository, comments?: AnsweredComments): string {
+export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, history: HistoryEntry[], { sentBack, retryOf, corrects, recheckOf, answered, wasPaused, note }: Arrival = {}, mayAsk = false, aside = false, repository?: Repository, comments?: AnsweredComments): string {
   const earlier = newest(history).flatMap((entry) => {
     if (entry.type === 'visit.finished') return [`### ${entry.visit}\n\n${JSON.stringify(entry.output, null, 2)}`]
     if (entry.type === 'approval.answered' && entry.note) {
@@ -46,6 +46,9 @@ export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, histor
         JSON.stringify(corrects.output, null, 2),
     answered &&
       `## You are in the middle of this stage\n\nIt stopped to ask a question, which is answered now. What was done before that is still in this folder. ` +
+        `Look at it first and go on from there. Don't start over.`,
+    wasPaused &&
+      `## You are in the middle of this stage\n\nIt was cut off halfway, for a reason that has nothing to do with the work. What was done before that is still in this folder. ` +
         `Look at it first and go on from there. Don't start over.`,
     answers.length > 0 && `## Questions that are decided\n\n${answers.join('\n\n')}`,
     accepted &&

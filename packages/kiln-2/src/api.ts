@@ -157,17 +157,25 @@ export interface TaskApi {
 
 const error = (status: number, message: string): ApiAnswer => ({ status, body: { error: message } })
 
+/** A page on another site can send a form or plain text here without asking the browser first, but not JSON. */
+const isJson = (req: IncomingMessage) => /^application\/json\b/i.test(req.headers['content-type'] ?? '')
+
 /** Answers a request under `/api/`. */
 export async function handleApi(req: IncomingMessage, pathname: string, { store, runner, intake, user }: TaskApi, query = new URLSearchParams()): Promise<ApiAnswer> {
   const [, , collection, idText, action, ...rest] = pathname.split('/')
   if (collection === 'factory' && idText === undefined && req.method === 'GET') return readFactory(runner)
   if (collection === 'sources' && idText === undefined && req.method === 'GET') return { status: 200, body: { sources: intake?.status() ?? [] } }
   if (collection === 'setup' && idText === undefined && req.method === 'GET') return { status: 200, body: { problems: runner?.setupProblems ?? [] } }
+  if (collection === 'limits' && idText === undefined && req.method === 'GET') return { status: 200, body: runner?.planLimits() ?? { windows: [] } }
+  if (collection === 'limits' && idText === 'go-on' && action === undefined && req.method === 'POST') {
+    if (!isJson(req)) return error(415, 'Send JSON')
+    if (!runner) return error(409, NOT_SET_UP)
+    return runner.goOn() ? { status: 200, body: runner.planLimits() } : error(409, 'Nothing is paused')
+  }
   if (collection !== 'tasks' || rest.length > 0) return error(404, 'Not found')
 
   if (req.method === 'POST') {
-    // A page on another site can send a form or plain text here without asking the browser first, but not JSON.
-    if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) return error(415, 'Send JSON')
+    if (!isJson(req)) return error(415, 'Send JSON')
   } else if (req.method !== 'GET') return error(405, 'Method not allowed')
 
   if (idText === undefined) {

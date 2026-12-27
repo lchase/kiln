@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SourceStatus, HistoryEntry, StageSummary, Task, TaskDetails, TaskSummary } from '../../src/task.js'
-import { limitLabel, costLabel, describeEntry, durationLabel, filesOf, isPicture, eventsOf, listLabel, mainLabel, openApproval, openQuestion, outputsOf, pathOf, roundsOf, pullRequestLabel, sizeLabel, sourceLabel, stepToShow, tabIn, totals, triesOf, visitLabel, waitLabel, whenLabel, whyClosed, openTicket, ranWith, historyLines, phaseLabel, reasonParts, groupTasks, workerOf, issueLabel } from '../../ui/lib/task-view.js'
+import { limitLabel, costLabel, describeEntry, durationLabel, filesOf, isPicture, eventsOf, listLabel, mainLabel, openApproval, openQuestion, outputsOf, pathOf, roundsOf, pullRequestLabel, sizeLabel, sourceLabel, stepToShow, tabIn, totals, triesOf, visitLabel, waitLabel, whenLabel, whyClosed, openTicket, ranWith, historyLines, phaseLabel, reasonParts, groupTasks, workerOf, issueLabel, pauseLabel, taskLabel, windowLabel } from '../../ui/lib/task-view.js'
 
 const NOW = new Date(2026, 11, 23, 14, 30)
 const at = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000).toISOString()
@@ -437,6 +437,29 @@ describe('the task page', () => {
   it('reads the tab from the address', () => {
     expect(['?tab=history', '?tab=nonsense', ''].map(tabIn)).toEqual(['history', undefined, undefined])
   })
+})
+
+it('says how full a limit of the Claude plan is, and when it resets', () => {
+  const now = new Date(2026, 11, 21, 10, 0)
+  const label = (used: number, resetsAt: Date) => windowLabel({ limit: 'weekly', used, resetsAt: resetsAt.toISOString() }, now)
+  expect(label(0.429, new Date(2026, 11, 21, 14, 5))).toMatch(/^Claude's weekly limit: 42% used, resets at .*05/)
+  expect(label(1.2, new Date(2026, 11, 22, 9, 0))).toMatch(/: 100% used, resets tomorrow at /)
+  expect(label(0, new Date(2026, 11, 24, 9, 0))).toMatch(/resets on Thursday at /)
+  // A week from now has the same name as today.
+  expect(label(0, new Date(2026, 11, 28, 9, 0))).toMatch(/resets on .*28.* at /)
+  expect(pauseLabel({ until: new Date(2026, 11, 21, 14, 5).toISOString() }, now).title).toBe("Claude's usage limit is reached")
+})
+
+it('calls a task that waits for a limit paused, and not failed', () => {
+  const paused = { state: 'queued', reason: "Claude's weekly limit was reached." } as const
+  expect(taskLabel(paused)).toBe('Paused')
+  expect(taskLabel({ state: 'queued' })).toBe('Queued')
+  const history = [entry({ type: 'visit.started', visit: 'build#1', runId: 'r' }), entry({ type: 'visit.paused', visit: 'build#1', limit: 'weekly', until: at(60) }, 2)]
+  expect(historyLines(history).map((line) => describeEntry(line)?.text)).toEqual(["Paused, because Claude's weekly limit was reached."])
+  const stages = [{ name: 'build', worker: 'builder', approvals: [], next: ['end'] }] as StageSummary[]
+  const step = (state: object) => pathOf({ stages, history, task: { id: 1, blockedBy: [], ...state } } as unknown as TaskDetails, new Date())[0]
+  expect(step(paused)).toMatchObject({ detail: 'builder · paused at a limit', state: 'now' })
+  expect(step({ state: 'running' })).toMatchObject({ state: 'done' })
 })
 
 it('says how much of a daily limit is left, and when the next one can come in', () => {
