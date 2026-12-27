@@ -17,7 +17,7 @@ export function InReview({ task, history, now }: { task: Task; history: HistoryE
   const turn = turnOf(task, history)
   return (
     <Alert variant={data?.problem ? 'destructive' : turn?.who === 'you' ? 'changes' : 'default'}>
-      <AlertTitle>{data?.problem ? "Kiln can't follow the pull request now" : turn && ACTORS[turn.who].next}</AlertTitle>
+      <AlertTitle>{data?.problem ? 'Kiln has a problem with the pull request' : turn && ACTORS[turn.who].next}</AlertTitle>
       <AlertDescription>
         {data?.problem && <p>{data.problem} It tries again by itself.</p>}
         <p className="wrap-anywhere">{task.reason ?? (turn && `${turn.why}.`)}</p>

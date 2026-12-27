@@ -1,8 +1,10 @@
 import { type Answers, type GitHubApi, orNone } from '../github.js'
 import { SourceDownError } from '../sources/source.js'
-import { isFinal, isTakenOver, lastCommit, openRound, ownFailures, type FollowInfo, type HistoryEntry, type PullRequestCheck, type Task, type TaskChange, type TaskEvent, type TaskStore } from '../store.js'
+import { isFinal, isTakenOver, lastCommit, openRound, ownFailures, pullRequestChecks, type FollowInfo, type HistoryEntry, type PullRequestCheck, type Task, type TaskChange, type TaskEvent, type TaskStore } from '../store.js'
 import { findChecks, lookIntoFailures, type FoundCheck } from './pull-request-checks.js'
-import { statusOf } from '../open-pull-request.js'
+import { commentsForKiln, statusOf, threadsOf } from '../open-pull-request.js'
+import type { AnsweredComments } from '../factory/types.js'
+import { type GitHubThread, isAnswered, readReplied, readThreads, sendReply } from './comments.js'
 import { countRounds, haveComeBack } from './rounds.js'
 
 const CHECK_EVERY_MS = 60_000
@@ -57,7 +59,7 @@ export interface FollowerOptions {
   /** Moves the task to what its pull request has now. Undefined when it is there already. */
   catchUp: (task: Task, pull: number, signal: AbortSignal) => Promise<TaskChange | undefined>
   /** How many rounds the task's factory allows. Undefined when it doesn't say what one goes through. */
-  maxRounds: (task: Task) => number | undefined
+  roundsFor: (task: Task) => { max: number; comments?: AnsweredComments } | undefined
   /** Ends this round and all that runs for it, and saves this change with it. */
   stopRound: (task: Task, round: number, change: TaskChange) => Promise<void>
   /** Called after a task was queued for a round. */
@@ -73,6 +75,8 @@ interface Known {
   /** Checks that had all ended at the last look. More can still start. */
   ended?: string
   checks?: FollowInfo['checks']
+  /** What didn't work in the last look, although the rest did. */
+  trouble?: string
   info: FollowInfo
 }
 
@@ -141,7 +145,7 @@ export class Follower {
       try {
         await this.#lookAt(task, known, signal)
         if (signal.aborted) return
-        known.info = { lookedAt: new Date().toISOString(), checks: known.checks }
+        known.info = { lookedAt: new Date().toISOString(), problem: known.trouble, checks: known.checks }
       } catch (err) {
         if (signal.aborted) return
         const problem = err instanceof Error ? err.message : String(err)
@@ -160,7 +164,9 @@ export class Follower {
   }
 
   async #lookAt(task: Task, known: Known, signal: AbortSignal): Promise<void> {
-    const { github, store, catchUp, stopRound, maxRounds, onQueued } = this.#opts
+    const { github, store, catchUp, stopRound, roundsFor, onQueued } = this.#opts
+    const rounds = roundsFor(task)
+    known.trouble = undefined
     const pull = pullNumber(task)
     const repo = `/repos/${task.repo}`
     const found = await orNone(github.ask<PullRequest>(`${repo}/pulls/${pull}`, signal, { known: known.answers }))
@@ -168,7 +174,7 @@ export class Follower {
 
     // Any comment or review changes this time.
     if (found.updated_at !== known.read) {
-      this.#record(task, await this.#readTalk(repo, pull, known, signal), signal)
+      this.#record(task, await this.#readTalk(repo, pull, known, signal, rounds?.comments), signal)
       if (Date.now() - Date.parse(found.updated_at) > SETTLED_MS) known.read = found.updated_at
     }
 
@@ -184,6 +190,8 @@ export class Follower {
     if (found.state === 'closed') return end({ events: [{ type: 'pull_request.closed' }], state: 'cancelled', reason: 'The pull request was closed without being merged.' })
 
     this.#record(task, (now) => ({ events: statusNews(now, found) }), signal)
+    await this.#answer(task, pull, known, signal)
+    if (signal.aborted) return
     const history = store.history(task.id)
     const open = openRound(history)
     if (open) {
@@ -197,14 +205,40 @@ export class Follower {
       if (change) this.#record(task, (now) => (isTakenOver(now) ? change : { ...change, state: 'in_review' }), signal)
     }
     const checks = await this.#endedChecks(task, head, known, signal)
-    if (!checks || !isNews(store.history(task.id), head, checks)) return
-    const max = maxRounds(task)
-    const kept = max !== undefined ? await lookIntoFailures(github, task.repo, checks, found.base.ref, signal) : checks.flatMap(({ name, result, url }) => (result ? [{ name, result, url }] : []))
+    if (!checks) return
+    if (!isNews(store.history(task.id), head, checks)) {
+      if (rounds) this.#record(task, (now) => (isTakenOver(now) ? {} : reactToComments(store.get(task.id)!, now, head, rounds.max)), signal)
+      onQueued()
+      return
+    }
+    const kept = rounds ? await lookIntoFailures(github, task.repo, checks, found.base.ref, signal) : checks.flatMap(({ name, result, url }) => (result ? [{ name, result, url }] : []))
     this.#record(task, (now) => {
-      const { events = [], ...change } = max !== undefined && !isTakenOver(now) ? react(now, head, kept, max) : {}
+      const { events = [], ...change } = rounds && !isTakenOver(now) ? react(now, head, kept, rounds.max) : {}
       return { ...change, events: [{ type: 'pull_request.checked', commit: head, checks: kept }, ...events] }
     }, signal)
     onQueued()
+  }
+
+  /** Notes which threads are resolved, and sends the replies that are ready. When GitHub refuses, the rest still goes on. */
+  async #answer(task: Task, pull: number, known: Known, signal: AbortSignal): Promise<void> {
+    const { github, store } = this.#opts
+    const history = store.history(task.id)
+    const { replies } = commentsForKiln(history)
+    if (replies.length === 0 && !threadsOf(history).some(({ file, state }) => file !== undefined && state !== 'resolved')) return
+    try {
+      const threads = await readThreads(github, task.repo, pull, signal)
+      this.#record(task, (now) => threadNews(now, threads), signal)
+      if (isTakenOver(history) || replies.length === 0) return
+      const replied = await readReplied(github, task.repo, pull, signal)
+      for (const reply of replies) {
+        if (signal.aborted) return
+        await sendReply(github, task.repo, pull, reply, threads, replied)
+        this.#record(task, (now) => ({ events: [{ type: 'pull_request.replied', comment: reply.comment }, ...resolvedNow(now, reply.comment)] }), signal)
+      }
+    } catch (err) {
+      if (signal.aborted || err instanceof SourceDownError) throw err
+      known.trouble = err instanceof Error ? err.message : String(err)
+    }
   }
 
   /** Saves what is new, unless the task has been ended meanwhile. */
@@ -220,7 +254,7 @@ export class Follower {
   }
 
   /** Gives the reviews and comments that a history doesn't have yet, oldest first. */
-  async #readTalk(repo: string, pull: number, { answers }: Known, signal: AbortSignal): Promise<(history: HistoryEntry[]) => TaskChange> {
+  async #readTalk(repo: string, pull: number, { answers }: Known, signal: AbortSignal, answered: AnsweredComments | undefined): Promise<(history: HistoryEntry[]) => TaskChange> {
     const { github } = this.#opts
     // Reviews come first. The other way around, one could be saved before its comments on lines are.
     const reviews = await github.askAll<Review>(`${repo}/pulls/${pull}/reviews?sort=created`, signal, answers)
@@ -236,7 +270,8 @@ export class Follower {
       }),
       ...lineComments.map((comment): Talk => {
         const line = comment.line ?? comment.original_line ?? undefined
-        return { type: 'pull_request.commented', ...said(comment), file: comment.path, line, replyTo: comment.in_reply_to_id }
+        const forKiln = answered && isAnswered(answered, comment.user) ? (true as const) : undefined
+        return { type: 'pull_request.commented', ...said(comment), forKiln, file: comment.path, line, replyTo: comment.in_reply_to_id }
       }),
       ...comments.map((comment): Talk => ({ type: 'pull_request.commented', ...said(comment) })),
     ]
@@ -266,6 +301,20 @@ function statusNews(history: HistoryEntry[], { draft = false, user }: PullReques
   return known.draft === draft && known.author === author ? [] : [{ type: 'pull_request.status', draft, author }]
 }
 
+/** The threads that are resolved now, when that is new. */
+function threadNews(history: HistoryEntry[], threads: GitHubThread[]): TaskChange {
+  const resolved = threads.flatMap(({ isResolved, comment }) => (isResolved ? [comment] : [])).sort((a, b) => a - b)
+  const last = history.findLast((entry) => entry.type === 'pull_request.threads')
+  const before = last?.type === 'pull_request.threads' ? last.resolved : []
+  return String(before) === String(resolved) ? {} : { events: [{ type: 'pull_request.threads', resolved }] }
+}
+
+function resolvedNow(history: HistoryEntry[], comment: number): TaskEvent[] {
+  const last = history.findLast((entry) => entry.type === 'pull_request.threads')
+  const before = last?.type === 'pull_request.threads' ? last.resolved : []
+  return before.includes(comment) ? [] : [{ type: 'pull_request.threads', resolved: [...before, comment].sort((a, b) => a - b) }]
+}
+
 /** Whether the newest commit has been on the pull request for this long. */
 function hasStoodFor(history: HistoryEntry[], ms: number): boolean {
   const last = history.findLast(({ type }) => type === 'pull_request.opened' || type === 'pull_request.pushed' || type === 'round.finished')
@@ -276,23 +325,42 @@ function hasStoodFor(history: HistoryEntry[], ms: number): boolean {
 function react(history: HistoryEntry[], commit: string, checks: PullRequestCheck[], maxRounds: number): TaskChange {
   const failed = checks.filter(({ result }) => result === 'failed')
   const ours = ownFailures(checks)
-  if (failed.length === 0) return { state: 'in_review' }
-  if (ours.length === 0) {
+  const comments = commentsForKiln(history).open
+  if (failed.length === 0 && comments.length === 0) return { state: 'in_review' }
+  if (ours.length === 0 && comments.length === 0) {
     const [fails, it] = failed.length === 1 ? ['fails', 'it'] : ['fail', 'them']
     return { state: 'in_review', reason: `${namesOf(failed)} ${fails} on the main branch too, so this change isn't the reason. Kiln leaves ${it} alone.` }
   }
-  if (ours.every(({ log }) => log === undefined)) {
+  if (comments.length === 0 && ours.every(({ log }) => log === undefined)) {
     return { state: 'stuck', reason: ours.map(({ name, problem, url }) => [`Kiln can't find out why GitHub's check "${name}" failed.`, problem, url].filter(Boolean).join(' ')).join('\n') }
   }
   const { count, limit } = countRounds(history, maxRounds)
   if (count >= limit) {
-    return { state: 'stuck', reason: `Kiln worked on this pull request in ${count === 1 ? '1 round' : `${count} rounds`}, which is the limit, and ${ours.length === 1 ? 'this check fails' : 'these checks fail'}: ${namesOf(ours)}` }
+    return { state: 'stuck', reason: `Kiln worked on this pull request in ${count === 1 ? '1 round' : `${count} rounds`}, which is the limit, and ${whatIsLeft(ours, comments.length)}` }
   }
   // Rounds that you allowed on top are yours to use up.
-  if (limit === maxRounds && haveComeBack(ours, history)) {
+  if (comments.length === 0 && limit === maxRounds && haveComeBack(ours, history)) {
     return { state: 'stuck', reason: `${ours.length === 1 ? 'This check fails' : 'These checks fail'} in the same way as before Kiln worked on ${ours.length === 1 ? 'it' : 'them'}, so another round may not help: ${namesOf(ours)}` }
   }
-  return { state: 'queued', events: [{ type: 'round.started', round: count + 1, commit }] }
+  return { state: 'queued', events: [{ type: 'round.started', round: count + 1, commit, comments: idsOf(comments) }] }
+}
+
+/** The same when the checks are as before, but a bot commented, or you resolved what it said. */
+function reactToComments({ state }: Task, history: HistoryEntry[], commit: string, maxRounds: number): TaskChange {
+  const checks = pullRequestChecks(history)
+  const hasOpen = commentsForKiln(history).open.length > 0
+  if (state === 'in_review' && hasOpen) return react(history, commit, checks, maxRounds)
+  return state === 'stuck' && !hasOpen && ownFailures(checks).length === 0 && !openRound(history) ? react(history, commit, checks, maxRounds) : {}
+}
+
+/** The comments as a round notes them. */
+export const idsOf = (comments: { id: number }[]) => (comments.length > 0 ? comments.map(({ id }) => id) : undefined)
+
+/** Such as `this check fails: test`, or `2 comments have no answer yet`. */
+export function whatIsLeft(failed: PullRequestCheck[], comments: number, still = ''): string {
+  const checks = failed.length > 0 && `${failed.length === 1 ? `this check${still} fails` : `these checks${still} fail`}: ${namesOf(failed)}`
+  const talk = comments > 0 && (comments === 1 ? '1 comment has no answer yet' : `${comments} comments have no answer yet`)
+  return [talk, checks].filter(Boolean).join(', and ')
 }
 
 export const namesOf = (checks: PullRequestCheck[]) => checks.map(({ name }) => name).join(', ')
@@ -323,7 +391,8 @@ const said = ({ id, user, body, html_url: url }: Comment) => ({
   // GitHub shows accounts that are gone under this name.
   by: user?.login ?? 'ghost',
   isBot: user?.type === 'Bot' ? (true as const) : undefined,
-  text: body?.trim() ?? '',
+  // Notes that GitHub doesn't show either, such as Kiln's own mark.
+  text: body?.replace(/<!--[\s\S]*?-->/g, '').trim() ?? '',
   url,
 })
 

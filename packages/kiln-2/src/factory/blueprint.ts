@@ -7,7 +7,7 @@ import type { Problem } from './problem.js'
 import { isSchema, parseRule, ruleMismatch, type Rule } from './rules.js'
 import { checkSchema } from './schemas.js'
 import { whyNotLead } from './skills.js'
-import type { Artifact, Gate, Group, JsonSchema, Route, Skill, Stage, Worker, WorkStage } from './types.js'
+import type { AnsweredComments, Artifact, Gate, Group, JsonSchema, Route, Skill, Stage, Worker, WorkStage } from './types.js'
 import { YamlSource, type Path } from './yaml-source.js'
 
 /** For a stage without a number of its own. */
@@ -62,6 +62,7 @@ export interface BlueprintResult {
   workflow: Group
   round?: Group
   maxRounds?: number
+  comments?: AnsweredComments
   problems: Problem[]
   notYet: Problem[]
   /** Where an `x-kiln` key was expected and read. */
@@ -79,7 +80,7 @@ export function readBlueprint(source: YamlSource, files: FactoryFiles, workers: 
   const at = ['x-kiln']
   kilnKeys.push(at)
   const mistakes = checkSchema('additions', source, source.value['x-kiln'], at)
-  const { round: raw, maxRounds = MAX_ROUNDS } = (source.value['x-kiln'] ?? {}) as { round?: RawScope & { extends?: unknown }; maxRounds?: number }
+  const { round: raw, maxRounds = MAX_ROUNDS, comments: rawComments } = (source.value['x-kiln'] ?? {}) as { round?: RawScope & { extends?: unknown }; maxRounds?: number; comments?: { from: string[]; answers: string } }
   if (mistakes.length === 0) mistakes.push(...checkSchema('blueprint', source, raw, [...at, ROUND]))
   problems.push(...mistakes)
   if (mistakes.length > 0 || !raw) return { workflow, problems, notYet, kilnKeys }
@@ -90,7 +91,8 @@ export function readBlueprint(source: YamlSource, files: FactoryFiles, workers: 
   if (Object.hasOwn(blueprint.stages, ROUND)) problems.push(source.problem(['blueprint', 'stages', ROUND], 'needs another name, because the factory has rounds under x-kiln'))
   const rounds = new BlueprintReader(source, files, workers, allSkillsKnown, reader.outputs)
   const round = rounds.read(raw, [...at, ROUND], ROUND_ENTRY)
-  return { workflow, round, maxRounds, problems: [...problems, ...rounds.problems], notYet: [...notYet, ...rounds.notYet], kilnKeys: [...kilnKeys, ...rounds.kilnKeys] }
+  const comments = rawComments && rounds.comments(rawComments, [...at, 'comments'])
+  return { workflow, round, maxRounds, comments, problems: [...problems, ...rounds.problems], notYet: [...notYet, ...rounds.notYet], kilnKeys: [...kilnKeys, ...rounds.kilnKeys] }
 }
 
 class BlueprintReader {
@@ -131,6 +133,20 @@ class BlueprintReader {
     for (const { field, at } of this.#sources) this.#checkField(field, ['string', 'integer'], all, at, 'no stage')
     for (const { name, at } of this.#read) if (!all.has(name)) this.#problem(at, `no stage produces "${name}"`)
     return workflow
+  }
+
+  /** Only after `read`, because a stage of these answers them. */
+  comments({ from, answers }: { from: string[]; answers: string }, at: Path): AnsweredComments | undefined {
+    const path = [...at, 'answers']
+    try {
+      const field = parseField(answers)
+      const parts: [string, string[]][] = [['comment', ['string', 'integer']], ['fixed', ['boolean']], ['reply', ['string']]]
+      const isRight = parts.every(([name, types]) => this.#checkField({ ...field, path: [...field.path, name], text: `${answers}.${name}` }, types, this.outputs, path, 'no stage of the round'))
+      return isRight ? { from, answers: field } : undefined
+    } catch (err) {
+      this.#problem(path, (err as Error).message)
+      return undefined
+    }
   }
 
   #problem(at: Path, message: string): void {

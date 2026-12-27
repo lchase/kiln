@@ -17,9 +17,25 @@
           "description": "How many rounds one pull request gets, for whatever reason, before it comes to you. 4 without it.",
           "type": "integer",
           "minimum": 1
+        },
+        "comments": {
+          "description": "Has Kiln answer the comments that these bots leave on lines of the pull request. A round fixes each one or says why not.",
+          "type": "object",
+          "required": ["from", "answers"],
+          "additionalProperties": false,
+          "properties": {
+            "from": {
+              "description": "The bots, by their names on GitHub, such as Copilot.",
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "type": "string", "pattern": "\\S" }
+            },
+            "answers": { "description": "The list in which a stage of the round answers them, each with `comment`, `fixed` and `reply`.", "$ref": "#/$defs/field" }
+          }
         }
       },
-      "dependentRequired": { "maxRounds": ["round"] }
+      "dependentRequired": { "maxRounds": ["round"], "comments": ["round"] }
     },
     "repository": {
       "description": "On an entry of `repositories` in factory.yaml: what work on this repository needs.",

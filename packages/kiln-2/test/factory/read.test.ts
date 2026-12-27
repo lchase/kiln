@@ -253,6 +253,19 @@ describe('mistakes in groups and routes', () => {
     expect(alone.problems()).toEqual([expect.stringMatching(/x-kiln.*round/)])
   })
 
+  it('checks where a round leaves its answers to comments', () => {
+    const problems = (from: string, to: string) => {
+      const factory = copyExample('ticket-to-pr')
+      factory.replace('factory.yaml', from, to)
+      return factory.problems().filter((problem) => problem.includes('x-kiln.comments'))
+    }
+    expect(problems('[Copilot]', '[Copilot, sonar]')).toEqual([])
+    expect(problems('answers: fix.comments', 'answers: change.criteria')).toEqual([expect.stringMatching(/no stage of the round produces "change"/)])
+    expect(problems('answers: fix.comments', 'answers: fix.files')).not.toEqual([])
+    expect(problems('answers: fix.comments', 'answers: fix')).toEqual([expect.stringMatching(/isn't a field/)])
+    expect(problems('[Copilot]', '[]')).toHaveLength(1)
+  })
+
   it('lets a round use what the blueprint produced', () => {
     const factory = copyExample('ticket-to-pr')
     const check = '- { exists: review.findings.file, line: review.findings.line }\n        to:\n          - stage: fix'

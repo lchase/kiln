@@ -284,14 +284,16 @@ at the pull request on GitHub, and puts what is new in the task's History:
 | It is closed without a merge | The task ends as cancelled, with that reason. Kiln doesn't notice when you open it again |
 | Someone pushes to its branch | Kiln goes on from their commit, also when they rewrote the branch, and never overwrites it |
 | Its checks have all ended | How each one went. When one failed, [Kiln fixes it](#when-checks-fail) |
-| Someone reviews or comments, a bot too | Who it was and what they wrote |
+| Someone reviews or comments, a bot too | Who it was and what they wrote. What Copilot says about lines of the change, [Kiln answers](#when-copilot-comments) |
+| A thread is marked as resolved | It no longer waits for anyone |
 
-For now Kiln only takes note of reviews and comments. It doesn't answer them yet.
+Kiln doesn't answer comments of people yet. It only takes note of them.
 
 - Kiln can be off, or GitHub down, for as long as you like. The next look finds everything that happened, and nothing is
   noted twice. The task's page says when a look didn't work, and why.
 - A look at a pull request with nothing new doesn't count against the number of requests that GitHub allows in an hour. When
-  less than a fifth of that number is left, Kiln looks every ten minutes.
+  less than a fifth of that number is left, Kiln looks every ten minutes. Only while there are threads that nobody has resolved,
+  each look takes one request from another limit, the one of GitHub's GraphQL interface.
 - Your GitHub token also has to be able to read checks, commit statuses and the logs of GitHub Actions. The login of the GitHub
   CLI can.
 - *Cancel task* makes Kiln stop following. The pull request stays open.
@@ -304,20 +306,21 @@ The task's page, its *Pull request* tab and the list of tasks say who has to do 
 | Next | When |
 | ---- | ---- |
 | Checks | GitHub's checks on the newest commit haven't all ended |
-| Kiln | It works on a [round](#when-checks-fail) |
+| Kiln | It works on a [round](#when-checks-fail), or comments of [Copilot](#when-copilot-comments) wait for its answer |
 | You | Kiln needs your help, or you took over. A check failed that Kiln leaves alone. Someone asked for changes, or a thread waits for an answer. It is still a draft. Or everything is done, and you can merge it |
 | Reviewer | Nobody has approved it yet, or someone asked for changes and hasn't looked again since your new commit |
 
 The tab lists everything that is left before you can merge, and not only what comes next. Each failed check and each thread links
-to its place on GitHub. A thread is in one of four states:
+to its place on GitHub. A thread is in one of these states:
 
 - **Waits for you**: someone else has the last word in it.
+- **Waits for Kiln**: Copilot started it, and Kiln is going to answer it.
+- **Resolved**: someone, or Kiln, marked it as resolved on GitHub.
 - **New commit since**: the pull request got a commit after the last comment. The commit may be about something else.
 - **Answered**: the account that opened the pull request has the last word. That is yours.
 - **No answer needed**: there is only an approval, or what a bot reports about the pull request as a whole.
 
-Comments on the pull request as a whole are one thread. Kiln doesn't know yet
-which threads were marked as resolved on GitHub, or which reviewers GitHub demands. If GitHub starts no check on a commit within
+Comments on the pull request as a whole are one thread. Kiln doesn't know yet which reviewers GitHub demands. If GitHub starts no check on a commit within
 five minutes, Kiln takes it that there are none.
 
 ### When checks fail
@@ -361,6 +364,33 @@ If you run the check again on GitHub and it passes, the task goes back to review
   Passwords and tokens are taken out first, as everywhere in Kiln.
 - For the checks of other apps, such as code scanners, Kiln reads their report on GitHub instead of a log.
 - A round takes up one of the `tasksAtOnce` places while it runs. The task's source still sees it as in review.
+
+### When Copilot comments
+
+Kiln answers what Copilot says about lines of the change by itself. The [factory names the bots](FACTORY.md#answering-comments) that
+it does this for, and you can add others. Once Copilot's review is there and all checks have ended, one [round](#when-checks-fail)
+takes all of its comments together, along with the checks that failed:
+
+1. An agent looks into each comment. It fixes what is right, and declines what is wrong or asks for more than the ticket does.
+   Kiln sends the work back when a comment is left out, or is called fixed although no file was changed.
+2. As in every round, the repository's checks run and another agent reviews the fixes and the answers. Then Kiln pushes.
+3. Kiln replies in each thread with the commit or the reason, and marks the thread as resolved.
+
+The replies are posted from your account, and each one says that it comes from Kiln. You can read them all on the *Pull request*
+tab, with the round that gave them.
+
+| What Kiln finds | What it does |
+| --------------- | ------------ |
+| Every comment is declined | Replies with the reasons, and pushes nothing. The other agent has nothing to review then |
+| Copilot says the same about the same file again after Kiln declined it | Gives the same answer, without another round |
+| Copilot says the same again after Kiln fixed it, or something new | Starts another round |
+| You wrote in the thread, or resolved it | Leaves it alone |
+| You took over | Answers nothing until you hand the pull request back |
+| The limit of rounds is reached with comments left | Comes to your Inbox. Resolve them on GitHub and it goes on, or allow more rounds |
+| GitHub refuses a reply | Says so on the task's page, and tries again about once a minute. A reply is never posted twice |
+
+What Copilot writes about the pull request as a whole gets no answer. Your GitHub token needs write access to pull requests, as it
+does for opening them. Whether Copilot looks again after a push is a setting of the repository on GitHub.
 
 ## Taking in GitHub issues
 

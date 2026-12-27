@@ -107,6 +107,7 @@ Kiln adds these keys under `x-kiln`, so the file still passes the spec's own sch
 | ----------- | ------------------ | ------------------------------------------------------------------------------------------------- |
 | `round`     | The top of the file | The stages for more work on the open pull request. [See below](#rounds-on-the-pull-request)      |
 | `maxRounds` | The top of the file | How many rounds one pull request gets before it comes to you. 4 without it                       |
+| `comments`  | The top of the file | The bots whose comments on the pull request [Kiln answers](#answering-comments), and where a round leaves the answers |
 | `if`        | A route in a list  | A fixed rule, such as `tests.failed > 0`. Kiln decides it, before any route the foreman decides   |
 | `maxVisits` | A route in a list  | How often the route may be taken. After that the task stops as stuck, and never takes another route |
 | `otherwise` | The last route     | Taken when no other route applies                                                                 |
@@ -459,7 +460,7 @@ To send this work somewhere else than other work, use `entry.reason == 'main_mov
 
 ## Rounds on the pull request
 
-When GitHub's checks fail on the open pull request, [Kiln starts a round](README.md#when-checks-fail). `round` says what happens
+When GitHub's checks fail on the open pull request, or [a bot has comments](#answering-comments), [Kiln starts a round](README.md#when-checks-fail). `round` says what happens
 in it, in the same way as `blueprint` does for the task. It goes at the top level of `factory.yaml`:
 
 ```yaml
@@ -487,6 +488,7 @@ x-kiln:
 - Every stage can have its own worker, model, skills, checks and approvals, and there can be groups and loops.
 - Every stage is told which checks failed and the end of each log, and which ones to leave alone because they fail on the main
   branch too. Your prompts only need to say how to go about it.
+- When the round is about comments, every stage is told those too, and what was answered before.
 - [The repository's checks](#what-each-repository-needs) run after a stage that changed files, as always.
 - `maxRounds` counts all rounds on one pull request, whatever they were for, also those that you started or that were dropped. At the
   limit the task comes to you, and you can allow more. Without `maxRounds` it is 4.
@@ -494,3 +496,24 @@ x-kiln:
   a failure has nothing to do with the change.
 - Its stages can use the outputs of the blueprint, and the same names for stages and outputs. Only `round` can't be the name of a
   stage in the blueprint then.
+
+### Answering comments
+
+`comments` has Kiln [answer what bots say](README.md#when-copilot-comments) about lines of the change. It needs a `round`:
+
+```yaml
+x-kiln:
+  comments:
+    from: [Copilot]
+    answers: fix.comments
+  round:
+    # as above, with a stage that produces `fix`
+```
+
+- `from` names the bots as GitHub shows them, such as `Copilot` or `sonarqubecloud`. A person with that name is never answered.
+- `answers` is the list in an output of the round where a stage leaves its answers. Each entry has `comment` (the number that the
+  agent was given), `fixed` (true or false) and `reply` (what is posted on GitHub), as in
+  [`schemas/fix.json`](examples/ticket-to-pr/schemas/fix.json) of the ticket-to-pr example.
+- Kiln checks each answer of that stage: no comment is left out, none is answered twice, and nothing is called fixed when no file
+  was changed. The newest answers count when a review sent the work back.
+- Without `comments`, Kiln only takes note of what bots say. Comments from before a task had this setting stay with you.

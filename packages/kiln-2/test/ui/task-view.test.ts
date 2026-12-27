@@ -143,6 +143,17 @@ describe('pathOf', () => {
     expect(rounds('in_review', entry({ type: 'round.finished', round: 2, commit: 'c', result: 'pushed' }))[1]).toMatchObject({ change: 'Commit c.', result: "GitHub's checks haven't ended yet." })
   })
 
+  it('says what a round answered to each comment', () => {
+    const history = [
+      entry({ type: 'pull_request.commented', id: 7, by: 'Copilot', text: 'Bad name.', url: 'u', file: 'a.ts', line: 3 }),
+      entry({ type: 'round.started', round: 1, commit: 'a', comments: [7] }),
+      entry({ type: 'round.finished', round: 1, commit: 'a', result: 'unchanged', answers: [{ comment: 7, fixed: false, reply: 'It is right.' }] }),
+    ].map((each, position) => ({ ...each, position }))
+    expect(roundsOf({ task: { state: 'in_review' } as Task, history })).toMatchObject([
+      { reason: '1 comment to answer', result: 'It changed nothing, and answered the comments.', answers: [{ file: 'a.ts', line: 3, by: 'Copilot', said: 'Bad name.', fixed: false, reply: 'It is right.' }] },
+    ])
+  })
+
   it('shows every round, and what still lies ahead', () => {
     const inside: StageSummary[] = [
       { name: 'build', worker: 'builder', approvals: [] },

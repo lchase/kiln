@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { stepsToMerge, threadsOf, turnOf } from '../src/open-pull-request.js'
+import { commentsForKiln, stepsToMerge, threadsOf, turnOf } from '../src/open-pull-request.js'
 import type { HistoryEntry, Task } from '../src/task.js'
 
 const PULL = 'https://github.com/me/app/pull/7'
@@ -84,5 +84,29 @@ describe('threads', () => {
     expect(threadsOf(historyOf(comment(1, 'maria')))).toMatchObject([{ state: 'open' }])
     expect(threadsOf(historyOf(review('maria', 'changes requested', 'Add a test.')))).toMatchObject([{ state: 'open' }])
     expect(threadsOf(historyOf(comment(1, 'maria'), comment(2, 'lawrence')))).toMatchObject([{ state: 'answered' }])
+  })
+})
+
+describe('comments that Kiln answers', () => {
+  const copilot = (id: number, more: object = {}) => onLine(id, 'Copilot', { isBot: true, forKiln: true, ...more })
+  const round = (result: string, ...answers: object[]) => ({ type: 'round.finished', round: 1, commit: 'bbb', result, answers })
+
+  it('wait for Kiln, and not for you, until they are resolved', () => {
+    expect(turnOf(task, historyOf(passed, copilot(1)))).toEqual({ who: 'kiln', why: '1 comment waits for Kiln to answer' })
+    expect(turnOf(task, historyOf(passed, copilot(1), { type: 'pull_request.threads', resolved: [1] }))?.who).toBe('reviewer')
+    // It was deleted on GitHub, so nothing can resolve it.
+    expect(threadsOf(historyOf(copilot(1), { type: 'pull_request.replied', comment: 1 }))[0]?.state).toBe('answered')
+    // Resolved by someone, but then taken up again.
+    expect(threadsOf(historyOf(onLine(1, 'maria'), { type: 'pull_request.threads', resolved: [1] }, { type: 'pull_request.threads', resolved: [] }))[0]?.state).toBe('open')
+  })
+
+  it('are open again when their round was dropped, and when what was fixed is said again', () => {
+    const ids = (...events: object[]) => commentsForKiln(historyOf(...events)).open.map(({ id }) => id)
+    expect(ids(copilot(1), round('stopped', { comment: 1, fixed: true, reply: 'x' }))).toEqual([1])
+    expect(ids(copilot(1), round('pushed', { comment: 1, fixed: true, reply: 'x' }))).toEqual([])
+    const [first, again] = [copilot(1, { text: 'Bad name' }), copilot(2, { text: 'bad  name' })]
+    expect(ids(first, round('pushed', { comment: 1, fixed: true, reply: 'x' }), again)).toEqual([2])
+    expect(ids(first, round('unchanged', { comment: 1, fixed: false, reply: 'x' }), again)).toEqual([])
+    expect(ids(first, round('unchanged', { comment: 1, fixed: false, reply: 'x' }), { ...again, file: 'b.ts' })).toEqual([2])
   })
 })

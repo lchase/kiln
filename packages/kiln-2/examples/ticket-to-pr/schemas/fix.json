@@ -1,10 +1,24 @@
 {
   "type": "object",
-  "required": ["fixed", "summary", "files"],
+  "required": ["fixed", "summary", "files", "comments"],
   "additionalProperties": false,
   "properties": {
-    "fixed": { "description": "False when you changed nothing, because the failure has nothing to do with this change.", "type": "boolean" },
+    "fixed": { "description": "False when you changed no file.", "type": "boolean" },
     "summary": { "type": "string", "minLength": 1 },
-    "files": { "type": "array", "items": { "type": "string" } }
+    "files": { "type": "array", "items": { "type": "string" } },
+    "comments": {
+      "description": "Your answer to each comment on the pull request that you were given.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["comment", "fixed", "reply"],
+        "additionalProperties": false,
+        "properties": {
+          "comment": { "description": "The comment's number.", "type": "integer" },
+          "fixed": { "description": "False when you changed nothing for it.", "type": "boolean" },
+          "reply": { "description": "What you changed, or why not. It is posted on GitHub.", "type": "string", "minLength": 1 }
+        }
+      }
+    }
   }
 }

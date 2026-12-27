@@ -19,7 +19,9 @@ import { runChecks, type ChecksOptions } from './checks.js'
 import { judge, runsTests } from './new-tests.js'
 import { isWork, nextStep, nextSteps, stagesInOrder, type CheckStep, type NextStep, type SyncStep, type WorkStep } from './next.js'
 import { questionsIn, stagePrompt } from './prompt.js'
-import { Follower, namesOf, pullNumber } from './follow.js'
+import { Follower, idsOf, pullNumber, whatIsLeft } from './follow.js'
+import { answersOf, wrongAnswers } from './comments.js'
+import { commentsForKiln } from '../open-pull-request.js'
 import { openPullRequest, pushRound, whyNoPullRequest } from './pull-request.js'
 import { Repositories } from './repos.js'
 import { countRounds } from './rounds.js'
@@ -136,7 +138,10 @@ export class TaskRunner {
       store: opts.store,
       github: this.#github,
       catchUp: (task, pull, signal) => this.#catchUp(task, pull, signal),
-      maxRounds: (task) => this.#factoryOf(task)?.maxRounds,
+      roundsFor: (task) => {
+        const { maxRounds: max, comments } = this.#factoryOf(task) ?? {}
+        return max === undefined ? undefined : { max, comments }
+      },
       stopRound: (task, round, change) => this.#stopRound(task, round, change),
       onQueued: () => this.wake(),
       checkEveryMs: opts.checkEveryMs,
@@ -451,7 +456,7 @@ export class TaskRunner {
       const commit = lastCommit(history, task)
       if (!commit) throw new RetryRefusedError(`task ${id} has no commit to go on from`)
       const round = history.filter(({ type }) => type === 'round.started').length + 1
-      events.push(rounds === undefined ? { type: 'retried', by, note } : { type: 'rounds.added', rounds, by, note }, { type: 'round.started', round, commit })
+      events.push(rounds === undefined ? { type: 'retried', by, note } : { type: 'rounds.added', rounds, by, note }, { type: 'round.started', round, commit, comments: idsOf(commentsForKiln(history).open) })
     } else if (rounds !== undefined) {
       if (!help?.canAddRounds || visit === undefined) throw new RetryRefusedError(`task ${id} isn't stuck at a limit`)
       events.push({ type: 'rounds.added', visit, rounds, by, note })
@@ -665,7 +670,7 @@ export class TaskRunner {
       round: roundOf(stage.name, visit, history),
       mayAsk,
       runId,
-      prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, corrects, recheckOf, answered, note }, mayAsk, aside, repository),
+      prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, corrects, recheckOf, answered, note }, mayAsk, aside, repository, factory.comments),
       model: worker.model,
       worktree,
       taskDir,
@@ -697,6 +702,12 @@ export class TaskRunner {
           history,
         })
         if (!aside) wrong.push(...leftConflicts(worktree, history))
+        const open = openRound(history)
+        if (open && factory.comments && factory.comments.answers.output in result.output) {
+          const last = lastCommit(history, task) ?? 'HEAD'
+          const hasChanged = last !== open.commit || (await this.#repositories.changes(repo, worktree, last)).some((name) => !name.startsWith(`${HANDOVER}/`))
+          wrong.push(...wrongAnswers(factory.comments, result.output, open.comments ?? [], hasChanged))
+        }
         if (this.#closed) return undefined
         if (wrong.length > 0) {
           const { output, usage, agent } = result
@@ -865,10 +876,16 @@ export class TaskRunner {
     const open = openRound(history)!
     const { round, commit: from } = open
     const commit = lastCommit(history, task) ?? from
+    const settings = this.#factoryOf(task)?.comments
+    const given = settings && open.comments ? answersOf(settings, history, round) : undefined
     if (commit === from) {
       const failed = ownFailures(pullRequestChecks(history, open.position))
-      const reason = `Round ${round} on the pull request changed nothing, so ${failed.length === 1 ? 'this check still fails' : 'these checks still fail'}: ${namesOf(failed)}`
-      this.#store.record(id, { events: [{ type: 'round.finished', round, commit, result: 'unchanged' }], state: 'stuck', reason })
+      const unanswered = (open.comments?.length ?? 0) - (given?.length ?? 0)
+      const events: TaskEvent[] = [{ type: 'round.finished', round, commit, result: 'unchanged', answers: given }]
+      const left = whatIsLeft(failed, unanswered, ' still')
+      // Every comment was declined, and Kiln says why on GitHub.
+      if (given && left === '') this.#store.record(id, { events, state: 'in_review' })
+      else this.#store.record(id, { events, state: 'stuck', reason: `Round ${round} on the pull request changed nothing${left && `, so ${left}`}` })
       return
     }
     const result = await pushRound(this.#github, this.#repositories, { repo, pull: pullNumber(task), from, commit }, signal)
@@ -877,7 +894,7 @@ export class TaskRunner {
     const size = isPushed ? sizeOf(await this.#repositories.filesBetween(repo, from, commit)) : undefined
     if (this.#closed) return
     // Someone else's commit counts. The next look at the pull request goes on from there.
-    this.#store.record(id, { events: [{ type: 'round.finished', round, commit: isPushed ? commit : from, result, size, testChanges }], state: 'in_review' })
+    this.#store.record(id, { events: [{ type: 'round.finished', round, commit: isPushed ? commit : from, result, size, testChanges, answers: isPushed ? given : undefined }], state: 'in_review' })
   }
 
   /** What the repository names to set it up and check it. */
