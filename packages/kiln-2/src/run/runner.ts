@@ -21,7 +21,8 @@ import { isWork, nextStep, nextSteps, stagesInOrder, type CheckStep, type NextSt
 import { questionsIn, stagePrompt } from './prompt.js'
 import { Follower, idsOf, pullNumber, whatIsLeft } from './follow.js'
 import { answersOf, wrongAnswers } from './comments.js'
-import { commentsForKiln } from '../open-pull-request.js'
+import { markReady } from './ready.js'
+import { commentsForKiln, isReadyAsked, statusOf } from '../open-pull-request.js'
 import { openPullRequest, pushRound, whyNoPullRequest } from './pull-request.js'
 import { Repositories } from './repos.js'
 import { countRounds } from './rounds.js'
@@ -334,6 +335,26 @@ export class TaskRunner {
     if (this.#closed || !now || isFinal(now.state)) return false
     if (!isTakenOver(this.#store.history(id))) this.#store.record(id, change)
     return true
+  }
+
+  /** Saves whether the draft is ready for review, and tells GitHub when it is. Throws `ApprovalClosedError` when Kiln doesn't ask that now. */
+  async answerReady(id: number, { isReady, by }: { isReady: boolean; by: string }): Promise<void> {
+    const task = this.#askedForReady(id)
+    const commit = lastCommit(this.#store.history(id), task) ?? ''
+    if (isReady) await markReady(this.#github, task.repo, pullNumber(task), commit)
+    if (this.#closed) return
+    // Someone else can have answered while GitHub did.
+    this.#askedForReady(id)
+    const { author } = statusOf(this.#store.history(id))
+    const events: TaskEvent[] = [{ type: 'pull_request.ready_answered', commit, by, isReady }]
+    if (isReady) events.push({ type: 'pull_request.status', draft: false, author })
+    this.#store.record(id, { state: 'in_review', events })
+  }
+
+  #askedForReady(id: number): Task {
+    const task = this.#store.get(id)
+    if (!task || !isReadyAsked(task, this.#store.history(id))) throw new ApprovalClosedError(`task ${id} doesn't ask whether its pull request is ready any more. Look at it again`)
+    return task
   }
 
   /** Kiln goes on with the pull request as it is now. False when you didn't have it. */

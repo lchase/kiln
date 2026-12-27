@@ -87,4 +87,11 @@ describe('the Tasks page', () => {
     const markup = page([task(1, 'waiting', { reason: 'Approve the plan?\n\nprinted' })])
     expect(groups(markup).get('Needs you')).toContain('Approve the plan?')
   })
+
+  it('puts a pull request that waits only for your merge under Needs you, and says so', () => {
+    const markup = page([task(1, 'in_review', { pullRequest: 'https://github.com/me/app/pull/3', turn: { who: 'you', why: '', canMerge: true } })])
+    expect([...groups(markup).keys()]).toEqual(['Needs you'])
+    expect(groups(markup).get('Needs you')).toContain('You can merge the pull request')
+    expect(markup).toMatch(/text-human[^>]*>1 needs you</)
+  })
 })

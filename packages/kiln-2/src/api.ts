@@ -190,6 +190,20 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
     if (runner.handBack(task.id, user)) return { status: 200, body: { task: store.get(task.id) } }
     return error(409, `You haven't taken over the pull request of task ${task.id}`)
   }
+  if (action === 'ready' && req.method === 'POST') {
+    const body = await readJson(req)
+    if (body instanceof BadBody) return body.answer
+    const { ready } = (body ?? {}) as { ready?: unknown }
+    if (typeof ready !== 'boolean') return error(400, 'Say in "ready" whether the pull request is ready for review: true or false')
+    if (!runner) return error(409, NOT_SET_UP)
+    try {
+      await runner.answerReady(task.id, { isReady: ready, by: user })
+    } catch (err) {
+      // GitHub can refuse it, or be down.
+      return error(409, err instanceof Error ? err.message : String(err))
+    }
+    return { status: 200, body: { task: store.get(task.id) } }
+  }
   if (action === 'answer' && req.method === 'POST') {
     const body = await readJson(req)
     if (body instanceof BadBody) return body.answer

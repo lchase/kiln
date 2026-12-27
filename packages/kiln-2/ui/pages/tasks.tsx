@@ -10,7 +10,7 @@ import { Progress } from '@/components/ui/progress'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useFactory, useNow } from '@/lib/api'
 import { Link } from '@/lib/router'
-import { ACTORS, costLabel, groupTasks, issueLabel, limitLabel, pullRequestLabel, reasonParts, stateLabel, stateTone, totals, visitLabel, waitLabel, whenLabel, workerOf } from '@/lib/task-view'
+import { ACTORS, CAN_MERGE, costLabel, groupTasks, issueLabel, limitLabel, pullRequestLabel, reasonParts, stateLabel, stateTone, totals, visitLabel, waitLabel, whenLabel, workerOf } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
 
 const newTask = (
@@ -114,7 +114,10 @@ const GROUPS: Record<Group, { title: string; icon: LucideIcon; quiet: TaskState;
     icon: InboxIcon,
     quiet: 'waiting',
     columns: [
-      { head: 'Asks', className: 'w-[45%]', cell: (task) => task.reason && <span className="line-clamp-2 wrap-anywhere">{reasonParts(task.reason).words}</span> },
+      { head: 'Asks', className: 'w-[45%]', cell: (task) => {
+        const asks = task.turn?.canMerge ? CAN_MERGE : task.reason && reasonParts(task.reason).words
+        return asks && <span className="line-clamp-2 wrap-anywhere">{asks}</span>
+      } },
       // Nothing changes on a task while it waits, so its last change is when it asked.
       { head: 'Waiting', className: 'w-28', isNumber: true, cell: (task, { now }) => waitLabel(now.getTime() - Date.parse(task.updatedAt)) },
     ],

@@ -5,6 +5,7 @@ import {
   newTestsLabel,
 } from '../../src/task.js'
 import type { Actor, Thread } from '../../src/open-pull-request.js'
+import { isForYou } from '../../src/open-pull-request.js'
 
 export type Tone = 'outline' | 'live' | 'pass' | 'changes' | 'human' | 'destructive'
 
@@ -124,7 +125,7 @@ export function totals(tasks: TaskSummary[]): Totals {
   return {
     running: count('running'),
     queued: count('queued'),
-    waiting: tasks.filter(({ state }) => needsYou(state)).length,
+    waiting: tasks.filter(isForYou).length,
     usage: {
       tokens: tasks.reduce((sum, { usage }) => sum + usage.tokens, 0),
       ...(priced.length > 0 ? { usd: priced.reduce((sum, usd) => sum + usd, 0) } : {}),
@@ -198,6 +199,7 @@ type TicketMoved = Extract<HistoryEntry, { type: 'ticket.changed' | 'ticket.acce
 type Opened = Extract<HistoryEntry, { type: 'approval.opened' }>
 type Answered = Extract<HistoryEntry, { type: 'approval.answered' }>
 type TakenOver = Extract<HistoryEntry, { type: 'pull_request.taken_over' }>
+type ReadyAnswered = Extract<HistoryEntry, { type: 'pull_request.ready_answered' }>
 type Helped = Extract<HistoryEntry, { type: 'retried' | 'rounds.added' }>
 
 /** The approval the task waits on. */
@@ -238,9 +240,11 @@ function waitsOn(task: Task, history: HistoryEntry[]): Opened | Asked | Unready 
 /** Why the task no longer waits, for a page that still shows its question. */
 export function whyClosed({ task, history }: Pick<TaskDetails, 'task' | 'history'>): string {
   const last = history.findLast(
-    (entry): entry is Answered | Replied | Helped | TakenOver | TicketMoved =>
-      ['approval.answered', 'question.answered', 'retried', 'rounds.added', 'pull_request.taken_over', 'ticket.changed', 'ticket.accepted'].includes(entry.type),
+    (entry): entry is Answered | Replied | Helped | TakenOver | TicketMoved | ReadyAnswered =>
+      ['approval.answered', 'question.answered', 'retried', 'rounds.added', 'pull_request.taken_over', 'pull_request.ready_answered', 'ticket.changed', 'ticket.accepted'].includes(entry.type),
   )
+  if (last?.type === 'pull_request.ready_answered') return `${last.by} already ${last.isReady ? 'marked the pull request as ready for review' : 'said that it stays a draft for now'}.`
+  if (history.some(({ type }) => type === 'pull_request.ready_asked') && task.state === 'in_review') return 'Something changed on the pull request, so Kiln no longer asks this.'
   if (!last || task.state === 'cancelled') return `This task is ${stateLabel(task.state).toLowerCase()}.`
   if (last.type === 'question.answered') return `${last.by} already answered this: ${last.answer}`
   if (last.type === 'pull_request.taken_over') return `${last.by} took over the pull request.`
@@ -534,14 +538,17 @@ export function historyLines(history: HistoryEntry[]): HistoryEntry[] {
   })
 }
 
+/** What a task asks when its pull request waits only for your merge. */
+export const CAN_MERGE = 'You can merge the pull request'
+
 /** Tasks by what they need: you, time to run, or nothing more. */
 export function groupTasks(tasks: TaskSummary[]): { needsYou: TaskSummary[]; running: TaskSummary[]; finished: TaskSummary[] } {
   const rank = ({ state, turn }: TaskSummary) => (state === 'running' ? 0 : state === 'in_review' && turn?.who !== 'you' ? 2 : 1)
   return {
     // The longest wait first, as in the Inbox.
-    needsYou: tasks.filter(({ state }) => needsYou(state)).sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)),
+    needsYou: tasks.filter(isForYou).sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)),
     // The rest keeps its order.
-    running: tasks.filter(({ state }) => !needsYou(state) && !isFinal(state)).sort((a, b) => rank(a) - rank(b)),
+    running: tasks.filter((task) => !isForYou(task) && !isFinal(task.state)).sort((a, b) => rank(a) - rank(b)),
     finished: tasks.filter(({ state }) => isFinal(state)),
   }
 }
@@ -633,6 +640,10 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
     }
     case 'pull_request.replied':
       return { who: 'Kiln', text: "Answered a bot's comment on GitHub, and marked its thread as resolved." }
+    case 'pull_request.ready_asked':
+      return { who: 'Kiln', text: 'Asked whether the pull request is ready for review.' }
+    case 'pull_request.ready_answered':
+      return { who: entry.by, text: entry.isReady ? 'Marked the pull request as ready for review.' : 'Keeps it as a draft for now.' }
     case 'pull_request.threads':
       return undefined
     case 'pull_request.taken_over':
@@ -672,7 +683,7 @@ export function shorten(text: string): string {
 }
 
 /** Such as `2 checks failed: lint, test. 5 passed.` */
-function pullRequestChecksLabel(checks: PullRequestCheck[]): string {
+export function pullRequestChecksLabel(checks: PullRequestCheck[]): string {
   const failed = checks.filter(({ result }) => result === 'failed')
   const passed = checks.filter(({ result }) => result === 'passed').length
   if (checks.length === 0) return 'GitHub ran no checks.'

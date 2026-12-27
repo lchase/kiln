@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { commentsForKiln, stepsToMerge, threadsOf, turnOf } from '../src/open-pull-request.js'
+import { canBeReady, commentsForKiln, isForYou, stepsToMerge, threadsOf, turnOf } from '../src/open-pull-request.js'
 import type { HistoryEntry, Task } from '../src/task.js'
 
 const PULL = 'https://github.com/me/app/pull/7'
@@ -49,7 +49,7 @@ describe('who acts next on a pull request', () => {
   })
 
   it('is you to merge it once it is approved', () => {
-    expect(turn(passed, review('maria', 'changes requested'), pushed, passedAgain, review('maria', 'approved'))).toEqual({ who: 'you', why: 'You can merge it' })
+    expect(turn(passed, review('maria', 'changes requested'), pushed, passedAgain, review('maria', 'approved'))).toEqual({ who: 'you', why: 'It is approved and its checks have passed, so you can merge it', canMerge: true })
   })
 
   it('is Kiln in a round, and you when that needs help or you took over', () => {
@@ -109,4 +109,25 @@ describe('comments that Kiln answers', () => {
     expect(ids(first, round('unchanged', { comment: 1, fixed: false, reply: 'x' }), again)).toEqual([])
     expect(ids(first, round('unchanged', { comment: 1, fixed: false, reply: 'x' }), { ...again, file: 'b.ts' })).toEqual([2])
   })
+})
+
+it('offers a draft as ready only when nothing else is left to do', () => {
+  const draft = { type: 'pull_request.status', draft: true, author: 'lawrence' }
+  const can = (...events: object[]) => canBeReady(task, historyOf(draft, ...events))
+  expect(can(passed)).toBe(true)
+  expect(can()).toBe(false)
+  expect(can(failed)).toBe(false)
+  expect(can(checked('aaa', { name: 'test', result: 'failed', alsoOnMain: true }))).toBe(false)
+  expect(can(passed, pushed)).toBe(false)
+  expect(can(passed, onLine(1, 'maria'))).toBe(false)
+  expect(can(passed, onLine(1, 'Copilot', { isBot: true, forKiln: true }))).toBe(false)
+  expect(can(passed, { type: 'pull_request.taken_over', by: 'lawrence' })).toBe(false)
+  expect(can(passed, { type: 'round.started', round: 1, commit: 'aaa' })).toBe(false)
+  expect(canBeReady(task, historyOf(passed))).toBe(false)
+})
+
+it('needs you for an answer, for help or to merge', () => {
+  expect(isForYou({ state: 'stuck' })).toBe(true)
+  expect(isForYou({ state: 'in_review', turn: { who: 'you', why: '', canMerge: true } })).toBe(true)
+  expect(isForYou({ state: 'in_review', turn: { who: 'you', why: '' } })).toBe(false)
 })

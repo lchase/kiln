@@ -75,7 +75,7 @@ describe('a round on the pull request', () => {
   })
 
   /** A task whose pull request was just opened, without going through its workflow. */
-  const inReview = async () => {
+  const inReview = async (draft = false) => {
     const id = k.add()
     const worktree = k.worktree(id)
     const { branch, base } = await repositories.createWorktree(REPO, id, worktree)
@@ -83,10 +83,10 @@ describe('a round on the pull request', () => {
     const commit = await repositories.commit(REPO, worktree, 'build: Fix export')
     execFileSync('git', ['-C', path.join(k.home, 'repos', `${REPO}.git`), 'push', '--quiet', github.gitDir(REPO), `${commit}:refs/heads/${branch}`])
     const number = github.pulls.length + 1
-    github.pulls.push({ number, title: 'Fix export', body: '', head: branch, base: 'trunk', draft: true, sha: commit })
+    github.pulls.push({ number, title: 'Fix export', body: '', head: branch, base: 'trunk', draft, sha: commit })
     k.store.record(id, {
       branch, baseCommit: base, factoryVersion: runner.factoryFor(REPO).version, state: 'in_review', pullRequest: `https://github.com/${REPO}/pull/${number}`,
-      events: [{ type: 'visit.started', visit: 'build#1', runId: 'r' }, { type: 'visit.finished', visit: 'build#1', output: {}, commit }, { type: 'pull_request.opened', url: '', draft: true }],
+      events: [{ type: 'visit.started', visit: 'build#1', runId: 'r' }, { type: 'visit.finished', visit: 'build#1', output: {}, commit }, { type: 'pull_request.opened', url: '', draft }],
     })
     return { id, number, branch, commit, base }
   }
@@ -428,6 +428,81 @@ describe('a round on the pull request', () => {
     await look()
     expect(found(id, 'pull_request.pushed')).toEqual([])
   }, 30_000)
+
+  describe('that is still a draft', () => {
+    const asks = (id: number) => task(id).state === 'waiting' && task(id).reason === 'Is this pull request ready for review?'
+
+    it('asks you once its checks have passed, and tells GitHub when you say yes', async () => {
+      const { id, commit, number } = await inReview(true)
+      github.checks[commit] = [job(1, 'test', null)]
+      await look()
+      expect(asks(id)).toBe(false)
+      github.checks[commit] = [job(1, 'test', 'success')]
+      await look()
+      expect(asks(id)).toBe(true)
+      await look()
+      expect(found(id, 'pull_request.ready_asked')).toMatchObject([{ commit }])
+
+      github.refusesResolve = true
+      await expect(runner.answerReady(id, { isReady: true, by: 'lawrence' })).rejects.toThrow(/Resource not accessible.*write access to pull requests/)
+      expect(asks(id)).toBe(true)
+      github.refusesResolve = false
+      await runner.answerReady(id, { isReady: true, by: 'lawrence' })
+      expect(github.pulls[number - 1]!.draft).toBe(false)
+      expect(task(id).state).toBe('in_review')
+      await expect(runner.answerReady(id, { isReady: true, by: 'lawrence' })).rejects.toThrow(/doesn't ask/)
+      await look()
+      expect(task(id).state).toBe('in_review')
+      expect(github.written.filter((what) => what.startsWith('ready'))).toHaveLength(1)
+    }, 30_000)
+
+    it('takes the question back when a check starts again, and when you did it on GitHub', async () => {
+      const { id, commit, number } = await inReview(true)
+      github.checks[commit] = [job(1, 'test', 'success')]
+      await look()
+      github.checks[commit] = [job(1, 'test', null)]
+      await look()
+      expect(task(id).state).toBe('in_review')
+      github.checks[commit] = [job(1, 'test', 'success')]
+      await look()
+      expect(asks(id)).toBe(true)
+      github.change(number, { draft: false })
+      await look()
+      expect(task(id).state).toBe('in_review')
+      expect(found(id, 'pull_request.ready_answered')).toEqual([])
+    }, 30_000)
+
+    it('asks again after a no only once there is another commit, and never for one you have not seen', async () => {
+      const { id, commit, branch } = await inReview(true)
+      github.checks[commit] = [job(1, 'test', 'success')]
+      await look()
+      await runner.answerReady(id, { isReady: false, by: 'lawrence' })
+      await look()
+      expect(task(id).state).toBe('in_review')
+      const theirs = maria(branch)
+      theirs.push()
+      github.checks[theirs.commit] = [job(2, 'test', 'success')]
+      await look()
+      await look()
+      expect(asks(id)).toBe(true)
+      github.git(REPO, 'update-ref', `refs/heads/${branch}`, commit)
+      await expect(runner.answerReady(id, { isReady: true, by: 'lawrence' })).rejects.toThrow(/new commit since/)
+      expect(github.pulls[0]!.draft).toBe(true)
+    }, 30_000)
+
+    it('starts a round from the question when a check fails after all', async () => {
+      const { id, commit } = await inReview(true)
+      github.checks[commit] = [job(1, 'test', 'success')]
+      await look()
+      expect(asks(id)).toBe(true)
+      github.checks[commit] = [job(1, 'test')]
+      github.logs[1] = LOG
+      await look()
+      await runner.idle()
+      expect(found(id, 'round.finished')).toMatchObject([{ result: 'pushed' }])
+      expect(task(id).state).toBe('in_review')
+    }, 30_000)
+  })
 
   describe('with comments of a bot', () => {
     const copilot = (id: number, body: string, more = {}) => ({ id, body, path: 'export.txt', line: 1, user: { login: 'Copilot', type: 'Bot' }, html_url: `https://github.com/c/${id}`, ...more })
