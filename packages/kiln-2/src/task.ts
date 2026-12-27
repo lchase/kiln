@@ -91,6 +91,20 @@ export interface CheckResult {
   output: string
 }
 
+/** The name a rule reads it by, such as `newTests.result == 'unproven'`. */
+export const NEW_TESTS = 'newTests'
+/** `unproven`: they pass either way. `none`: there is code but no new test. `only_tests`: there is no code to try them without. */
+export const NEW_TESTS_RESULTS = ['proven', 'unproven', 'none', 'only_tests', 'unknown'] as const
+
+/** Whether the tests that a task added or changed fail without its code, as they should. */
+export interface NewTests {
+  result: (typeof NEW_TESTS_RESULTS)[number]
+  /** How the tests went on the old code. */
+  results?: CheckResult[]
+  /** Why it is unknown. */
+  reason?: string
+}
+
 /** A line in a test file. Without `line`, it is about the whole file. */
 export interface TestLine {
   file: string
@@ -141,7 +155,7 @@ export type TaskEvent =
   | { type: 'approval.answered'; visit: string; answer: Answer; by: string; note?: string }
   /** Kiln runs the repository's own check commands on what the visit changed. */
   | { type: 'checks.started'; visit: string; runId: string }
-  | { type: 'checks.finished'; visit: string; results: CheckResult[] }
+  | { type: 'checks.finished'; visit: string; results: CheckResult[]; newTests?: NewTests }
   /** They couldn't be run, which says nothing about the work. */
   | { type: 'checks.failed'; visit: string; reason: string }
   /** You had a visit done again. Without `visit`, the task failed outside of any. */
@@ -292,13 +306,29 @@ export function checkLabel({ exitCode }: CheckResult): string {
   return exitCode === TIMED_OUT ? 'took too long and was stopped' : `failed with exit code ${exitCode}`
 }
 
+/** One or two sentences on what the new tests show. */
+export function newTestsLabel({ result, reason }: NewTests): string {
+  switch (result) {
+    case 'proven':
+      return 'They fail without this change and pass with it.'
+    case 'unproven':
+      return "They also pass without this change, so they don't show that it works."
+    case 'none':
+      return 'This change adds none.'
+    case 'only_tests':
+      return "This change has only tests and no code, so there is nothing to try them without."
+    case 'unknown':
+      return `Kiln couldn't try them without this change.${reason ? ` ${reason}` : ''}`
+  }
+}
+
 /** How the newest change did in the repository's own checks. `results` is missing when Kiln ran none on it, which must
  * never look like a pass. Undefined when nothing has changed yet. */
-export function checksOf(history: HistoryEntry[]): { results?: CheckResult[] } | undefined {
+export function checksOf(history: HistoryEntry[]): { results?: CheckResult[]; newTests?: NewTests } | undefined {
   const changed = history.findLastIndex((entry) => entry.type === 'visit.finished' && entry.commit !== undefined)
   if (changed === -1) return undefined
   const finished = history.slice(changed).findLast((entry) => entry.type === 'checks.finished')
-  return finished?.type === 'checks.finished' ? { results: finished.results } : {}
+  return finished?.type === 'checks.finished' ? { results: finished.results, newTests: finished.newTests } : {}
 }
 
 /** What the whole task did to the tests, up to its newest change. Undefined when there is nothing to look at. */

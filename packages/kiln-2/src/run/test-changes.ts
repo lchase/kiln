@@ -50,6 +50,9 @@ const PACKAGE_KEYS = ['scripts', 'jest', 'vitest', 'mocha', 'ava', 'nyc', 'c8', 
 const MAX_LINES = 100
 const MAX_TEXT = 200
 
+export const isMixedFile = (name: string) => MIXED.test(name)
+export const isSnapshot = (name: string) => SNAPSHOT.test(name)
+export const isCheckFile = (name: string) => CHECK_FILES.some((pattern) => pattern.test(name))
 export const isTestFile = (name: string) => TEST_FOLDER.test(name) || TEST_NAME.test(name) || MIXED.test(name) || SNAPSHOT.test(name)
 const isTestLine = (text: string) => !COMMENT.test(text) && (ASSERTS.test(text) || DECLARES.some((pattern) => pattern.test(text)))
 const isSkip = (text: string) => !COMMENT.test(text) && SKIPS.some((pattern) => pattern.test(text))
@@ -115,8 +118,8 @@ export async function testChanges(git: (args: string[]) => Promise<string>, base
       else if (isTestFile(before)) files.push({ before, diff: await alone(before) })
       else if (isTestFile(after)) files.push({ after, diff: await alone(after) })
     } else if (isTestFile(second)) files.push({ before, after, diff: await alone(second) })
-    const isCheckFile = names.some((name) => (words.has(name) && !isTestFile(name)) || CHECK_FILES.some((pattern) => pattern.test(name)))
-    if (isCheckFile || (path.posix.basename(second) === 'package.json' && (await changesScripts(git, before && `${base}:${before}`, after && `${commit}:${after}`)))) checkFiles.push(second)
+    const decides = names.some((name) => (words.has(name) && !isTestFile(name)) || isCheckFile(name))
+    if (decides || (path.posix.basename(second) === 'package.json' && (await changesScripts(git, before && `${base}:${before}`, after && `${commit}:${after}`)))) checkFiles.push(second)
   }
   return findTestChanges(files, checkFiles)
 }

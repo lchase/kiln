@@ -1,17 +1,18 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { createRunId, type AdapterId } from '@lchase/yak'
+import { createRunId, runDirFor, type AdapterId } from '@lchase/yak'
 import { FactoryLibrary } from '../factory/library.js'
 import { formatProblem } from '../factory/problem.js'
 import type { Factory, Group } from '../factory/types.js'
 import { GitHubApi } from '../github.js'
 import { toolVersions } from '../versions.js'
-import { ANSWERED, isFinal, type Answer, needsHelp, type FactorySummary, type Help, type HistoryEntry, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskEvent, type TaskStore } from '../store.js'
+import { ANSWERED, isFinal, type Answer, needsHelp, type FactorySummary, type Help, type HistoryEntry, type NewTests, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskEvent, type TaskStore } from '../store.js'
 import { describePullRequest } from './description.js'
 import { falseClaims } from './facts.js'
 import { collectFiles, handedOver, HANDOVER, typeOf } from './files.js'
 import { Imports } from './imports.js'
-import { runChecks } from './checks.js'
+import { runChecks, type ChecksOptions } from './checks.js'
+import { judge, runsTests } from './new-tests.js'
 import { isWork, nextStep, nextSteps, stagesInOrder, type CheckStep, type NextStep, type WorkStep } from './next.js'
 import { questionsIn, stagePrompt } from './prompt.js'
 import { lastCommit, openPullRequest, whyNoPullRequest } from './pull-request.js'
@@ -589,11 +590,13 @@ export class TaskRunner {
     if (!step.runId) this.#store.record(id, { events: [{ type: 'checks.started', visit, runId }] })
     const { setup, checks = [], ...repository } = repositoryIn(factory, repo) ?? { owner: '', name: '' }
     const folder = path.join(taskDir, 'copies', `checks.${runId}`)
+    const oldFolder = `${folder}-old`
+    const clear = () => [folder, oldFolder].forEach((each) => rmSync(each, { recursive: true, force: true }))
     let end: TaskEvent
     try {
       await this.#repositories.createCopy(repo, folder, lastCommit(history, task) ?? 'HEAD', signal)
       if (this.#closed) return undefined
-      const results = await runChecks({
+      const options = {
         runId,
         visit,
         setup,
@@ -604,17 +607,21 @@ export class TaskRunner {
         sandbox: this.#opts.adapter === 'mock' ? undefined : sandboxFor(repository, this.#opts.sandbox),
         command: this.#opts.command,
         signal,
-      })
-      if (results === 'cancelled') {
-        rmSync(folder, { recursive: true, force: true })
+      }
+      const results = await runChecks(options)
+      if (this.#closed) return undefined
+      const havePassed = results !== 'cancelled' && results.every(({ exitCode }) => exitCode === 0)
+      const newTests = havePassed ? await this.#tryNewTests(task, history, { ...options, folder: oldFolder, taskDir: path.join(taskDir, 'old-code') }, step.runId !== undefined) : undefined
+      if (results === 'cancelled' || newTests === 'cancelled') {
+        clear()
         return 'cancelled'
       }
-      end = { type: 'checks.finished', visit, results }
+      end = { type: 'checks.finished', visit, results, newTests }
     } catch (err) {
       if (signal.aborted) return 'cancelled'
       // They were cut off while Kiln was away. Nothing is lost by starting over.
       if (step.runId && !this.#closed) {
-        rmSync(folder, { recursive: true, force: true })
+        clear()
         return this.#check(task, factory, { type: 'check', visit }, history, taskDir, signal)
       }
       // The sandbox may be the reason, so look before the next task starts.
@@ -623,8 +630,32 @@ export class TaskRunner {
     }
     if (this.#closed) return undefined
     this.#store.record(id, { events: [end] })
-    rmSync(folder, { recursive: true, force: true })
+    clear()
     return undefined
+  }
+
+  /** Runs the tests on the old code, now that they pass on the new one. Not being able to is no reason to stop the task. */
+  async #tryNewTests({ repo, baseCommit }: Task, history: HistoryEntry[], options: ChecksOptions, isResumed: boolean): Promise<NewTests | 'cancelled' | undefined> {
+    const { checks, setup, folder, taskDir, runId, signal } = options
+    const commit = history.findLast((entry) => entry.type === 'visit.finished' && entry.commit !== undefined)
+    if (!baseCommit || commit?.type !== 'visit.finished' || !commit.commit) return undefined
+    try {
+      const old = await this.#repositories.oldCode(repo, baseCommit, commit.commit)
+      if (!old || 'result' in old) return old
+      const last = checks.findLastIndex(runsTests)
+      if (last === -1) return { result: 'unknown', reason: "None of the repository's checks looks like it runs tests." }
+      const isStarted = existsSync(runDirFor({ cwd: folder, runId, runsDir: path.join(taskDir, 'runs') }))
+      if (!isStarted) await this.#repositories.createOldCopy(repo, folder, commit.commit, baseCommit, old, signal)
+      if (this.#closed) return undefined
+      // The tests may need what an earlier check made, such as a build.
+      const results = await runChecks({ ...options, checks: checks.slice(0, last + 1) })
+      return results === 'cancelled' ? results : judge(results, setup)
+    } catch (err) {
+      if (signal.aborted) return 'cancelled'
+      // Cut off while Kiln was away, so all of it starts over.
+      if (isResumed) throw err
+      return { result: 'unknown', reason: err instanceof Error ? err.message : String(err) }
+    }
   }
 
   /** Opens the pull request, or says why there is none. */

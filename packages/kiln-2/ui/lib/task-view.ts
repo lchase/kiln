@@ -2,6 +2,7 @@
 import {
   ANSWERED, checkLabel, nameLabel, needsYou, type HistoryEntry, type SourceStatus, type StageFile, type StageSummary, type Task, type TaskDetails, type TaskState, type TaskSummary,
   type Usage,
+  newTestsLabel,
 } from '../../src/task.js'
 
 export type Tone = 'outline' | 'live' | 'pass' | 'changes' | 'destructive'
@@ -376,7 +377,7 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
       return { who: 'Kiln', text: `Runs the repository's checks on what ${visitLabel(entry.visit)} changed.` }
     case 'checks.finished': {
       const failed = entry.results.filter(({ exitCode }) => exitCode !== 0)
-      if (failed.length === 0) return { who: 'Kiln', text: `All checks passed: ${entry.results.map(({ command }) => command).join(', ')}.` }
+      if (failed.length === 0) return { who: 'Kiln', text: `All checks passed: ${entry.results.map(({ command }) => command).join(', ')}.${entry.newTests ? ` New tests: ${newTestsLabel(entry.newTests)}` : ''}` }
       return { who: 'Kiln', text: `Checks failed. ${failed.map((result) => `${result.command} ${checkLabel(result)}`).join(', ')}.` }
     }
     case 'checks.failed':

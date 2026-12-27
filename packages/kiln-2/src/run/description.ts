@@ -1,5 +1,5 @@
 import type { Group } from '../factory/types.js'
-import { checkLabel, checksOf, nameLabel, testChangesOf, type HistoryEntry, type Task, type TestLine } from '../task.js'
+import { checkLabel, checksOf, nameLabel, newTestsLabel, testChangesOf, type HistoryEntry, type Task, type TestLine } from '../task.js'
 import { newest } from './prompt.js'
 import type { PullRequestText } from './pull-request.js'
 
@@ -33,7 +33,8 @@ function describeChecks(history: HistoryEntry[]): string | undefined {
   const checks = checksOf(history)
   if (!checks) return undefined
   if (!checks.results) return '**Checks:** Kiln ran none on this change.'
-  return `**Checks**, run by Kiln on a fresh copy:\n\n${checks.results.map((result) => bullet(`\`${result.command}\` ${checkLabel(result)}`)).join('\n')}`
+  const list = `**Checks**, run by Kiln on a fresh copy:\n\n${checks.results.map((result) => bullet(`\`${result.command}\` ${checkLabel(result)}`)).join('\n')}`
+  return checks.newTests ? `${list}\n\n**New tests:** ${newTestsLabel(checks.newTests)}` : list
 }
 
 /** How many lines the pull request names. Its diff has them all. */
