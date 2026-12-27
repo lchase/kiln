@@ -180,6 +180,16 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
     if (await runner.cancel(task.id)) return { status: 200, body: { task: store.get(task.id) } }
     return error(409, `Task ${task.id} is already ${store.get(task.id)?.state}`)
   }
+  if (action === 'take-over' && req.method === 'POST') {
+    if (!runner) return error(409, NOT_SET_UP)
+    if (await runner.takeOver(task.id, user)) return { status: 200, body: { task: store.get(task.id) } }
+    return error(409, `Task ${task.id} has no open pull request to take over`)
+  }
+  if (action === 'hand-back' && req.method === 'POST') {
+    if (!runner) return error(409, NOT_SET_UP)
+    if (runner.handBack(task.id, user)) return { status: 200, body: { task: store.get(task.id) } }
+    return error(409, `You haven't taken over the pull request of task ${task.id}`)
+  }
   if (action === 'answer' && req.method === 'POST') {
     const body = await readJson(req)
     if (body instanceof BadBody) return body.answer

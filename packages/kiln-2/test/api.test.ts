@@ -131,6 +131,17 @@ describe('/api/tasks', () => {
     expect((await call('/1/cancel', {})).body.task.state).toBe('cancelled')
   })
 
+  it('only takes over and hands back an open pull request', async () => {
+    await call('', { repo: REPO, title: 'Fix export', text: '' })
+    await kiln.runner.idle()
+    expect(await call('/1/take-over', {})).toMatchObject({ status: 409, body: { error: 'Task 1 has no open pull request to take over' } })
+    kiln.store.record(1, { state: 'in_review', pullRequest: `https://github.com/${REPO}/pull/1` })
+    expect((await call('/1/hand-back', {})).status).toBe(409)
+    expect(await call('/1/take-over', {})).toMatchObject({ status: 200, body: { task: { state: 'in_review', reason: expect.stringContaining('You took over') } } })
+    expect((await call('/1/hand-back', {})).body.task).not.toHaveProperty('reason')
+    expect((await call('/1')).body.history.slice(-3)).toMatchObject([{ type: 'state' }, { type: 'pull_request.handed_back', by: 'lawrence' }, { type: 'state' }])
+  })
+
   it('sends every task, then each change, to an open page', async () => {
     await call('', { repo: REPO, title: 'Before', text: '' })
     await kiln.runner.idle()

@@ -94,6 +94,7 @@ Kiln adds these keys under `x-kiln`, so the file still passes the spec's own sch
 | Key         | Where              | What it does                                                                                      |
 | ----------- | ------------------ | ------------------------------------------------------------------------------------------------- |
 | `round`     | The top of the file | The stages for more work on the open pull request. [See below](#rounds-on-the-pull-request)      |
+| `maxRounds` | The top of the file | How many rounds one pull request gets before it comes to you. 4 without it                       |
 | `if`        | A route in a list  | A fixed rule, such as `tests.failed > 0`. Kiln decides it, before any route the foreman decides   |
 | `maxVisits` | A route in a list  | How often the route may be taken. After that the task stops as stuck, and never takes another route |
 | `otherwise` | The last route     | Taken when no other route applies                                                                 |
@@ -420,6 +421,7 @@ in it, in the same way as `blueprint` does for the task. It goes at the top leve
 
 ```yaml
 x-kiln:
+  maxRounds: 4
   round:
     worker: lead
     start: { to: fix }
@@ -443,6 +445,8 @@ x-kiln:
 - Every stage is told which checks failed and the end of each log, and which ones to leave alone because they fail on the main
   branch too. Your prompts only need to say how to go about it.
 - [The repository's checks](#what-each-repository-needs) run after a stage that changed files, as always.
+- `maxRounds` counts all rounds on one pull request, whatever they were for, also those that you started or that were dropped. At the
+  limit the task comes to you, and you can allow more. Without `maxRounds` it is 4.
 - A round that changes nothing pushes nothing, and the failed checks come to you. In the ticket-to-pr example, Fix does this when
   a failure has nothing to do with the change.
 - Its stages can use the outputs of the blueprint, and the same names for stages and outputs. Only `round` can't be the name of a

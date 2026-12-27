@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { BRANCH_PREFIX } from '../settings.js'
-import { changedFiles, commitAll, mergeInto, moveTo, readAuthor, restoreGitFile, SAFE_GIT, tryMerge, type Author } from './commit.js'
+import { changedFiles, clearAll, commitAll, mergeInto, moveTo, readAuthor, restoreGitFile, SAFE_GIT, tryMerge, type Author } from './commit.js'
 import { stopProcessesWith } from './process-tree.js'
 import { changedFilesBetween, diffOf } from './diff.js'
 import { findOldCode, putBack, type OldCode } from './new-tests.js'
@@ -112,6 +112,16 @@ export class Repositories {
       const authors = (await git('log', '--format=%an', ...range)).split('\n').filter(Boolean)
       if (existsSync(worktree)) await moveTo(copy, worktree, commit)
       return { commit, base: base || undefined, commits: isRewritten ? undefined : authors.length, by: [...new Set(authors)] }
+    })
+  }
+
+  /** Puts the worktree at this commit, without anything that isn't committed. True when it was at another one. */
+  async reset(repo: string, worktree: string, commit: string): Promise<boolean> {
+    return this.#inTurn(repo, async () => {
+      const copy = this.#copyOf(repo)
+      const before = await moveTo(copy, worktree, commit)
+      await clearAll(copy, worktree)
+      return before !== commit
     })
   }
 

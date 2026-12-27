@@ -7,7 +7,7 @@ import { formatProblem } from '../factory/problem.js'
 import type { Factory, Group } from '../factory/types.js'
 import { GitHubApi } from '../github.js'
 import { toolVersions } from '../versions.js'
-import { ANSWERED, isFinal, openRound, pullRequestChecks, type Answer, needsHelp, type FactorySummary, type FileDiff, type FollowInfo, type Help, type HistoryEntry, type MainNews, type NewTests, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskChanges, type TaskEvent, type TaskStore, type VisitActivity } from '../store.js'
+import { ANSWERED, isFinal, isTakenOver, openRound, ownFailures, pullRequestChecks, TAKEN_OVER, type Answer, type ChangedFile, type ChangeSize, needsHelp, type FactorySummary, type FileDiff, type FollowInfo, type Help, type HistoryEntry, type MainNews, type NewTests, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskChanges, type TaskEvent, type TaskStore, type VisitActivity } from '../store.js'
 import { allStages, reviewOf, sourcesFor } from '../review.js'
 import { riskOf } from '../risk.js'
 import { readActivity } from './activity.js'
@@ -22,6 +22,7 @@ import { questionsIn, stagePrompt } from './prompt.js'
 import { Follower, namesOf, pullNumber } from './follow.js'
 import { lastCommit, openPullRequest, pushRound, whyNoPullRequest } from './pull-request.js'
 import { Repositories } from './repos.js'
+import { countRounds } from './rounds.js'
 import { checkpointsFor, checkSandbox, sandboxFor, type SandboxConfig } from './sandbox.js'
 import { runVisit, SETUP, STEP } from './visit.js'
 
@@ -134,8 +135,8 @@ export class TaskRunner {
     this.#follower = new Follower({
       store: opts.store,
       github: this.#github,
-      takeOver: (task, pull, signal) => this.#takeOver(task, pull, signal),
-      hasRounds: (task) => this.#factoryOf(task)?.round !== undefined,
+      catchUp: (task, pull, signal) => this.#catchUp(task, pull, signal),
+      maxRounds: (task) => this.#factoryOf(task)?.maxRounds,
       stopRound: (task, round, change) => this.#stopRound(task, round, change),
       onQueued: () => this.wake(),
       checkEveryMs: opts.checkEveryMs,
@@ -313,6 +314,30 @@ export class TaskRunner {
     return true
   }
 
+  /** Leaves the pull request to you, and drops the round that is open. False when the task has none that Kiln follows. */
+  async takeOver(id: number, by: string): Promise<boolean> {
+    const task = this.#store.get(id)
+    if (!task?.pullRequest || isFinal(task.state)) return false
+    const taken: TaskEvent = { type: 'pull_request.taken_over', by }
+    const change: TaskChange = { state: 'in_review', reason: TAKEN_OVER, events: [taken] }
+    const open = openRound(this.#store.history(id))
+    if (open) await this.#stopRound(task, open.round, { ...change, events: [{ type: 'round.finished', round: open.round, commit: open.commit, result: 'stopped' }, taken] })
+    // The round can have ended by itself just before, and the pull request too.
+    const now = this.#store.get(id)
+    if (this.#closed || !now || isFinal(now.state)) return false
+    if (!isTakenOver(this.#store.history(id))) this.#store.record(id, change)
+    return true
+  }
+
+  /** Kiln goes on with the pull request as it is now. False when you didn't have it. */
+  handBack(id: number, by: string): boolean {
+    const task = this.#store.get(id)
+    if (!task || isFinal(task.state) || !isTakenOver(this.#store.history(id))) return false
+    this.#store.record(id, { state: 'in_review', events: [{ type: 'pull_request.handed_back', by }] })
+    void this.#follower.look()
+    return true
+  }
+
   /** Does nothing when the round has ended by itself meanwhile. */
   async #stopRound({ id }: Task, round: number, change: TaskChange): Promise<void> {
     const active = this.#active.get(id)
@@ -394,8 +419,12 @@ export class TaskRunner {
   /** What can be done for a stuck or failed task. */
   helpFor(task: Task): Help | undefined {
     if (!needsHelp(task.state)) return undefined
-    if (task.pullRequest && !openRound(this.#store.history(task.id))) {
-      return { canRetry: this.#factoryOf(task)?.round !== undefined, hasNextAgent: true, canAddRounds: false, startsRound: true }
+    const history = this.#store.history(task.id)
+    if (task.pullRequest && !openRound(history)) {
+      const maxRounds = this.#factoryOf(task)?.maxRounds
+      if (maxRounds === undefined) return { canRetry: false, hasNextAgent: true, canAddRounds: false, startsRound: true }
+      const { count, limit } = countRounds(history, maxRounds)
+      return { canRetry: count < limit, hasNextAgent: true, canAddRounds: count >= limit, startsRound: true }
     }
     const next = this.#nextFor(task)
     if (next?.type === 'stuck') return { visit: next.visit, canRetry: next.visit !== undefined, hasNextAgent: true, canAddRounds: next.atLimit && next.visit !== undefined }
@@ -415,16 +444,17 @@ export class TaskRunner {
     const help = this.helpFor(task)
     const visit = help?.visit
     const events: TaskEvent[] = []
-    if (rounds !== undefined) {
-      if (!help?.canAddRounds || visit === undefined) throw new RetryRefusedError(`task ${id} isn't stuck at a limit`)
-      events.push({ type: 'rounds.added', visit, rounds, by, note })
-    } else if (help?.canRetry && help.startsRound) {
+    if (help?.startsRound && (rounds === undefined ? help.canRetry : help.canAddRounds)) {
       const history = this.#store.history(id)
       const commit = lastCommit(history, task)
       if (!commit) throw new RetryRefusedError(`task ${id} has no commit to go on from`)
       const round = history.filter(({ type }) => type === 'round.started').length + 1
-      events.push({ type: 'retried', by, note }, { type: 'round.started', round, commit })
+      events.push(rounds === undefined ? { type: 'retried', by, note } : { type: 'rounds.added', rounds, by, note }, { type: 'round.started', round, commit })
+    } else if (rounds !== undefined) {
+      if (!help?.canAddRounds || visit === undefined) throw new RetryRefusedError(`task ${id} isn't stuck at a limit`)
+      events.push({ type: 'rounds.added', visit, rounds, by, note })
     } else {
+      if (help?.startsRound) throw new RetryRefusedError(help.canAddRounds ? `task ${id} is at its limit of rounds. Say in "rounds" how many more it may have` : `task ${id} has no rounds in its factory`)
       if (!help?.canRetry) throw new RetryRefusedError(`task ${id} can't go on, because no route from the start applies`)
       // Its run couldn't be followed to an end, so nothing says yet that it failed.
       for (const step of this.#stepsFor(task)) {
@@ -510,6 +540,12 @@ export class TaskRunner {
 
     const { workflow, round } = factory
     const hasChecks = this.#hasChecks(task, factory)
+    const before = this.#store.history(id)
+    const open = openRound(before)
+    if (open && !before.some((entry) => entry.type === 'visit.started' && entry.position > open.position)) {
+      // An earlier round that was dropped can have left something behind. With other files, it may need other packages.
+      if (await this.#repositories.reset(task.repo, worktree, open.commit)) rmSync(setUpFile(taskDir, worktree), { force: true })
+    }
     /** The visits that Kiln is looking after now, by name. More than one only in a parallel group. */
     const going = new Map<string, Promise<void>>()
     // Neither stops what runs next to it. The task ends once that is done.
@@ -718,7 +754,7 @@ export class TaskRunner {
   }
 
   /** Goes on from what someone else pushed to the task's branch. */
-  async #takeOver(task: Task, pull: number, signal: AbortSignal): Promise<TaskChange | undefined> {
+  async #catchUp(task: Task, pull: number, signal: AbortSignal): Promise<TaskChange | undefined> {
     const ours = lastCommit(this.#store.history(task.id), task)
     if (!ours) return undefined
     const taskDir = path.join(this.#opts.home, 'tasks', String(task.id))
@@ -824,16 +860,18 @@ export class TaskRunner {
     const { round, commit: from } = open
     const commit = lastCommit(history, task) ?? from
     if (commit === from) {
-      const failed = pullRequestChecks(history, open.position).filter(({ result, alsoOnMain }) => result === 'failed' && !alsoOnMain)
+      const failed = ownFailures(pullRequestChecks(history, open.position))
       const reason = `Round ${round} on the pull request changed nothing, so ${failed.length === 1 ? 'this check still fails' : 'these checks still fail'}: ${namesOf(failed)}`
       this.#store.record(id, { events: [{ type: 'round.finished', round, commit, result: 'unchanged' }], state: 'stuck', reason })
       return
     }
     const result = await pushRound(this.#github, this.#repositories, { repo, pull: pullNumber(task), from, commit }, signal)
-    const testChanges = result === 'pushed' ? await this.#repositories.testChanges(repo, from, commit, this.#commandsFor(task)) : undefined
+    const isPushed = result === 'pushed'
+    const testChanges = isPushed ? await this.#repositories.testChanges(repo, from, commit, this.#commandsFor(task)) : undefined
+    const size = isPushed ? sizeOf(await this.#repositories.filesBetween(repo, from, commit)) : undefined
     if (this.#closed) return
     // Someone else's commit counts. The next look at the pull request goes on from there.
-    this.#store.record(id, { events: [{ type: 'round.finished', round, commit: result === 'pushed' ? commit : from, result, testChanges }], state: 'in_review' })
+    this.#store.record(id, { events: [{ type: 'round.finished', round, commit: isPushed ? commit : from, result, size, testChanges }], state: 'in_review' })
   }
 
   /** What the repository names to set it up and check it. */
@@ -857,6 +895,12 @@ export class TaskRunner {
 const setUpFile = (taskDir: string, worktree: string) => path.join(taskDir, 'setup', path.relative(taskDir, worktree).replaceAll(path.sep, '.'))
 
 const filesDir = (taskDir: string, runId: string) => path.join(taskDir, 'files', runId)
+
+const sizeOf = (files: ChangedFile[]): ChangeSize => ({
+  files: files.length,
+  added: files.reduce((sum, file) => sum + file.added, 0),
+  removed: files.reduce((sum, file) => sum + file.removed, 0),
+})
 
 const isOpened = (history: HistoryEntry[], approval: string) =>
   history.some((entry) => entry.type === 'approval.opened' && entry.visit === approval)

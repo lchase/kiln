@@ -212,6 +212,7 @@ describe('mistakes in groups and routes', () => {
     factory.replace('factory.yaml', 'blueprint:', "x-kiln: { round: { worker: lead, start: { to: fix }, stages: { fix: { worker: builder, prompt: Fix it., to: end } } } }\n\nblueprint:")
     const { round, notYet } = factory.load()
     expect(notYet).toEqual([])
+    expect(factory.load().maxRounds).toBe(4)
     expect(round).toMatchObject({ worker: 'lead', start: [{ to: 'fix' }], stages: [{ name: 'fix', worker: 'builder', prompt: 'Fix it.' }] })
   })
 
@@ -226,6 +227,17 @@ describe('mistakes in groups and routes', () => {
     const factory = copyExample('ticket-to-pr')
     factory.replace('factory.yaml', from, to)
     expect(factory.problems()).toContainEqual(expect.stringMatching(expected))
+  })
+
+  it('reads how many rounds a pull request gets', () => {
+    const factory = copyExample('simple')
+    factory.replace('factory.yaml', 'blueprint:', "x-kiln: { maxRounds: 2, round: { worker: lead, start: { to: fix }, stages: { fix: { worker: builder, prompt: Fix it., to: end } } } }\n\nblueprint:")
+    expect(factory.load().maxRounds).toBe(2)
+    factory.replace('factory.yaml', 'maxRounds: 2', 'maxRounds: 0')
+    expect(factory.problems()).toEqual([expect.stringMatching(/x-kiln\.maxRounds/)])
+    const alone = copyExample('simple')
+    alone.replace('factory.yaml', 'blueprint:', 'x-kiln: { maxRounds: 2 }\n\nblueprint:')
+    expect(alone.problems()).toEqual([expect.stringMatching(/x-kiln.*round/)])
   })
 
   it('lets a round use what the blueprint produced', () => {

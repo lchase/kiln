@@ -86,6 +86,7 @@ function read(files: FactoryFiles, problems: Problem[], find: FindImport | undef
   const blueprint = source.value.blueprint as Record<string, unknown> | undefined
   let workflow: Factory['workflow']
   let round: Factory['round']
+  let maxRounds: Factory['maxRounds']
   if (!blueprint) {
     notYet.push({ file: FACTORY, message: "has no blueprint, and Kiln can't run a factory without one yet" })
   } else if (blueprint.extends !== undefined) {
@@ -94,7 +95,7 @@ function read(files: FactoryFiles, problems: Problem[], find: FindImport | undef
     const result = readBlueprint(source, files, workers, own.complete && imported.complete && complete)
     problems.push(...result.problems)
     notYet.push(...result.notYet)
-    ;({ workflow, round } = result)
+    ;({ workflow, round, maxRounds } = result)
     kilnKeys = [...kilnKeys, ...result.kilnKeys]
   }
   problems.push(...misplacedKilnKeys(source, kilnKeys))
@@ -110,6 +111,7 @@ function read(files: FactoryFiles, problems: Problem[], find: FindImport | undef
     workers: workers.map((worker) => ({ ...worker, model: worker.model ?? defaults.model })),
     workflow,
     round,
+    maxRounds,
     notYet,
   }
 }
