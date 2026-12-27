@@ -80,6 +80,10 @@ const MIGRATIONS = [
   CREATE UNIQUE INDEX history_once_per_visit ON history (task_id, visit, type)
     WHERE visit IS NOT NULL AND type NOT IN ('checks.started', 'checks.failed');
   `,
+  // Tasks used to end with their pull request. Kiln finds out what became of those.
+  `
+  UPDATE tasks SET state = 'in_review' WHERE state = 'done' AND pull_request IS NOT NULL;
+  `,
 ]
 
 /** What a task's source should be told. A task that ended without a result takes its last status back. */
@@ -87,7 +91,7 @@ const PROGRESS_NOW = `
   CASE
     WHEN state = 'running' OR (state = 'queued' AND factory_version IS NOT NULL) THEN 'started'
     WHEN state IN ('waiting', 'stuck', 'failed') THEN 'needs you'
-    WHEN state = 'done' AND pull_request IS NOT NULL THEN 'in review'
+    WHEN state = 'in_review' THEN 'in review'
     WHEN state = 'done' THEN 'done'
     ELSE ''
   END`

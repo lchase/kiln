@@ -172,6 +172,9 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
     if (!runner) return error(409, NOT_SET_UP)
     return { status: 200, body: { news: await runner.mainNews(task) } }
   }
+  if (action === 'pull-request' && req.method === 'GET') {
+    return runner ? { status: 200, body: runner.followInfo(task) } : error(409, NOT_SET_UP)
+  }
   if (action === 'cancel' && req.method === 'POST') {
     if (!runner) return error(409, NOT_SET_UP)
     if (await runner.cancel(task.id)) return { status: 200, body: { task: store.get(task.id) } }

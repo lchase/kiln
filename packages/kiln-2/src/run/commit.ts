@@ -138,6 +138,16 @@ export async function mergeInto(copy: string, worktree: string, { ours, theirs, 
   return { commit, conflicts }
 }
 
+/** Puts the worktree and its branch at a commit that is in `copy` already. */
+export async function moveTo(copy: string, worktree: string, commit: string): Promise<void> {
+  const gitDir = gitDirOf(copy, worktree)
+  const place = `--git-dir=${gitDir}`
+  await clearLocks(gitDir, place)
+  restoreGitFile(copy, worktree)
+  const args = [place, `--work-tree=${worktree}`, ...SAFE_GIT.args, 'reset', '--quiet', '--hard', commit]
+  await promisify(execFile)('git', args, { cwd: worktree, env: { ...process.env, ...SAFE_GIT.env }, maxBuffer: 1 << 28 })
+}
+
 /** The files that differ from the commit `since`, new and deleted ones too. */
 export async function changedFiles(copy: string, worktree: string, since: string): Promise<string[]> {
   const place = [`--git-dir=${gitDirOf(copy, worktree)}`, `--work-tree=${worktree}`]

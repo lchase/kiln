@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { BRANCH_PREFIX } from '../settings.js'
-import { changedFiles, commitAll, mergeInto, readAuthor, restoreGitFile, SAFE_GIT, tryMerge, type Author } from './commit.js'
+import { changedFiles, commitAll, mergeInto, moveTo, readAuthor, restoreGitFile, SAFE_GIT, tryMerge, type Author } from './commit.js'
 import { stopProcessesWith } from './process-tree.js'
 import { changedFilesBetween, diffOf } from './diff.js'
 import { findOldCode, putBack, type OldCode } from './new-tests.js'
@@ -15,6 +15,17 @@ export interface Worktree {
   branch: string
   /** The commit the branch started from. */
   base: string
+}
+
+/** What someone else did to the branch of a pull request. */
+export interface TakenOver {
+  commit: string
+  /** The newest commit of the main branch that it has. */
+  base?: string
+  /** How many they added. Missing when they rewrote what was there. */
+  commits?: number
+  /** The authors, as git names them. */
+  by: string[]
 }
 
 /** Git couldn't push. The message has git's own words. */
@@ -79,6 +90,28 @@ export class Repositories {
       if ((await this.#commitsSince(repo, base, theirs)) === 0) return undefined
       const author = await (this.#author ??= readAuthor())
       return { ...(await mergeInto(this.#copyOf(repo), worktree, { ours, theirs, message: `Merge ${branch}`, author })), base: theirs, branch }
+    })
+  }
+
+  /** Moves a task to what its pull request has now. Undefined when that is `ours`. Done again after a stop, it gives the same. */
+  async takeOver(repo: string, worktree: string, pull: number, ours: string, signal?: AbortSignal): Promise<TakenOver | undefined> {
+    return this.#inTurn(repo, async () => {
+      const copy = this.#copyOf(repo)
+      const { commit: main } = await this.#newestMain(repo, signal)
+      const git = (...args: string[]) => runGit(copy, args, signal, SAFE_GIT.env)
+      // GitHub keeps this name even when the branch is gone.
+      const ref = `refs/kiln2/pull/${pull}`
+      await runGit(copy, ['fetch', '--quiet', 'origin', `+refs/pull/${pull}/head:${ref}`], signal)
+      const commit = await git('rev-parse', '--verify', `${ref}^{commit}`)
+      if (commit === ours) return undefined
+      const shared = await git('merge-base', ours, commit).catch(() => signal?.throwIfAborted())
+      const base = await git('merge-base', main, commit).catch(() => signal?.throwIfAborted())
+      const isRewritten = shared !== ours
+      // Without the commits that came in with a merge.
+      const range = ['--first-parent', commit, ...(isRewritten ? (base ? [`^${base}`] : []) : [`^${ours}`])]
+      const authors = (await git('log', '--format=%an', ...range)).split('\n').filter(Boolean)
+      if (existsSync(worktree)) await moveTo(copy, worktree, commit)
+      return { commit, base: base || undefined, commits: isRewritten ? undefined : authors.length, by: [...new Set(authors)] }
     })
   }
 

@@ -11,7 +11,7 @@ npm start -w @lchase/kiln-2
 This serves http://127.0.0.1:4200. Pass `-- --port <number>` to use another port.
 
 You add a ticket, and Kiln takes it through the stages of your workflow. An agent does the work of each stage, and Kiln
-stops to ask you where you want a say. In the end it opens a draft pull request.
+stops to ask you where you want a say. In the end it opens a draft pull request, and follows it until it is merged or closed.
 
 | To find out | Read |
 | ----------- | ---- |
@@ -91,7 +91,8 @@ says what is missing on yours, with the commands to fix it. Until then, tasks st
    Without `rounds`, the stage is done again. An agent that failed may have left changes behind, and the
    next one is told to look at them first. To end a task from a script, send `{}` to `/api/tasks/1/cancel`.
 
-7. Once every stage is done, Kiln [opens a draft pull request](#the-pull-request).
+7. Once every stage is done, Kiln [opens a draft pull request](#the-pull-request) and the task is in review. Merge the pull
+   request on GitHub to finish the task.
 
 You can stop and start Kiln at any time. Agents at work carry on without it, and it picks everything up again when it
 starts. It also compares its tasks with what is running once a minute, in case it missed something. A stage whose
@@ -101,8 +102,8 @@ process died, for example because the computer restarted, fails its task with th
 
 - **Inbox** has everything that waits for you: approvals, questions from agents, tickets that lack something, and tasks
   that failed or are stuck. The number beside it says how many there are.
-- **Tasks** lists the tasks that aren't finished, those that need you first, and below them the finished ones with their
-  pull requests. It also shows what each has cost so far. You add one here.
+- **Tasks** lists the tasks that aren't finished, those that need you first and those in review last. Below them are the
+  finished ones. It also shows what each has cost so far. You add one here.
 - **A task's own page** has what needs you at the top, and these tabs below it:
   - *Review*: once files were changed, what you need to judge the work: the proof for each criterion, what reviews found,
     the checks, [how risky it looks](FACTORY.md#the-risk-label), and every changed file. It opens first when
@@ -268,6 +269,29 @@ without a pull request and says why.
 - Where GitHub offers no drafts, such as in private repositories on its free plan, it is an ordinary pull request.
 - A repository that `repos` in `config.json` takes from a folder gets no pull request.
 
+### Until it is merged
+
+The task is then in review. It takes up none of the `tasksAtOnce` places, so other tasks go on. About once a minute Kiln looks
+at the pull request on GitHub, and puts what is new in the task's History:
+
+| On GitHub | In Kiln |
+| --------- | ------- |
+| It is merged | The task is done |
+| It is closed without a merge | The task ends as cancelled, with that reason. Kiln doesn't notice when you open it again |
+| Someone pushes to its branch | Kiln goes on from their commit, also when they rewrote the branch, and never overwrites it |
+| Its checks have all ended | How each one went. After that, only when a result changes |
+| Someone reviews or comments, a bot too | Who it was and what they wrote |
+
+For now Kiln only takes note of checks, reviews and comments. It doesn't fix or answer anything yet.
+
+- Kiln can be off, or GitHub down, for as long as you like. The next look finds everything that happened, and nothing is
+  noted twice. The task's page says when a look didn't work, and why.
+- A look at a pull request with nothing new doesn't count against the number of requests that GitHub allows in an hour. When
+  less than a fifth of that number is left, Kiln looks every ten minutes.
+- Your GitHub token also has to be able to read checks and commit statuses. The login of the GitHub CLI can.
+- *Cancel task* makes Kiln stop following. The pull request stays open.
+- Tasks that ended with a pull request in an older Kiln are followed too. They show as in review until the first look.
+
 ## Taking in GitHub issues
 
 Kiln can take in open issues that have a label of your choice. Add this to `config.json`, then restart Kiln:
@@ -293,8 +317,7 @@ It writes nothing to GitHub unless you also name labels that show how a task is 
 
 An issue then has the label for its task's newest status, and Kiln touches no other label. Leave out the ones you don't
 want. `needsYou` also covers a task that failed or is stuck, and a cancelled or rejected task takes its label away.
-`inReview` is for a task with a pull request. It stays after the merge, because Kiln doesn't follow pull requests yet, and
-`done` is for a task that ended without one. This needs write access to issues. When GitHub is down, tasks carry on and
+`inReview` is for a task with an open pull request. `done` is for one whose pull request was merged, or that ended without one. This needs write access to issues. When GitHub is down, tasks carry on and
 the newest status is sent later.
 
 The Sources page shows whether that works, how many issues wait because `newTasksPerDay` is reached, and which ones were

@@ -1,4 +1,5 @@
 import { execFile, execFileSync, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdtempSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -27,10 +28,19 @@ export interface FakePullRequest {
   base: string
   draft: boolean
   sha: string
+  state?: 'open' | 'closed'
+  merged?: boolean
+  updatedAt?: string
+  reviews?: object[]
+  comments?: object[]
+  lineComments?: object[]
+  checks?: { name: string; status: string; conclusion: string | null }[]
+  statuses?: { context: string; state: string }[]
 }
 
 /** The few GitHub questions that Kiln asks, answered from memory in GitHub's own shapes. */
 export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
+  let changes = 0
   const github = {
     repos,
     token: 'good-token',
@@ -55,9 +65,19 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
       execFileSync('git', ['-C', to, 'config', 'http.receivepack', 'true'])
       github.repos[repo] ??= []
     },
+    gitDir: (repo: string) => path.join(github.root, `${repo}.git`),
     git: (repo: string, ...args: string[]) => execFileSync('git', ['-C', path.join(github.root, `${repo}.git`), ...args], { encoding: 'utf8' }).trim(),
     branches: (repo: string) => github.git(repo, 'branch', '--list', '--format=%(refname:short)', 'kiln2/*').split('\n').filter(Boolean),
     asked: [] as string[],
+    /** How many questions count against the limit. Those with an unchanged answer don't. */
+    counted: 0,
+    left: 5000,
+    /** Changes a pull request, which gives it a new time. */
+    change(number: number, more: Partial<FakePullRequest>) {
+      const pull = github.pulls.find((candidate) => candidate.number === number)!
+      changes += 1
+      Object.assign(pull, { updatedAt: new Date(Date.UTC(2026, 0, 3, 0, 0, changes)).toISOString() }, more)
+    },
     /** Everything Kiln changed, such as `POST /repos/…`. */
     written: [] as string[],
     url: '',
@@ -82,6 +102,18 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
   }
 
   const pullToJson = (repo: string, { number, draft, sha }: FakePullRequest) => ({ number, html_url: `https://github.com/${repo}/pull/${number}`, draft, head: { sha } })
+  const said = (all: object[] = []) => all.map((one, index) => ({ id: index + 1, user: { login: 'maria', type: 'User' }, body: '', html_url: `https://github.com/said/${index + 1}`, ...one }))
+  /** One pull request, with what its branch has now. */
+  const onePull = (repo: string, pull: FakePullRequest, more: string | undefined) => {
+    if (more === 'reviews') return said(pull.reviews)
+    if (more === 'comments') return said(pull.lineComments)
+    const { state = 'open', merged = false, updatedAt = new Date(Date.UTC(2026, 0, 3)).toISOString() } = pull
+    if (state === 'open') {
+      pull.sha = github.git(repo, 'rev-parse', `refs/heads/${pull.head}`)
+      github.git(repo, 'update-ref', `refs/pull/${pull.number}/head`, pull.sha)
+    }
+    return { ...pullToJson(repo, pull), state, merged, updated_at: updatedAt, merged_by: merged ? { login: 'maria' } : null, merge_commit_sha: merged ? 'f'.repeat(40) : null }
+  }
   const branchesOf = async (repo: string, prefix: string) => {
     const { stdout } = await promisify(execFile)('git', ['-C', path.join(github.root, `${repo}.git`), 'for-each-ref', '--format=%(refname) %(objectname)'])
     return stdout.split('\n').flatMap((line) => {
@@ -97,6 +129,15 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
     if (!issues) return undefined
     if (kind === undefined) return { default_branch: github.git(repo, 'symbolic-ref', '--short', 'HEAD') }
     if (kind === 'git') return branchesOf(repo, url.pathname.split('/heads/')[1] ?? '')
+    if (kind === 'pulls' && id !== undefined) {
+      const pull = github.pulls.find(({ number }) => number === Number(id))
+      return pull && onePull(repo, pull, more)
+    }
+    if (kind === 'commits') {
+      const { checks = [], statuses = [] } = github.pulls.find(({ sha }) => sha === id) ?? {}
+      return more === 'status' ? { statuses } : { total_count: checks.length, check_runs: checks }
+    }
+    if (kind === 'issues' && more === 'comments') return said(github.pulls.find(({ number }) => number === Number(id))?.comments)
     if (kind === 'pulls') return github.pulls.filter(({ head }) => `${owner}:${head}` === url.searchParams.get('head')).map((pull) => pullToJson(repo, pull))
     if (kind === 'collaborators' && more === 'permission') return { permission: github.writers.includes(id ?? '') ? 'write' : 'read' }
     if (kind !== 'issues') return undefined
@@ -186,8 +227,13 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
       return void send(status, body)
     }
     const body = req.method === 'GET' ? await answer(url) : await write(req, url)
-    if (body === undefined) send(404, { message: 'Not Found' })
-    else send(200, body)
+    if (body === undefined) return void send(404, { message: 'Not Found' })
+    const etag = `"${createHash('sha1').update(JSON.stringify(body)).digest('hex')}"`
+    const isKnown = req.headers['if-none-match'] === etag
+    if (!isKnown) github.counted += 1
+    const limit = { 'x-ratelimit-limit': '5000', 'x-ratelimit-remaining': String(github.left), 'x-ratelimit-reset': String(Math.ceil(Date.now() / 1000) + 3000) }
+    if (isKnown) res.writeHead(304, { etag, ...limit }).end()
+    else send(200, body, { etag, ...limit })
   })
   await new Promise<void>((resolve) => void server.listen(0, '127.0.0.1', resolve))
   github.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`

@@ -6,7 +6,7 @@ import { formatProblem } from '../factory/problem.js'
 import type { Factory, Group } from '../factory/types.js'
 import { GitHubApi } from '../github.js'
 import { toolVersions } from '../versions.js'
-import { ANSWERED, isFinal, type Answer, needsHelp, type FactorySummary, type FileDiff, type Help, type HistoryEntry, type MainNews, type NewTests, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskChanges, type TaskEvent, type TaskStore, type VisitActivity } from '../store.js'
+import { ANSWERED, isFinal, type Answer, needsHelp, type FactorySummary, type FileDiff, type FollowInfo, type Help, type HistoryEntry, type MainNews, type NewTests, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskChanges, type TaskEvent, type TaskStore, type VisitActivity } from '../store.js'
 import { reviewOf, sourcesFor } from '../review.js'
 import { riskOf } from '../risk.js'
 import { readActivity } from './activity.js'
@@ -18,6 +18,7 @@ import { runChecks, type ChecksOptions } from './checks.js'
 import { judge, runsTests } from './new-tests.js'
 import { isWork, nextStep, nextSteps, stagesInOrder, type CheckStep, type NextStep, type SyncStep, type WorkStep } from './next.js'
 import { questionsIn, stagePrompt } from './prompt.js'
+import { Follower } from './follow.js'
 import { lastCommit, openPullRequest, whyNoPullRequest } from './pull-request.js'
 import { Repositories } from './repos.js'
 import { checkpointsFor, checkSandbox, sandboxFor, type SandboxConfig } from './sandbox.js'
@@ -107,6 +108,7 @@ export class TaskRunner {
   readonly #imports: Imports
   readonly #repositories: Repositories
   readonly #github: GitHubApi
+  readonly #follower: Follower
   readonly #limit: number
   readonly #active = new Map<number, { cancel: AbortController; ended: Promise<void> }>()
   readonly #checkSetup: () => Promise<SetupProblem[]>
@@ -125,6 +127,12 @@ export class TaskRunner {
     this.#library = new FactoryLibrary(opts.home, this.#imports.find)
     this.#repositories = new Repositories(path.join(opts.home, 'repos'), opts.repos)
     this.#github = opts.github ?? new GitHubApi()
+    this.#follower = new Follower({
+      store: opts.store,
+      github: this.#github,
+      takeOver: (task, pull, signal) => this.#takeOver(task, pull, signal),
+      checkEveryMs: opts.checkEveryMs,
+    })
     this.#limit = opts.tasksAtOnce ?? 3
     this.#checkSetup = opts.checkSetup ?? (async () => checkSandbox(checkpointsFor(this.#library.refresh(opts.factoryDir).factory?.repositories ?? [], opts.sandbox)))
     // The mock agent runs nothing, so it can go anywhere.
@@ -216,6 +224,7 @@ export class TaskRunner {
     // Starts to fetch the skills that the factory takes from elsewhere, before a task needs them.
     this.#library.refresh(this.#opts.factoryDir)
     this.wake()
+    this.#follower.start()
     this.#timer = setInterval(() => {
       // Fixed in the meantime, perhaps.
       if (this.#setup?.length) this.#setup = undefined
@@ -264,6 +273,16 @@ export class TaskRunner {
         this.wake()
       })
       .catch((err: unknown) => console.error('checking the sandbox:', err))
+  }
+
+  /** Looks once at every open pull request. Never throws. */
+  async follow(): Promise<void> {
+    await this.#follower.look()
+  }
+
+  /** How following a task's pull request is going. */
+  followInfo({ id }: Task): FollowInfo {
+    return this.#follower.info(id)
   }
 
   /** Stops the task and everything running for it. False when it had already ended. */
@@ -407,6 +426,7 @@ export class TaskRunner {
   /** Starts nothing more. Runs in progress keep going, and the next start of Kiln picks them up. */
   close(): void {
     this.#closed = true
+    this.#follower.close()
     clearInterval(this.#timer)
   }
 
@@ -514,7 +534,7 @@ export class TaskRunner {
     switch (next?.type) {
       case 'done': {
         const change = await this.#publish(task, workflow, history, signal)
-        if (!this.#closed) this.#store.record(id, { state: 'done', ...change })
+        if (!this.#closed) this.#store.record(id, { state: change.pullRequest ? 'in_review' : 'done', ...change })
         return
       }
       case 'waiting': {
@@ -653,6 +673,20 @@ export class TaskRunner {
     const { commit, base, branch, conflicts } = merged
     this.#store.record(id, { baseCommit: base, events: [{ type: 'main.merged', visit, commit, base, branch, conflicts: conflicts.length > 0 ? conflicts : undefined }] })
     return undefined
+  }
+
+  /** Goes on from what someone else pushed to the task's branch. */
+  async #takeOver(task: Task, pull: number, signal: AbortSignal): Promise<TaskChange | undefined> {
+    const ours = lastCommit(this.#store.history(task.id), task)
+    if (!ours) return undefined
+    const taskDir = path.join(this.#opts.home, 'tasks', String(task.id))
+    const worktree = path.join(taskDir, 'worktree')
+    const taken = await this.#repositories.takeOver(task.repo, worktree, pull, ours, signal)
+    if (!taken) return undefined
+    // It may need other packages now.
+    rmSync(setUpFile(taskDir, worktree), { force: true })
+    const { base, ...pushed } = taken
+    return { baseCommit: base, events: [{ type: 'pull_request.pushed', ...pushed }] }
   }
 
   /** Runs the repository's own commands on a fresh copy of what the visit left, and saves how they went. */

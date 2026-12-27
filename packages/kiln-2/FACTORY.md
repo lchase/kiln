@@ -29,6 +29,8 @@ The [ticket-to-pr](examples/ticket-to-pr) example takes a ticket through these s
 | Proof | Starts with `show-evidence`, runs the software and hands over what shows that each criterion is met | Back to Build when one isn't met, at most 2 times |
 | Pull request | An agent writes the description, with what is still open | You approve it, send it back or reject it |
 
+Then Kiln opens the pull request and [follows it until it is merged](README.md#until-it-is-merged).
+
 Proof is left out when the review says that nobody who uses the software could notice the change. Its reason is kept, and is in
 the description that you approve.
 

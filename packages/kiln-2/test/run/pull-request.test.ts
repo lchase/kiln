@@ -69,7 +69,7 @@ describe('the pull request after approval', () => {
     expect(github.branches(REPO)).toEqual([])
     expect(github.pulls).toEqual([])
 
-    expect(await approve(kiln, id)).toMatchObject({ state: 'done', pullRequest: `https://github.com/${REPO}/pull/1` })
+    expect(await approve(kiln, id)).toMatchObject({ state: 'in_review', pullRequest: `https://github.com/${REPO}/pull/1` })
     const [pull] = github.pulls
     expect(pull).toMatchObject({ title: 'Fix export', head: 'kiln2/1', base: 'trunk', draft: true, body: 'built\n\n**Checks:** Kiln ran none on this change.' })
     expect(github.git(REPO, 'log', '--format=%s', 'trunk..kiln2/1')).toBe('build: Fix export')
@@ -120,7 +120,7 @@ describe('the pull request after approval', () => {
     expect(kiln.runner.helpFor(kiln.k.store.get(id)!)).toEqual({ canRetry: true, hasNextAgent: false, canAddRounds: false })
 
     mend()
-    expect(await retry(kiln, id)).toMatchObject({ state: 'done', pullRequest: `https://github.com/${REPO}/pull/1` })
+    expect(await retry(kiln, id)).toMatchObject({ state: 'in_review', pullRequest: `https://github.com/${REPO}/pull/1` })
     expect(github.pulls).toHaveLength(1)
     expect(github.branches(REPO)).toEqual(['kiln2/1'])
   })
@@ -142,7 +142,7 @@ describe('the pull request after approval', () => {
     kilns.shift()
     runner.wake()
     await runner.idle()
-    expect(kiln.k.store.get(id)).toMatchObject({ state: 'done', pullRequest: `https://github.com/${REPO}/pull/1` })
+    expect(kiln.k.store.get(id)).toMatchObject({ state: 'in_review', pullRequest: `https://github.com/${REPO}/pull/1` })
     expect(github.pulls).toHaveLength(1)
     expect(github.branches(REPO)).toEqual([])
   })
@@ -165,7 +165,7 @@ describe('the pull request after approval', () => {
     expect(failed?.reason).toMatch(/^The branch kiln2\/1 couldn't be pushed\. Permission to your-name.*needs write access to contents and pull requests\.$/)
     expect(failed?.reason).not.toContain('\n')
     github.refusesPush = undefined
-    expect(await retry(kiln, id)).toMatchObject({ state: 'done' })
+    expect(await retry(kiln, id)).toMatchObject({ state: 'in_review' })
   })
 
   it("explains a repository that GitHub doesn't show", async () => {
@@ -179,7 +179,7 @@ describe('the pull request after approval', () => {
     const kiln = start()
     const id = await upToApproval(kiln)
     github.hasDrafts = false
-    expect(await approve(kiln, id)).toMatchObject({ state: 'done' })
+    expect(await approve(kiln, id)).toMatchObject({ state: 'in_review' })
     expect(github.pulls).toMatchObject([{ draft: false }])
   })
 
@@ -190,7 +190,7 @@ describe('the pull request after approval', () => {
       const kiln = start()
       const id = await upToApproval(kiln)
       expect(readFileSync(path.join(kiln.k.worktree(id), 'env.json'), 'utf8')).not.toContain('GITHUB_TOKEN')
-      expect(await approve(kiln, id)).toMatchObject({ state: 'done' })
+      expect(await approve(kiln, id)).toMatchObject({ state: 'in_review' })
       const encoded = Buffer.from('x-access-token:the-secret-token').toString('base64')
       for (const file of readdirSync(kiln.k.home, { recursive: true, withFileTypes: true })) {
         if (!file.isFile()) continue
