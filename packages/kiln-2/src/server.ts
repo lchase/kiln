@@ -60,7 +60,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, uiDir: string, 
   if (pathname === '/api/events' && req.method === 'GET') return streamTasks(res, api.store)
   if (pathname === '/api/files' && req.method === 'GET') return sendFile(res, searchParams, api)
   if (pathname.startsWith('/api/')) {
-    const { status, body } = await handleApi(req, pathname, api)
+    const { status, body } = await handleApi(req, pathname, api, searchParams)
     return send(res, status, 'application/json; charset=utf-8', JSON.stringify(body))
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') return sendText(res, 405, 'Method not allowed')

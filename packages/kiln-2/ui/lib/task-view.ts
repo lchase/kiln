@@ -296,13 +296,13 @@ export const eventsOf = (history: HistoryEntry[], key: string): HistoryEntry[] =
 
 const SHOWN_ELSEWHERE: HistoryEntry['type'][] = ['visit.started', 'visit.finished', 'checks.started', 'checks.finished']
 
-export const TABS = ['stages', 'ticket', 'history', 'details'] as const
+export const TABS = ['review', 'stages', 'ticket', 'history', 'details'] as const
 export type Tab = (typeof TABS)[number]
 
 /** The tab in a page's address, such as `?tab=history`. */
-export function tabIn(search: string): Tab {
+export function tabIn(search: string): Tab | undefined {
   const tab = new URLSearchParams(search).get('tab')
-  return TABS.find((name) => name === tab) ?? 'stages'
+  return TABS.find((name) => name === tab)
 }
 
 function stageStep(stage: StageSummary, visit: string, history: HistoryEntry[], task: Task, now: Date): PathStep {

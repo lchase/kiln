@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { AddedFile, Answer, FactorySummary, SetupProblem, SourceStatus, TaskDetails, TaskSummary } from '../../src/task.js'
+import type { AddedFile, Answer, FactorySummary, FileDiff, SetupProblem, SourceStatus, TaskChanges, TaskDetails, TaskSummary } from '../../src/task.js'
 
 /** Asks Kiln, and throws with its own explanation when it refuses. */
 async function call<T>(target: string, init?: RequestInit): Promise<T> {
@@ -83,6 +83,10 @@ function useLoaded<T>(target: string, version: number): Loaded<T> {
   }, [target, version])
   return state
 }
+
+/** `version` is the task's latest history entry, as for `useTask`. */
+export const useChanges = (id: number, version: number) => useLoaded<TaskChanges>(`tasks/${id}/changes`, version)
+export const useDiff = (id: number, file: string, version: number) => useLoaded<FileDiff>(`tasks/${id}/changes?${new URLSearchParams({ file })}`, version)
 
 export const useFactory = () => useLoaded<FactorySummary>('factory', 0)
 

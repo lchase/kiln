@@ -20,6 +20,7 @@ const validators = {
   repository: ajv.compile({ $ref: 'x-kiln.schema.json#/$defs/repository' }),
   route: ajv.compile({ $ref: 'x-kiln.schema.json#/$defs/route' }),
   stage: ajv.compile({ $ref: 'x-kiln.schema.json#/$defs/stage' }),
+  gate: ajv.compile({ $ref: 'x-kiln.schema.json#/$defs/gate' }),
   group: ajv.compile({ $ref: 'x-kiln.schema.json#/$defs/group' }),
 } satisfies Record<string, ValidateFunction>
 

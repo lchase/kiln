@@ -139,6 +139,29 @@
         }
       }
     },
+    "field": { "type": "string", "minLength": 1 },
+    "gate": {
+      "description": "On an approval.",
+      "type": "object",
+      "required": ["review"],
+      "additionalProperties": false,
+      "properties": {
+        "review": {
+          "description": "Makes it an approval of finished work. Each value says where the stages leave something that you judge it by.",
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": false,
+          "dependentRequired": { "proof": ["criteria"], "noProof": ["proof"] },
+          "properties": {
+            "criteria": { "description": "The list of acceptance criteria, each with `id` and `text`.", "$ref": "#/$defs/field" },
+            "proof": { "description": "The list of what shows that they are met, each with `criterion` and `shows`.", "$ref": "#/$defs/field" },
+            "noProof": { "description": "The field that says why there is no proof, for when a rule leaves the proof out.", "$ref": "#/$defs/field" },
+            "findings": { "description": "The lists of what reviews found, each with `file` and `problem`.", "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/field" } },
+            "reading": { "description": "The output that says how the ticket was read.", "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$" }
+          }
+        }
+      }
+    },
     "group": {
       "description": "On a stage that holds its own stages.",
       "type": "object",

@@ -89,6 +89,13 @@ blueprint:
         ship:
           prompt: Should this become a pull request?
           outputs: Approve, or say what to change.
+          x-kiln:
+            review:
+              criteria: ticket.criteria
+              proof: proof.entries
+              noProof: review.users_notice_why
+              findings: [review.findings]
+              reading: reading
       to:
         - stage: delivery
           when: You asked for changes.

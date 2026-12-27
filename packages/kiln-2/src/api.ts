@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Ajv2020, type JSONSchemaType } from 'ajv/dist/2020.js'
-import { ApprovalClosedError, RetryRefusedError, type TaskRunner } from './run/runner.js'
+import { ApprovalClosedError, ReasonNeededError, RetryRefusedError, type TaskRunner } from './run/runner.js'
 import { addIssueFile } from './sources/markdown.js'
 import type { Intake } from './sources/intake.js'
 import { MAX_ADDED_ROUNDS, type Answer, type TaskDetails, type TaskStore } from './store.js'
@@ -133,7 +133,7 @@ export interface TaskApi {
 const error = (status: number, message: string): ApiAnswer => ({ status, body: { error: message } })
 
 /** Answers a request under `/api/`. */
-export async function handleApi(req: IncomingMessage, pathname: string, { store, runner, intake, user }: TaskApi): Promise<ApiAnswer> {
+export async function handleApi(req: IncomingMessage, pathname: string, { store, runner, intake, user }: TaskApi, query = new URLSearchParams()): Promise<ApiAnswer> {
   const [, , collection, idText, action, ...rest] = pathname.split('/')
   if (collection === 'factory' && idText === undefined && req.method === 'GET') return readFactory(runner)
   if (collection === 'sources' && idText === undefined && req.method === 'GET') return { status: 200, body: { sources: intake?.status() ?? [] } }
@@ -155,6 +155,13 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
     const details: TaskDetails = { task, history: store.history(task.id), stages: runner?.stagesOf(task) ?? [], help: runner?.helpFor(task) }
     return { status: 200, body: details }
   }
+  if (action === 'changes' && req.method === 'GET') {
+    if (!runner) return error(409, NOT_SET_UP)
+    const file = query.get('file')
+    if (file === null) return { status: 200, body: await runner.changesOf(task) }
+    const diff = await runner.diffOf(task, file)
+    return diff ? { status: 200, body: diff } : error(404, `Task ${task.id} didn't change ${file}`)
+  }
   if (action === 'cancel' && req.method === 'POST') {
     if (!runner) return error(409, NOT_SET_UP)
     if (await runner.cancel(task.id)) return { status: 200, body: { task: store.get(task.id) } }
@@ -170,6 +177,7 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
     try {
       runner.answer(task.id, { approval: body.approval, answer: body.answer, by: user, note })
     } catch (err) {
+      if (err instanceof ReasonNeededError) return error(400, err.message)
       if (err instanceof ApprovalClosedError) return error(409, err.message)
       throw err
     }

@@ -1,6 +1,7 @@
 import { Ajv2020 } from 'ajv/dist/2020.js'
 import { NEW_TESTS, NEW_TESTS_RESULTS } from '../task.js'
 import { fieldMismatch, parseCheck, parseField, type Check, type Field, type RawCheck } from './checks.js'
+import type { ReviewSources } from '../review.js'
 import { UnusablePathError, type FactoryFiles } from './files.js'
 import type { Problem } from './problem.js'
 import { isSchema, parseRule, ruleMismatch, type Rule } from './rules.js'
@@ -47,7 +48,7 @@ interface RawStage extends Partial<RawScope> {
   outputs?: string
   prompt?: string | { file: string }
   extends?: unknown
-  gates?: Record<string, { when?: string; prompt: string; outputs: string }>
+  gates?: Record<string, { when?: string; prompt: string; outputs: string; 'x-kiln'?: unknown }>
   'x-kiln'?: unknown
 }
 
@@ -77,6 +78,8 @@ class BlueprintReader {
   readonly #outputs = new Map<string, JsonSchema[]>()
   /** Fields of other stages' outputs, which may be read later than the check that names them. */
   readonly #sources: { field: Field; at: Path }[] = []
+  /** Whole outputs that an approval shows. */
+  readonly #read: { name: string; at: Path }[] = []
   readonly #foreman: string | undefined
 
   constructor(
@@ -98,6 +101,7 @@ class BlueprintReader {
     }
     const workflow = this.#group(blueprint, at, true)
     for (const { field, at } of this.#sources) this.#checkField(field, ['string', 'integer'], this.#outputs, at)
+    for (const { name, at } of this.#read) if (!this.#outputs.has(name)) this.#problem(at, `no stage produces "${name}"`)
     return workflow
   }
 
@@ -154,7 +158,7 @@ class BlueprintReader {
 
     const gates = Object.entries(raw.gates ?? {}).map(([gate, value]): Gate => {
       if (value.when) this.#later([...at, 'gates', gate, 'when'], "Kiln can't ask for an approval only sometimes yet")
-      return { name: gate, when: value.when, prompt: value.prompt, outputs: value.outputs }
+      return { name: gate, when: value.when, prompt: value.prompt, outputs: value.outputs, review: this.#review(value['x-kiln'], [...at, 'gates', gate]) }
     })
     const base = { name, displayName: raw.displayName ?? undefined, inputs: raw.inputs, outputs: raw.outputs, gates }
     const outputs = new Map(gates.map((gate) => [gate.name, [GATE_ANSWER]]))
@@ -268,6 +272,29 @@ class BlueprintReader {
     if (why) this.#problem(leadAt, why)
     const others = kiln?.skills?.flatMap((name, i) => find(name, [...at, 'x-kiln', 'skills', i]) ?? []) ?? known.skills
     return { lead, skills: others.filter((skill) => skill !== lead) }
+  }
+
+  /** The stages that leave all this can come later in the file, so its fields are checked at the end. */
+  #review(raw: unknown, at: Path): ReviewSources | undefined {
+    const review = this.#kilnKey<{ review: ReviewSources }>('gate', raw, at)?.review
+    if (!review) return undefined
+    const need = (key: string, list: string, names: string[]) => {
+      for (const text of names.length > 0 ? names.map((name) => `${list}.${name}`) : [list]) {
+        const path = [...at, 'x-kiln', 'review', key]
+        try {
+          this.#sources.push({ field: parseField(text), at: path })
+        } catch (err) {
+          this.#problem(path, (err as Error).message)
+        }
+      }
+    }
+    const { criteria, proof, noProof, findings = [], reading } = review
+    if (criteria) need('criteria', criteria, ['id', 'text'])
+    if (proof) need('proof', proof, ['criterion', 'shows'])
+    if (noProof) need('noProof', noProof, [])
+    for (const list of findings) need('findings', list, ['file', 'problem'])
+    if (reading) this.#read.push({ name: reading, at: [...at, 'x-kiln', 'review', 'reading'] })
+    return review
   }
 
   #ticket(kiln: StageKeys | undefined, artifacts: Artifact[], at: Path): WorkStage['ticket'] {
@@ -393,7 +420,7 @@ class BlueprintReader {
     this.#leads.set(outer, (this.#leads.get(outer) ?? new Set()).add(inner))
   }
 
-  #kilnKey<T>(kind: 'route' | 'stage' | 'group', value: unknown, at: Path): T | undefined {
+  #kilnKey<T>(kind: 'route' | 'stage' | 'group' | 'gate', value: unknown, at: Path): T | undefined {
     if (value === undefined) return undefined
     const path = [...at, 'x-kiln']
     this.kilnKeys.push(path)

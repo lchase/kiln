@@ -65,8 +65,8 @@ says what is missing on yours, with the commands to fix it. Until then, tasks st
    ```
 
    The next stage starts at once, or as soon as a place is free when `tasksAtOnce` tasks are already running, and it is
-   given your note. `revise` sends the work back, and `reject` ends the task. Both need a note that says why. Only the first
-   answer counts, and it is saved with your user name on this computer.
+   given your note. `revise` sends the work back, and `reject` ends the task. Both need a note that says why, and so does
+   approving [finished work that isn't all proven](FACTORY.md#reviewing-finished-work). Only the first answer counts, and it is saved with your user name on this computer.
 
 5. An agent that can't decide something stops with one question and two or three answers to pick from. Pick one or write
    your own. Nothing runs until then, and the same stage goes on from the files it already changed. A question uses up no
@@ -100,7 +100,10 @@ process died, for example because the computer restarted, fails its task with th
 - **Inbox** has everything that waits for you: approvals, questions from agents, tickets that lack something, and tasks
   that failed or are stuck. The number beside it says how many there are.
 - **Tasks** lists all tasks, newest first, with what each has cost so far. You add one here.
-- **A task's own page** has what needs you at the top, and four tabs below it:
+- **A task's own page** has what needs you at the top, and these tabs below it:
+  - *Review*: once files were changed, what you need to judge the work: the proof for each criterion, what reviews found,
+    the checks, [how risky it looks](FACTORY.md#the-risk-label), and every changed file. It opens first when
+    [finished work](FACTORY.md#reviewing-finished-work) waits for your approval.
   - *Stages*: each stage so far and the ones to come. Pick one to read what it produced, open its files and see how
     the repository's checks went, and whether [the new tests fail without the change](FACTORY.md#when-new-tests-show-nothing),
     as they should. An approval also names tests that the change
