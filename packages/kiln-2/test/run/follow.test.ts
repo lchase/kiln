@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GitHubApi } from '../../src/github.js'
 import { Repositories } from '../../src/run/repos.js'
 import type { RunnerOptions } from '../../src/run/runner.js'
@@ -194,6 +194,37 @@ describe('following a pull request', () => {
     expect(await look({})).toHaveLength(1)
     // Someone ran it again.
     expect(await look({ checks: [lint, { ...test, status: 'completed', conclusion: 'success' }] })).toHaveLength(2)
+  })
+
+  it('shows the checks that still run, and saves that there are none only after a while', async () => {
+    const { id, number, commit } = await inReview()
+    await runner.follow()
+    await runner.follow()
+    expect(found(id, 'pull_request.checked')).toEqual([])
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 6 * 60_000)
+    await runner.follow()
+    await runner.follow()
+    vi.restoreAllMocks()
+    expect(found(id, 'pull_request.checked')).toMatchObject([{ commit, checks: [] }])
+
+    Object.assign(github.pulls[number - 1]!, { checks: [{ name: 'lint', status: 'in_progress', conclusion: null }] })
+    await runner.follow()
+    expect(runner.followInfo(k.store.get(id)!).checks).toMatchObject({ commit, all: [{ name: 'lint', result: undefined }] })
+  })
+
+  it('notes who opened the pull request and when it stops being a draft, and says who is next', async () => {
+    const { id, number } = await inReview()
+    Object.assign(github.pulls[number - 1]!, { checks: [{ name: 'lint', status: 'completed', conclusion: 'success' }] })
+    const next = () => k.store.summary(k.store.get(id)!).turn?.who
+    expect(next()).toBe('checks')
+    await runner.follow()
+    await runner.follow()
+    expect(next()).toBe('you')
+    github.change(number, { draft: false })
+    await runner.follow()
+    await runner.follow()
+    expect(found(id, 'pull_request.status')).toMatchObject([{ draft: true, author: 'lawrence' }, { draft: false, author: 'lawrence' }])
+    expect(next()).toBe('reviewer')
   })
 
   it('waits one more look before it trusts that all checks have ended', async () => {

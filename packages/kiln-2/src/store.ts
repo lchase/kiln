@@ -1,5 +1,6 @@
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import type { Redactor } from './redact.js'
+import { turnOf } from './open-pull-request.js'
 import { isFinal, type HistoryEntry, type HistoryEvent, type NewTask, type Progress, type Task, type TaskEvent, type TaskState, type TaskSummary } from './task.js'
 
 export * from './task.js'
@@ -274,7 +275,7 @@ export class TaskStore {
     return this.db.prepare('SELECT * FROM tasks WHERE position > ? ORDER BY position').all(position).map(toTask)
   }
 
-  summary({ text: _, ...task }: Task): TaskSummary {
+  summary({ text, ...task }: Task): TaskSummary {
     const last = this.db
       .prepare(
         // One that hasn't ended comes first. Next to each other, the last to start isn't always the last to end.
@@ -285,8 +286,10 @@ export class TaskStore {
     const cost = this.db
       .prepare("SELECT SUM(data ->> '$.usage.tokens') AS tokens, SUM(data ->> '$.usage.usd') AS usd FROM history WHERE task_id = ?")
       .get(task.id)
+    const turn = turnOf({ ...task, text }, task.pullRequest ? this.history(task.id) : [])
     return {
       ...task,
+      ...(turn ? { turn } : {}),
       ...(last ? { visit: last.visit as string } : {}),
       usage: { tokens: Number(cost?.tokens ?? 0), ...(cost?.usd != null ? { usd: cost.usd as number } : {}) },
     }

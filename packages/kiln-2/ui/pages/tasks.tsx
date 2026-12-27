@@ -9,7 +9,8 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/u
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useNow } from '@/lib/api'
 import { Link } from '@/lib/router'
-import { costLabel, pullRequestLabel, sourceLabel, splitTasks, stateLabel, stateTone, totals, visitLabel, whenLabel } from '@/lib/task-view'
+import { ACTORS, costLabel, pullRequestLabel, sourceLabel, splitTasks, stateLabel, stateTone, totals, visitLabel, whenLabel } from '@/lib/task-view'
+import { cn } from '@/lib/utils'
 
 const newTask = (
   <Button asChild>
@@ -156,13 +157,20 @@ function TaskName({ task }: { task: TaskSummary }) {
   )
 }
 
-/** The pull request once there is one, and before that the stage. */
+/** The pull request once there is one, with who acts next on it. Before that, the stage. */
 function Where({ task }: { task: TaskSummary }) {
   if (task.pullRequest) {
     return (
-      <a href={task.pullRequest} target="_blank" rel="noreferrer" className="underline underline-offset-4">
-        {pullRequestLabel(task.pullRequest)}
-      </a>
+      <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <a href={task.pullRequest} target="_blank" rel="noreferrer" className="underline underline-offset-4">
+          {pullRequestLabel(task.pullRequest)}
+        </a>
+        {task.turn && task.state === 'in_review' && (
+          <span className={cn('basis-full text-xs whitespace-normal wrap-anywhere', task.turn.who === 'you' ? 'text-changes' : 'text-muted-foreground')}>
+            {ACTORS[task.turn.who].label}: {task.turn.why}
+          </span>
+        )}
+      </span>
     )
   }
   return <span>{task.visit ? visitLabel(task.visit) : '–'}</span>

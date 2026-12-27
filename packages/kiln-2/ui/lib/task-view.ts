@@ -4,6 +4,7 @@ import {
   type Usage, type VisitActivity,
   newTestsLabel,
 } from '../../src/task.js'
+import type { Actor, Thread } from '../../src/open-pull-request.js'
 
 export type Tone = 'outline' | 'live' | 'pass' | 'changes' | 'destructive'
 
@@ -20,6 +21,27 @@ const STATES: Record<TaskState, { label: string; tone: Tone }> = {
 }
 export const stateLabel = (state: TaskState) => STATES[state].label
 export const stateTone = (state: TaskState) => STATES[state].tone
+
+/** Who acts next on a pull request, as a name and as a title. */
+export const ACTORS: Record<Actor, { label: string; next: string; tone: Tone }> = {
+  you: { label: 'You', next: "You're next on the pull request", tone: 'changes' },
+  kiln: { label: 'Kiln', next: 'Kiln works on the pull request', tone: 'live' },
+  checks: { label: 'Checks', next: "The pull request waits for GitHub's checks", tone: 'outline' },
+  reviewer: { label: 'Reviewer', next: 'The pull request waits for a reviewer', tone: 'outline' },
+}
+
+export const THREAD_STATES: Record<Thread['state'], { label: string; tone: Tone }> = {
+  open: { label: 'Waits for you', tone: 'changes' },
+  changed: { label: 'New commit since', tone: 'outline' },
+  answered: { label: 'Answered', tone: 'pass' },
+  quiet: { label: 'No answer needed', tone: 'outline' },
+}
+
+export function threadsLabel(threads: Thread[]): string {
+  if (threads.length === 0) return 'Nobody has commented yet.'
+  const open = threads.filter(({ state }) => state === 'open').length
+  return `${threads.length === 1 ? '1 thread' : `${threads.length} threads`}, ${open === 0 ? 'none' : open} waiting for an answer. Kiln doesn't answer them yet.`
+}
 
 /** What a round's visits start with, such as `round#2/fix#1`. */
 const IN_ROUND = /^round#(\d+)\//
@@ -413,7 +435,7 @@ export function phaseLabel({ phase, lastAt }: VisitActivity, now: Date): string 
   return quiet < 60_000 ? 'The agent is at work.' : `The agent is at work, but nothing new has come from it for ${durationLabel(quiet)}. A long command can take a while.`
 }
 
-export const TABS = ['review', 'stages', 'ticket', 'history', 'details'] as const
+export const TABS = ['pull-request', 'review', 'stages', 'ticket', 'history', 'details'] as const
 export type Tab = (typeof TABS)[number]
 
 /** The tab in a page's address, such as `?tab=history`. */
@@ -495,7 +517,7 @@ export function historyLines(history: HistoryEntry[]): HistoryEntry[] {
 
 /** Tasks that still have something ahead of them, and those that are over. */
 export function splitTasks(tasks: TaskSummary[]): { open: TaskSummary[]; over: TaskSummary[] } {
-  const rank = ({ state }: TaskSummary) => (needsYou(state) ? 0 : state === 'running' ? 1 : state === 'in_review' ? 3 : 2)
+  const rank = ({ state, turn }: TaskSummary) => (needsYou(state) ? 0 : state === 'running' ? 1 : state === 'in_review' && turn?.who !== 'you' ? 3 : 2)
   return {
     // What needs you comes first. The rest keeps its order.
     open: tasks.filter(({ state }) => !isFinal(state)).sort((a, b) => rank(a) - rank(b)),
@@ -551,6 +573,8 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
       return { who: entry.by, text: `Allowed ${roundsLabel(entry.rounds)}.${entry.note ? ` ${entry.note}` : ''}` }
     case 'pull_request.opened':
       return { who: 'Kiln', text: `Opened ${entry.draft ? 'a draft pull request' : 'a pull request'}: ${entry.url}` }
+    case 'pull_request.status':
+      return entry.draft ? undefined : { who: 'GitHub', text: 'The pull request is ready for review.' }
     case 'pull_request.pushed': {
       const { by, commit, commits } = entry
       const did = commits === undefined ? 'Rewrote the branch' : `Pushed ${commits === 1 ? '1 commit' : `${commits} commits`}`
@@ -596,7 +620,7 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
 const SHORT = 200
 
 /** The start of what someone wrote, on one line. The whole of it is on GitHub. */
-function shorten(text: string): string {
+export function shorten(text: string): string {
   const line = text.replace(/\s+/g, ' ').trim()
   return line.length > SHORT ? `${line.slice(0, SHORT).trimEnd()}…` : line
 }
@@ -605,6 +629,7 @@ function shorten(text: string): string {
 function pullRequestChecksLabel(checks: PullRequestCheck[]): string {
   const failed = checks.filter(({ result }) => result === 'failed')
   const passed = checks.filter(({ result }) => result === 'passed').length
+  if (checks.length === 0) return 'GitHub ran no checks.'
   if (failed.length === 0 && passed === 0) return 'Every check was skipped.'
   if (failed.length === 0) return passed === 1 ? 'The check passed.' : `All ${passed} checks passed.`
   const names = failed.map(({ name, alsoOnMain }) => (alsoOnMain ? `${name} (on the main branch too)` : name)).join(', ')

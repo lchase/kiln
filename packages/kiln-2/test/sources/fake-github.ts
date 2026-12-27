@@ -43,6 +43,7 @@ export interface FakePullRequest {
   lineComments?: object[]
   checks?: FakeCheck[]
   statuses?: { context: string; state: string }[]
+  author?: string
 }
 
 /** The few GitHub questions that Kiln asks, answered from memory in GitHub's own shapes. */
@@ -123,7 +124,7 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
       pull.sha = github.git(repo, 'rev-parse', `refs/heads/${pull.head}`)
       github.git(repo, 'update-ref', `refs/pull/${pull.number}/head`, pull.sha)
     }
-    return { ...pullToJson(repo, pull), state, merged, updated_at: updatedAt, merged_by: merged ? { login: 'maria' } : null, merge_commit_sha: merged ? 'f'.repeat(40) : null }
+    return { ...pullToJson(repo, pull), state, merged, user: { login: pull.author ?? 'lawrence', type: 'User' }, updated_at: updatedAt, merged_by: merged ? { login: 'maria' } : null, merge_commit_sha: merged ? 'f'.repeat(40) : null }
   }
   const branchesOf = async (repo: string, prefix: string) => {
     const { stdout } = await promisify(execFile)('git', ['-C', path.join(github.root, `${repo}.git`), 'for-each-ref', '--format=%(refname) %(objectname)'])

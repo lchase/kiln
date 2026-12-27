@@ -21,10 +21,6 @@ export interface PullRequestText {
 
 const TITLE_LENGTH = 256
 
-/** The branch's newest commit, as far as the history goes. */
-export const lastCommit = (history: HistoryEntry[], { baseCommit }: Pick<Task, 'baseCommit'>) =>
-  history.reduce((last, entry) => ((entry.type === 'visit.finished' || entry.type === 'main.merged' || entry.type === 'pull_request.pushed' || entry.type === 'round.finished') && entry.commit ? entry.commit : last), baseCommit)
-
 /** Why a task that went through its whole workflow gets no pull request. Undefined when it gets one. */
 export function whyNoPullRequest(task: Task, history: HistoryEntry[], source: string | undefined, web: string): string | undefined {
   const changed = history.findLastIndex((entry) => entry.type === 'visit.finished' && entry.commit)

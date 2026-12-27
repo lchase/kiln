@@ -10,6 +10,7 @@ import { HelpForm } from '@/components/help-form'
 import { Markdown } from '@/components/markdown'
 import { Loading } from '@/components/loading'
 import { BackLink, PageHeader } from '@/components/page-header'
+import { InReview, PullRequestTab } from '@/components/pull-request'
 import { reviewFor, ReviewGlance, ReviewTab } from '@/components/review'
 import { Reason } from '@/components/reason'
 import { ReplyForm } from '@/components/reply-form'
@@ -22,7 +23,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { useChanges, useFollowInfo, useNow, useTask } from '@/lib/api'
+import { useChanges, useNow, useTask } from '@/lib/api'
 import {
   costLabel, describeEntry, durationLabel, eventsOf, filesOf, historyLines, openApproval, openQuestion, openTicket, outputsOf, pathOf, pullRequestLabel, ranWith, sourceLabel,
   stateLabel, stateTone, stepToShow, TABS, tabIn, tokensLabel, visitLabel, whenLabel, type PathStep, type Tab,
@@ -79,9 +80,8 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
         <span>added {whenLabel(summary.createdAt, now)}</span>
       </PageHeader>
       <Outcome task={summary} />
-      {summary.state === 'in_review' && <InReview task={summary} history={data?.history ?? []} now={now} />}
-      {/* The rounds below the reason show it too, when it needs help. */}
-      {data && !data.help && <TestsInRounds history={data.history} />}
+      {data?.task.state === 'in_review' && <InReview task={data.task} history={data.history} now={now} />}
+      {data && <TestsInRounds history={data.history} />}
       {approval && isReview && <ReviewCard key={approval.visit} details={data} approval={approval} picked={picked} />}
       {approval && !isReview && (
         <Card>
@@ -121,14 +121,9 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
         <Card>
           <CardHeader>
             <CardTitle>How should it go on?</CardTitle>
-            <CardDescription>Nothing runs until you decide.</CardDescription>
+            <CardDescription>{data.help.startsRound && 'The Pull request tab below shows the checks and the rounds so far. '}Nothing runs until you decide.</CardDescription>
           </CardHeader>
           <CardContent>
-            {data.help.startsRound && (
-              <div className="mb-5">
-                <FailedChecks checks={pullRequestChecks(data.history)} />
-              </div>
-            )}
             <HelpForm key={data.task.position} details={data} hideTries />
           </CardContent>
         </Card>
@@ -142,31 +137,6 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
       {!data && !error && <Loading />}
       {data && <TaskTabs key={isReview ? `tabs ${approval.visit}` : 'task'} details={data} summary={summary} now={now} about={isReview ? approval.about : undefined} isReview={isReview} picked={picked} onPick={isReview ? pick : undefined} />}
     </>
-  )
-}
-
-/** What Kiln waits for, once the pull request is open. */
-function InReview({ task: { id, reason }, history, now }: { task: TaskSummary; history: HistoryEntry[]; now: Date }) {
-  const { data } = useFollowInfo(id)
-  const checks = pullRequestChecks(history)
-  const isYours = isTakenOver(history)
-  return (
-    <Alert variant={data?.problem ? 'destructive' : reason ? 'changes' : 'default'}>
-      <AlertTitle>{data?.problem ? "Kiln can't follow the pull request now" : isYours ? 'You have the pull request' : 'The pull request is open'}</AlertTitle>
-      <AlertDescription>
-        {data?.problem && <p>{data.problem} It tries again by itself.</p>}
-        {reason && (
-          <>
-            <p className="wrap-anywhere">{reason}</p>
-            <FailedChecks checks={checks} />
-          </>
-        )}
-        <p>
-          Merge it on GitHub to finish this task, or close it to end the task. Kiln looks about once a minute
-          {data?.lookedAt && `, last at ${whenLabel(data.lookedAt, now)}`}.
-        </p>
-      </AlertDescription>
-    </Alert>
   )
 }
 
@@ -193,7 +163,7 @@ function ReviewCard({ details, approval, picked }: { details: TaskDetails; appro
   )
 }
 
-const TAB_NAMES: Record<Tab, string> = { review: 'Review', stages: 'Stages', ticket: 'Ticket', history: 'History', details: 'Run details' }
+const TAB_NAMES: Record<Tab, string> = { 'pull-request': 'Pull request', review: 'Review', stages: 'Stages', ticket: 'Ticket', history: 'History', details: 'Run details' }
 
 interface TaskTabsProps {
   details: TaskDetails
@@ -207,9 +177,13 @@ interface TaskTabsProps {
 }
 
 function TaskTabs({ details, summary, now, isReview, about, picked, onPick }: TaskTabsProps) {
-  const first: Tab = isReview ? 'review' : 'stages'
+  const first: Tab = isReview ? 'review' : details.task.pullRequest ? 'pull-request' : 'stages'
   const [chosen, setTab] = useState(() => tabIn(location.search) ?? first)
-  const tabs = TABS.filter((name) => name !== 'review' || details.history.some((entry) => entry.type === 'visit.finished' && entry.commit !== undefined))
+  const hasTab: Partial<Record<Tab, boolean>> = {
+    'pull-request': details.task.pullRequest !== undefined,
+    review: details.history.some((entry) => entry.type === 'visit.finished' && entry.commit !== undefined),
+  }
+  const tabs = TABS.filter((name) => hasTab[name] ?? true)
   const tab = tabs.includes(chosen) ? chosen : 'stages'
   // In the address, so that a reload or a shared link opens the same one.
   const show = (next: string) => {
@@ -229,6 +203,9 @@ function TaskTabs({ details, summary, now, isReview, about, picked, onPick }: Ta
           ))}
         </TabsList>
       </div>
+      <TabsContent value="pull-request">
+        <PullRequestTab details={details} summary={summary} now={now} />
+      </TabsContent>
       <TabsContent value="review">
         <ReviewTab details={details} about={about} picked={picked} onPick={onPick} />
       </TabsContent>

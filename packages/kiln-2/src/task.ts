@@ -1,5 +1,6 @@
 // What the server and the page both know about tasks. Nothing here may need Node.js.
 
+import type { Turn } from './open-pull-request.js'
 import type { ReviewSources } from './review.js'
 
 export type TaskState =
@@ -222,7 +223,12 @@ export interface FollowInfo {
   lookedAt?: string
   /** Why the last look didn't work, or not fully. */
   problem?: string
+  /** GitHub's checks on `commit` at that look. The history only gets them once all have ended. */
+  checks?: { commit: string; all: RunningCheck[] }
 }
+
+/** Without `result`, it is still running. */
+export type RunningCheck = Pick<PullRequestCheck, 'name' | 'url'> & Partial<Pick<PullRequestCheck, 'result'>>
 
 /** `revise` sends the work back. */
 export type Answer = 'approve' | 'revise' | 'reject'
@@ -270,7 +276,9 @@ export type TaskEvent =
   /** Someone else changed the pull request's branch, and Kiln goes on from there. `commits` is missing when they rewrote
    * what was there. */
   | { type: 'pull_request.pushed'; commit: string; commits?: number; by: string[] }
-  /** All of GitHub's checks on this commit have ended. */
+  /** What GitHub says about the pull request itself. `author` is who opened it there, which is you. */
+  | { type: 'pull_request.status'; draft: boolean; author?: string }
+  /** All of GitHub's checks on this commit have ended. Empty when GitHub ran none for a while. */
   | { type: 'pull_request.checked'; commit: string; checks: PullRequestCheck[] }
   /** Kiln works on the open pull request again, from this commit on. Its visits have names such as `round#1/fix#1`. */
   | { type: 'round.started'; round: number; commit: string }
@@ -302,6 +310,8 @@ export interface TaskSummary extends Omit<Task, 'text'> {
   visit?: string
   /** Everything its visits have cost so far. */
   usage: Usage
+  /** Who has to act next on its open pull request. */
+  turn?: Turn
 }
 
 /** A stage of the task's workflow, whether it has run or not. */
@@ -467,6 +477,10 @@ export function openRound(history: HistoryEntry[]): RoundStarted | undefined {
   const last = history.findLast((entry) => entry.type === 'round.started' || entry.type === 'round.finished')
   return last?.type === 'round.started' ? last : undefined
 }
+
+/** The branch's newest commit, as far as the history goes. */
+export const lastCommit = (history: HistoryEntry[], { baseCommit }: Pick<Task, 'baseCommit'>) =>
+  history.reduce((last, entry) => ((entry.type === 'visit.finished' || entry.type === 'main.merged' || entry.type === 'pull_request.pushed' || entry.type === 'round.finished') && entry.commit ? entry.commit : last), baseCommit)
 
 /** The task's reason while you have its pull request. */
 export const TAKEN_OVER = 'You took over the pull request. Kiln leaves its branch and comments alone until you hand it back.'

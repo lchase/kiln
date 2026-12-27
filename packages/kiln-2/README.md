@@ -102,12 +102,15 @@ process died, for example because the computer restarted, fails its task with th
 
 - **Inbox** has everything that waits for you: approvals, questions from agents, tickets that lack something, and tasks
   that failed or are stuck. The number beside it says how many there are.
-- **Tasks** lists the tasks that aren't finished, those that need you first and those in review last. Below them are the
+- **Tasks** lists the tasks that aren't finished, those that need you first and those in review last. For a pull
+  request it says [who acts next](#who-acts-next). Below them are the
   finished ones. It also shows what each has cost so far. You add one here.
 - **A task's own page** has what needs you at the top, and these tabs below it:
   - *Review*: once files were changed, what you need to judge the work: the proof for each criterion, what reviews found,
     the checks, [how risky it looks](FACTORY.md#the-risk-label), and every changed file. It opens first when
     [finished work](FACTORY.md#reviewing-finished-work) waits for your approval.
+  - *Pull request*: once there is one, [what it still needs](#who-acts-next), the rounds, the comments and GitHub's checks. It
+    opens first from then on.
   - *Stages*: each stage so far and the ones to come. While one runs, you see [what its agent is
     doing](#watching-an-agent). Pick one to read what it produced, open its files and see how
     the repository's checks went, and whether [the new tests fail without the change](FACTORY.md#when-new-tests-show-nothing),
@@ -293,6 +296,29 @@ For now Kiln only takes note of reviews and comments. It doesn't answer them yet
   CLI can.
 - *Cancel task* makes Kiln stop following. The pull request stays open.
 - Tasks that ended with a pull request in an older Kiln are followed too. They show as in review until the first look.
+
+### Who acts next
+
+The task's page, its *Pull request* tab and the list of tasks say who has to do something before the pull request can go on:
+
+| Next | When |
+| ---- | ---- |
+| Checks | GitHub's checks on the newest commit haven't all ended |
+| Kiln | It works on a [round](#when-checks-fail) |
+| You | Kiln needs your help, or you took over. A check failed that Kiln leaves alone. Someone asked for changes, or a thread waits for an answer. It is still a draft. Or everything is done, and you can merge it |
+| Reviewer | Nobody has approved it yet, or someone asked for changes and hasn't looked again since your new commit |
+
+The tab lists everything that is left before you can merge, and not only what comes next. Each failed check and each thread links
+to its place on GitHub. A thread is in one of four states:
+
+- **Waits for you**: someone else has the last word in it.
+- **New commit since**: the pull request got a commit after the last comment. The commit may be about something else.
+- **Answered**: the account that opened the pull request has the last word. That is yours.
+- **No answer needed**: there is only an approval, or what a bot reports about the pull request as a whole.
+
+Comments on the pull request as a whole are one thread. Kiln doesn't know yet
+which threads were marked as resolved on GitHub, or which reviewers GitHub demands. If GitHub starts no check on a commit within
+five minutes, Kiln takes it that there are none.
 
 ### When checks fail
 
