@@ -14,8 +14,8 @@ A [factory folder](FACTORY.md) says which workers exist and which stages a task 
 
 ## Running a task
 
-Agents work in a [sandbox](#the-sandbox), which needs a Mac with Apple Silicon. `npx kiln2 setup` says what is missing on
-yours, with the commands to fix it. Until then, tasks stay in the queue and every page says why.
+Agents work in a [sandbox](#the-sandbox), which needs a Mac with Apple Silicon. `node packages/kiln-2/dist/cli.js setup`
+says what is missing on yours, with the commands to fix it. Until then, tasks stay in the queue and every page says why.
 
 > [!WARNING]
 > This is new and hardly tried with real agents. Use a throwaway repository.
@@ -176,7 +176,7 @@ A ticket in a markdown file, such as those Matt Pocock's `to-tickets` skill writ
 or from the command line while Kiln runs:
 
 ```bash
-npx kiln2 add .scratch/export/issues/01-fix-export.md --repo your-name/your-repo
+node packages/kiln-2/dist/cli.js add .scratch/export/issues/01-fix-export.md --repo your-name/your-repo
 ```
 
 - The title comes from the front matter, else from the first `#` heading, else from the file's name. Agents get the whole
