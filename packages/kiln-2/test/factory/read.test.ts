@@ -169,6 +169,7 @@ describe('mistakes in groups and routes', () => {
   it.each([
     ['a misspelled Kiln key', 'maxVisits: 3', 'maxVisit: 3', /^factory\.yaml:46: .*maxVisit: isn't a known key/],
     ['a rule on a field that is not defined', 'tests.failed', 'tests.failures', /^factory\.yaml:46: .*tests doesn't define "failures"/],
+    ['a value that the new tests never have', "tests.failed > 0", "newTests.result == 'bad'", /newTests\.result is never "bad"\. It can be "proven", "unproven"/],
     ['a rule on an output that is not defined', 'tests.failed', 'test.failed', /^factory\.yaml:46: .*nothing here produces "test"\. It can use: tests/],
     ['a rule with a value that never happens', "correctness.verdict == 'changes'", "correctness.verdict == 'fail'", /^factory\.yaml:76: .*is never "fail"\. It can be "pass", "changes"/],
     ['a rule that compares different types', 'tests.failed > 0', "tests.failed == 'none'", /^factory\.yaml:46: .*can't be compared with "none"/],

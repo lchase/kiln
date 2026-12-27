@@ -16,10 +16,11 @@ afterEach(() => {
 /** The mock agent changes no files, so the repository's setup does it here: once, for the first stage. */
 const CHANGE = 'echo changed > made.txt'
 
-async function run(checks: string[], { commandsHere = true, before = [CHANGE], stage = '', idle = true } = {}) {
+async function run(checks: string[], { commandsHere = true, before = [CHANGE], stage = '', route = '', idle = true } = {}) {
   const factory = copyExample('simple')
   factory.replace('factory.yaml', '  - { owner: your-name, name: your-repo }', `  - { owner: your-name, name: your-repo, x-kiln: ${JSON.stringify({ setup: before, checks })} }`)
   if (stage) factory.replace('factory.yaml', '        artifacts:\n          plan:', `        ${stage}\n        artifacts:\n          plan:`)
+  if (route) factory.replace('factory.yaml', '      to: build', `      ${route}`)
   k = setup({ plan: [{ steps: ['a'] }], build: ['Built.'] }, { commandsHere }, factory.root)
   const id = k.add()
   k.runner.wake()
@@ -49,6 +50,55 @@ describe("the repository's checks", () => {
   it('come with the tests that the change removed or skipped', async () => {
     const t = await run(['true'], { before: ['mkdir -p test && echo "it.skip(1)" > test/a.js && echo x > Makefile'] })
     expect(testChangesOf(t.history())).toEqual({ removed: [], skipped: [{ file: 'test/a.js', line: 1, text: 'it.skip(1)' }], checkFiles: ['Makefile'] })
+  }, 30_000)
+
+  /** Only in the worktree, because the repository's setup runs in every copy too. */
+  const make = (commands: string) => `case $PWD in *checks*) ;; *) mkdir -p test; ${commands};; esac`
+  const newTests = (history: HistoryEntry[]) => checksOf(history)?.newTests
+
+  it('are tried on the old code, where the new tests must fail', async () => {
+    const t = await run(['echo built > out.txt', 'sh test/a.sh', 'touch ../../after'], { before: [make('echo 1 > code.js; echo "cat out.txt code.js" > test/a.sh')] })
+    expect(newTests(t.history())).toEqual({ result: 'proven', results: [{ command: 'sh test/a.sh', exitCode: 1, output: expect.stringMatching(/built[^]*code\.js/) }] })
+    expect(readdirSync(path.join(t.taskDir, 'copies'))).toEqual([])
+    expect(t.task().reason).toBe('Is this plan right?')
+  }, 30_000)
+
+  it('let a route send the work back when the new tests prove nothing', async () => {
+    const route = `to:
+        - { stage: plan, when: Add a test that fails without it., x-kiln: { if: newTests.result == 'unproven', maxVisits: 1 } }
+        - { stage: build, when: Anything else., x-kiln: { otherwise: true } }`
+    const t = await run(['sh test/a.sh'], { before: [make('echo 1 > code.js; echo true > test/a.sh')], route })
+    expect(newTests(t.history())).toMatchObject({ result: 'unproven', results: [{ exitCode: 0 }] })
+    t.runner.answer(t.id, { approval: 'plan#1/plan_ok', answer: 'approve', by: 'ann' })
+    await t.runner.idle()
+    expect(t.visits()).toEqual(['plan#1', 'plan#2'])
+  }, 30_000)
+
+  it('say when there is nothing to try, or no way to', async () => {
+    const results: unknown[] = []
+    for (const [commands, check] of [['echo 1 > code.js', 'sh -c true'], ['echo true > test/a.sh', 'sh test/a.sh'], ['echo 1 > README.md', 'true'], ['echo 1 > code.js; echo true > test/a.sh', 'true']] as const) {
+      const t = await run([check], { before: [make(commands)] })
+      results.push(newTests(t.history())?.result)
+      t.runner.close()
+      k!.store.close()
+      k = undefined
+    }
+    expect(results).toEqual(['none', 'only_tests', undefined, 'unknown'])
+  }, 60_000)
+
+  it('go on with the old code after Kiln restarts', async () => {
+    const wait = 'test -f code.js || { echo x >> ../../begun; until test -f ../../go; do sleep 0.1; done; exit 1; }'
+    const t = await run(['sh test/a.sh'], { before: [make(`echo 1 > code.js; echo '${wait}' > test/a.sh`)], idle: false })
+    await until(() => existsSync(path.join(t.taskDir, 'begun')))
+    t.runner.close()
+    writeFileSync(path.join(t.taskDir, 'go'), '')
+    const again = k!.newRunner()
+    again.wake()
+    await again.idle()
+    again.close()
+    expect(newTests(t.history())?.result).toBe('proven')
+    expect(t.history().filter((entry) => entry.type === 'checks.started')).toHaveLength(1)
+    expect(readFileSync(path.join(t.taskDir, 'begun'), 'utf8')).toBe('x\n')
   }, 30_000)
 
   it('send the work back with the output, until they pass', async () => {

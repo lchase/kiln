@@ -1,6 +1,6 @@
 import type { Group, Route, Stage, WorkStage } from '../factory/types.js'
 import type { Rule, RuleValue } from '../factory/rules.js'
-import { checkLabel, type HistoryEntry } from '../store.js'
+import { checkLabel, checksOf, NEW_TESTS, type HistoryEntry, type NewTests } from '../task.js'
 import { missingIn } from './facts.js'
 import { failureId } from './same-failure.js'
 
@@ -173,7 +173,7 @@ function walk(group: Group, prefix: string, round: number, history: HistoryEntry
       }
     }
 
-    const outputs = outputsOf(visit, history)
+    const outputs: Outputs = { [NEW_TESTS]: { result: newTestsAt(visit, history) }, ...outputsOf(visit, history) }
     const missing = stage.kind === 'work' ? missingIn(stage, outputs) : []
     if (missing.length > 0) {
       const has = (type: HistoryEntry['type']) => history.some((entry) => entry.type === type && 'visit' in entry && entry.visit === visit)
@@ -272,6 +272,12 @@ function failureOf(visit: string, history: HistoryEntry[]): string | undefined {
 function roundsAdded(visit: string, history: HistoryEntry[]) {
   const added = history.find((entry) => entry.type === 'rounds.added' && entry.visit === visit)
   return added?.type === 'rounds.added' ? added : undefined
+}
+
+/** What Kiln knew about the new tests when this visit ended. */
+function newTestsAt(visit: string, history: HistoryEntry[]): NewTests['result'] {
+  const end = history.findLastIndex((entry) => 'visit' in entry && (entry.visit === visit || entry.visit?.startsWith(`${visit}/`)))
+  return checksOf(history.slice(0, end + 1))?.newTests?.result ?? 'unknown'
 }
 
 /** What a visit produced. For a group, the newest of what the stages inside produced. */

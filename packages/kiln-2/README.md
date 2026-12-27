@@ -102,7 +102,8 @@ process died, for example because the computer restarted, fails its task with th
 - **Tasks** lists all tasks, newest first, with what each has cost so far. You add one here.
 - **A task's own page** has what needs you at the top, and four tabs below it:
   - *Stages*: each stage so far and the ones to come. Pick one to read what it produced, open its files and see how
-    the repository's checks went. An approval also names tests that the change
+    the repository's checks went, and whether [the new tests fail without the change](FACTORY.md#when-new-tests-show-nothing),
+    as they should. An approval also names tests that the change
     [removed or skipped](FACTORY.md#when-the-change-touches-the-tests).
   - *Ticket*: the text that the agents work from.
   - *History*: everything that happened, with who did it and when.

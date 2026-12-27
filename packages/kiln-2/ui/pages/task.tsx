@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { isFinal, needsHelp, type HistoryEntry, type Task, type TaskDetails, type TaskSummary } from '../../src/task.js'
 import { AnswerForm } from '@/components/answer-form'
 import { CancelButton } from '@/components/cancel-button'
-import { CheckList, ChecksForApproval } from '@/components/checks'
+import { CheckList, ChecksForApproval, NewTestsResult } from '@/components/checks'
 import { HelpForm } from '@/components/help-form'
 import { Markdown } from '@/components/markdown'
 import { PageHeader } from '@/components/page-header'
@@ -251,6 +251,7 @@ function StepCard({ step, details: { task, history }, now }: { step: PathStep; d
           <section className="flex flex-col gap-2">
             <h3 className="text-sm font-semibold">Checks that Kiln ran</h3>
             <CheckList results={checked.results} />
+            {checked.newTests && <NewTestsResult newTests={checked.newTests} />}
           </section>
         )}
       </CardContent>

@@ -1,4 +1,5 @@
 import { Ajv2020 } from 'ajv/dist/2020.js'
+import { NEW_TESTS, NEW_TESTS_RESULTS } from '../task.js'
 import { fieldMismatch, parseCheck, parseField, type Check, type Field, type RawCheck } from './checks.js'
 import { UnusablePathError, type FactoryFiles } from './files.js'
 import type { Problem } from './problem.js'
@@ -27,6 +28,8 @@ const END = 'end'
 
 /** What Kiln records when an approval is answered. A reject ends the task, so no route sees it. */
 const GATE_ANSWER = objectOf('answer', ['approve', 'revise'])
+/** What Kiln found out about the tests that the task added. A stage's own output with this name wins. */
+const NEW_TESTS_SCHEMA = objectOf('result', NEW_TESTS_RESULTS)
 /** Why a group was entered, for the rules on its `start`. */
 const GROUP_ENTRY = objectOf('reason', ['new', 'changes_requested', 'main_moved'])
 
@@ -220,14 +223,14 @@ class BlueprintReader {
       return {
         to: target(edge.stage, [...path, 'stage']),
         when: edge.when,
-        rule: kiln?.if === undefined ? undefined : this.#rule(kiln.if, [...path, 'x-kiln', 'if'], outputs),
+        rule: kiln?.if === undefined ? undefined : this.#rule(kiln.if, [...path, 'x-kiln', 'if'], outputs, canEnd),
         maxVisits: kiln?.maxVisits,
         otherwise,
       }
     })
   }
 
-  #rule(text: string, at: Path, outputs: Map<string, JsonSchema[]>): Rule | undefined {
+  #rule(text: string, at: Path, outputs: Map<string, JsonSchema[]>, canReadTests: boolean): Rule | undefined {
     let rule: Rule
     try {
       rule = parseRule(text)
@@ -235,7 +238,7 @@ class BlueprintReader {
       this.#problem(at, (err as Error).message)
       return undefined
     }
-    const schemas = outputs.get(rule.output)
+    const schemas = outputs.get(rule.output) ?? (canReadTests && rule.output === NEW_TESTS ? [NEW_TESTS_SCHEMA] : undefined)
     let problem: string | undefined
     if (!schemas) {
       const known = [...outputs.keys()].join(', ')
@@ -447,6 +450,6 @@ function endlessLoop(stages: Stage[]): { from: string; route: number; to: string
   return undefined
 }
 
-function objectOf(field: string, values: string[]): JsonSchema {
+function objectOf(field: string, values: readonly string[]): JsonSchema {
   return { type: 'object', required: [field], properties: { [field]: { enum: values } } }
 }

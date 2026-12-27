@@ -62,6 +62,8 @@ it('says how the checks went, or that there were none', () => {
   const checked = { type: 'checks.finished', visit: 'delivery#1/build#1', results } as HistoryEntry
   expect(describeIt([changed]).body).toContain('**Checks:** Kiln ran none on this change.')
   expect(describeIt([changed, checked]).body).toContain('**Checks**, run by Kiln on a fresh copy:\n\n- `npm test` passed')
+  const tried = { ...checked, newTests: { result: 'unproven', results } } as HistoryEntry
+  expect(describeIt([changed, tried]).body).toContain("- `npm test` passed\n\n**New tests:** They also pass without this change, so they don't show that it works.")
 })
 
 it('names tests that were removed or skipped, with their text only as code', () => {

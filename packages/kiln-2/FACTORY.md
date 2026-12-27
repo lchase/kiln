@@ -75,7 +75,8 @@ Kiln adds these keys under `x-kiln`, so the file still passes the spec's own sch
 
 A rule compares one required field with a number, `true`, `false`, or text in quotes. On a stage it can read that
 stage's outputs, and on a group the outputs of the stages inside it. For an approval it reads `<approval>.answer`: `approve`,
-or `revise` for Send back. On a group's `start` it reads `entry.reason`: `new`, `changes_requested` or `main_moved`.
+or `revise` for Send back. It can also read `newTests.result`, which Kiln
+[finds out itself](#when-new-tests-show-nothing). On a group's `start` it reads `entry.reason`: `new`, `changes_requested` or `main_moved`.
 
 ## What each repository needs
 
@@ -125,6 +126,39 @@ commit it started from. The approval and the pull request then name:
 This works without `checks` too. Kiln reads only the text, in the common ways to write tests in JavaScript, Python, Go,
 Java, C#, Ruby, Rust and others. It can miss a test that is written differently, and what it names can be fair, so nothing is
 sent back for it. It is there to show you where to look.
+
+### When new tests show nothing
+
+A new test that also passes without the change doesn't show that the change works. So once all checks pass, Kiln makes another
+fresh copy with the code put back as it was before the task, and the task's tests left in. It runs `setup` and the checks there
+once more, up to the last one that runs tests. At least one of those must fail. The approval and the pull request say how it went:
+
+| `newTests.result` | What it means |
+| ----------------- | ------------- |
+| `proven` | The tests fail without the change and pass with it |
+| `unproven` | They pass either way, so they don't show that the change works |
+| `none` | The task changed code, and added no line to a test |
+| `only_tests` | The task changed tests and no code, so there is nothing to try them without |
+| `unknown` | Kiln couldn't find out, for example because no check runs tests, or `setup` fails on the old code |
+
+By itself, none of these sends work back. A route can, on the stage that changed the code or on one after it:
+
+```yaml
+to:
+  - stage: build
+    when: The new tests also pass without the change. Add one that fails without it.
+    x-kiln: { if: newTests.result == 'unproven', maxVisits: 2 }
+  - stage: review
+    when: Anything else.
+    x-kiln: { otherwise: true }
+```
+
+- Kiln takes a check for one that runs tests when its command says so, such as `npm test`, `pytest` or `npx vitest`.
+- Test files, the settings of test tools and package files such as `package.json` stay as the task left them. Text files such
+  as a README don't count as code.
+- Any failure counts, also when the old code lacks something that the test imports. Open the output to see why it failed.
+- Tests that are in the same file as the code, as in Rust, can't be tried this way.
+- It takes about as long as the checks themselves, once more.
 
 All of it is optional. It is in the factory, not in the repository, so an agent can't give itself more websites or change its
 own checks. A task keeps the settings it started with. `kiln2 check` shows them, and `kiln2 setup` looks for every checkpoint.

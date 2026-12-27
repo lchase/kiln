@@ -1,4 +1,4 @@
-import { checkLabel, checksOf, testChangesOf, type CheckResult, type HistoryEntry, type TestLine } from '../../src/task.js'
+import { checkLabel, checksOf, newTestsLabel, testChangesOf, type CheckResult, type HistoryEntry, type NewTests, type TestLine } from '../../src/task.js'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import type { ReactNode } from 'react'
 import { Badge } from '@/components/ui/badge'
@@ -21,6 +21,37 @@ export function CheckList({ results }: { results: CheckResult[] }) {
         </li>
       ))}
     </ul>
+  )
+}
+
+const TITLES: Record<NewTests['result'], string> = {
+  proven: 'The new tests check this change',
+  unproven: "The new tests don't check this change",
+  none: 'No new tests',
+  only_tests: 'Only tests changed',
+  unknown: 'New tests not tried on the old code',
+}
+
+/** Whether the tests that the task added fail without its code, as they should. */
+export function NewTestsResult({ newTests }: { newTests: NewTests }) {
+  const { result, results = [] } = newTests
+  return (
+    <Alert variant={result === 'proven' || result === 'only_tests' ? 'default' : 'changes'}>
+      <AlertTitle>{TITLES[result]}</AlertTitle>
+      <AlertDescription className="flex flex-col gap-2">
+        <p className="wrap-anywhere">{newTestsLabel(newTests)}</p>
+        {results.map(({ command, output, exitCode }) => (
+          <details key={command} className="w-full min-w-0">
+            <summary className="cursor-pointer wrap-anywhere">
+              <code className="font-mono text-xs">{command}</code> without this change: {checkLabel({ command, output, exitCode })}
+            </summary>
+            <pre className="mt-2 max-h-96 overflow-auto font-mono text-xs wrap-anywhere whitespace-pre-wrap text-foreground" tabIndex={0}>
+              {output || 'It printed nothing.'}
+            </pre>
+          </details>
+        ))}
+      </AlertDescription>
+    </Alert>
   )
 }
 
@@ -105,6 +136,7 @@ function ChecksThatRan({ history }: { history: HistoryEntry[] }) {
     <section className="flex flex-col gap-2">
       <h3 className="text-sm font-semibold">Checks that Kiln ran</h3>
       <CheckList results={checks.results} />
+      {checks.newTests && <NewTestsResult newTests={checks.newTests} />}
     </section>
   )
 }

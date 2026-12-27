@@ -5,8 +5,9 @@ import { promisify } from 'node:util'
 import { BRANCH_PREFIX } from '../settings.js'
 import { changedFiles, commitAll, readAuthor, restoreGitFile, SAFE_GIT, type Author } from './commit.js'
 import { stopProcessesWith } from './process-tree.js'
+import { findOldCode, putBack, type OldCode } from './new-tests.js'
 import { testChanges } from './test-changes.js'
-import type { TestChanges } from '../task.js'
+import type { NewTests, TestChanges } from '../task.js'
 
 export interface Worktree {
   path: string
@@ -71,6 +72,18 @@ export class Repositories {
     } catch (err) {
       return { removed: [], skipped: [], checkFiles: [], problem: err instanceof Error ? err.message : String(err) }
     }
+  }
+
+  /** What to put back to try the new tests on the old code, or the result when there is nothing to try. */
+  async oldCode(repo: string, base: string, commit: string): Promise<OldCode | NewTests | undefined> {
+    return findOldCode((args) => runGit(this.#copyOf(repo), args, undefined, SAFE_GIT.env), base, commit)
+  }
+
+  /** Makes a copy of a commit with the code as it was at `base`. One that was cut off is made anew. */
+  async createOldCopy(repo: string, folder: string, commit: string, base: string, old: OldCode, signal: AbortSignal): Promise<void> {
+    rmSync(folder, { recursive: true, force: true })
+    await this.createCopy(repo, folder, commit, signal)
+    await putBack((args) => runGit(folder, args, signal, SAFE_GIT.env), base, old)
   }
 
   /** Call it before an agent starts, in case the one before changed where the worktree belongs. */
