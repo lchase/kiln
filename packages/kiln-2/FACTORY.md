@@ -1,9 +1,13 @@
 # Factory folders
 
 A factory folder says which workers exist and which stages a task goes through. It follows
-[Open Factory Spec 0.2.0](src/factory/spec/README.md). There are two to start from: [simple](examples/simple) and
-[delivery](examples/delivery), which has groups, loops and stages that run at the same time. Kiln can't run delivery
-yet, because it also has a route that the foreman decides.
+[Open Factory Spec 0.2.0](src/factory/spec/README.md). There are three to start from:
+
+- [simple](examples/simple) has a plan that you approve, and a build.
+- [ticket-to-pr](examples/ticket-to-pr) is for real work. It [uses skills](#from-ticket-to-pull-request) to build, review and
+  prove what a ticket asks for.
+- [delivery](examples/delivery) shows groups, loops and stages that run at the same time. Kiln can't run it yet, because it
+  also has a route that the foreman decides.
 
 ```bash
 npm run build -w @lchase/kiln-2
@@ -12,6 +16,29 @@ node packages/kiln-2/dist/cli.js check packages/kiln-2/examples/delivery
 
 `check` lists the workers, stages and paths. It also names anything Kiln can't run yet, and reports each mistake with
 its file and line.
+
+## From ticket to pull request
+
+The [ticket-to-pr](examples/ticket-to-pr) example takes a ticket through these stages:
+
+| Stage | What happens | Where it goes next |
+| ----- | ------------ | ------------------ |
+| Check ticket | An agent lists the acceptance criteria, each quoted from the ticket, and where to test it | To Build, or to your Inbox when something is missing |
+| Build | Starts with the `implement` skill, and can use `tdd`. Then Kiln runs the repository's checks | To Review once the checks pass |
+| Review | Starts with `smart-review`, which looks at the change from six sides. Its whole report is kept beside the list of findings | Back to Build for P0 and P1 findings, at most 3 times |
+| Proof | Starts with `show-evidence`, runs the software and hands over what shows that each criterion is met | Back to Build when one isn't met, at most 2 times |
+| Pull request | An agent writes the description, with what is still open | You approve it, send it back or reject it |
+
+Proof is left out when the review says that nobody who uses the software could notice the change. Its reason is kept, and is in
+the description that you approve.
+
+To use it, copy the folder and change `repositories` in its `factory.yaml` to
+[what your repository needs](#what-each-repository-needs). Two things to know:
+
+- `implement` and `tdd` are from [mattpocock/skills](https://github.com/mattpocock/skills), and `smart-review` and
+  `show-evidence` from [lchase/kiln](https://github.com/lchase/kiln). `imports/` has the commit of each.
+- Screenshots need a browser in the repository's checkpoint. Without one, Proof marks those criteria as not evidenced, and the
+  work goes on to you.
 
 ## What is in the folder
 

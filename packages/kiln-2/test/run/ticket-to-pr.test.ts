@@ -1,0 +1,90 @@
+import { execFileSync } from 'node:child_process'
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { copyExample } from '../factory/helpers.js'
+import { REPO, setup } from './setup.js'
+
+let k: ReturnType<typeof setup> | undefined
+afterEach(() => {
+  k?.runner.close()
+  k?.store.close()
+  k = undefined
+})
+
+/** The example with stand-ins for the skills that it imports, so nothing is fetched from GitHub. */
+function example() {
+  const factory = copyExample('ticket-to-pr')
+  const repos: Record<string, string> = {}
+  for (const file of readdirSync(factory.file('imports'))) {
+    const text = readFileSync(factory.file(`imports/${file}`), 'utf8')
+    const [, source = '', commit = ''] = /source: (.+)@([\da-f]{40})/.exec(text) ?? []
+    const [, folder = ''] = /path: (.+)/.exec(text) ?? []
+    const names = /include: \[(.+)\]/.exec(text)?.[1]?.split(', ') ?? []
+    const dir = (repos[source] = mkdtempSync(path.join(tmpdir(), 'kiln2-skills-')))
+    for (const name of names) {
+      mkdirSync(path.join(dir, folder, name), { recursive: true })
+      writeFileSync(path.join(dir, folder, name, 'SKILL.md'), `---\nname: ${name}\n---\n\nA stand-in.\n`)
+    }
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd: dir, encoding: 'utf8' }).trim()
+    git('init', '--quiet')
+    git('add', '-A')
+    git('commit', '--quiet', '-m', 'start')
+    factory.replace(`imports/${file}`, commit, git('rev-parse', 'HEAD'))
+  }
+  return { root: factory.root, repos }
+}
+
+const FINDING = { severity: 'P1', lens: 'correctness', file: 'README.md', line: 1, problem: 'The name can be empty.', fix: 'Refuse it.' }
+const review = (more: object = {}) => ({ verdict: 'pass', users_notice: true, users_notice_why: 'The export page changes.', findings: [], report: '## Smart Review', ...more })
+const built = { change: { summary: 'Built it.', files: [] }, reading: { understood: 'Exports fail.', gaps: [] } }
+const proof = (status: string) => ({ verdict: status === 'failed' ? 'failed' : 'passed', entries: [{ criterion: 'saves', status, shows: 'It did.', files: [] }] })
+const TICKET = { criteria: [{ id: 'saves', text: 'use {{ braces }}', test: 'The export page' }], missing: [] }
+
+async function run(answers: Record<string, unknown[]>) {
+  const { root, repos } = example()
+  k = setup({ check_ticket: [TICKET], build: [built], finish: ['Export works.'], ...answers }, {}, root)
+  // `setup` leaves out the last approval, which this is about.
+  copyFileSync(path.join(root, 'factory.yaml'), path.join(k.factoryDir, 'factory.yaml'))
+  k.runner = k.newRunner({ repos: { [REPO]: k.repo, ...repos } })
+  const id = k.add()
+  k.runner.wake()
+  await k.runner.idle()
+  const history = k.store.history(id)
+  const promptOf = (visit: string) => {
+    const started = history.find((entry) => entry.type === 'visit.started' && entry.visit === visit)
+    return readFileSync(path.join(k!.home, 'tasks', String(id), 'visits', `${started?.type === 'visit.started' ? started.runId : visit}.json`), 'utf8')
+  }
+  return { task: k.store.get(id)!, promptOf, visits: history.flatMap((entry) => (entry.type === 'visit.started' ? [entry.visit.replace('delivery#1/', '')] : [])) }
+}
+
+describe('the ticket-to-pr example', () => {
+  it('sends P0 and P1 findings back to Build, reviews again and asks for your approval', async () => {
+    const t = await run({ review: [review({ verdict: 'changes', findings: [FINDING] })], 'review-2': [review()], proof: [proof('proven')] })
+    expect(t.task).toMatchObject({ state: 'waiting', reason: 'Should this become a pull request?' })
+    expect(t.visits).toEqual(['check_ticket#1', 'build#1', 'review#1', 'build#2', 'review#2', 'proof#1', 'finish#1'])
+    expect(t.promptOf('delivery#1/build#2')).toContain('The name can be empty.')
+    for (const [visit, skill] of [['build#1', 'implement'], ['review#1', 'smart-review'], ['proof#1', 'show-evidence']]) {
+      expect(t.promptOf(`delivery#1/${visit}`)).toMatch(new RegExp(`/[\\w-]+:${skill} `))
+    }
+  }, 30_000)
+
+  it('leaves out the proof when nobody could notice the change, and keeps the reason', async () => {
+    const t = await run({ review: [review({ users_notice: false, users_notice_why: 'Only names inside the code changed.' })] })
+    expect(t.visits).toEqual(['check_ticket#1', 'build#1', 'review#1', 'finish#1'])
+    expect(t.promptOf('finish#1')).toContain('Only names inside the code changed.')
+  }, 30_000)
+
+  it('sends the work back when a criterion is not met, and not when it only could not be shown', async () => {
+    const t = await run({ review: [review()], 'review-2': [review()], proof: [proof('failed')], 'proof-2': [proof('not_evidenced')] })
+    expect(t.visits).toEqual(['check_ticket#1', 'build#1', 'review#1', 'proof#1', 'build#2', 'review#2', 'proof#2', 'finish#1'])
+  }, 30_000)
+
+  it('asks a reviewer again who names a line that is not there', async () => {
+    const wrong = review({ findings: [{ ...FINDING, severity: 'P2', line: 900 }] })
+    const t = await run({ review: [wrong], 'review-2': [review()], proof: [proof('proven')] })
+    expect(t.visits.slice(2, 4)).toEqual(['review#1', 'review#2'])
+    expect(t.promptOf('delivery#1/review#2')).toContain('README.md')
+  }, 30_000)
+})
