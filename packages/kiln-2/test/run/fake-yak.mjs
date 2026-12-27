@@ -1,7 +1,7 @@
 // Stands in for yak where a test must decide when a run ends. It starts a child that ignores a polite stop and has its
 // own process group unless told otherwise, then waits for a file named `release` in the worktree.
 import { spawn } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
 const args = process.argv.slice(2)
@@ -18,8 +18,10 @@ const child = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); s
 })
 // The names of what an agent could see.
 writeFileSync('env.json', JSON.stringify(Object.keys(process.env)))
-writeFileSync('child.pid', String(child.pid))
 journal({ t: 'run.started', workflow: 'fake', inputHash: '', adapter: 'mock', isolation: 'none', pid: process.pid })
+// Comes last and in one piece, because tests go on as soon as it is there.
+writeFileSync('child.pid.new', String(child.pid))
+renameSync('child.pid.new', 'child.pid')
 
 setInterval(() => {
   if (!existsSync('release')) return
