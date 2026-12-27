@@ -16,7 +16,7 @@ export function InReview({ task, history, now }: { task: Task; history: HistoryE
   const { data } = useFollowInfo(task.id)
   const turn = turnOf(task, history)
   return (
-    <Alert variant={data?.problem ? 'destructive' : turn?.who === 'you' ? 'changes' : 'default'}>
+    <Alert variant={data?.problem ? 'destructive' : turn?.who === 'you' ? 'human' : 'default'}>
       <AlertTitle>{data?.problem ? 'Kiln has a problem with the pull request' : turn && ACTORS[turn.who].next}</AlertTitle>
       <AlertDescription>
         {data?.problem && <p>{data.problem} It tries again by itself.</p>}

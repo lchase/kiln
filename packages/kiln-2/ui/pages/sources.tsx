@@ -78,7 +78,7 @@ function SourceCard({ source }: { source: SourceStatus }) {
           </Alert>
         )}
         <section className="flex flex-col gap-3 text-sm">
-          <h2 className="font-semibold">Skipped</h2>
+          <h2 className="text-base font-semibold">Skipped</h2>
           {skipped.length === 0 && <p className="text-muted-foreground">Nothing that is ready was skipped.</p>}
           <ul className="flex flex-col gap-3">
             {skipped.map(({ key, title, url, reason }) => (
@@ -109,7 +109,7 @@ function Updates({ updates }: { updates?: StatusUpdatesInfo }) {
   const missing = updates ? PROGRESS.filter((progress) => !updates.supported.includes(progress)) : []
   return (
     <section className="flex flex-col gap-3 text-sm">
-      <h2 className="font-semibold">Status sent back</h2>
+      <h2 className="text-base font-semibold">Status sent back</h2>
       {!updates && <p className="text-muted-foreground">Turned off. Kiln only reads from here.</p>}
       {updates && (
         <p>

@@ -1,4 +1,4 @@
-import { InboxIcon, ListTodoIcon, PlugIcon, type LucideIcon } from 'lucide-react'
+import { FlameIcon, InboxIcon, ListTodoIcon, PlugIcon, type LucideIcon } from 'lucide-react'
 import { ThemePicker } from '@/components/theme-picker'
 import { Badge } from '@/components/ui/badge'
 import {
@@ -18,7 +18,10 @@ export function AppSidebar({ path, waiting, troubled }: AppSidebarProps) {
   return (
     <Sidebar collapsible="icon">
       <SidebarHeader className="h-14 flex-row items-center justify-between px-4 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-2">
-        <span className="font-semibold group-data-[collapsible=icon]:hidden">Kiln 2.0</span>
+        <span className="flex items-center gap-2 font-semibold group-data-[collapsible=icon]:hidden">
+          <FlameIcon aria-hidden className="size-4 text-primary" />
+          Kiln 2.0
+        </span>
         <SidebarTrigger />
       </SidebarHeader>
       <SidebarContent>
@@ -26,7 +29,7 @@ export function AppSidebar({ path, waiting, troubled }: AppSidebarProps) {
           <SidebarGroupContent>
             <nav aria-label="Main">
               <SidebarMenu>
-                <NavItem href="/inbox" icon={InboxIcon} label="Inbox" isActive={path === '/inbox'} count={waiting} tone="changes" counted="waiting" />
+                <NavItem href="/inbox" icon={InboxIcon} label="Inbox" isActive={path === '/inbox'} count={waiting} tone="human" counted="waiting" />
                 <NavItem href="/" icon={ListTodoIcon} label="Tasks" isActive={path === '/' || path.startsWith('/tasks')} />
                 <NavItem href="/sources" icon={PlugIcon} label="Sources" isActive={path === '/sources'} count={troubled} tone="destructive" counted="with a problem" />
               </SidebarMenu>
@@ -47,7 +50,7 @@ interface NavItemProps {
   label: string
   isActive: boolean
   count?: number
-  tone?: 'changes' | 'destructive'
+  tone?: 'human' | 'destructive'
   /** What `count` counts, for a screen reader. */
   counted?: string
 }
@@ -58,13 +61,13 @@ function NavItem({ href, icon: Icon, label, isActive, count = 0, tone, counted }
     <SidebarMenuItem>
       <SidebarMenuButton asChild isActive={isActive} tooltip={count > 0 ? `${label}: ${count} ${counted}` : label}>
         <Link href={href} aria-current={isActive ? 'page' : undefined} onClick={() => setOpenMobile(false)}>
-          <Icon />
+          <Icon aria-hidden />
           <span>{label}</span>
         </Link>
       </SidebarMenuButton>
       {count > 0 && (
         <SidebarMenuBadge>
-          <Badge variant={tone}>
+          <Badge variant={tone} className="rounded-full">
             {count} <span className="sr-only">{counted}</span>
           </Badge>
         </SidebarMenuBadge>

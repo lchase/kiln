@@ -14,7 +14,7 @@ export function LiveActivity({ taskId, visit, now }: { taskId: number; visit: st
   const loaded = useLiveActivity(taskId, visit)
   return (
     <section className="flex flex-col gap-3">
-      <h3 className="text-sm font-semibold">What it is doing</h3>
+      <h3 className="text-base font-semibold">What it is doing</h3>
       {loaded.data && <p className="text-sm text-muted-foreground">{phaseLabel(loaded.data, now)}</p>}
       <Activity {...loaded} />
     </section>

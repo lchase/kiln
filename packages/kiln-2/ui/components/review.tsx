@@ -180,10 +180,10 @@ function Parts({ parts }: { parts: Part[] }) {
             return (
               <TabsTrigger key={name} value={name}>
                 {title}
-                {count !== undefined && <Badge variant={tone}>{count}</Badge>}
+                {count !== undefined && <Badge variant={tone} className="rounded-full tabular-nums">{count}</Badge>}
                 {count === undefined && tone && (
                   <Badge variant={tone}>
-                    <TriangleAlertIcon aria-hidden className="size-3" />
+                    <TriangleAlertIcon aria-hidden className="size-4" />
                     <span className="sr-only">needs a look</span>
                   </Badge>
                 )}

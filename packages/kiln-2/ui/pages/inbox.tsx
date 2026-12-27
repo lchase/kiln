@@ -22,8 +22,14 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/u
 import { Item } from '@/components/ui/item'
 import { useChanges, useNow, useTask } from '@/lib/api'
 import { Link } from '@/lib/router'
-import { openApproval, openQuestion, openTicket, outputsOf, reasonParts, sourceLabel, stateLabel, waitLabel, whyClosed } from '@/lib/task-view'
+import { CAN_MERGE, openApproval, openQuestion, openTicket, outputsOf, reasonParts, sourceLabel, stateLabel, waitLabel, whyClosed } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
+
+/** The page's answer: how many tasks need you. It is the size of a control, not of the metadata around it. */
+export function WaitingLine({ count }: { count: number }) {
+  if (count === 0) return 'Nothing needs you'
+  return <span className="text-sm font-medium text-human">{`${count} ${count === 1 ? 'task needs' : 'tasks need'} you`}</span>
+}
 
 /** Everything that waits for you, the longest wait first, with one of them open. */
 export function InboxPage({ tasks }: { tasks: TaskSummary[] }) {
@@ -54,7 +60,7 @@ export function InboxPage({ tasks }: { tasks: TaskSummary[] }) {
   return (
     <>
       <PageHeader title="Inbox">
-        {waiting.length === 0 ? 'Nothing needs you' : `${waiting.length} ${waiting.length === 1 ? 'task needs' : 'tasks need'} you`}
+        <WaitingLine count={waiting.length} />
       </PageHeader>
       {!open && (
         <Empty className="border">
@@ -96,7 +102,7 @@ export function InboxPage({ tasks }: { tasks: TaskSummary[] }) {
           </ul>
           <div className={cn('flex min-w-0 flex-col gap-3', !isReading && 'max-lg:hidden')}>
             <Button variant="ghost" size="sm" className="-ml-2.5 self-start lg:hidden" onClick={() => show(false)}>
-              <ArrowLeftIcon /> All that needs you
+              <ArrowLeftIcon aria-hidden /> All that needs you
             </Button>
             <Question key={open.id} task={open} now={now} onAnswered={() => leave(open)} />
           </div>
@@ -124,8 +130,6 @@ function ReviewToAnswer({ details, approval, onAnswered }: { details: TaskDetail
 
 const HELP_TITLES: Partial<Record<TaskSummary['state'], string>> = { stuck: 'This task is stuck', failed: 'This task failed' }
 
-const CAN_MERGE = 'You can merge the pull request'
-
 const UNREADY_TITLE = "This ticket isn't ready"
 
 /** Nothing changes on a task while it waits, so its last change is when it asked. */
@@ -151,7 +155,7 @@ function Question({ task, now, onAnswered }: { task: TaskSummary; now: Date; onA
   return (
     <Card className="min-w-0">
       <CardHeader>
-        <CardTitle className="text-lg leading-snug wrap-anywhere">{(approval ?? asked)?.question ?? (isReady ? READY_QUESTION : canMerge ? CAN_MERGE : unready ? UNREADY_TITLE : data.help ? HELP_TITLES[data.task.state] : 'This no longer needs you')}</CardTitle>
+        <CardTitle className="text-base leading-snug wrap-anywhere">{(approval ?? asked)?.question ?? (isReady ? READY_QUESTION : canMerge ? CAN_MERGE : unready ? UNREADY_TITLE : data.help ? HELP_TITLES[data.task.state] : 'This no longer needs you')}</CardTitle>
         <CardDescription>
           <Link href={`/tasks/${task.id}`} className="underline underline-offset-4">
             {task.title}

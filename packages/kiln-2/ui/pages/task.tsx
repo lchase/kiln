@@ -344,7 +344,7 @@ function StepCard({ step, details: { task, history }, now }: { step: PathStep; d
       <CardContent className="flex flex-col gap-5">
         {round && startsRound && (
           <section className="flex flex-col gap-2">
-            <h3 className="text-sm font-semibold">What failed on GitHub</h3>
+            <h3 className="text-base font-semibold">What failed on GitHub</h3>
             <FailedChecks checks={pullRequestChecks(history, round.position)} />
           </section>
         )}
@@ -357,7 +357,7 @@ function StepCard({ step, details: { task, history }, now }: { step: PathStep; d
         <StageFiles taskId={task.id} history={history} visit={step.key} />
         {checked?.type === 'checks.finished' && (
           <section className="flex flex-col gap-2">
-            <h3 className="text-sm font-semibold">Checks that Kiln ran</h3>
+            <h3 className="text-base font-semibold">Checks that Kiln ran</h3>
             <CheckList results={checked.results} />
             {checked.newTests && <NewTestsResult newTests={checked.newTests} />}
           </section>

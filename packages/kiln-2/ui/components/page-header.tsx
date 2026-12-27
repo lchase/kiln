@@ -9,7 +9,7 @@ export function PageHeader({ title, above, children, actions }: { title: string;
       <div className="flex min-w-0 flex-col gap-1.5">
         {above}
         <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">{title}</h1>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">{children}</div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">{children}</div>
       </div>
       <div className="flex flex-wrap items-center gap-2">{actions}</div>
     </header>
@@ -20,7 +20,7 @@ export function BackLink() {
   return (
     <Button asChild variant="ghost" size="sm" className="-ml-2.5 self-start">
       <Link href="/">
-        <ArrowLeftIcon /> Tasks
+        <ArrowLeftIcon aria-hidden /> Tasks
       </Link>
     </Button>
   )

@@ -1,0 +1,97 @@
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
+import { TasksPage } from '@/pages/tasks'
+import type { TaskState, TaskSummary } from '../../src/task.js'
+
+const task = (id: number, state: TaskState, more: Partial<TaskSummary> = {}): TaskSummary => ({
+  id,
+  state,
+  title: `Task ${state}`,
+  source: 'github',
+  dedupeKey: `github:me/app#${id}`,
+  repo: 'me/app',
+  workflow: 'default',
+  blockedBy: [],
+  createdAt: '2026-12-20T10:00:00.000Z',
+  updatedAt: '2026-12-20T10:00:00.000Z',
+  position: id,
+  usage: { tokens: 0 },
+  ...more,
+})
+
+const page = (tasks: TaskSummary[]) => renderToStaticMarkup(<TasksPage tasks={tasks} sources={[]} />)
+
+/** The groups on the page, by their heading, with what each holds. */
+function groups(markup: string): Map<string, string> {
+  const sections = markup.split('<section').slice(1)
+  return new Map(sections.map((section) => [/<h2[^>]*>(?:<svg.*?<\/svg>)?\s*([^<]*)</.exec(section)?.[1]?.trim() ?? '', section]))
+}
+
+/** What a group holds, without its heading. */
+function rows(markup: string): Map<string, string> {
+  return new Map([...groups(markup)].map(([title, section]) => [title, section.slice(section.indexOf('</h2>'))]))
+}
+
+describe('the Tasks page', () => {
+  it('has no tiles, no empty groups and no Done badge when every task is finished', () => {
+    const markup = page([task(1, 'done', { pullRequest: 'https://github.com/me/app/pull/3' }), task(2, 'done')])
+    expect(markup).not.toContain('data-slot="card"')
+    expect(markup).not.toContain('Spent so far')
+    expect([...groups(markup).keys()]).toEqual(['Finished'])
+    expect(markup).not.toContain('>Done<')
+  })
+
+  it('puts each task in the group of what it needs', () => {
+    const markup = page([task(1, 'waiting'), task(2, 'failed'), task(3, 'running'), task(4, 'queued'), task(5, 'done'), task(6, 'rejected')])
+    const found = groups(markup)
+    expect([...found.keys()]).toEqual(['Needs you', 'Running', 'Finished'])
+    const holds = (group: string) => ['waiting', 'failed', 'running', 'queued', 'done', 'rejected'].filter((state) => found.get(group)?.includes(`>Task ${state}<`))
+    expect(holds('Needs you')).toEqual(['waiting', 'failed'])
+    expect(holds('Running')).toEqual(['running', 'queued'])
+    expect(holds('Finished')).toEqual(['done', 'rejected'])
+  })
+
+  it("doesn't repeat a group's name in its rows, but says when a task didn't succeed", () => {
+    const found = rows(page([task(1, 'waiting'), task(2, 'failed'), task(3, 'running'), task(4, 'queued'), task(5, 'done'), task(6, 'rejected')]))
+    expect(found.get('Needs you')).not.toMatch(/>Needs you</)
+    expect(found.get('Needs you')).toContain('>Failed<')
+    expect(found.get('Running')).not.toMatch(/>Running</)
+    expect(found.get('Running')).toContain('>Queued<')
+    expect(found.get('Finished')).not.toContain('>Done<')
+    expect(found.get('Finished')).toContain('>Rejected<')
+  })
+
+  it('gives each group an icon in its heading, and its table one soft surface without a border', () => {
+    const markup = page([task(1, 'waiting'), task(3, 'running'), task(5, 'done')])
+    for (const section of groups(markup).values()) {
+      expect(section).toMatch(/^[^>]*>\s*<h2[^>]*><svg[^>]*aria-hidden="true"/)
+      expect(section).not.toMatch(/class="[^"]*\bborder\b(?!-)[^"]*"/)
+    }
+  })
+
+  it('counts the tasks and the spend in one line under the title, without zeros', () => {
+    const markup = page([task(1, 'waiting'), task(2, 'running', { usage: { tokens: 10, usd: 1.5 } }), task(3, 'done')])
+    expect(markup).toMatch(/text-human[^>]*>1 needs you</)
+    expect(markup).toContain('1 running')
+    expect(markup).not.toContain('0 queued')
+    expect(markup).toContain('$1.50 spent')
+  })
+
+  it('shows the issue number under the title, and pull request links with an icon', () => {
+    const markup = page([task(12, 'done', { url: 'https://github.com/me/app/issues/12', pullRequest: 'https://github.com/me/app/pull/3' })])
+    expect(markup).toMatch(/me\/app.*<a[^>]*href="https:\/\/github.com\/me\/app\/issues\/12"[^>]*><svg[^>]*lucide-ticket[^>]*>.*?<\/svg>#12<\/a>/)
+    expect(markup).toMatch(/<a[^>]*href="https:\/\/github.com\/me\/app\/pull\/3"[^>]*><svg[^>]*lucide-git-pull-request[^>]*>.*?<\/svg>Pull request #3<\/a>/)
+  })
+
+  it('says what a waiting task asks', () => {
+    const markup = page([task(1, 'waiting', { reason: 'Approve the plan?\n\nprinted' })])
+    expect(groups(markup).get('Needs you')).toContain('Approve the plan?')
+  })
+
+  it('puts a pull request that waits only for your merge under Needs you, and says so', () => {
+    const markup = page([task(1, 'in_review', { pullRequest: 'https://github.com/me/app/pull/3', turn: { who: 'you', why: '', canMerge: true } })])
+    expect([...groups(markup).keys()]).toEqual(['Needs you'])
+    expect(groups(markup).get('Needs you')).toContain('You can merge the pull request')
+    expect(markup).toMatch(/text-human[^>]*>1 needs you</)
+  })
+})
