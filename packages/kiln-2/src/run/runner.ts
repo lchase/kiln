@@ -6,7 +6,7 @@ import { FactoryLibrary } from '../factory/library.js'
 import { formatProblem } from '../factory/problem.js'
 import type { Factory, Group } from '../factory/types.js'
 import { GitHubApi } from '../github.js'
-import { missingReleases, PlanRefusedError, uncheckedIn, type TicketPlan } from '../plan.js'
+import { missingReleases, PlanRefusedError, reposOf, uncheckedIn, type TicketPlan } from '../plan.js'
 import { toolVersions } from '../versions.js'
 import { ANSWERED, isFinal, isTakenOver, lastCommit, openRound, ownFailures, pullRequestChecks, TAKEN_OVER, type Answer, type ChangedFile, type ChangeSize, needsHelp, type FactorySummary, type FileDiff, type FollowInfo, type Help, type HistoryEntry, type MainNews, type NewTests, type PlanLimits, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskChanges, type TaskEvent, type TaskStore, type VisitActivity } from '../store.js'
 import { allStages, reviewOf, sourcesFor } from '../review.js'
@@ -762,6 +762,9 @@ export class TaskRunner {
     const factory = this.#library.get(task.factoryVersion ?? '')
     if (!factory?.workflow) throw new Error(`the saved copy of factory version ${task.factoryVersion} is gone or was changed`)
 
+    await this.#prepareReading(task, taskDir, signal)
+    if (this.#closed) return
+
     const { workflow, round } = factory
     const hasChecks = this.#hasChecks(task, factory)
     const before = this.#store.history(id)
@@ -890,6 +893,7 @@ export class TaskRunner {
     const repository = repositoryIn(factory, repo)
     const setUp = setUpFile(taskDir, worktree)
     const mayAsk = questionsIn(history).filter((asked) => placeOf(asked.visit) === placeOf(visit)).length < stage.maxQuestions
+    const readable = readableIn(history, taskDir)
     const session = sessionFile({ cwd: worktree, runId, runsDir: path.join(taskDir, 'runs') })
     this.#sessions.add(session)
     let result = await runVisit({
@@ -898,9 +902,10 @@ export class TaskRunner {
       round: roundOf(stage.name, visit, history),
       mayAsk,
       runId,
-      prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, corrects, recheckOf, answered, wasPaused, note }, mayAsk, aside, repository, factory.comments, releasesFor(planOf(task, this.#store.plans()), task.dedupeKey, this.#store)),
+      prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, corrects, recheckOf, answered, wasPaused, note }, mayAsk, aside, repository, factory.comments, releasesFor(planOf(task, this.#store.plans()), task.dedupeKey, this.#store), readable),
       model: worker.model,
       worktree,
+      readDirs: readable.map(({ dir }) => dir),
       taskDir,
       adapter: this.#opts.adapter ?? 'claude-code',
       sandbox: sandboxFor(repository, this.#opts.sandbox),
@@ -1193,6 +1198,21 @@ export class TaskRunner {
     return [...setup, ...checks]
   }
 
+  /** Gives the task its own copy of the other repositories of its plan, as they are when it begins. Later stages see the same. */
+  async #prepareReading(task: Task, taskDir: string, signal: AbortSignal): Promise<void> {
+    const history = this.#store.history(task.id)
+    const known = new Map(readableIn(history, taskDir).map((each) => [each.repo, each]))
+    for (const { repo, dir, commit } of known.values()) if (!existsSync(dir)) await this.#repositories.createCopy(repo, dir, commit, signal)
+    const plan = planOf(task, this.#store.plans())
+    for (const repo of plan ? reposOf(plan) : []) {
+      if (repo === task.repo || known.has(repo)) continue
+      // Blockers can have been merged a moment ago.
+      const commit = await this.#repositories.createReading(repo, readingDir(taskDir, repo), signal, 0)
+      if (this.#closed) return
+      this.#store.record(task.id, { events: [{ type: 'repo.readable', repo, commit }] })
+    }
+  }
+
   async #prepare(task: Task, worktree: string, signal: AbortSignal): Promise<Task> {
     // The first look starts to fetch what is new.
     this.#library.refresh(this.#opts.factoryDir)
@@ -1205,6 +1225,12 @@ export class TaskRunner {
 
 /** Says that a worktree is set up. Kept outside of it, where no agent can reach it. */
 const setUpFile = (taskDir: string, worktree: string) => path.join(taskDir, 'setup', path.relative(taskDir, worktree).replaceAll(path.sep, '.'))
+
+const readingDir = (taskDir: string, repo: string) => path.join(taskDir, 'reading', repo)
+
+/** The other repositories that agents of this task can read, and where. */
+const readableIn = (history: HistoryEntry[], taskDir: string) =>
+  history.flatMap((entry) => (entry.type === 'repo.readable' ? [{ repo: entry.repo, commit: entry.commit, dir: readingDir(taskDir, entry.repo) }] : []))
 
 const filesDir = (taskDir: string, runId: string) => path.join(taskDir, 'files', runId)
 

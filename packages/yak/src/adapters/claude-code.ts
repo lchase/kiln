@@ -99,6 +99,8 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     private readonly skillPlugin?: string,
     /** How many agents this one may have at work at a time. */
     private readonly maxSubagents?: number,
+    /** Host directories that the sandbox shows read-only. */
+    private readonly readDirs: readonly string[] = [],
   ) {}
 
   /** What each session had used at the end of its last call. A resumed one goes on counting from there. */
@@ -121,6 +123,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
           ...(this.sandbox.image !== undefined ? { image: this.sandbox.image } : {}),
           ...(this.sandbox.allowedDomains !== undefined ? { allowedDomains: this.sandbox.allowedDomains } : {}),
           skillMounts: skills.mountPaths,
+          readMounts: this.readDirs,
         })
       }
 

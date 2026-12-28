@@ -79,6 +79,7 @@ function buildAdapter(
     step.skills,
     step.skillPlugin,
     step.maxSubagents,
+    step.readDirs,
   )
 }
 

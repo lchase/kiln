@@ -212,7 +212,7 @@ Start each with `node packages/kiln-2/dist/cli.js`:
 | `factories/` | A copy of each version of your factory, so that a task can finish on the one it started with |
 | `imports/` | Skills from other repositories, by commit |
 | `repos/` | Kiln's own copies of your repositories |
-| `tasks/<id>/` | One task: its git worktree, its runs, and the files that its stages handed over |
+| `tasks/<id>/` | One task: its git worktree, its runs, the files that its stages handed over, and copies of its plan's other repositories to read |
 
 Secrets are removed from what goes into the history. Kiln doesn't delete old tasks yet.
 
@@ -603,8 +603,11 @@ and otherwise it is for the one you chose with `--repo`:
 - The plan can't start with a ticket that names two repositories, or one that the factory doesn't list. The page says which. Split the first
   kind into one ticket for each repository, with the second blocked by the first.
 - A ticket that you move to another repository while the plan runs is a new one, and the old one is taken out.
-- An agent only sees its own repository. Write into the ticket what it needs to know about the other one, such as the address and the answer of a new
-  endpoint. A merge isn't a release: if the web page needs the API to be deployed first, [say so in its ticket](#when-a-ticket-needs-a-release).
+- An agent can read the other repositories of its plan, for example to see what a new endpoint answers. It can only change its own: the others are
+  read-only in its sandbox. They are as they were on their main branch when the task began, so they have everything that it waited for. The task's
+  **Run details** tab says which ones, and at which commit. A task whose plan has one repository sees no other. The check of tickets before the
+  start doesn't see them either.
+- A merge isn't a release: if the web page needs the API to be deployed first, [say so in its ticket](#when-a-ticket-needs-a-release).
 
 A single file that you add can have such a line too. For GitHub, a sub-issue is for the repository that it is in.
 

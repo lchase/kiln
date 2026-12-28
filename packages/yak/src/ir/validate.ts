@@ -61,6 +61,7 @@ export async function validateWorkflow(
   checkAgentToolNames(flatSteps)
   checkAgentSkills(flatSteps)
   checkSubagents(flatSteps)
+  checkReadDirs(flatSteps)
   await checkAgentSchemaKeys(flatSteps, cwd)
   await checkAgentPromptPlaceholders(flatSteps, cwd)
   checkSessionChainDepth(flatSteps)
@@ -319,6 +320,17 @@ function checkSubagents(steps: Step[]): void {
   for (const step of steps) {
     if (step.kind !== 'agent' || step.maxSubagents === undefined || step.tools === undefined || step.tools.includes('Task')) continue
     throw new WorkflowValidationError(`step "${step.id}": maxSubagents is set but tools does not include "Task", so none could be started`)
+  }
+}
+
+function checkReadDirs(steps: Step[]): void {
+  for (const step of steps) {
+    if (step.kind !== 'agent' || step.readDirs === undefined) continue
+    if (step.sandbox === undefined || step.sandbox === 'none') {
+      throw new WorkflowValidationError(`step "${step.id}": readDirs needs a sandbox, because nothing else keeps the agent from writing there`)
+    }
+    const wrong = step.readDirs.find((dir) => !path.isAbsolute(dir) || dir.includes(':') || dir.includes('\0'))
+    if (wrong !== undefined) throw new WorkflowValidationError(`step "${step.id}": readDirs has ${JSON.stringify(wrong)}, which isn't an absolute path without ':'`)
   }
 }
 

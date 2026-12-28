@@ -48,3 +48,11 @@ it('puts the agent in a virtual machine that reaches only Claude and the website
   // Without the token, a command has no use for Claude.
   expect(command?.command).toMatchObject({ sandbox: 'microvm', image: 'kiln-agent', allowedDomains: ['registry.npmjs.org'] })
 })
+
+it('shows other folders read-only in the sandbox, and never without one', () => {
+  const stage = { kind: 'work', name: 'build', worker: 'w', prompt: '', artifacts: [], checks: [], skills: [], maxQuestions: 3, gates: [], to: [] } as never
+  const agent = (more: object) => (visitWorkflow({ stage, prompt: 'x', mayAsk: true, ...more }) as { steps: { agent: object }[] }).steps[0]?.agent
+  expect(agent({ sandbox: {}, readDirs: ['/other'] })).toMatchObject({ sandbox: 'microvm', readDirs: ['/other'] })
+  expect(agent({ readDirs: ['/other'] })).not.toHaveProperty('readDirs')
+  expect(agent({ sandbox: {} })).not.toHaveProperty('readDirs')
+})

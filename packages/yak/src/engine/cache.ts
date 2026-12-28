@@ -41,6 +41,7 @@ function definitionPayload(step: Step): unknown {
         tools: step.tools,
         ...(step.skills !== undefined ? { skills: step.skills } : {}),
         ...(step.skillPlugin !== undefined ? { skillPlugin: step.skillPlugin } : {}),
+        ...(step.readDirs !== undefined ? { readDirs: step.readDirs } : {}),
         ...(step.maxSubagents !== undefined ? { maxSubagents: step.maxSubagents } : {}),
         schema: step.schema,
         model: step.model,

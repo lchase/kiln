@@ -114,6 +114,9 @@ Pass `runsDir` to keep runs, logs and cache out of `cwd`, for example when
   `<name>:<skill>` and hides every other one, also the checkout's own. A
   prompt that starts with `/<name>:<skill>` starts that skill, also one that
   the model can't start.
+- **Directories to read:** `readDirs` lists absolute host directories that the
+  sandbox shows to the agent read-only, at the same path. It needs a
+  `sandbox`. No skills or settings are loaded from them.
 - **Subagents:** with `Task` in `tools`, `maxSubagents: <n>` lets the agent have
   at most that many others at work at a time. They can't start more, the agent
   waits for them, and the step's tokens and cost include them.

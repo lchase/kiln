@@ -84,10 +84,11 @@ export class Repositories {
     await this.#inTurn(repo, () => this.#addCopy(this.#copyOf(repo), folder, commit, signal))
   }
 
-  /** Gives an agent that only reads its own copy of the newest main branch, and says at which commit. One that is there already is kept. */
-  async createReading(repo: string, folder: string, signal?: AbortSignal): Promise<string> {
+  /** Gives an agent that only reads its own copy of the newest main branch, and says at which commit. One that is there already is kept.
+   * What Kiln fetched up to `maxAge` ago is new enough. */
+  async createReading(repo: string, folder: string, signal?: AbortSignal, maxAge = 60_000): Promise<string> {
     return this.#inTurn(repo, async () => {
-      const { commit } = await this.#newestMain(repo, signal, 60_000)
+      const { commit } = await this.#newestMain(repo, signal, maxAge)
       await this.#addCopy(this.#copyOf(repo), folder, commit, signal)
       return runGit(folder, ['rev-parse', '--verify', 'HEAD'], signal, SAFE_GIT.env)
     })

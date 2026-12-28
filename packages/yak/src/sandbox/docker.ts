@@ -63,7 +63,7 @@ function skillMountArgs(skillMounts: readonly string[]): string[] {
   for (const hostPath of skillMounts) {
     if (!hostPath.startsWith('/') || hostPath.includes(':') || hostPath.includes('\0')) {
       throw new Error(
-        `Skill mount ${JSON.stringify(hostPath)} must be an absolute path without ':' so it can be mounted read-only.`,
+        `Read-only mount ${JSON.stringify(hostPath)} must be an absolute path without ':' so it can be mounted read-only.`,
       )
     }
     args.push('-v', `${hostPath}:${hostPath}:ro`)
@@ -93,7 +93,7 @@ export const dockerProvider: SandboxProvider = {
             network.proxyUrl,
             spawnOptions.args,
             process.env,
-            launch.skillMounts,
+            [...launch.skillMounts, ...(launch.readMounts ?? [])],
           ),
           { signal: spawnOptions.signal },
         ),

@@ -104,6 +104,8 @@ export function planWorktree(
   skillMounts: readonly string[],
   /** Host skill directory to the copy under the shuru directory that stands in for it. */
   staged: ReadonlyMap<string, string> = new Map(),
+  /** Never copied, because they can be big. So they have to be near the worktree. */
+  readMounts: readonly string[] = [],
 ): { mounts: Record<string, string>; root: string; setup: string | undefined } {
   const git = linkedWorktreeGit(cwd)
   // A plain checkout's `.git` directory sits inside the writable mount, so the agent could plant hooks
@@ -117,6 +119,7 @@ export function planWorktree(
   const mounts: Record<string, string> = { [cwd]: `${GUEST_WORKDIR}:rw` }
   if (git) mounts[git.commonDir] = `${GUEST_GITDIR}:ro`
   for (const skill of skillMounts) mounts[staged.get(skill) ?? skill] = `${skill}:ro`
+  for (const dir of readMounts) mounts[dir] = `${dir}:ro`
   return {
     mounts,
     root: commonRoot(Object.keys(mounts)),
@@ -146,7 +149,7 @@ export function planMicrovm(
     )
   }
   const hosts = launch.allowedDomains ?? DEFAULT_ALLOWED_DOMAINS
-  const { mounts, root, setup } = planWorktree(launch.cwd, launch.skillMounts, staged)
+  const { mounts, root, setup } = planWorktree(launch.cwd, launch.skillMounts, staged, launch.readMounts)
   return {
     start: {
       from: launch.image ?? MICROVM_DEFAULT_CHECKPOINT,

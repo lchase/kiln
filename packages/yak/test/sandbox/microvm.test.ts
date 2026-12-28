@@ -170,6 +170,13 @@ describe('planMicrovm', () => {
     expect(plan.start.cwd).toBe(root)
     expect(plan.setup).toBeUndefined()
   })
+
+  it('mounts other directories to read, and never writable', () => {
+    const other = path.join(root, 'other')
+    const plan = planMicrovm({ stepId: 's', cwd: path.join(root, 'wt'), skillMounts: [], readMounts: [other] }, env)
+    expect(plan.start.mounts?.[other]).toBe(`${other}:ro`)
+    expect(plan.start.cwd).toBe(root)
+  })
 })
 
 describe('stageSkills', () => {

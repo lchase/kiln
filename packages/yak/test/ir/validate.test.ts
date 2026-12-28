@@ -287,6 +287,13 @@ describe('validateWorkflow', () => {
       const wf = workflow([agent({ id: 'a', tools: ['Read'], maxSubagents: 2 })])
       await expect(validateWorkflow(wf)).rejects.toThrow(/step "a": maxSubagents is set but tools does not include "Task"/)
     })
+
+    it('fails when readDirs is set without a sandbox, or with a path that could not be mounted', async () => {
+      await expect(validateWorkflow(workflow([agent({ id: 'a', readDirs: ['/other'] })]))).rejects.toThrow(/step "a": readDirs needs a sandbox/)
+      for (const dir of ['other', '/other:rw']) {
+        await expect(validateWorkflow(workflow([agent({ id: 'a', sandbox: 'docker', readDirs: [dir] })]))).rejects.toThrow(/isn't an absolute path/)
+      }
+    })
   })
 
   describe('agent step schema keys', () => {
