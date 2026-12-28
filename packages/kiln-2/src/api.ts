@@ -3,8 +3,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Ajv2020, type JSONSchemaType } from 'ajv/dist/2020.js'
 import { ApprovalClosedError, ReasonNeededError, RetryRefusedError, WrongReplyError, type TaskRunner } from './run/runner.js'
 import { waitsFor } from './run/blockers.js'
-import { approvePlan, PlanRefusedError } from './run/plans.js'
-import { asksOf, type FolderFile, type NewTicketPlan, type TicketPlan, type TicketPlanDetails, type TicketPlanSummary } from './plan.js'
+import { approvePlan } from './run/plans.js'
+import { asksOf, PlanRefusedError, type FolderFile, type NewTicketPlan, type TicketPlan, type TicketPlanDetails, type TicketPlanSummary } from './plan.js'
 import { addTicketFolder } from './sources/folder.js'
 import { checkOrder } from './sources/order.js'
 import { readFolder } from './sources/read-folder.js'
@@ -372,7 +372,9 @@ async function handlePlans(req: IncomingMessage, id: string | undefined, action:
   if (action === 'check' && req.method === 'POST') {
     if (!plan.path) return error(409, 'Kiln only got the files of this folder, not where it is. Add the folder again')
     try {
-      return { status: 200, body: planDetails(addTicketFolder(plan.repo, readFolder(plan.path), store, plan.id).plan, store, runner) }
+      const { plan: now } = addTicketFolder(plan.repo, readFolder(plan.path), store, plan.id)
+      runner?.wake()
+      return { status: 200, body: planDetails(now, store, runner) }
     } catch (err) {
       const isGone = (err as NodeJS.ErrnoException).code === 'ENOENT'
       return error(422, isGone ? `There is no folder ${plan.path} any more` : err instanceof Error ? err.message : String(err))
@@ -394,6 +396,15 @@ async function handlePlans(req: IncomingMessage, id: string | undefined, action:
     if (plan.approved) return error(409, `${plan.approved.by} already approved this plan`)
     return { status: 200, body: planDetails(store.changePlan(plan.id, { ...contentOf(plan), later: true }), store, runner) }
   }
+  if (action === 'check-tickets' && req.method === 'POST') {
+    if (!runner) return error(409, NOT_SET_UP)
+    try {
+      runner.checkTickets(plan)
+      return { status: 200, body: planDetails(store.plan(plan.id) ?? plan, store, runner) }
+    } catch (err) {
+      return error(err instanceof PlanRefusedError ? 409 : 422, err instanceof Error ? err.message : String(err))
+    }
+  }
   if (action === 'approve' && req.method === 'POST') {
     const body = await readJson(req)
     if (body instanceof BadBody) return body.answer
@@ -408,6 +419,8 @@ async function handlePlans(req: IncomingMessage, id: string | undefined, action:
   }
   if (action === 'remove' && req.method === 'POST') {
     store.removePlan(plan.id)
+    // Stops agents that still read its tickets.
+    runner?.wake()
     return { status: 200, body: {} }
   }
   return error(404, 'Not found')
@@ -422,7 +435,7 @@ function planDetails(plan: TicketPlan, store: TaskStore, runner: TaskRunner | un
     if (task) tasks[key] = { id: task.id, title: task.title, state: task.state }
   }
   const said = Object.fromEntries(plan.tickets.map(({ key, text }) => [key, blockersInFile(text)]))
-  return { plan, order: checkOrder(plan, store), tasks, said, atOnce: runner?.tasksAtOnce }
+  return { plan, order: checkOrder(plan, store), tasks, said, atOnce: runner?.tasksAtOnce, canCheck: runner?.canCheckTickets(plan.repo) ?? false }
 }
 
 function addPlan(body: unknown, store: TaskStore, runner: TaskRunner | undefined): ApiAnswer {
@@ -433,6 +446,8 @@ function addPlan(body: unknown, store: TaskStore, runner: TaskRunner | undefined
     // Throws when the factory doesn't have the repository.
     runner.factoryFor(body.repo)
     const added = addTicketFolder(body.repo, { name: body.folder, files: body.files, path: body.path ?? undefined }, store)
+    // Stops agents that read what a ticket said before.
+    runner.wake()
     return { status: added.result === 'added' ? 201 : 200, body: added }
   } catch (err) {
     return error(422, err instanceof Error ? err.message : String(err))

@@ -1,6 +1,11 @@
 // What the server and the page both know about plans. Nothing here may need Node.js.
 
-import type { Task } from './task.js'
+import type { Task, Usage } from './task.js'
+
+/** Why you can't do this with a plan now, in words for you. */
+export class PlanRefusedError extends Error {
+  override name = 'PlanRefusedError'
+}
 
 /** One ticket of a plan. It becomes a task once the plan starts. */
 export interface PlannedTicket {
@@ -31,7 +36,18 @@ export interface NewTicketPlan {
   approved?: { by: string; at: string }
   /** You put it aside, so it isn't in the Inbox. */
   later?: boolean
+  /** What an agent said about each ticket, by key, once you asked for that. */
+  checks?: Record<string, TicketCheck>
 }
+
+/** Whether work on a ticket could start, as the workflow's own stage for that says. */
+export type TicketCheck =
+  | { state: 'waiting' }
+  /** `corrects` is an answer that wasn't true, which it is to correct. */
+  | { state: 'running'; runId: string; corrects?: { reason: string; output: Record<string, unknown>; tries: number }; usage?: Usage }
+  /** Ready when nothing is missing. */
+  | { state: 'done'; missing: string[]; usage: Usage; at: string }
+  | { state: 'failed'; reason: string; usage?: Usage }
 
 export interface UnclearTicket extends Pick<PlannedTicket, 'key' | 'file' | 'title'> {
   why: string[]
@@ -70,6 +86,8 @@ export interface TicketPlanDetails {
   said: Record<string, string[]>
   /** The most tasks that run at the same time, over all plans. */
   atOnce?: number
+  /** The factory has a stage that can check the tickets before the plan starts. */
+  canCheck: boolean
 }
 
 export type PlanTasks = Record<string, Pick<Task, 'id' | 'title' | 'state'>>
@@ -98,9 +116,35 @@ export function isRead(name: string): boolean {
 }
 
 /** What a plan needs from you, in a few words. */
-export function asksOf({ approved, later }: NewTicketPlan, order: PlanOrder): string | undefined {
-  if (approved) return undefined
-  return whyNotClear(order) ?? (later ? undefined : START_QUESTION)
+export function asksOf(plan: NewTicketPlan, order: PlanOrder): string | undefined {
+  if (plan.approved) return undefined
+  return whyNotClear(order) ?? (plan.later ? undefined : (whyNotReady(plan) ?? START_QUESTION))
+}
+
+/** The tickets that lack something, as far as they were checked. */
+export const unreadyIn = ({ tickets, checks = {} }: NewTicketPlan): { ticket: PlannedTicket; missing: string[] }[] =>
+  tickets.flatMap((ticket) => {
+    const check = checks[ticket.key]
+    return check?.state === 'done' && check.missing.length > 0 ? [{ ticket, missing: check.missing }] : []
+  })
+
+export function whyNotReady(plan: NewTicketPlan): string | undefined {
+  const { length } = unreadyIn(plan)
+  return length === 0 ? undefined : length === 1 ? "1 ticket isn't ready" : `${length} tickets aren't ready`
+}
+
+/** The tickets that an agent can still be asked about. One that is a task already is checked there. */
+export const uncheckedIn = ({ tickets, checks = {} }: NewTicketPlan, tasks: PlanTasks): PlannedTicket[] =>
+  tickets.filter(({ key }) => !tasks[key] && (checks[key] === undefined || checks[key].state === 'failed'))
+
+/** For the Claude that writes your tickets. */
+export function readyPrompt(plan: TicketPlan): string {
+  const points = unreadyIn(plan).map(({ ticket, missing }) => `- ${ticket.file}: ${missing.join(' ')}`)
+  return `These tickets for "${plan.title}" in ${plan.repo} lack something, so work on them can't start${plan.path ? `. They are in ${plan.path}` : ''}:
+
+${points.join('\n')}
+
+Add what is missing to each file. Ask me about anything that you can't know. Don't change the names or titles of the files, or the "Blocked by" lines.`
 }
 export const START_QUESTION = 'Can Kiln start this plan?'
 

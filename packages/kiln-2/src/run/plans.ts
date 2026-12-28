@@ -1,12 +1,7 @@
-import { isClear, stepsOf, whyNotClear, type TicketPlan } from '../plan.js'
+import { isClear, PlanRefusedError, stepsOf, whyNotClear, type TicketPlan } from '../plan.js'
 import { checkOrder } from '../sources/order.js'
 import type { Task, TaskStore } from '../store.js'
 import type { TaskRunner } from './runner.js'
-
-/** Why a plan can't be approved now, in words for the person who tried. */
-export class PlanRefusedError extends Error {
-  override name = 'PlanRefusedError'
-}
 
 /**
  * Turns every ticket of the plan into a task, all or none. Tasks that wait for

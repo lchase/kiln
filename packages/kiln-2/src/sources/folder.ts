@@ -23,16 +23,21 @@ export function addTicketFolder(repo: string, folder: TicketFolder, store: TaskS
   const where = folder.path ? { path: folder.path } : {}
   if (!before) return answer(store.addPlan({ ...plan, ...where }), 'added')
 
-  const { repo: _, title, tickets, leftOut, path, waitsForNothing = [], approved, later } = before
+  const { repo: _, title, tickets, leftOut, path, waitsForNothing = [], approved, later, checks = {} } = before
   const isSame = JSON.stringify([title, tickets, leftOut]) === JSON.stringify([plan.title, plan.tickets, plan.leftOut])
   if (isSame && (!folder.path || folder.path === path)) return answer(before, 'already added')
   if (approved && !isSame) throw new FileRefusedError(`Plan ${before.id} (${title}) has started, and Kiln can't take over changes to it yet. Its tasks go on with what the files said when it was approved`)
   // Your answer was about what the ticket said then.
   const kept = waitsForNothing.filter((key) => textOf(plan, key) === textOf(before, key))
-  return answer(store.changePlan(before.id, { ...plan, ...(path ? { path } : {}), ...where, waitsForNothing: kept, ...(isSame ? { approved, later } : {}) }), isSame ? 'already added' : 'changed')
+  // What an agent said also depends on what comes first.
+  const heldChecks = Object.fromEntries(Object.entries(checks).filter(([key]) => wholeOf(plan, key) === wholeOf(before, key)))
+  return answer(store.changePlan(before.id, { ...plan, ...(path ? { path } : {}), ...where, waitsForNothing: kept, checks: heldChecks, ...(isSame ? { approved, later } : {}) }), isSame ? 'already added' : 'changed')
 }
 
 const textOf = ({ tickets }: NewTicketPlan, key: string) => tickets.find((ticket) => ticket.key === key)?.text
+
+/** A ticket with what comes right before it. */
+const wholeOf = (plan: NewTicketPlan, key: string) => JSON.stringify([textOf(plan, key), plan.tickets.find((ticket) => ticket.key === key)?.blockedBy.map((other) => [other, textOf(plan, other)])])
 
 /** A ticket is only ever in one plan. Its key has the repository, the file's name and the title in it. */
 function findPlan({ tickets }: NewTicketPlan, plans: TicketPlan[], id?: number): TicketPlan | undefined {

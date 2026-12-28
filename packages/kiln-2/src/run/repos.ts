@@ -84,6 +84,15 @@ export class Repositories {
     await this.#inTurn(repo, () => this.#addCopy(this.#copyOf(repo), folder, commit, signal))
   }
 
+  /** Gives an agent that only reads its own copy of the newest main branch, and says at which commit. One that is there already is kept. */
+  async createReading(repo: string, folder: string, signal?: AbortSignal): Promise<string> {
+    return this.#inTurn(repo, async () => {
+      const { commit } = await this.#newestMain(repo, signal, 60_000)
+      await this.#addCopy(this.#copyOf(repo), folder, commit, signal)
+      return runGit(folder, ['rev-parse', '--verify', 'HEAD'], signal, SAFE_GIT.env)
+    })
+  }
+
   /** Merges what is new on the main branch into a task's work. Undefined when nothing is. `base` is what it last had of it. */
   async mergeMain(repo: string, worktree: string, base: string, ours: string, signal?: AbortSignal): Promise<{ commit: string; base: string; branch: string; conflicts: string[] } | undefined> {
     return this.#inTurn(repo, async () => {

@@ -338,6 +338,8 @@ check_ticket:
 - Otherwise the task waits in the Inbox with that list. Once you change the ticket where it came from, Kiln checks it
   again within about a minute. You can also send it on as it is, with a note that every later agent reads.
 - Such a stage asks no questions, unless `maxQuestions` says so.
+- If it is the first stage, you can also have it read the tickets of a plan
+  [before you approve the plan](README.md#checking-the-tickets-first).
 
 ## What Kiln checks itself
 

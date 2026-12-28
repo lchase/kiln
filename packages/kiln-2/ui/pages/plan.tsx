@@ -1,5 +1,5 @@
 import { useState, type MouseEvent } from 'react'
-import { isClear, openBlockers, START_QUESTION, stepsOf, type PlannedTicket, type TicketPlanDetails } from '../../src/plan.js'
+import { isClear, openBlockers, START_QUESTION, stepsOf, type PlannedTicket, type TicketCheck, type TicketPlanDetails } from '../../src/plan.js'
 import { keyLabel } from '../../src/task.js'
 import { Fold } from '@/components/fold'
 import { Loading } from '@/components/loading'
@@ -114,6 +114,7 @@ function Ticket({ ticket, details: { plan, order, tasks, said } }: { ticket: Pla
   const words = said[key] ?? []
   const isYourAnswer = plan.waitsForNothing?.includes(key) ?? false
   const own = tasks[key]
+  const check = own ? undefined : plan.checks?.[key]
   return (
     <Fold
       title={
@@ -130,6 +131,7 @@ function Ticket({ ticket, details: { plan, order, tasks, said } }: { ticket: Pla
               {words.length > 0 && blockedBy.length === 0 && '. That is done'}
             </span>
           )}
+          {check && <CheckLine check={check} />}
           {why.map((reason) => (
             <span key={reason} className="text-changes">
               {reason}.
@@ -152,6 +154,19 @@ function Ticket({ ticket, details: { plan, order, tasks, said } }: { ticket: Pla
       </div>
     </Fold>
   )
+}
+
+function CheckLine({ check }: { check: TicketCheck }) {
+  switch (check.state) {
+    case 'waiting':
+      return <span className="text-muted-foreground">An agent is going to read it</span>
+    case 'running':
+      return <span className="text-live">An agent is reading it</span>
+    case 'failed':
+      return <span className="text-destructive">It couldn't be checked: {check.reason}</span>
+    case 'done':
+      return check.missing.length > 0 ? <span className="text-changes">Not ready: {check.missing.join(' ')}</span> : <span className="text-muted-foreground">Ready, says the agent that read it</span>
+  }
 }
 
 function TakeBack({ planId, ticket }: { planId: number; ticket: string }) {
