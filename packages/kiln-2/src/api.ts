@@ -3,9 +3,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Ajv2020, type JSONSchemaType } from 'ajv/dist/2020.js'
 import { ApprovalClosedError, ReasonNeededError, RetryRefusedError, WrongReplyError, type TaskRunner } from './run/runner.js'
 import { waitsFor } from './run/blockers.js'
-import { answerLost, changesOf, leaveChanges, lostIn, takeOverChanges } from './run/plan-changes.js'
-import { approvePlan, endPlan, limitPlan, pausePlan, planEvents, resumePlan } from './run/plans.js'
-import { asksOf, PlanRefusedError, ticketWord, type FolderFile, type NewTicketPlan, type TicketPlan, type TicketPlanDetails, type TicketPlanSummary } from './plan.js'
+import { answerLost, changesOf, leaveChanges, lostIn, releasesIn, answerRelease, takeOverChanges } from './run/plan-changes.js'
+import { approvePlan, endPlan, limitPlan, pausePlan, planEvents, planOf, resumePlan } from './run/plans.js'
+import { asksOf, missingReleases, PlanRefusedError, ticketWord, type FolderFile, type NewTicketPlan, type TicketPlan, type TicketPlanDetails, type TicketPlanSummary } from './plan.js'
 import { addTicketFolder } from './sources/folder.js'
 import { checkOrder } from './sources/order.js'
 import { readFolder } from './sources/read-folder.js'
@@ -217,7 +217,8 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
   const task = /^\d{1,15}$/.test(idText) ? store.get(Number(idText)) : undefined
   if (!task) return error(404, `There is no task ${idText}`)
   if (action === undefined && req.method === 'GET') {
-    const details: TaskDetails = { task, history: store.history(task.id), stages: runner?.stagesOf(task) ?? [], round: runner?.roundOf(task), help: runner?.helpFor(task), waitsFor: waitsFor(task, (key) => store.byKey(key)) }
+    const plan = planOf(task, store.plans())
+    const details: TaskDetails = { task, history: store.history(task.id), stages: runner?.stagesOf(task) ?? [], round: runner?.roundOf(task), help: runner?.helpFor(task), waitsFor: waitsFor(task, (key) => store.byKey(key), plan && missingReleases(plan, task.dedupeKey)) }
     return { status: 200, body: details }
   }
   if (action === 'changes' && req.method === 'GET') {
@@ -362,7 +363,7 @@ async function handlePlans(req: IncomingMessage, id: string | undefined, action:
     if (req.method === 'POST') return addPlan(await readJson(req, MAX_FOLDER_BYTES), store, runner)
     const plans = store.plans().map((plan): TicketPlanSummary => {
       const { id, repo, title, createdAt, updatedAt, tickets } = plan
-      return { id, repo, title, createdAt, updatedAt, tickets: tickets.length, isApproved: plan.approved !== undefined, isPaused: plan.paused !== undefined, isEnded: plan.ended !== undefined, taskIds: plan.approved ? plan.tickets.flatMap(({ key }) => store.byKey(key)?.id ?? []) : [], asks: asksOf(plan, checkOrder(plan, store), lostIn(plan, store)) }
+      return { id, repo, title, createdAt, updatedAt, tickets: tickets.length, isApproved: plan.approved !== undefined, isPaused: plan.paused !== undefined, isEnded: plan.ended !== undefined, taskIds: plan.approved ? plan.tickets.flatMap(({ key }) => store.byKey(key)?.id ?? []) : [], asks: asksOf(plan, checkOrder(plan, store), { lost: lostIn(plan, store), releases: releasesIn(plan, store) }) }
     })
     return { status: 200, body: { plans } }
   }
@@ -419,11 +420,11 @@ async function handlePlans(req: IncomingMessage, id: string | undefined, action:
       throw err
     }
   }
-  if ((action === 'take-over' || action === 'leave-changes' || action === 'lost') && req.method === 'POST') {
+  if ((action === 'take-over' || action === 'leave-changes' || action === 'lost' || action === 'released') && req.method === 'POST') {
     const body = await readJson(req)
     if (body instanceof BadBody) return body.answer
     if (!runner) return error(409, NOT_SET_UP)
-    const { seen, blocker, answer } = (body ?? {}) as { seen?: unknown; blocker?: unknown; answer?: unknown }
+    const { seen, blocker, answer, version } = (body ?? {}) as { seen?: unknown; blocker?: unknown; answer?: unknown; version?: unknown }
     try {
       if (action === 'take-over') {
         if (typeof seen !== 'string') return error(400, 'Say in "seen" which change you take over: the "at" of its "next"')
@@ -431,6 +432,9 @@ async function handlePlans(req: IncomingMessage, id: string | undefined, action:
       } else if (action === 'lost') {
         if (typeof blocker !== 'string' || (answer !== 'go on' && answer !== 'cancel')) return error(400, 'Say in "blocker" which one, by its key, and in "answer" either "go on" or "cancel"')
         answerLost(plan.id, { blocker, answer, by: user }, { store, runner })
+      } else if (action === 'released') {
+        if (typeof blocker !== 'string' || (version !== undefined && (typeof version !== 'string' || version.length > 200))) return error(400, 'Say in "blocker" what the release is of, by its key, and in "version" which one it is, in at most 200 characters, or leave that out')
+        answerRelease(plan.id, { blocker, version, by: user }, { store, runner })
       } else {
         leaveChanges(plan.id, user, store)
         runner.wake()
@@ -486,7 +490,7 @@ function planDetails(plan: TicketPlan, store: TaskStore, runner: TaskRunner | un
     tasks[key] = { id, title, state, reason, pullRequest, turn }
   }
   const said = Object.fromEntries(plan.tickets.map(({ key, text, linked = [] }) => [key, [...linked, ...blockersInFile(text)]]))
-  return { plan, order: checkOrder(plan, store), tasks, said, atOnce: runner?.tasksAtOnce, usage: store.planUsage(plan), changes: changesOf(plan, store), lost: lostIn(plan, store), events: plan.approved ? planEvents(plan, store) : [], canCheck: runner?.canCheckTickets(plan.repo) ?? false }
+  return { plan, order: checkOrder(plan, store), tasks, said, atOnce: runner?.tasksAtOnce, usage: store.planUsage(plan), changes: changesOf(plan, store), lost: lostIn(plan, store), releases: releasesIn(plan, store), events: plan.approved ? planEvents(plan, store) : [], canCheck: runner?.canCheckTickets(plan.repo) ?? false }
 }
 
 function addPlan(body: unknown, store: TaskStore, runner: TaskRunner | undefined): ApiAnswer {

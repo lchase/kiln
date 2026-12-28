@@ -285,7 +285,7 @@ function WaitsForCard({ waitsFor, isHeldUp }: { waitsFor: WaitsFor[]; isHeldUp: 
       </CardHeader>
       <CardContent>
         <ul className="flex flex-col divide-y text-sm">
-          {waitsFor.map(({ name, task }) => (
+          {waitsFor.map(({ name, task, needsRelease }) => (
             <li key={name} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 first:pt-0 last:pb-0">
               {task ? (
                 <Link href={`/tasks/${task.id}`} className="font-semibold wrap-anywhere hover:underline">
@@ -296,6 +296,7 @@ function WaitsForCard({ waitsFor, isHeldUp }: { waitsFor: WaitsFor[]; isHeldUp: 
               )}
               {task && <span className="text-muted-foreground wrap-anywhere">{name}</span>}
               {task ? <Badge variant={stateTone(task.state)}>{stateLabel(task.state)}</Badge> : <span className="text-muted-foreground">Kiln doesn't work on this one</span>}
+              {needsRelease && <span>Its release has to be out too. The plan asks you about that once it is merged.</span>}
             </li>
           ))}
         </ul>

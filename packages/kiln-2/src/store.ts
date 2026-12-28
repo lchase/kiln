@@ -394,7 +394,7 @@ export class TaskStore {
   }
 
   /** Changes what you don't approve with a plan, so its `updatedAt` stays. */
-  notePlan(id: number, note: Pick<NewTicketPlan, 'source' | 'shown'>): void {
+  notePlan(id: number, note: Pick<NewTicketPlan, 'source' | 'shown' | 'doneOutside'>): void {
     this.transaction(() => {
       const plan = this.plan(id)
       if (!plan) return

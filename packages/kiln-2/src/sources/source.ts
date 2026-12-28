@@ -37,6 +37,8 @@ export interface SourcePart extends Omit<SourceItem, 'isPlan'> {
   state: Blocker['state']
   /** The keys of the blockers that the source keeps as links. They are in `blockedBy` too. */
   linked: string[]
+  /** The keys of the blockers that have to be released too. They are in `blockedBy` too. */
+  needsRelease: string[]
   /** What the text names as a blocker without saying which item that is. */
   unplaced: string[]
 }

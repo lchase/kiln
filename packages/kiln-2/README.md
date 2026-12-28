@@ -604,9 +604,32 @@ and otherwise it is for the one you chose with `--repo`:
   kind into one ticket for each repository, with the second blocked by the first.
 - A ticket that you move to another repository while the plan runs is a new one, and the old one is taken out.
 - An agent only sees its own repository. Write into the ticket what it needs to know about the other one, such as the address and the answer of a new
-  endpoint. A merge isn't a release: if the web page needs the API to be deployed first, that is for you to check for now.
+  endpoint. A merge isn't a release: if the web page needs the API to be deployed first, [say so in its ticket](#when-a-ticket-needs-a-release).
 
 A single file that you add can have such a line too. For GitHub, a sub-issue is for the repository that it is in.
+
+### When a ticket needs a release
+
+Some work can't start from a merge alone: it needs a package that is published, or a service that is deployed. Such a ticket says that on a line of
+its own, next to what else blocks it:
+
+```markdown
+# Show partial refunds
+
+**Repo:** your-name/web
+**Blocked by:** 02
+**Needs release of:** 01
+```
+
+- `Blocked by: release of 01` means the same. In a GitHub issue, write numbers such as `#12`.
+- Once that ticket is merged, the plan asks in your Inbox whether its release is out. Kiln can't see releases, so it waits for as long as you don't say so.
+  Only the tickets that need the release are held.
+- One answer is enough for every ticket that needs this release, also in other plans that run.
+- You can add the version, such as `1.4.0`. The agents of those tickets are told what was released, and the version when you gave one.
+- The drawing on the plan's page shows such a wait as a dotted line, and the list of tickets says "Waits for the release of".
+- You can't take the answer back, because agents may have started.
+
+This is only for tickets of a plan. A single ticket waits for the merge and doesn't ask.
 
 ### Handing over a GitHub issue with sub-issues
 

@@ -1,6 +1,6 @@
-import { asPlan, PlanRefusedError, stepsOf, whyNotClear, type LostBlocker, type NextTickets, type NewTicketPlan, type PlanChanges, type PlannedTicket, type TicketPlan } from '../plan.js'
+import { asPlan, missingReleases, PlanRefusedError, stepsOf, whyNotClear, type AwaitedRelease, type LostBlocker, type NextTickets, type NewTicketPlan, type PlanChanges, type PlannedTicket, type TicketPlan } from '../plan.js'
 import { checkOrder } from '../sources/order.js'
-import { isFinal, type NewTask, type Task, type TaskStore } from '../store.js'
+import { isFinal, keyLabel, type NewTask, type Task, type TaskStore } from '../store.js'
 import { lookAtBlockers } from './blockers.js'
 import type { TaskRunner } from './runner.js'
 
@@ -19,7 +19,7 @@ export function nextTickets(plan: TicketPlan, { title, tickets, leftOut }: NewTi
     }),
   )
   const keyOf = (key: string) => renamed.get(key) ?? key
-  const next = tickets.map((ticket) => ({ ...ticket, key: keyOf(ticket.key), blockedBy: ticket.blockedBy.map(keyOf) }))
+  const next = tickets.map((ticket) => ({ ...ticket, key: keyOf(ticket.key), blockedBy: ticket.blockedBy.map(keyOf), ...(ticket.needsRelease ? { needsRelease: ticket.needsRelease.map(keyOf) } : {}) }))
   // Your answer was about what the ticket said then.
   const isAsBefore = (key: string) => next.find((ticket) => ticket.key === key)?.text === plan.tickets.find((ticket) => ticket.key === key)?.text
   return { title, tickets: next, leftOut, waitsForNothing: (plan.waitsForNothing ?? []).filter(isAsBefore), at: new Date().toISOString() }
@@ -28,7 +28,8 @@ export function nextTickets(plan: TicketPlan, { title, tickets, leftOut }: NewTi
 /** Throws when the factory doesn't have the ticket's repository any more. */
 export function taskFor(plan: TicketPlan, { key, title, text, url, repo = plan.repo }: PlannedTicket, blockedBy: string[], { store, runner }: { store: TaskStore; runner: TaskRunner }): NewTask {
   const source = plan.source?.name ?? 'markdown'
-  return { source, dedupeKey: key, repo, title, text, url, workflow: runner.factoryFor(repo).name, blockedBy: blockedBy.filter((other) => store.byKey(other)?.state !== 'done') }
+  const missing = missingReleases(plan, key)
+  return { source, dedupeKey: key, repo, title, text, url, workflow: runner.factoryFor(repo).name, blockedBy: blockedBy.filter((other) => store.byKey(other)?.state !== 'done' || missing.includes(other)) }
 }
 
 /** Whether the tickets say something else than the plan. */
@@ -45,7 +46,7 @@ export function changesOf(plan: TicketPlan, store: TaskStore): PlanChanges | und
   const changed = next.tickets.flatMap((ticket) => {
     const old = before.get(ticket.key)
     if (!old) return []
-    const hasNewOrder = JSON.stringify(old.blockedBy) !== JSON.stringify(ticket.blockedBy)
+    const hasNewOrder = JSON.stringify([old.blockedBy, old.needsRelease]) !== JSON.stringify([ticket.blockedBy, ticket.needsRelease])
     if (!hasNewOrder && old.title === ticket.title && old.text === ticket.text && !old.dropped) return []
     return [{ ticket, hasNewOrder, hasStarted: started(ticket.key) }]
   })
@@ -79,13 +80,14 @@ export function takeOverChanges(id: number, { seen, by }: { seen: string; by: st
   // Throws when the factory doesn't have one of them any more, before anything is changed.
   for (const { repo = plan.repo } of changes.added) runner.factoryFor(repo)
 
+  const nextPlan = asPlan(plan, plan.next)
   // Until the plan itself is saved, these tasks don't start, and all of this can be done once more.
   for (const { ticket } of changes.changed) {
     const task = store.byKey(ticket.key)
     if (!task) continue
     const { title, text } = ticket
     if (hasStarted(task)) runner.changeTicket(task.id, { title, text })
-    else store.record(task.id, { title, text, ...lookAtBlockers(blockersOf(ticket).map((key) => ({ key, state: 'open' })), (key) => store.byKey(key)) })
+    else store.record(task.id, { title, text, ...lookAtBlockers(blockersOf(ticket).map((key) => ({ key, state: 'open' })), (key) => store.byKey(key), { missing: missingReleases(nextPlan, ticket.key), doneOutside: plan.doneOutside }) })
   }
   for (const { ticket, hasStarted: goesOn } of changes.dropped) {
     const task = store.byKey(ticket.key)
@@ -96,7 +98,7 @@ export function takeOverChanges(id: number, { seen, by }: { seen: string; by: st
   const gone = plan.tickets.filter(({ key, dropped }) => dropped && !plan.next!.tickets.some((ticket) => ticket.key === key))
   const now = asPlan(plan, { ...plan.next, tickets: [...plan.next.tickets, ...kept, ...gone] })
   const isNewTicket = new Set(changes.added.map(({ key }) => key))
-  const tasks = stepsOf(now, {}).flatMap(({ tickets }) => tickets).filter(({ key }) => isNewTicket.has(key)).map((ticket) => taskFor(plan, ticket, blockersOf(ticket), { store, runner }))
+  const tasks = stepsOf(now, {}).flatMap(({ tickets }) => tickets).filter(({ key }) => isNewTicket.has(key)).map((ticket) => taskFor(now, ticket, blockersOf(ticket), { store, runner }))
   const { title, tickets, leftOut, waitsForNothing } = now
   store.updatePlan(id, { title, tickets, leftOut, waitsForNothing, next: undefined }, { what: 'took over changes in its tickets', by }, tasks)
   runner.wake()
@@ -131,6 +133,48 @@ export function lostIn(plan: TicketPlan, store: TaskStore): LostBlocker[] {
   return [...found.values()]
 }
 
+/** What is merged, although tickets of this plan still wait for its release. */
+export function releasesIn(plan: TicketPlan, store: TaskStore): AwaitedRelease[] {
+  if (!plan.approved || plan.ended) return []
+  const found = new Map<string, AwaitedRelease>()
+  for (const { key } of plan.tickets) {
+    const task = store.byKey(key)
+    if (task?.state !== 'blocked') continue
+    for (const other of missingReleases(plan, key)) {
+      const blocker = store.byKey(other)
+      if (!task.blockedBy.includes(other) || !(blocker ? blocker.state === 'done' : plan.doneOutside?.includes(other))) continue
+      const awaited = found.get(other) ?? { key: other, title: blocker?.title ?? keyLabel(other), behind: [] }
+      found.set(other, { ...awaited, behind: [...awaited.behind, key] })
+    }
+  }
+  return [...found.values()]
+}
+
+/** You say that a release is out. That counts for every plan that asks for it now. */
+export function answerRelease(id: number, { blocker, version, by }: { blocker: string; version?: string; by: string }, { store, runner }: { store: TaskStore; runner: TaskRunner }): void {
+  const asks = (plan: TicketPlan) => releasesIn(plan, store).find(({ key }) => key === blocker)
+  const plan = store.plan(id)
+  if (!plan || !asks(plan)) throw new PlanRefusedError('Nothing waits for that release any more')
+  const said = version?.replace(/\s+/g, ' ').trim() || undefined
+  for (const one of store.plans()) {
+    const release = asks(one)
+    if (!release) continue
+    const now = { by, at: new Date().toISOString(), ...(said ? { version: said } : {}) }
+    store.updatePlan(one.id, { releases: { ...one.releases, [blocker]: now } }, { what: `has the release of "${release.title}"${said ? ` (${said})` : ''}, confirmed`, by })
+  }
+  runner.wake()
+}
+
+/** For the agents of a task: the releases that it waited for. */
+export function releasesFor(plan: TicketPlan | undefined, key: string, store: TaskStore): string[] {
+  const ticket = plan?.tickets.find((one) => one.key === key)
+  return (ticket?.needsRelease ?? []).flatMap((other) => {
+    const release = plan?.releases?.[other]
+    const task = store.byKey(other)
+    return release ? [`"${task?.title ?? keyLabel(other)}"${task ? ` in ${task.repo}` : ''}: ${release.version ?? 'no version was noted'}`] : []
+  })
+}
+
 /** Answers for everything behind a blocker that came to nothing: go on without it, or cancel it too. */
 export function answerLost(id: number, { blocker, answer, by }: { blocker: string; answer: 'go on' | 'cancel'; by: string }, { store, runner }: { store: TaskStore; runner: TaskRunner }): void {
   const plan = store.plan(id)
@@ -148,7 +192,7 @@ export function answerLost(id: number, { blocker, answer, by }: { blocker: strin
     for (const key of lost.direct) {
       const task = taskOf(key)
       const blockers = task.blockedBy.filter((other) => other !== blocker).map((other) => ({ key: other, state: 'open' as const }))
-      const change = lookAtBlockers(blockers, (other) => store.byKey(other))
+      const change = lookAtBlockers(blockers, (other) => store.byKey(other), { missing: missingReleases(plan, key), doneOutside: plan.doneOutside })
       // Another one can have come to nothing too. That is the next question.
       store.record(task.id, change.state === 'stuck' ? { ...change, state: 'blocked' } : change)
     }

@@ -1,5 +1,5 @@
 import { asksOf, isClear, PlanRefusedError, stepsOf, whyNotClear, type PlanEvent, type TicketPlan } from '../plan.js'
-import { changesOf, isInQuestion, lostIn, taskFor } from './plan-changes.js'
+import { changesOf, isInQuestion, lostIn, releasesIn, taskFor } from './plan-changes.js'
 import { checkOrder } from '../sources/order.js'
 import { isFinal, type Progress, type Task, type TaskStore } from '../store.js'
 import type { TaskRunner } from './runner.js'
@@ -123,7 +123,7 @@ export function planEvents(plan: TicketPlan, store: TaskStore): PlanEvent[] {
 /** What the source of a plan shows for it as a whole. */
 export function planProgress(plan: TicketPlan, store: TaskStore): Progress | undefined {
   if (plan.ended) return undefined
-  const asks = asksOf(plan, checkOrder(plan, store), lostIn(plan, store)) !== undefined
+  const asks = asksOf(plan, checkOrder(plan, store), { lost: lostIn(plan, store), releases: releasesIn(plan, store) }) !== undefined
   if (!plan.approved) return asks ? 'needs you' : undefined
   const tasks = plan.tickets.flatMap(({ key }) => store.byKey(key) ?? [])
   if (tasks.every(({ state }) => isFinal(state))) return tasks.some(({ state }) => state === 'done') ? 'done' : undefined

@@ -80,6 +80,8 @@ describe('approving a plan', () => {
     const { places, lines } = layOut(stepsOf(plan, {}), (key) => plan.tickets.find((ticket) => ticket.key === key)?.blockedBy ?? [])
     expect(new Set([...places.values()].map(({ x }) => x)).size).toBe(3)
     expect(lines.map(({ from, to }) => [from, to])).toEqual([[a, b], [b, c]])
+    const withRelease = layOut(stepsOf(plan, {}), (key) => plan.tickets.find((ticket) => ticket.key === key)?.blockedBy ?? [], (from, to) => from === a && to === c)
+    expect(withRelease.lines.map(({ from, to }) => [from, to])).toEqual([[a, b], [a, c], [b, c]])
   })
 
   it('leads a long line past the boxes between', () => {

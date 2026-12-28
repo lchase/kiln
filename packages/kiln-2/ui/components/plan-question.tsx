@@ -1,10 +1,11 @@
 import type { ReactNode } from 'react'
-import { CHANGED, isClear, LIMIT_REACHED, lostLabel, START_QUESTION, type TicketPlanDetails, type TicketPlanSummary } from '../../src/plan.js'
+import { CHANGED, isClear, LIMIT_REACHED, lostLabel, releaseLabel, START_QUESTION, type TicketPlanDetails, type TicketPlanSummary } from '../../src/plan.js'
 import { Loading } from '@/components/loading'
 import { PlanApprovalForm } from '@/components/plan-approval'
 import { LostForm, PlanChangesForm } from '@/components/plan-changes'
 import { PlanOrderForm, REFUSED_TITLE, UNCLEAR_TITLE } from '@/components/plan-order'
 import { PlanLimitForm } from '@/components/plan-run'
+import { PlanReleasesForm } from '@/components/plan-releases'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { usePlan } from '@/lib/api'
@@ -12,7 +13,7 @@ import { Link } from '@/lib/router'
 
 /** What a plan asks you now, one thing at a time, in the order of `asksOf`. */
 function questionOf(details: TicketPlanDetails, isInInbox: boolean): { title: string; form: ReactNode } | undefined {
-  const { plan, order, lost, changes } = details
+  const { plan, order, lost, changes, releases } = details
   if (plan.ended) return undefined
   if (!plan.approved) {
     if (!isClear(order)) return { title: plan.tickets.some(({ refused }) => refused) ? REFUSED_TITLE : UNCLEAR_TITLE, form: <PlanOrderForm details={details} /> }
@@ -20,7 +21,8 @@ function questionOf(details: TicketPlanDetails, isInInbox: boolean): { title: st
   }
   if (plan.paused?.why === 'limit') return { title: LIMIT_REACHED, form: <PlanLimitForm details={details} /> }
   if (lost[0]) return { title: lostLabel(lost[0]), form: <LostForm key={lost[0].key} details={details} lost={lost[0]} /> }
-  return changes && { title: CHANGED, form: <PlanChangesForm key={plan.next?.at} details={details} /> }
+  if (changes) return { title: CHANGED, form: <PlanChangesForm key={plan.next?.at} details={details} /> }
+  return releases.length > 0 ? { title: releaseLabel(releases), form: <PlanReleasesForm details={details} /> } : undefined
 }
 
 /** On the plan's own page. Nothing when it asks nothing. */
