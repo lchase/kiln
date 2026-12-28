@@ -40,7 +40,9 @@ export function PlanPrompt({ plan, prompt, unchanged }: { plan: TicketPlan; prom
         <FieldLabel htmlFor={`prompt-${plan.id}`}>For the Claude that writes your tickets</FieldLabel>
         <Textarea id={`prompt-${plan.id}`} readOnly value={prompt} className="max-h-60" aria-describedby={`prompt-${plan.id}-help`} />
         <FieldDescription id={`prompt-${plan.id}-help`}>
-          {plan.path ? (
+          {plan.source ? (
+            'Once the issues are changed, this page follows within about a minute.'
+          ) : plan.path ? (
             <>
               Once the files are changed, check again. Kiln reads them from <span className="font-mono wrap-anywhere">{plan.path}</span>.
             </>

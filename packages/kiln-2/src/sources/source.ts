@@ -9,6 +9,8 @@ export interface ReadyItem {
   url?: string
   /** When it was last changed. Without it, Kiln reads an item each time to find out. */
   changedAt?: string
+  /** It has parts, so Kiln reads it with `readPlan` and never builds it itself. */
+  isPlan?: boolean
 }
 
 /** Something that has to be done before an item can start. */
@@ -27,6 +29,23 @@ export interface SourceItem extends ReadyItem {
   blockedBy: Blocker[]
   /** Why Kiln must not work on it, for a reason only this source knows. Kiln shows it, and looks again later. */
   skip?: string
+}
+
+/** One part of an item that is a plan. */
+export interface SourcePart extends Omit<SourceItem, 'isPlan'> {
+  /** Like that of a blocker. */
+  state: Blocker['state']
+  /** The keys of the blockers that the source keeps as links. They are in `blockedBy` too. */
+  linked: string[]
+  /** What the text names as a blocker without saying which item that is. */
+  unplaced: string[]
+}
+
+/** An item whose parts are built, and not the item itself. */
+export interface SourcePlan extends ReadyItem {
+  repo: string
+  skip?: string
+  parts: SourcePart[]
 }
 
 export interface ReadyList {
@@ -63,6 +82,11 @@ export interface Source {
   read(key: string, signal: AbortSignal): Promise<SourceItem | undefined>
   /** What has to be done before this item, whether it is ready or not. */
   blockersOf(key: string, signal: AbortSignal): Promise<Blocker[]>
+  /** An item with its parts, also when it has none any more. Undefined when it is gone or not ready any more. Parts don't
+   * need to be ready themselves. `repositories` are the ones in the factory. Missing when the source has no such items. */
+  readPlan?(key: string, repositories: string[], signal: AbortSignal): Promise<SourcePlan | undefined>
+  /** The ready item that this one is a part of. */
+  parentOf?(key: string, signal: AbortSignal): Promise<string | undefined>
   /** Missing when it is turned off, or the source has no way to show it. */
   readonly report?: StatusReport
 }

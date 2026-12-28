@@ -1,7 +1,7 @@
-import { isClear, PlanRefusedError, stepsOf, whyNotClear, type PlanEvent, type TicketPlan } from '../plan.js'
-import { changesOf, isInQuestion } from './plan-changes.js'
+import { asksOf, isClear, PlanRefusedError, stepsOf, whyNotClear, type PlanEvent, type TicketPlan } from '../plan.js'
+import { changesOf, isInQuestion, lostIn, taskFor } from './plan-changes.js'
 import { checkOrder } from '../sources/order.js'
-import { isFinal, type Task, type TaskStore } from '../store.js'
+import { isFinal, type Progress, type Task, type TaskStore } from '../store.js'
 import type { TaskRunner } from './runner.js'
 
 /**
@@ -16,8 +16,6 @@ export function approvePlan(id: number, { seen, by, spendLimit }: { seen: string
   if (plan.updatedAt !== seen) throw new PlanRefusedError('The plan has changed since you looked at it. Look at it again')
   const order = checkOrder(plan, store)
   if (!isClear(order)) throw new PlanRefusedError(`${whyNotClear(order)}. Nothing has started`)
-  // Throws when the factory doesn't have the repository any more.
-  const workflow = runner.factoryFor(plan.repo).name
 
   const tasks: Record<string, Task> = {}
   for (const key of plan.tickets.flatMap((ticket) => [ticket.key, ...ticket.blockedBy])) {
@@ -29,15 +27,7 @@ export function approvePlan(id: number, { seen, by, spendLimit }: { seen: string
   const approved = store.approvePlan(
     id,
     { by, spendLimit },
-    inOrder.map(({ key, title, text, blockedBy }) => ({
-      source: 'markdown',
-      dedupeKey: key,
-      repo: plan.repo,
-      title,
-      text,
-      workflow,
-      blockedBy: blockedBy.filter((other) => tasks[other]?.state !== 'done'),
-    })),
+    inOrder.map((ticket) => taskFor(plan, ticket, ticket.blockedBy, { store, runner })),
   )
   runner.wake()
   return approved
@@ -128,4 +118,16 @@ export function planEvents(plan: TicketPlan, store: TaskStore): PlanEvent[] {
     })
   })
   return [...own, ...ofTasks].sort((a, b) => b.at.localeCompare(a.at))
+}
+
+/** What the source of a plan shows for it as a whole. */
+export function planProgress(plan: TicketPlan, store: TaskStore): Progress | undefined {
+  if (plan.ended) return undefined
+  const asks = asksOf(plan, checkOrder(plan, store), lostIn(plan, store)) !== undefined
+  if (!plan.approved) return asks ? 'needs you' : undefined
+  const tasks = plan.tickets.flatMap(({ key }) => store.byKey(key) ?? [])
+  if (tasks.every(({ state }) => isFinal(state))) return tasks.some(({ state }) => state === 'done') ? 'done' : undefined
+  const now = new Set(tasks.map(({ id }) => store.progressOf(id)))
+  if (asks || now.has('needs you')) return 'needs you'
+  return now.has('in review') && !now.has('started') ? 'in review' : 'started'
 }

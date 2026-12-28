@@ -384,7 +384,11 @@ export class TaskRunner {
   #reconsider(task: Task, plan: TicketPlan | undefined, { trouble, blockers, title = task.title, text = task.text }: BlockersNow): boolean {
     const change: TaskChange = trouble !== undefined ? { state: 'stuck', reason: trouble } : { title, text, ...lookAtBlockers(blockers ?? [], (key) => this.#store.byKey(key)) }
     // In a plan, one question is about all that waits for the same thing. See `lostIn`.
-    if (trouble === undefined && change.state === 'stuck' && plan && !plan.ended) change.state = 'blocked'
+    const isTaskLost = blockers?.some(({ key }) => {
+      const other = this.#store.byKey(key)
+      return other && isFinal(other.state) && other.state !== 'done'
+    })
+    if (isTaskLost && change.state === 'stuck' && plan && !plan.ended) change.state = 'blocked'
     const isSame = change.state === task.state && change.reason === task.reason && title === task.title && text === task.text
     if (!isSame) this.#store.record(task.id, change)
     return !isSame

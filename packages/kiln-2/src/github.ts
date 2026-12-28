@@ -206,7 +206,7 @@ async function findToken(): Promise<string | undefined> {
 const CAN_WRITE = new Set(['admin', 'write'])
 
 /** Whether this account may write to the repository. */
-export async function mayWrite(github: GitHubApi, repo: string, login: string, signal: AbortSignal): Promise<boolean> {
-  const answer = await orNone(github.ask<{ permission: string }>(`/repos/${repo}/collaborators/${encodeURIComponent(login)}/permission`, signal))
+export async function mayWrite(github: GitHubApi, repo: string, login: string, signal: AbortSignal, known?: Answers): Promise<boolean> {
+  const answer = await orNone(github.ask<{ permission: string }>(`/repos/${repo}/collaborators/${encodeURIComponent(login)}/permission`, signal, { known }))
   return CAN_WRITE.has(answer?.permission ?? 'none')
 }

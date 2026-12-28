@@ -1,6 +1,6 @@
 // What the server and the page both know about plans. Nothing here may need Node.js.
 
-import type { Task, TaskSummary, Usage } from './task.js'
+import type { Progress, Task, TaskSummary, Usage } from './task.js'
 
 /** Why you can't do this with a plan now, in words for you. */
 export class PlanRefusedError extends Error {
@@ -11,7 +11,7 @@ export class PlanRefusedError extends Error {
 export interface PlannedTicket {
   /** The key that its task will have. */
   key: string
-  /** The name of its file. */
+  /** The name of its file, or its issue such as `#12`. */
   file: string
   title: string
   text: string
@@ -19,6 +19,14 @@ export interface PlannedTicket {
   blockedBy: string[]
   /** What the ticket names as a blocker and Kiln can't place, in the ticket's own words, with the reason. */
   unplaced: { words: string; why: string }[]
+  /** Where you can look at it. */
+  url?: string
+  /** Only when it isn't the plan's. */
+  repo?: string
+  /** The blockers that its source keeps as links, next to those in the text. */
+  linked?: string[]
+  /** Why Kiln must not build it. The plan can't start with it. */
+  refused?: string
   /** Its file is gone, but work on it had begun and goes on. */
   dropped?: true
 }
@@ -28,7 +36,11 @@ export interface NewTicketPlan {
   repo: string
   title: string
   tickets: PlannedTicket[]
-  /** Files that aren't tickets, such as the spec. */
+  /** Where it was handed over, when Kiln follows it there by itself. `isGone` when it was closed or taken back since. */
+  source?: { name: string; key: string; url?: string; isGone?: boolean }
+  /** What the source shows for the plan as a whole. */
+  shown?: Progress
+  /** Files that aren't tickets, such as the spec, or sub-issues that are closed. */
   leftOut: string[]
   /** Where the folder is on this computer, to read it again. The browser doesn't tell. */
   path?: string
@@ -58,6 +70,9 @@ export interface NewTicketPlan {
 export interface NextTickets extends Pick<NewTicketPlan, 'title' | 'tickets' | 'leftOut' | 'waitsForNothing'> {
   at: string
 }
+
+/** What one of its tickets is. */
+export const ticketWord = ({ source }: NewTicketPlan): 'issue' | 'file' => (source ? 'issue' : 'file')
 
 /** The plan as it would be with these tickets. */
 export const asPlan = (plan: TicketPlan, { title, tickets, leftOut, waitsForNothing }: Pick<NewTicketPlan, 'title' | 'tickets' | 'leftOut' | 'waitsForNothing'>): TicketPlan => ({ ...plan, title, tickets, leftOut, waitsForNothing })
@@ -200,7 +215,7 @@ export function whyNotReady(plan: NewTicketPlan): string | undefined {
 
 /** The tickets that an agent can still be asked about. One that is a task already is checked there. */
 export const uncheckedIn = ({ tickets, checks = {} }: NewTicketPlan, tasks: PlanTasks): PlannedTicket[] =>
-  tickets.filter(({ key }) => !tasks[key] && (checks[key] === undefined || checks[key].state === 'failed'))
+  tickets.filter(({ key, refused }) => !refused && !tasks[key] && (checks[key] === undefined || checks[key].state === 'failed'))
 
 /** For the Claude that writes your tickets. */
 export function readyPrompt(plan: TicketPlan): string {
@@ -209,7 +224,7 @@ export function readyPrompt(plan: TicketPlan): string {
 
 ${points.join('\n')}
 
-Add what is missing to each file. Ask me about anything that you can't know. Don't change the names or titles of the files, or the "Blocked by" lines.`
+Add what is missing to each ${ticketWord(plan)}. Ask me about anything that you can't know. Don't change the ${plan.source ? 'titles of the issues' : 'names or titles of the files'}, or what they are blocked by.`
 }
 export const LIMIT_REACHED = 'This plan reached its spending limit'
 export const CHANGED = 'The tickets of this plan have changed'
@@ -222,13 +237,13 @@ export function whyNotClear({ unclear, loops }: PlanOrder): string | undefined {
 }
 
 /** For the Claude that writes your tickets. */
-export function orderPrompt({ title, repo, path }: TicketPlan, { unclear, loops }: PlanOrder): string {
+export function orderPrompt({ title, repo, path, source }: TicketPlan, { unclear, loops }: PlanOrder): string {
   const points = [...unclear.map(({ file, why }) => `- ${file}: ${why.join('. ')}.`), ...loops.map((loop) => `- ${loop}`)]
   return `The tickets for "${title}" in ${repo} don't make clear in which order they must be built${path ? `. They are in ${path}` : ''}:
 
 ${points.join('\n')}
 
-For each of these tickets, work out which other tickets must be merged before it can start. Write that into its file as one line, such as "**Blocked by:** 01, 02" with the numbers of those files, or "**Blocked by:** None" if it can start at once. Tickets must not wait for each other. Change nothing else.`
+For each of these tickets, work out which other tickets must be merged before it can start. ${source ? 'Set it with GitHub\'s own "Blocked by" link, or write it into the issue as one line, such as "**Blocked by:** #12, #13". Write' : 'Write that into its file as one line, such as "**Blocked by:** 01, 02" with the numbers of those files, or'} "**Blocked by:** None" if it can start at once. Tickets must not wait for each other. Change nothing else.`
 }
 
 /** What can run at the same time. The first step can start at once, and every other one waits for something in the one before. */

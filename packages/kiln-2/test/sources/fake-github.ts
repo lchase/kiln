@@ -19,6 +19,8 @@ export interface FakeIssue {
   updatedAt?: string
   /** GitHub's own links, as `owner/repo#12`. */
   blockedBy?: string[]
+  /** Its sub-issues, as `owner/repo#12`. */
+  parts?: string[]
 }
 
 export interface FakeCheck {
@@ -105,7 +107,8 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
     url: '',
     close: () => new Promise<void>((resolve) => void server.close(() => resolve())),
   }
-  const toJson = (repo: string, { number, title, body, labels = ['ready'], state = 'open', author = 'lawrence', isPullRequest, updatedAt, stateReason }: FakeIssue) => ({
+  const toJson = (repo: string, { number, title, body, labels = ['ready'], state = 'open', author = 'lawrence', isPullRequest, updatedAt, stateReason, parts = [] }: FakeIssue) => ({
+    sub_issues_summary: { total: parts.length },
     number,
     title: title ?? `Issue ${number}`,
     body: body ?? null,
@@ -182,6 +185,11 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
       return matching.reverse().slice((Number(page) - 1) * Number(size), Number(page) * Number(size))
     }
     if (more === 'dependencies') return issues.find(({ number }) => number === Number(id))?.blockedBy?.map(find) ?? []
+    if (more === 'sub_issues') return issues.find(({ number }) => number === Number(id))?.parts?.map(find) ?? []
+    if (more === 'parent') {
+      const [parent] = Object.entries(github.repos).flatMap(([other, all]) => all.filter(({ parts }) => parts?.includes(`${repo}#${id}`)).map(({ number }) => `${other}#${number}`))
+      return parent && find(parent)
+    }
     return find(`${repo}#${id}`)
   }
 

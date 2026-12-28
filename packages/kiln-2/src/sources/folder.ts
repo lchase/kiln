@@ -1,7 +1,6 @@
 import { isRead, isTicketFolder, type AddedPlan, type FolderFile, type NewTicketPlan, type PlannedTicket, type TicketPlan } from '../plan.js'
 import { keyLabel, type Task, type TaskStore } from '../store.js'
-import { isNew, nextTickets } from '../run/plan-changes.js'
-import { checkOrder } from './order.js'
+import { savePlan } from './save-plan.js'
 import { blockersInFile, FileRefusedError, matches, namesBlockers, partsOf, readIssueFile, titleOf } from './markdown.js'
 
 export interface TicketFolder {
@@ -19,41 +18,8 @@ export interface TicketFolder {
 export function addTicketFolder(repo: string, folder: TicketFolder, store: TaskStore, id?: number): AddedPlan {
   // Without secrets, as Kiln saves it. Otherwise it could never equal what is saved.
   const plan = store.cleanAll(readTicketFolder(repo, folder, store.list()))
-  const before = findPlan(plan, store.plans(), id)
-  const answer = (saved: TicketPlan, result: AddedPlan['result']): AddedPlan => ({ plan: saved, order: checkOrder(saved, store), result })
-  const where = folder.path ? { path: folder.path } : {}
-  if (!before) return answer(store.addPlan({ ...plan, ...where }), 'added')
-
-  const { repo: _, title, tickets, leftOut, path, waitsForNothing = [], checks = {} } = before
-  if (before.approved) return answer(...changeRunning(before, plan, folder, store))
-  const isSame = JSON.stringify([title, tickets, leftOut]) === JSON.stringify([plan.title, plan.tickets, plan.leftOut])
-  if (isSame && (!folder.path || folder.path === path)) return answer(before, 'already added')
-  // Your answer was about what the ticket said then.
-  const kept = waitsForNothing.filter((key) => textOf(plan, key) === textOf(before, key))
-  // What an agent said also depends on what comes first.
-  const heldChecks = Object.fromEntries(Object.entries(checks).filter(([key]) => wholeOf(plan, key) === wholeOf(before, key)))
-  return answer(store.changePlan(before.id, { ...plan, ...(path ? { path } : {}), ...where, waitsForNothing: kept, checks: heldChecks, ...(isSame ? { later: before.later } : {}) }), isSame ? 'already added' : 'changed')
+  return savePlan({ ...plan, ...(folder.path ? { path: folder.path } : {}) }, findPlan(plan, store.plans(), id), store)
 }
-
-/** A plan that you approved keeps its tickets, and holds what the files say now until you agree. */
-function changeRunning(before: TicketPlan, plan: NewTicketPlan, folder: TicketFolder, store: TaskStore): [TicketPlan, AddedPlan['result']] {
-  const { id: _, createdAt: __, updatedAt: ___, ...content } = before
-  const next = nextTickets(before, plan)
-  const isChanged = isNew(before, next)
-  if (isChanged && before.ended) throw new FileRefusedError(`Plan ${before.id} (${before.title}) was ended. Remove it first, or put new tickets into another folder`)
-  const isKnown = isChanged ? before.next !== undefined && JSON.stringify(before.next.tickets) === JSON.stringify(next.tickets) : before.next === undefined
-  const path = folder.path ?? before.path
-  // No task depends on these, so there is nothing to ask.
-  const { title, leftOut } = plan
-  if (isKnown && JSON.stringify([path, title, leftOut]) === JSON.stringify([before.path, before.title, before.leftOut])) return [before, 'already added']
-  const saved = store.changePlan(before.id, { ...content, path, title, leftOut, ...(isKnown ? {} : { next: isChanged ? next : undefined }) })
-  return [saved, isKnown ? 'already added' : 'changed']
-}
-
-const textOf = ({ tickets }: NewTicketPlan, key: string) => tickets.find((ticket) => ticket.key === key)?.text
-
-/** A ticket with what comes right before it. */
-const wholeOf = (plan: NewTicketPlan, key: string) => JSON.stringify([textOf(plan, key), plan.tickets.find((ticket) => ticket.key === key)?.blockedBy.map((other) => [other, textOf(plan, other)])])
 
 /** A ticket is only ever in one plan. Its key has the repository, the file's name and the title in it. */
 function findPlan({ tickets }: NewTicketPlan, plans: TicketPlan[], id?: number): TicketPlan | undefined {

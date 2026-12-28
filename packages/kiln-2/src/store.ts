@@ -220,10 +220,11 @@ export class TaskStore {
     return row && toTask(row)
   }
 
-  /** How many tasks a source has added since then. */
+  /** When a source added its tasks since then, without those of plans, which you started. */
   whenAdded(source: string, since: Date): string[] {
-    const rows = this.db.prepare('SELECT created_at FROM tasks WHERE source = ? AND created_at > ? ORDER BY created_at').all(source, since.toISOString())
-    return rows.map(({ created_at: at }) => String(at))
+    const planned = new Set(this.plans().flatMap(({ approved, tickets }) => (approved ? tickets.map(({ key }) => key) : [])))
+    const rows = this.db.prepare('SELECT created_at, dedupe_key FROM tasks WHERE source = ? AND created_at > ? ORDER BY created_at').all(source, since.toISOString())
+    return rows.filter(({ dedupe_key: key }) => !planned.has(String(key))).map(({ created_at: at }) => String(at))
   }
 
   /** The text without secrets, for what is kept outside the database. */
@@ -252,6 +253,10 @@ export class TaskStore {
       .prepare(`SELECT id, dedupe_key, ${PROGRESS_NOW} AS progress FROM tasks WHERE source = ? AND progress_sent <> ${PROGRESS_NOW} ORDER BY id`)
       .all(source)
       .map((row) => ({ id: row.id as number, dedupeKey: row.dedupe_key as string, progress: (row.progress as Progress | '') || undefined }))
+  }
+
+  progressOf(id: number): Progress | undefined {
+    return (this.db.prepare(`SELECT ${PROGRESS_NOW} AS progress FROM tasks WHERE id = ?`).get(id)?.progress as Progress | '' | undefined) || undefined
   }
 
   progressSent(id: number, progress: Progress | undefined): void {
@@ -385,6 +390,16 @@ export class TaskStore {
       const data = this.redactor.json({ ...content, checks: { ...content.checks, [key]: check } })
       this.db.prepare('UPDATE ticket_plans SET data = ? WHERE id = ?').run(JSON.stringify(data), id)
       return true
+    })
+  }
+
+  /** Changes what you don't approve with a plan, so its `updatedAt` stays. */
+  notePlan(id: number, note: Pick<NewTicketPlan, 'source' | 'shown'>): void {
+    this.transaction(() => {
+      const plan = this.plan(id)
+      if (!plan) return
+      const { id: _, createdAt: __, updatedAt: ___, ...content } = plan
+      this.db.prepare('UPDATE ticket_plans SET data = ? WHERE id = ?').run(JSON.stringify(this.redactor.json({ ...content, ...note })), id)
     })
   }
 
