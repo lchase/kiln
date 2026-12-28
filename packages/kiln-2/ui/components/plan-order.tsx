@@ -1,10 +1,11 @@
 import { useState } from 'react'
-import { isClear, orderPrompt, START_QUESTION, type TicketPlanDetails, type TicketPlanSummary } from '../../src/plan.js'
+import { isClear, LIMIT_REACHED, orderPrompt, START_QUESTION, type TicketPlanDetails, type TicketPlanSummary } from '../../src/plan.js'
 import { Loading } from '@/components/loading'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { PlanApprovalForm } from '@/components/plan-approval'
+import { PlanLimitForm } from '@/components/plan-run'
 import { PlanPrompt } from '@/components/plan-prompt'
 import { usePlan, waitsForNothing } from '@/lib/api'
 import { Link } from '@/lib/router'
@@ -76,11 +77,12 @@ export function PlanToAnswer({ summary: { id, title } }: { summary: TicketPlanSu
       <Loading />
     )
   }
-  const isAnswered = data.plan.approved !== undefined || (isClear(data.order) && data.plan.later)
+  const isOverLimit = data.plan.paused?.why === 'limit'
+  const isAnswered = (data.plan.approved !== undefined && !isOverLimit) || (isClear(data.order) && data.plan.later)
   return (
     <Card className="min-w-0">
       <CardHeader>
-        <CardTitle className="text-base leading-snug wrap-anywhere">{isAnswered ? 'This no longer needs you' : isClear(data.order) ? START_QUESTION : UNCLEAR_TITLE}</CardTitle>
+        <CardTitle className="text-base leading-snug wrap-anywhere">{isAnswered ? 'This no longer needs you' : isOverLimit ? LIMIT_REACHED : isClear(data.order) ? START_QUESTION : UNCLEAR_TITLE}</CardTitle>
         <CardDescription>
           <Link href={`/plans/${id}`} className="underline underline-offset-4">
             {title}
@@ -88,8 +90,10 @@ export function PlanToAnswer({ summary: { id, title } }: { summary: TicketPlanSu
         </CardDescription>
       </CardHeader>
       <CardContent>
-        {data.plan.approved ? (
-          <p className="text-sm">{data.plan.approved.by} approved this plan.</p>
+        {isOverLimit ? (
+          <PlanLimitForm details={data} />
+        ) : data.plan.approved ? (
+          <p className="text-sm">This plan goes on. Its page shows how far it is.</p>
         ) : isAnswered ? (
           <p className="text-sm">You left this plan for later. You can still approve it on its page.</p>
         ) : isClear(data.order) ? (

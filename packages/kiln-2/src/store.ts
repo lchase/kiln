@@ -1,8 +1,8 @@
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
-import type { NewTicketPlan, TicketCheck, TicketPlan } from './plan.js'
+import type { NewTicketPlan, PlanLogEntry, TicketCheck, TicketPlan } from './plan.js'
 import type { Redactor } from './redact.js'
 import { turnOf } from './open-pull-request.js'
-import { isFinal, type HistoryEntry, type HistoryEvent, type NewTask, type PlanLimits, type Progress, type CurrentCheck, type Task, type TaskEvent, type TaskState, type TaskSummary } from './task.js'
+import { isFinal, type HistoryEntry, type HistoryEvent, type NewTask, type PlanLimits, type Progress, type CurrentCheck, type Task, type TaskEvent, type TaskState, type TaskSummary, type Usage } from './task.js'
 
 export * from './task.js'
 
@@ -325,9 +325,6 @@ export class TaskStore {
          ORDER BY EXISTS (SELECT 1 FROM history WHERE task_id = started.task_id AND visit = started.visit AND type <> 'visit.started'), position DESC LIMIT 1`,
       )
       .get(task.id)
-    const cost = this.db
-      .prepare("SELECT SUM(data ->> '$.usage.tokens') AS tokens, SUM(data ->> '$.usage.usd') AS usd FROM history WHERE task_id = ?")
-      .get(task.id)
     const currentCheck = this.checking.get(task.id)
     const turn = turnOf({ ...task, text }, task.pullRequest ? this.history(task.id) : [])
     return {
@@ -335,7 +332,7 @@ export class TaskStore {
       ...(turn ? { turn } : {}),
       ...(currentCheck ? { currentCheck } : {}),
       ...(last ? { visit: last.visit as string } : {}),
-      usage: { tokens: Number(cost?.tokens ?? 0), ...(cost?.usd != null ? { usd: cost.usd as number } : {}) },
+      usage: this.usageOf(task.id),
     }
   }
 
@@ -391,15 +388,42 @@ export class TaskStore {
     })
   }
 
+  /** Changes how a plan runs, and notes that in its log. */
+  updatePlan(id: number, change: Partial<Pick<NewTicketPlan, 'paused' | 'ended' | 'spendLimit'>>, entry: Omit<PlanLogEntry, 'at'>): TicketPlan {
+    const changed = this.transaction(() => {
+      const plan = this.plan(id)
+      if (!plan) throw new Error(`no plan ${id}`)
+      const { id: _, createdAt: __, updatedAt: ___, ...content } = plan
+      return this.changePlan(id, { ...content, ...change, log: [...(plan.log ?? []), { at: new Date().toISOString(), ...entry }] })
+    })
+    this.changed()
+    return changed
+  }
+
+  /** What a plan has cost so far: its tasks, and the check of its tickets. */
+  planUsage({ tickets, checks = {} }: TicketPlan): Usage {
+    const usages = [
+      ...tickets.flatMap(({ key }) => this.byKey(key) ?? []).map(({ id }) => this.usageOf(id)),
+      ...Object.values(checks).flatMap((check) => ('usage' in check && check.usage ? [check.usage] : [])),
+    ]
+    return usages.reduce<Usage>((sum, { tokens, usd }) => ({ tokens: sum.tokens + tokens, ...(usd === undefined && sum.usd === undefined ? {} : { usd: (sum.usd ?? 0) + (usd ?? 0) }) }), { tokens: 0 })
+  }
+
+  private usageOf(taskId: number): Usage {
+    const cost = this.db.prepare("SELECT SUM(data ->> '$.usage.tokens') AS tokens, SUM(data ->> '$.usage.usd') AS usd FROM history WHERE task_id = ?").get(taskId)
+    return { tokens: Number(cost?.tokens ?? 0), ...(cost?.usd != null ? { usd: cost.usd as number } : {}) }
+  }
+
   /** Saves that the plan may start, together with its tasks. One that Kiln already has stays as it is. */
-  approvePlan(id: number, by: string, tasks: NewTask[]): TicketPlan {
+  approvePlan(id: number, { by, spendLimit }: { by: string; spendLimit?: number }, tasks: NewTask[]): TicketPlan {
     const approved = this.transaction(() => {
       const plan = this.plan(id)
       if (!plan) throw new Error(`no plan ${id}`)
       for (const task of tasks) this.insert(task)
       const { id: _, createdAt: __, updatedAt: ___, later: ____, checks, ...content } = plan
+      const at = new Date().toISOString()
       const done = Object.entries(checks ?? {}).filter(([, { state }]) => state === 'done')
-      return this.changePlan(id, { ...content, checks: Object.fromEntries(done), approved: { by, at: new Date().toISOString() } })
+      return this.changePlan(id, { ...content, checks: Object.fromEntries(done), approved: { by, at }, spendLimit, log: [{ at, by, what: 'was approved' }] })
     })
     this.changed()
     return approved

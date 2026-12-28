@@ -20,6 +20,7 @@ import { runChecks, type ChecksOptions } from './checks.js'
 import { judge, runsTests, type OldCode } from './new-tests.js'
 import { isWork, nextStep, nextSteps, stagesInOrder, type CheckStep, type NextStep, type SyncStep, type WorkStep } from './next.js'
 import { TicketChecker, ticketStage } from './ticket-check.js'
+import { endsWith, planOf, whyHeld } from './plans.js'
 import { questionsIn, stagePrompt } from './prompt.js'
 import { Follower, idsOf, pullNumber, whatIsLeft } from './follow.js'
 import { answersOf, wrongAnswers } from './comments.js'
@@ -325,6 +326,8 @@ export class TaskRunner {
    */
   wake(): void {
     if (this.#closed) return
+    const plans = this.#store.plans()
+    this.#endWithPlans(plans)
     for (const task of this.#store.inState('blocked')) this.#reconsider(task, { blockers: task.blockedBy.map((key) => ({ key, state: 'open' })) })
     // Tasks that were running when Kiln stopped come first, and already have their place.
     for (const task of this.#store.inState('running')) if (!this.#active.has(task.id)) this.#begin(task)
@@ -333,14 +336,29 @@ export class TaskRunner {
     if (this.#setup.length > 0) return
     // Then tasks that already did some work, such as one whose approval was just answered.
     const isPaused = this.planLimits().pause !== undefined
-    // While a limit is used up, only what needs no agent goes on, such as opening the pull request that you approved.
-    const queued = this.#store.inState('queued').filter((task) => !isPaused || (task.factoryVersion !== undefined && !this.#stepsFor(task).some(({ type }) => type === 'start')))
+    // While a limit is used up or its plan is paused, only what needs no agent goes on, such as opening the pull request that you approved.
+    const held = new Set(plans.filter((plan) => plan.approved && whyHeld(plan, this.#store) !== undefined).flatMap(({ tickets }) => tickets.map(({ key }) => key)))
+    const queued = this.#store.inState('queued').filter((task) => (!isPaused && !held.has(task.dedupeKey)) || (task.factoryVersion !== undefined && !this.#stepsFor(task).some(({ type }) => type === 'start')))
     for (const task of [...queued.filter((t) => t.factoryVersion), ...queued.filter((t) => !t.factoryVersion)]) {
       if (this.#active.size + this.#tickets.size >= this.#limit) break
       if (!this.#active.has(task.id)) this.#begin(task)
     }
     // Reading tickets for a plan that hasn't started comes last.
     this.#tickets.wake(isPaused ? 0 : this.#limit - this.#active.size - this.#tickets.size)
+  }
+
+  /** Cancels what is left of the plans that you ended. Done here, so that a stop halfway leaves nothing behind. */
+  #endWithPlans(plans: TicketPlan[]): void {
+    for (const plan of plans.filter(({ ended }) => ended)) {
+      for (const { id } of endsWith(plan, this.#store)) {
+        const active = this.#active.get(id)
+        if (!active) this.#store.record(id, CANCELLED)
+        else {
+          active.end = CANCELLED
+          active.cancel.abort()
+        }
+      }
+    }
   }
 
   /** Whether an agent can check a ticket of this repository before its task starts. */
@@ -753,7 +771,9 @@ export class TaskRunner {
       const { pause } = this.planLimits()
       const wanted = steps.filter(isWork).filter(({ visit }) => !going.has(visit))
       // Another agent would only run into the same limit. One that was already at work is followed to its end.
-      const fresh = pause ? wanted.filter(({ type }) => type === 'running') : wanted
+      const plan = planOf(task, this.#store.plans())
+      const hold = pause ? pausedReason(pause) : plan && whyHeld(plan, this.#store)
+      const fresh = hold ? wanted.filter(({ type }) => type === 'running') : wanted
       if (fresh.length > 0) {
         for (const [step, runId] of this.#saveStart(task, worktree, history, fresh)) {
           const visit = this.#visit(task, factory, step, runId, history, { taskDir, worktree }, signal)
@@ -778,8 +798,8 @@ export class TaskRunner {
         return
       }
       if (errors.length > 0) throw errors[0]
-      if (pause && wanted.length > 0) {
-        this.#store.record(id, { state: 'queued', reason: pausedReason(pause) })
+      if (hold && wanted.length > 0) {
+        this.#store.record(id, { state: 'queued', reason: hold })
         return
       }
       await this.#settle(task, workflow, history, steps, signal)

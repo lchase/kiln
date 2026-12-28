@@ -1,8 +1,11 @@
 import { openBlockers, type PlanStep, type TicketPlanDetails } from '../../src/plan.js'
 import { keyLabel } from '../../src/task.js'
 import { layOut, NODE, stepLabel } from '@/lib/plan-graph'
-import { stateLabel } from '@/lib/task-view'
+import { stateLabel, stateTone, type Tone } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
+
+/** A normal state has no color. */
+const COLORS: Partial<Record<Tone, string>> = { human: 'text-human', live: 'text-live', destructive: 'text-destructive' }
 
 /** Draws what runs side by side and what waits. The list of tickets says the same in words, so a screen reader skips the boxes. */
 export function PlanGraph({ details: { plan, tasks }, steps }: { details: TicketPlanDetails; steps: PlanStep[] }) {
@@ -31,7 +34,7 @@ export function PlanGraph({ details: { plan, tasks }, steps }: { details: Ticket
           return (
             <div key={key} className={cn('absolute flex flex-col justify-center rounded-md border bg-card px-3 text-sm', !isInside && 'border-dashed')} style={{ left: x, top: y, ...NODE }}>
               <span className={cn('font-medium', note ? 'truncate' : 'line-clamp-2')}>{tickets.get(key)?.title ?? task?.title ?? keyLabel(key)}</span>
-              {note && <span className="truncate text-xs text-muted-foreground">{note}</span>}
+              {note && <span className={cn('truncate text-xs', (task && COLORS[stateTone(task.state)]) ?? 'text-muted-foreground')}>{note}</span>}
             </div>
           )
         })}

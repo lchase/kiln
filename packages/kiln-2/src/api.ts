@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Ajv2020, type JSONSchemaType } from 'ajv/dist/2020.js'
 import { ApprovalClosedError, ReasonNeededError, RetryRefusedError, WrongReplyError, type TaskRunner } from './run/runner.js'
 import { waitsFor } from './run/blockers.js'
-import { approvePlan } from './run/plans.js'
+import { approvePlan, endPlan, limitPlan, pausePlan, planEvents, resumePlan } from './run/plans.js'
 import { asksOf, PlanRefusedError, type FolderFile, type NewTicketPlan, type TicketPlan, type TicketPlanDetails, type TicketPlanSummary } from './plan.js'
 import { addTicketFolder } from './sources/folder.js'
 import { checkOrder } from './sources/order.js'
@@ -361,7 +361,7 @@ async function handlePlans(req: IncomingMessage, id: string | undefined, action:
     if (req.method === 'POST') return addPlan(await readJson(req, MAX_FOLDER_BYTES), store, runner)
     const plans = store.plans().map((plan): TicketPlanSummary => {
       const { id, repo, title, createdAt, updatedAt, tickets } = plan
-      return { id, repo, title, createdAt, updatedAt, tickets: tickets.length, isApproved: plan.approved !== undefined, asks: asksOf(plan, checkOrder(plan, store)) }
+      return { id, repo, title, createdAt, updatedAt, tickets: tickets.length, isApproved: plan.approved !== undefined, isPaused: plan.paused !== undefined, isEnded: plan.ended !== undefined, taskIds: plan.approved ? plan.tickets.flatMap(({ key }) => store.byKey(key)?.id ?? []) : [], asks: asksOf(plan, checkOrder(plan, store)) }
     })
     return { status: 200, body: { plans } }
   }
@@ -396,6 +396,22 @@ async function handlePlans(req: IncomingMessage, id: string | undefined, action:
     if (plan.approved) return error(409, `${plan.approved.by} already approved this plan`)
     return { status: 200, body: planDetails(store.changePlan(plan.id, { ...contentOf(plan), later: true }), store, runner) }
   }
+  if ((action === 'pause' || action === 'go-on' || action === 'end' || action === 'limit') && req.method === 'POST') {
+    const body = await readJson(req)
+    if (body instanceof BadBody) return body.answer
+    try {
+      if (action === 'limit') {
+        const { usd } = (body ?? {}) as { usd?: unknown }
+        if (usd !== null && !isLimit(usd)) return error(400, LIMIT_HELP)
+        limitPlan(plan.id, usd ?? undefined, user, store)
+      } else ({ pause: pausePlan, 'go-on': resumePlan, end: endPlan })[action](plan.id, user, store)
+      runner?.wake()
+      return { status: 200, body: planDetails(store.plan(plan.id) ?? plan, store, runner) }
+    } catch (err) {
+      if (err instanceof PlanRefusedError) return error(409, err.message)
+      throw err
+    }
+  }
   if (action === 'check-tickets' && req.method === 'POST') {
     if (!runner) return error(409, NOT_SET_UP)
     try {
@@ -408,11 +424,12 @@ async function handlePlans(req: IncomingMessage, id: string | undefined, action:
   if (action === 'approve' && req.method === 'POST') {
     const body = await readJson(req)
     if (body instanceof BadBody) return body.answer
-    const { seen } = (body ?? {}) as { seen?: unknown }
+    const { seen, spendLimit } = (body ?? {}) as { seen?: unknown; spendLimit?: unknown }
+    if (spendLimit !== undefined && !isLimit(spendLimit)) return error(400, LIMIT_HELP)
     if (typeof seen !== 'string') return error(400, 'Say in "seen" which version of the plan you approve: its "updatedAt"')
     if (!runner) return error(409, NOT_SET_UP)
     try {
-      return { status: 200, body: planDetails(approvePlan(plan.id, { seen, by: user }, { store, runner }), store, runner) }
+      return { status: 200, body: planDetails(approvePlan(plan.id, { seen, by: user, spendLimit }, { store, runner }), store, runner) }
     } catch (err) {
       return error(err instanceof PlanRefusedError ? 409 : 422, err instanceof Error ? err.message : String(err))
     }
@@ -426,16 +443,21 @@ async function handlePlans(req: IncomingMessage, id: string | undefined, action:
   return error(404, 'Not found')
 }
 
+const isLimit = (usd: unknown): usd is number => typeof usd === 'number' && Number.isFinite(usd) && usd > 0
+const LIMIT_HELP = 'A spending limit is a number of dollars above 0'
+
 const contentOf = ({ id: _, createdAt: __, updatedAt: ___, ...content }: TicketPlan): NewTicketPlan => content
 
 function planDetails(plan: TicketPlan, store: TaskStore, runner: TaskRunner | undefined): TicketPlanDetails {
   const tasks: TicketPlanDetails['tasks'] = {}
   for (const key of new Set(plan.tickets.flatMap((ticket) => [ticket.key, ...ticket.blockedBy]))) {
     const task = store.byKey(key)
-    if (task) tasks[key] = { id: task.id, title: task.title, state: task.state }
+    if (!task) continue
+    const { id, title, state, reason, pullRequest, turn } = store.summary(task)
+    tasks[key] = { id, title, state, reason, pullRequest, turn }
   }
   const said = Object.fromEntries(plan.tickets.map(({ key, text }) => [key, blockersInFile(text)]))
-  return { plan, order: checkOrder(plan, store), tasks, said, atOnce: runner?.tasksAtOnce, canCheck: runner?.canCheckTickets(plan.repo) ?? false }
+  return { plan, order: checkOrder(plan, store), tasks, said, atOnce: runner?.tasksAtOnce, usage: store.planUsage(plan), events: plan.approved ? planEvents(plan, store) : [], canCheck: runner?.canCheckTickets(plan.repo) ?? false }
 }
 
 function addPlan(body: unknown, store: TaskStore, runner: TaskRunner | undefined): ApiAnswer {

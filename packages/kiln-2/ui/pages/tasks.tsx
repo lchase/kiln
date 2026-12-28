@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { CheckIcon, GitPullRequestIcon, InboxIcon, ListTreeIcon, LoaderCircleIcon, PlusIcon, TicketIcon, type LucideIcon } from 'lucide-react'
 import type { TicketPlanSummary } from '../../src/plan.js'
-import type { PlanWindow, SourceStatus, StageSummary, TaskState, TaskSummary } from '../../src/task.js'
+import { isFinal, type PlanWindow, type SourceStatus, type StageSummary, type TaskState, type TaskSummary } from '../../src/task.js'
 import { PageHeader } from '@/components/page-header'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -10,7 +10,7 @@ import { Progress } from '@/components/ui/progress'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useFactory, useNow } from '@/lib/api'
 import { Link } from '@/lib/router'
-import { ACTORS, asksLabel, costLabel, groupTasks, issueLabel, limitLabel, pullRequestLabel, currentCheckLabel, stateTone, taskLabel, ticketCount, totals, visitLabel, waitLabel, whenLabel, windowLabel, workerOf } from '@/lib/task-view'
+import { ACTORS, asksLabel, costLabel, groupTasks, progressLabel, issueLabel, limitLabel, pullRequestLabel, currentCheckLabel, stateTone, taskLabel, ticketCount, totals, visitLabel, waitLabel, whenLabel, windowLabel, workerOf } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
 
 const newTask = (
@@ -22,7 +22,11 @@ const newTask = (
 )
 
 export function TasksPage({ tasks, sources, plans = [], windows = [] }: { tasks: TaskSummary[]; sources: SourceStatus[]; plans?: TicketPlanSummary[]; windows?: PlanWindow[] }) {
-  const groups = groupTasks(tasks)
+  const active = plans.filter(({ isApproved, isEnded, taskIds }) => isApproved && !isEnded && tasks.some(({ id, state }) => taskIds.includes(id) && !isFinal(state)))
+  // They show with their plan. What needs you is in that group too, as it may not wait until you look there.
+  const inPlans = new Set(active.flatMap(({ taskIds }) => taskIds))
+  const { needsYou, ...others } = groupTasks(tasks)
+  const groups = { needsYou, running: others.running.filter(({ id }) => !inPlans.has(id)), finished: others.finished.filter(({ id }) => !inPlans.has(id)) }
   // Only for the worker of each running stage. New tasks run on this version, so older ones may show another worker.
   const stages = useFactory().data?.stages ?? []
   return (
@@ -32,7 +36,7 @@ export function TasksPage({ tasks, sources, plans = [], windows = [] }: { tasks:
         <DailyLimits sources={sources} />
         <PlanUse windows={windows} />
       </PageHeader>
-      {plans.length > 0 && <Plans plans={plans} />}
+      {plans.length > 0 && <Plans plans={plans} tasks={tasks} />}
       {tasks.length === 0 && plans.length === 0 ? (
         <Empty className="border">
           <EmptyHeader>
@@ -166,7 +170,7 @@ const GROUPS: Record<Group, { title: string; icon: LucideIcon; quiet: TaskState;
 }
 
 /** Tickets that were handed over together, newest first. */
-function Plans({ plans }: { plans: TicketPlanSummary[] }) {
+function Plans({ plans, tasks }: { plans: TicketPlanSummary[]; tasks: TaskSummary[] }) {
   const now = useNow(60_000)
   return (
     <section className="flex flex-col gap-3">
@@ -175,21 +179,50 @@ function Plans({ plans }: { plans: TicketPlanSummary[] }) {
         Plans
       </h2>
       <ul className="flex flex-col divide-y rounded-md bg-muted/50">
-        {plans.toReversed().map(({ id, title, repo, tickets, createdAt, asks, isApproved }) => (
-          <li key={id} className="flex flex-col gap-1 p-4 text-sm md:px-2 md:py-3">
-            <Link href={`/plans/${id}`} className="font-semibold wrap-anywhere hover:underline">
-              {title}
-            </Link>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-              {asks && <span className="text-human">{asks}</span>}
-              <span className="wrap-anywhere">{repo}</span>
-              <span>{ticketCount(tickets)}, {isApproved ? 'approved' : 'none started'}</span>
-              <span>Added {whenLabel(createdAt, now)}</span>
-            </div>
-          </li>
+        {plans.toReversed().map((plan) => (
+          <PlanRow key={plan.id} plan={plan} tasks={tasks.filter(({ id }) => plan.taskIds.includes(id)).sort((a, b) => a.id - b.id)} now={now} />
         ))}
       </ul>
     </section>
+  )
+}
+
+function PlanRow({ plan, tasks, now }: { plan: TicketPlanSummary; tasks: TaskSummary[]; now: Date }) {
+  const { id, title, repo, tickets, createdAt, asks, isApproved, isPaused, isEnded } = plan
+  return (
+    <li className="flex flex-col gap-1 p-4 text-sm md:px-2 md:py-3">
+      <Link href={`/plans/${id}`} className="font-semibold wrap-anywhere hover:underline">
+        {title}
+      </Link>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+        {asks && <span className="text-human">{asks}</span>}
+        <span className="wrap-anywhere">{repo}</span>
+        {isPaused && !asks && <span>Paused</span>}
+        {isEnded && <span>Ended</span>}
+        <span>{isApproved ? progressLabel(tasks) : `${ticketCount(tickets)}, none started`}</span>
+        <span>Added {whenLabel(createdAt, now)}</span>
+      </div>
+      {!isEnded && <PlanTasks tasks={tasks} now={now} />}
+    </li>
+  )
+}
+
+/** The tasks of a plan that move or need you. The line above counts the rest, and the plan's page has them all. */
+function PlanTasks({ tasks, now }: { tasks: TaskSummary[]; now: Date }) {
+  const moving = tasks.filter(({ state }) => state !== 'blocked' && !isFinal(state))
+  if (moving.length === 0) return null
+  return (
+    <ul className="mt-2 flex flex-col gap-2">
+      {moving.map((task) => (
+        <li key={task.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <Link href={`/tasks/${task.id}`} className="wrap-anywhere hover:underline">
+            {task.title}
+          </Link>
+          <Badge variant={stateTone(task.state)}>{taskLabel(task)}</Badge>
+          <span className="min-w-0 text-xs text-muted-foreground">{stageOf(task, now)}</span>
+        </li>
+      ))}
+    </ul>
   )
 }
 

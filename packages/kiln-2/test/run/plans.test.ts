@@ -1,10 +1,13 @@
+import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRedactor } from '../../src/redact.js'
-import { stepsOf, type FolderFile } from '../../src/plan.js'
-import { approvePlan } from '../../src/run/plans.js'
+import { asksOf, stepsOf, type FolderFile } from '../../src/plan.js'
+import { approvePlan, endPlan, limitPlan, pausePlan, planEvents, resumePlan } from '../../src/run/plans.js'
 import type { TaskRunner } from '../../src/run/runner.js'
 import { addTicketFolder } from '../../src/sources/folder.js'
 import { TaskStore } from '../../src/store.js'
+import { EXAMPLES } from '../factory/helpers.js'
+import { REPO as KILN_REPO, setup, until } from './setup.js'
 import { layOut } from '../../ui/lib/plan-graph.js'
 
 const REPO = 'me/app'
@@ -63,7 +66,7 @@ describe('approving a plan', () => {
   it('saves all of it or nothing', () => {
     const { id } = add(file('01-a.md', 'Blocked by: none'))
     const good = { source: 'markdown', dedupeKey: 'x', repo: REPO, title: 'A', text: '', workflow: 'w' }
-    expect(() => store.approvePlan(id, 'lawrence', [good, { ...good, dedupeKey: 'y', title: undefined as never }])).toThrow()
+    expect(() => store.approvePlan(id, { by: 'lawrence' }, [good, { ...good, dedupeKey: 'y', title: undefined as never }])).toThrow()
     expect(store.list()).toEqual([])
     expect(store.plan(id)?.approved).toBeUndefined()
   })
@@ -83,5 +86,80 @@ describe('approving a plan', () => {
     const box = places.get(b!)!
     const passes = Number(/,([\d.]+) H/.exec(lines.find(({ from, to }) => from === c && to === d)!.path)![1])
     expect(passes < box.y || passes > box.y + 60).toBe(true)
+  })
+})
+
+describe('running a plan', () => {
+  const PLAN = { steps: ['Do it'] }
+  let k: ReturnType<typeof setup>
+  afterEach(() => {
+    k.runner.close()
+    k.store.close()
+  })
+  const start = (spendLimit?: number) => {
+    k = setup({ plan: [PLAN], build: ['Built it.'] }, {}, path.join(EXAMPLES, 'simple'))
+    k.withoutApproval()
+    const { plan } = addTicketFolder(KILN_REPO, { name: 'export', files: [file('01-a.md', 'Blocked by: none'), file('02-b.md', 'Blocked by: 01'), file('03-c.md', 'Blocked by: none')] }, k.store)
+    approvePlan(plan.id, { seen: plan.updatedAt, by: 'lawrence', spendLimit }, { store: k.store, runner: k.runner })
+  }
+  const visits = (id: number) => k.store.history(id).flatMap((entry) => (entry.type === 'visit.started' ? [entry.visit] : []))
+  const plan = () => k.store.plan(1)!
+
+  it('lets a stage finish after a pause, and goes on later, also after a restart', async () => {
+    start()
+    await until(() => visits(1).length === 1 && visits(2).length === 1)
+    pausePlan(1, 'lawrence', k.store)
+    // Work outside the plan goes on.
+    const other = k.add()
+    k.runner.wake()
+    await k.runner.idle()
+    expect([1, 2].map((id) => [visits(id), k.store.get(id)?.state])).toEqual([[['plan#1'], 'queued'], [['plan#1'], 'queued']])
+    expect(k.store.get(1)?.reason).toBe('The plan "Export" is paused')
+    expect(visits(other)).toEqual(['plan#1', 'build#1'])
+    expect(() => pausePlan(1, 'lawrence', k.store)).toThrow('paused already')
+
+    k.runner.close()
+    const next = k.newRunner()
+    next.wake()
+    await next.idle()
+    expect(visits(1)).toEqual(['plan#1'])
+    resumePlan(1, 'lawrence', k.store)
+    next.wake()
+    await next.idle()
+    next.close()
+    expect(visits(1)).toEqual(['plan#1', 'build#1'])
+    expect(k.store.get(1)?.state).toBe('done')
+  })
+
+  it('starts nothing new at the spending limit, until that is raised', async () => {
+    start(1)
+    await until(() => visits(1).length === 1)
+    k.store.record(1, { events: [{ type: 'visit.failed', visit: 'earlier#1', reason: '', usage: { tokens: 1, usd: 1.5 } }] })
+    await k.runner.idle()
+    expect(plan().paused).toMatchObject({ why: 'limit' })
+    expect(asksOf(plan(), { unclear: [], loops: [] })).toBe('This plan reached its spending limit')
+    expect(() => resumePlan(1, 'lawrence', k.store)).toThrow('Raise the limit')
+    limitPlan(1, 1.2, 'lawrence', k.store)
+    expect(plan().paused).toMatchObject({ why: 'limit' })
+    limitPlan(1, 5, 'lawrence', k.store)
+    expect(plan()).toMatchObject({ spendLimit: 5 })
+    expect(plan().paused).toBeUndefined()
+    limitPlan(1, undefined, 'lawrence', k.store)
+    expect(plan().spendLimit).toBeUndefined()
+    expect(planEvents(plan(), k.store).map(({ text }) => text)).toContain('The plan reached its limit')
+  })
+
+  it('ends what has no pull request, and leaves the rest', async () => {
+    start()
+    await until(() => visits(1).length === 1 && visits(2).length === 1)
+    k.store.record(2, { pullRequest: 'https://github.com/me/app/pull/1' })
+    endPlan(1, 'lawrence', k.store)
+    k.runner.wake()
+    await k.runner.idle()
+    const states = ['01-a.md', '02-b.md', '03-c.md'].map((name) => k.store.byKey(plan().tickets.find((ticket) => ticket.file === name)!.key)!).map(({ id, state }) => [id, state])
+    expect(states.filter(([id]) => id !== 2).map(([, state]) => state)).toEqual(['cancelled', 'cancelled'])
+    expect(visits(2)).toEqual(['plan#1', 'build#1'])
+    expect(() => pausePlan(1, 'lawrence', k.store)).toThrow('was ended')
+    expect(planEvents(plan(), k.store).at(-1)).toMatchObject({ text: 'The plan was approved', by: 'lawrence' })
   })
 })

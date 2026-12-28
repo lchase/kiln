@@ -1,6 +1,6 @@
 // What the server and the page both know about plans. Nothing here may need Node.js.
 
-import type { Task, Usage } from './task.js'
+import type { Task, TaskSummary, Usage } from './task.js'
 
 /** Why you can't do this with a plan now, in words for you. */
 export class PlanRefusedError extends Error {
@@ -36,8 +36,30 @@ export interface NewTicketPlan {
   approved?: { by: string; at: string }
   /** You put it aside, so it isn't in the Inbox. */
   later?: boolean
+  /** No agent starts for it. By you, or because it used up its spending limit. */
+  paused?: { at: string } & ({ why: 'you'; by: string } | { why: 'limit' })
+  /** You stopped it for good. */
+  ended?: { by: string; at: string }
+  /** In dollars. Once its tasks have cost this much, the plan is paused. */
+  spendLimit?: number
+  /** What was done with the plan as a whole, the oldest first. */
+  log?: PlanLogEntry[]
   /** What an agent said about each ticket, by key, once you asked for that. */
   checks?: Record<string, TicketCheck>
+}
+
+/** `what` goes on from "The plan", such as "was ended". */
+export interface PlanLogEntry {
+  at: string
+  by?: string
+  what: string
+}
+
+export interface PlanEvent {
+  at: string
+  text: string
+  by?: string
+  task?: Pick<Task, 'id' | 'title'>
 }
 
 /** Whether work on a ticket could start, as the workflow's own stage for that says. */
@@ -73,6 +95,10 @@ export interface TicketPlan extends NewTicketPlan {
 export type TicketPlanSummary = Pick<TicketPlan, 'id' | 'repo' | 'title' | 'createdAt' | 'updatedAt'> & {
   tickets: number
   isApproved: boolean
+  isPaused: boolean
+  isEnded: boolean
+  /** Its tasks, once you approved it. */
+  taskIds: number[]
   /** What it needs from you. */
   asks?: string
 }
@@ -86,11 +112,16 @@ export interface TicketPlanDetails {
   said: Record<string, string[]>
   /** The most tasks that run at the same time, over all plans. */
   atOnce?: number
+  /** What its tasks and the check of its tickets have cost so far. */
+  usage: Usage
+  /** Once it was approved, the newest first. */
+  events: PlanEvent[]
   /** The factory has a stage that can check the tickets before the plan starts. */
   canCheck: boolean
 }
 
-export type PlanTasks = Record<string, Pick<Task, 'id' | 'title' | 'state'>>
+/** With `turn`, someone has to act on its pull request. */
+export type PlanTasks = Record<string, Pick<Task, 'id' | 'title' | 'state'> & Partial<Pick<TaskSummary, 'reason' | 'pullRequest' | 'turn'>>>
 
 export interface AddedPlan {
   plan: TicketPlan
@@ -117,7 +148,7 @@ export function isRead(name: string): boolean {
 
 /** What a plan needs from you, in a few words. */
 export function asksOf(plan: NewTicketPlan, order: PlanOrder): string | undefined {
-  if (plan.approved) return undefined
+  if (plan.approved) return plan.paused?.why === 'limit' ? LIMIT_REACHED : undefined
   return whyNotClear(order) ?? (plan.later ? undefined : (whyNotReady(plan) ?? START_QUESTION))
 }
 
@@ -146,6 +177,7 @@ ${points.join('\n')}
 
 Add what is missing to each file. Ask me about anything that you can't know. Don't change the names or titles of the files, or the "Blocked by" lines.`
 }
+export const LIMIT_REACHED = 'This plan reached its spending limit'
 export const START_QUESTION = 'Can Kiln start this plan?'
 
 export function whyNotClear({ unclear, loops }: PlanOrder): string | undefined {

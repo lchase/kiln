@@ -1,12 +1,13 @@
 import { useState, type MouseEvent } from 'react'
-import { isClear, openBlockers, START_QUESTION, stepsOf, type PlannedTicket, type TicketCheck, type TicketPlanDetails } from '../../src/plan.js'
-import { keyLabel } from '../../src/task.js'
+import { isClear, LIMIT_REACHED, openBlockers, START_QUESTION, stepsOf, type PlannedTicket, type TicketCheck, type TicketPlanDetails } from '../../src/plan.js'
+import { isFinal, keyLabel } from '../../src/task.js'
 import { Fold } from '@/components/fold'
 import { Loading } from '@/components/loading'
 import { Markdown } from '@/components/markdown'
 import { BackLink, PageHeader } from '@/components/page-header'
 import { PlanApprovalForm } from '@/components/plan-approval'
 import { PlanGraph } from '@/components/plan-graph'
+import { PlanActions, PlanHistory, PlanLimitForm, PlanWaiting } from '@/components/plan-run'
 import { PlanOrderForm, UNCLEAR_TITLE } from '@/components/plan-order'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
@@ -18,7 +19,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { removePlan, useNow, usePlan, waitsForNothing } from '@/lib/api'
 import { stepLabel } from '@/lib/plan-graph'
 import { Link, navigate } from '@/lib/router'
-import { stateLabel, stateTone, ticketCount, whenLabel } from '@/lib/task-view'
+import { costLabel, progressLabel, stateLabel, stateTone, ticketCount, whenLabel } from '@/lib/task-view'
 
 export function PlanPage({ id }: { id: number }) {
   const { data, error } = usePlan(id)
@@ -36,16 +37,21 @@ export function PlanPage({ id }: { id: number }) {
 }
 
 export function Plan({ details }: { details: TicketPlanDetails }) {
-  const { plan, order, tasks } = details
+  const { plan, order, tasks, usage } = details
   const now = useNow(60_000)
   const { id, title, repo, tickets, leftOut, createdAt, approved } = plan
+  const own = tickets.flatMap(({ key }) => tasks[key] ?? [])
+  const isRunning = approved !== undefined && !plan.ended && own.some(({ state }) => !isFinal(state))
   // The order counted when you approved it. What happens to a task later is told by the task.
   const steps = approved || isClear(order) ? stepsOf(plan, tasks) : undefined
   return (
     <>
-      <PageHeader title={title} above={<BackLink />} actions={<RemoveButton id={id} isApproved={approved !== undefined} />}>
+      <PageHeader title={title} above={<BackLink />} actions={isRunning ? <PlanActions details={details} /> : <RemoveButton id={id} isApproved={approved !== undefined} />}>
         <span className="wrap-anywhere">{repo}</span>
-        <span>{ticketCount(tickets.length)}{!approved && ', none started'}</span>
+        {plan.paused && <span className={plan.paused.why === 'limit' ? 'text-human' : undefined}>Paused</span>}
+        {plan.ended && <span>Ended by {plan.ended.by}</span>}
+        <span>{approved ? progressLabel(own) : `${ticketCount(tickets.length)}, none started`}</span>
+        {usage.tokens > 0 && <span className="tabular-nums">{costLabel(usage)} spent</span>}
         <span>Added {whenLabel(createdAt, now)}</span>
         {approved && (
           <span>
@@ -61,6 +67,18 @@ export function Plan({ details }: { details: TicketPlanDetails }) {
           <CardContent>{steps ? <PlanApprovalForm details={details} /> : <PlanOrderForm details={details} />}</CardContent>
         </Card>
       )}
+      {plan.paused?.why === 'you' && <p className="max-w-[70ch] text-[15px] leading-6">This plan is paused. Stages that were running go on to their end, and no new one starts until you press Go on.</p>}
+      {plan.paused?.why === 'limit' && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">{LIMIT_REACHED}</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <PlanLimitForm details={details} />
+          </CardContent>
+        </Card>
+      )}
+      {approved && <PlanWaiting details={details} />}
       {steps && steps.length > 1 && (
         <section className="hidden flex-col gap-3 md:flex">
           <h2 className="text-base font-semibold">What runs when</h2>
@@ -80,6 +98,13 @@ export function Plan({ details }: { details: TicketPlanDetails }) {
           <Tickets tickets={tickets} details={details} />
         )}
       </section>
+      {approved && <PlanHistory details={details} />}
+      {isRunning && plan.paused?.why !== 'limit' && (
+        <section className="flex flex-col gap-3">
+          <h2 className="text-base font-semibold">Spending limit</h2>
+          <PlanLimitForm key={plan.spendLimit} details={details} />
+        </section>
+      )}
       {leftOut.length > 0 && (
         <section className="flex flex-col gap-3 text-sm">
           <h2 className="text-base font-semibold">Left out</h2>
