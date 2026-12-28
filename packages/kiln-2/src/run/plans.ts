@@ -1,4 +1,5 @@
 import { isClear, PlanRefusedError, stepsOf, whyNotClear, type PlanEvent, type TicketPlan } from '../plan.js'
+import { changesOf, isInQuestion } from './plan-changes.js'
 import { checkOrder } from '../sources/order.js'
 import { isFinal, type Task, type TaskStore } from '../store.js'
 import type { TaskRunner } from './runner.js'
@@ -54,6 +55,12 @@ export function whyHeld({ id }: TicketPlan, store: TaskStore): string | undefine
   if (plan.paused) return heldReason(plan)
   if (!isOverLimit(plan, store)) return undefined
   return heldReason(store.updatePlan(id, { paused: { why: 'limit', at: new Date().toISOString() } }, { what: 'reached its limit' }))
+}
+
+/** The keys of tickets that don't start before you answered what changed in the files. */
+export function waitsForAnswer(plan: TicketPlan, store: TaskStore): string[] {
+  const changes = plan.approved && changesOf(plan, store)
+  return changes ? plan.tickets.filter((ticket) => isInQuestion(ticket, changes)).map(({ key }) => key) : []
 }
 
 const heldReason = ({ title, paused }: TicketPlan) => (paused?.why === 'limit' ? `The plan "${title}" reached its spending limit` : `The plan "${title}" is paused`)

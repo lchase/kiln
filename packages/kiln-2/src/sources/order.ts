@@ -3,11 +3,12 @@ import { findLoop, loopLabel } from '../run/blockers.js'
 import { isFinal, keyLabel, type TaskStore } from '../store.js'
 import { namesBlockers } from './markdown.js'
 
-/** Whether every ticket says what it waits for, and it can come to an end. Kiln only reports what isn't clear, and never guesses. */
-export function checkOrder({ tickets, waitsForNothing = [] }: TicketPlan, store: TaskStore): PlanOrder {
+/** Whether every ticket says what it waits for, and it can come to an end. Kiln only reports what isn't clear, and never
+ * guesses. With `skipsLost`, a blocker that was rejected or cancelled is fine here. */
+export function checkOrder({ tickets, waitsForNothing = [] }: TicketPlan, store: TaskStore, { skipsLost = false } = {}): PlanOrder {
   const unclear = tickets.flatMap(({ key, file, title, text, blockedBy, unplaced }): UnclearTicket[] => {
     const saysNothing = !namesBlockers(text) && !waitsForNothing.includes(key)
-    const lost = blockedBy.flatMap((other) => {
+    const lost = skipsLost ? [] : blockedBy.flatMap((other) => {
       const task = store.byKey(other)
       return task && isFinal(task.state) && task.state !== 'done' ? [`It waits for ${keyLabel(other)}, whose task was ${task.state}`] : []
     })

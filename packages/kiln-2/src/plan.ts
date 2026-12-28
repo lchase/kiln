@@ -19,6 +19,8 @@ export interface PlannedTicket {
   blockedBy: string[]
   /** What the ticket names as a blocker and Kiln can't place, in the ticket's own words, with the reason. */
   unplaced: { words: string; why: string }[]
+  /** Its file is gone, but work on it had begun and goes on. */
+  dropped?: true
 }
 
 /** A set of tickets that belong together, handed over at once. */
@@ -42,10 +44,40 @@ export interface NewTicketPlan {
   ended?: { by: string; at: string }
   /** In dollars. Once its tasks have cost this much, the plan is paused. */
   spendLimit?: number
+  /** What the files say now, when that is something else and you haven't answered yet. Only once the plan was approved. */
+  next?: NextTickets
+  /** The keys of blockers that came to nothing, where you said to go on without them. */
+  waived?: string[]
   /** What was done with the plan as a whole, the oldest first. */
   log?: PlanLogEntry[]
   /** What an agent said about each ticket, by key, once you asked for that. */
   checks?: Record<string, TicketCheck>
+}
+
+/** `at` is when Kiln read it, and tells one change from the next. */
+export interface NextTickets extends Pick<NewTicketPlan, 'title' | 'tickets' | 'leftOut' | 'waitsForNothing'> {
+  at: string
+}
+
+/** The plan as it would be with these tickets. */
+export const asPlan = (plan: TicketPlan, { title, tickets, leftOut, waitsForNothing }: Pick<NewTicketPlan, 'title' | 'tickets' | 'leftOut' | 'waitsForNothing'>): TicketPlan => ({ ...plan, title, tickets, leftOut, waitsForNothing })
+
+export interface PlanChanges {
+  added: PlannedTicket[]
+  /** With what they say now. */
+  changed: { ticket: PlannedTicket; hasNewOrder: boolean; hasStarted: boolean }[]
+  dropped: { ticket: PlannedTicket; hasStarted: boolean }[]
+  /** What keeps you from taking the changes over. */
+  order: PlanOrder
+}
+
+/** A task that was rejected or cancelled, although tickets still wait for it. */
+export interface LostBlocker {
+  key: string
+  task: Pick<Task, 'id' | 'title' | 'state' | 'reason'>
+  /** The keys of the tickets that wait for it, without and with those that wait for these. */
+  direct: string[]
+  behind: string[]
 }
 
 /** `what` goes on from "The plan", such as "was ended". */
@@ -114,6 +146,8 @@ export interface TicketPlanDetails {
   atOnce?: number
   /** What its tasks and the check of its tickets have cost so far. */
   usage: Usage
+  changes?: PlanChanges
+  lost: LostBlocker[]
   /** Once it was approved, the newest first. */
   events: PlanEvent[]
   /** The factory has a stage that can check the tickets before the plan starts. */
@@ -147,8 +181,8 @@ export function isRead(name: string): boolean {
 }
 
 /** What a plan needs from you, in a few words. */
-export function asksOf(plan: NewTicketPlan, order: PlanOrder): string | undefined {
-  if (plan.approved) return plan.paused?.why === 'limit' ? LIMIT_REACHED : undefined
+export function asksOf(plan: NewTicketPlan, order: PlanOrder, lost: LostBlocker[] = []): string | undefined {
+  if (plan.approved) return plan.ended ? undefined : plan.paused?.why === 'limit' ? LIMIT_REACHED : lost[0] ? lostLabel(lost[0]) : plan.next ? CHANGED : undefined
   return whyNotClear(order) ?? (plan.later ? undefined : (whyNotReady(plan) ?? START_QUESTION))
 }
 
@@ -178,6 +212,8 @@ ${points.join('\n')}
 Add what is missing to each file. Ask me about anything that you can't know. Don't change the names or titles of the files, or the "Blocked by" lines.`
 }
 export const LIMIT_REACHED = 'This plan reached its spending limit'
+export const CHANGED = 'The files of this plan have changed'
+export const lostLabel = ({ task, behind }: LostBlocker) => `"${task.title}" was ${task.state}, and ${behind.length === 1 ? '1 ticket waits' : `${behind.length} tickets wait`} for it`
 export const START_QUESTION = 'Can Kiln start this plan?'
 
 export function whyNotClear({ unclear, loops }: PlanOrder): string | undefined {

@@ -1,5 +1,6 @@
 import { isRead, isTicketFolder, type AddedPlan, type FolderFile, type NewTicketPlan, type PlannedTicket, type TicketPlan } from '../plan.js'
 import { keyLabel, type Task, type TaskStore } from '../store.js'
+import { isNew, nextTickets } from '../run/plan-changes.js'
 import { checkOrder } from './order.js'
 import { blockersInFile, FileRefusedError, matches, namesBlockers, partsOf, readIssueFile, titleOf } from './markdown.js'
 
@@ -23,15 +24,28 @@ export function addTicketFolder(repo: string, folder: TicketFolder, store: TaskS
   const where = folder.path ? { path: folder.path } : {}
   if (!before) return answer(store.addPlan({ ...plan, ...where }), 'added')
 
-  const { repo: _, title, tickets, leftOut, path, waitsForNothing = [], approved, later, paused, ended, spendLimit, log, checks = {} } = before
+  const { repo: _, title, tickets, leftOut, path, waitsForNothing = [], checks = {} } = before
+  if (before.approved) return answer(...changeRunning(before, plan, folder, store))
   const isSame = JSON.stringify([title, tickets, leftOut]) === JSON.stringify([plan.title, plan.tickets, plan.leftOut])
   if (isSame && (!folder.path || folder.path === path)) return answer(before, 'already added')
-  if (approved && !isSame) throw new FileRefusedError(`Plan ${before.id} (${title}) has started, and Kiln can't take over changes to it yet. Its tasks go on with what the files said when it was approved`)
   // Your answer was about what the ticket said then.
   const kept = waitsForNothing.filter((key) => textOf(plan, key) === textOf(before, key))
   // What an agent said also depends on what comes first.
   const heldChecks = Object.fromEntries(Object.entries(checks).filter(([key]) => wholeOf(plan, key) === wholeOf(before, key)))
-  return answer(store.changePlan(before.id, { ...plan, ...(path ? { path } : {}), ...where, waitsForNothing: kept, checks: heldChecks, ...(isSame ? { approved, later, paused, ended, spendLimit, log } : {}) }), isSame ? 'already added' : 'changed')
+  return answer(store.changePlan(before.id, { ...plan, ...(path ? { path } : {}), ...where, waitsForNothing: kept, checks: heldChecks, ...(isSame ? { later: before.later } : {}) }), isSame ? 'already added' : 'changed')
+}
+
+/** A plan that you approved keeps its tickets, and holds what the files say now until you agree. */
+function changeRunning(before: TicketPlan, plan: NewTicketPlan, folder: TicketFolder, store: TaskStore): [TicketPlan, AddedPlan['result']] {
+  const { id: _, createdAt: __, updatedAt: ___, ...content } = before
+  const next = nextTickets(before, plan)
+  const isChanged = isNew(before, next)
+  if (isChanged && before.ended) throw new FileRefusedError(`Plan ${before.id} (${before.title}) was ended. Remove it first, or put new tickets into another folder`)
+  const isKnown = isChanged ? before.next !== undefined && JSON.stringify(before.next.tickets) === JSON.stringify(next.tickets) && before.next.title === next.title : before.next === undefined
+  const path = folder.path ?? before.path
+  if (isKnown && path === before.path) return [before, 'already added']
+  const saved = store.changePlan(before.id, { ...content, path, ...(isKnown ? {} : { next: isChanged ? next : undefined }) })
+  return [saved, isKnown ? 'already added' : 'changed']
 }
 
 const textOf = ({ tickets }: NewTicketPlan, key: string) => tickets.find((ticket) => ticket.key === key)?.text

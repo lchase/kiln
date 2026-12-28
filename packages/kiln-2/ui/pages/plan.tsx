@@ -1,25 +1,23 @@
 import { useState, type MouseEvent } from 'react'
-import { isClear, LIMIT_REACHED, openBlockers, START_QUESTION, stepsOf, type PlannedTicket, type TicketCheck, type TicketPlanDetails } from '../../src/plan.js'
-import { isFinal, keyLabel } from '../../src/task.js'
+import { isClear, openBlockers, stepsOf, type PlannedTicket, type TicketCheck, type TicketPlanDetails } from '../../src/plan.js'
+import { isFinal } from '../../src/task.js'
 import { Fold } from '@/components/fold'
 import { Loading } from '@/components/loading'
 import { Markdown } from '@/components/markdown'
 import { BackLink, PageHeader } from '@/components/page-header'
-import { PlanApprovalForm } from '@/components/plan-approval'
 import { PlanGraph } from '@/components/plan-graph'
 import { PlanActions, PlanHistory, PlanLimitForm, PlanWaiting } from '@/components/plan-run'
-import { PlanOrderForm, UNCLEAR_TITLE } from '@/components/plan-order'
+import { PlanQuestion } from '@/components/plan-question'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { removePlan, useNow, usePlan, waitsForNothing } from '@/lib/api'
+import { checkPlan, removePlan, useNow, usePlan, waitsForNothing } from '@/lib/api'
 import { stepLabel } from '@/lib/plan-graph'
 import { Link, navigate } from '@/lib/router'
-import { costLabel, progressLabel, stateLabel, stateTone, ticketCount, whenLabel } from '@/lib/task-view'
+import { costLabel, keyNames, progressLabel, stateLabel, stateTone, ticketCount, whenLabel } from '@/lib/task-view'
 
 export function PlanPage({ id }: { id: number }) {
   const { data, error } = usePlan(id)
@@ -59,25 +57,8 @@ export function Plan({ details }: { details: TicketPlanDetails }) {
           </span>
         )}
       </PageHeader>
-      {!approved && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">{steps ? START_QUESTION : UNCLEAR_TITLE}</CardTitle>
-          </CardHeader>
-          <CardContent>{steps ? <PlanApprovalForm details={details} /> : <PlanOrderForm details={details} />}</CardContent>
-        </Card>
-      )}
+      <PlanQuestion details={details} />
       {plan.paused?.why === 'you' && <p className="max-w-[70ch] text-[15px] leading-6">This plan is paused. Stages that were running go on to their end, and no new one starts until you press Go on.</p>}
-      {plan.paused?.why === 'limit' && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">{LIMIT_REACHED}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <PlanLimitForm details={details} />
-          </CardContent>
-        </Card>
-      )}
       {approved && <PlanWaiting details={details} />}
       {steps && steps.length > 1 && (
         <section className="hidden flex-col gap-3 md:flex">
@@ -86,7 +67,10 @@ export function Plan({ details }: { details: TicketPlanDetails }) {
         </section>
       )}
       <section className="flex flex-col gap-3">
-        <h2 className="text-base font-semibold">Tickets</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-semibold">Tickets</h2>
+          {approved && !plan.ended && plan.path && <ReadAgain id={id} />}
+        </div>
         {steps ? (
           steps.map((step, at) => step.tickets.length > 0 && (
             <div key={at} className="flex flex-col gap-2">
@@ -149,13 +133,14 @@ function Ticket({ ticket, details: { plan, order, tasks, said } }: { ticket: Pla
             {own && <Badge variant={stateTone(own.state)}>{stateLabel(own.state)}</Badge>}
           </span>
           <span className="font-mono text-xs text-muted-foreground">{file}</span>
-          {blockedBy.length > 0 && <span>Waits for {blockedBy.map((blocker) => nameOf(blocker, plan.tickets, tasks)).join(', ')}</span>}
+          {blockedBy.length > 0 && <span>Waits for {keyNames(blockedBy, plan.tickets, tasks)}</span>}
           {why.length === 0 && (
             <span className="text-muted-foreground">
               {isYourAnswer ? 'It waits for nothing, as you said' : words.length > 0 ? `Its file says: blocked by ${words.join('; ')}` : 'Its file says that nothing blocks it'}
               {words.length > 0 && blockedBy.length === 0 && '. That is done'}
             </span>
           )}
+          {ticket.dropped && <span className="text-muted-foreground">Its file is gone. Work on it had begun, so it goes on</span>}
           {check && <CheckLine check={check} />}
           {why.map((reason) => (
             <span key={reason} className="text-changes">
@@ -178,6 +163,27 @@ function Ticket({ ticket, details: { plan, order, tasks, said } }: { ticket: Pla
         <Markdown text={text} />
       </div>
     </Fold>
+  )
+}
+
+/** For a plan that runs, after you changed its files. */
+function ReadAgain({ id }: { id: number }) {
+  const [said, setSaid] = useState<string>()
+  const read = async () => {
+    try {
+      const { changes } = await checkPlan(id)
+      setSaid(changes ? undefined : 'Nothing has changed.')
+    } catch (err) {
+      setSaid((err as Error).message)
+    }
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-3 text-sm">
+      {said && <span role="status">{said}</span>}
+      <Button variant="outline" size="sm" onClick={() => void read()}>
+        Read the files again
+      </Button>
+    </div>
   )
 }
 
@@ -204,13 +210,6 @@ function TakeBack({ planId, ticket }: { planId: number; ticket: string }) {
       {problem && <span className="text-destructive">{problem}</span>}
     </div>
   )
-}
-
-function nameOf(key: string, tickets: PlannedTicket[], tasks: TicketPlanDetails['tasks']): string {
-  const inside = tickets.find((ticket) => ticket.key === key)
-  if (inside) return inside.title
-  const task = tasks[key]
-  return task ? `${task.title} (task ${task.id}, not in this plan)` : `${keyLabel(key)} (not in this plan)`
 }
 
 /** Removing it can't be undone, so it asks once more. */

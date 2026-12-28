@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Ajv2020, type JSONSchemaType } from 'ajv/dist/2020.js'
 import { ApprovalClosedError, ReasonNeededError, RetryRefusedError, WrongReplyError, type TaskRunner } from './run/runner.js'
 import { waitsFor } from './run/blockers.js'
+import { answerLost, changesOf, leaveChanges, lostIn, takeOverChanges } from './run/plan-changes.js'
 import { approvePlan, endPlan, limitPlan, pausePlan, planEvents, resumePlan } from './run/plans.js'
 import { asksOf, PlanRefusedError, type FolderFile, type NewTicketPlan, type TicketPlan, type TicketPlanDetails, type TicketPlanSummary } from './plan.js'
 import { addTicketFolder } from './sources/folder.js'
@@ -361,7 +362,7 @@ async function handlePlans(req: IncomingMessage, id: string | undefined, action:
     if (req.method === 'POST') return addPlan(await readJson(req, MAX_FOLDER_BYTES), store, runner)
     const plans = store.plans().map((plan): TicketPlanSummary => {
       const { id, repo, title, createdAt, updatedAt, tickets } = plan
-      return { id, repo, title, createdAt, updatedAt, tickets: tickets.length, isApproved: plan.approved !== undefined, isPaused: plan.paused !== undefined, isEnded: plan.ended !== undefined, taskIds: plan.approved ? plan.tickets.flatMap(({ key }) => store.byKey(key)?.id ?? []) : [], asks: asksOf(plan, checkOrder(plan, store)) }
+      return { id, repo, title, createdAt, updatedAt, tickets: tickets.length, isApproved: plan.approved !== undefined, isPaused: plan.paused !== undefined, isEnded: plan.ended !== undefined, taskIds: plan.approved ? plan.tickets.flatMap(({ key }) => store.byKey(key)?.id ?? []) : [], asks: asksOf(plan, checkOrder(plan, store), lostIn(plan, store)) }
     })
     return { status: 200, body: { plans } }
   }
@@ -385,12 +386,16 @@ async function handlePlans(req: IncomingMessage, id: string | undefined, action:
     if (body instanceof BadBody) return body.answer
     const { ticket, is } = (body ?? {}) as { ticket?: unknown; is?: unknown }
     if (typeof ticket !== 'string' || typeof is !== 'boolean') return error(400, 'Say in "ticket" which one, by its key, and in "is" whether it waits for nothing: true or false')
-    const found = plan.tickets.find(({ key }) => key === ticket)
+    // For a plan that runs, this is about what its files say now.
+    const said = plan.next ?? plan
+    const found = said.tickets.find(({ key }) => key === ticket)
     if (!found) return error(404, `Plan ${plan.id} has no such ticket`)
-    if (plan.approved) return error(409, `${plan.approved.by} already approved this plan`)
+    if (plan.approved && !plan.next) return error(409, `${plan.approved.by} already approved this plan`)
     if (is && namesBlockers(found.text)) return error(409, `${found.file} says itself what it waits for. Change the file`)
-    const others = (plan.waitsForNothing ?? []).filter((key) => key !== ticket)
-    return { status: 200, body: planDetails(store.changePlan(plan.id, { ...contentOf(plan), waitsForNothing: is ? [...others, ticket] : others }), store, runner) }
+    const others = (said.waitsForNothing ?? []).filter((key) => key !== ticket)
+    const waitsForNothing = is ? [...others, ticket] : others
+    const change = plan.next ? { next: { ...plan.next, waitsForNothing } } : { waitsForNothing }
+    return { status: 200, body: planDetails(store.changePlan(plan.id, { ...contentOf(plan), ...change }), store, runner) }
   }
   if (action === 'later' && req.method === 'POST') {
     if (plan.approved) return error(409, `${plan.approved.by} already approved this plan`)
@@ -410,6 +415,27 @@ async function handlePlans(req: IncomingMessage, id: string | undefined, action:
     } catch (err) {
       if (err instanceof PlanRefusedError) return error(409, err.message)
       throw err
+    }
+  }
+  if ((action === 'take-over' || action === 'leave-changes' || action === 'lost') && req.method === 'POST') {
+    const body = await readJson(req)
+    if (body instanceof BadBody) return body.answer
+    if (!runner) return error(409, NOT_SET_UP)
+    const { seen, blocker, answer } = (body ?? {}) as { seen?: unknown; blocker?: unknown; answer?: unknown }
+    try {
+      if (action === 'take-over') {
+        if (typeof seen !== 'string') return error(400, 'Say in "seen" which change you take over: the "at" of its "next"')
+        takeOverChanges(plan.id, { seen, by: user }, { store, runner })
+      } else if (action === 'lost') {
+        if (typeof blocker !== 'string' || (answer !== 'go on' && answer !== 'cancel')) return error(400, 'Say in "blocker" which one, by its key, and in "answer" either "go on" or "cancel"')
+        answerLost(plan.id, { blocker, answer, by: user }, { store, runner })
+      } else {
+        leaveChanges(plan.id, user, store)
+        runner.wake()
+      }
+      return { status: 200, body: planDetails(store.plan(plan.id) ?? plan, store, runner) }
+    } catch (err) {
+      return error(err instanceof PlanRefusedError ? 409 : 422, err instanceof Error ? err.message : String(err))
     }
   }
   if (action === 'check-tickets' && req.method === 'POST') {
@@ -457,7 +483,7 @@ function planDetails(plan: TicketPlan, store: TaskStore, runner: TaskRunner | un
     tasks[key] = { id, title, state, reason, pullRequest, turn }
   }
   const said = Object.fromEntries(plan.tickets.map(({ key, text }) => [key, blockersInFile(text)]))
-  return { plan, order: checkOrder(plan, store), tasks, said, atOnce: runner?.tasksAtOnce, usage: store.planUsage(plan), events: plan.approved ? planEvents(plan, store) : [], canCheck: runner?.canCheckTickets(plan.repo) ?? false }
+  return { plan, order: checkOrder(plan, store), tasks, said, atOnce: runner?.tasksAtOnce, usage: store.planUsage(plan), changes: changesOf(plan, store), lost: lostIn(plan, store), events: plan.approved ? planEvents(plan, store) : [], canCheck: runner?.canCheckTickets(plan.repo) ?? false }
 }
 
 function addPlan(body: unknown, store: TaskStore, runner: TaskRunner | undefined): ApiAnswer {

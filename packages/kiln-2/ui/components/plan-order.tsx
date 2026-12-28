@@ -1,14 +1,9 @@
 import { useState } from 'react'
-import { isClear, LIMIT_REACHED, orderPrompt, START_QUESTION, type TicketPlanDetails, type TicketPlanSummary } from '../../src/plan.js'
-import { Loading } from '@/components/loading'
+import { orderPrompt, type TicketPlanDetails } from '../../src/plan.js'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { PlanApprovalForm } from '@/components/plan-approval'
-import { PlanLimitForm } from '@/components/plan-run'
 import { PlanPrompt } from '@/components/plan-prompt'
-import { usePlan, waitsForNothing } from '@/lib/api'
-import { Link } from '@/lib/router'
+import { waitsForNothing } from '@/lib/api'
 
 export const UNCLEAR_TITLE = "The order of these tickets isn't clear"
 
@@ -61,47 +56,5 @@ export function PlanOrderForm({ details: { plan, order } }: { details: TicketPla
       )}
       <PlanPrompt plan={plan} prompt={orderPrompt(plan, order)} unchanged="Kiln read the files again. The order still isn't clear." />
     </div>
-  )
-}
-
-/** A plan that needs you, as the Inbox shows it. */
-export function PlanToAnswer({ summary: { id, title } }: { summary: TicketPlanSummary }) {
-  const { data, error } = usePlan(id)
-  if (!data) {
-    return error ? (
-      <Alert variant="destructive">
-        <AlertTitle>The plan couldn't be loaded</AlertTitle>
-        <AlertDescription>{error}</AlertDescription>
-      </Alert>
-    ) : (
-      <Loading />
-    )
-  }
-  const isOverLimit = data.plan.paused?.why === 'limit'
-  const isAnswered = (data.plan.approved !== undefined && !isOverLimit) || (isClear(data.order) && data.plan.later)
-  return (
-    <Card className="min-w-0">
-      <CardHeader>
-        <CardTitle className="text-base leading-snug wrap-anywhere">{isAnswered ? 'This no longer needs you' : isOverLimit ? LIMIT_REACHED : isClear(data.order) ? START_QUESTION : UNCLEAR_TITLE}</CardTitle>
-        <CardDescription>
-          <Link href={`/plans/${id}`} className="underline underline-offset-4">
-            {title}
-          </Link>
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        {isOverLimit ? (
-          <PlanLimitForm details={data} />
-        ) : data.plan.approved ? (
-          <p className="text-sm">This plan goes on. Its page shows how far it is.</p>
-        ) : isAnswered ? (
-          <p className="text-sm">You left this plan for later. You can still approve it on its page.</p>
-        ) : isClear(data.order) ? (
-          <PlanApprovalForm details={data} isInInbox />
-        ) : (
-          <PlanOrderForm details={data} />
-        )}
-      </CardContent>
-    </Card>
   )
 }
