@@ -77,8 +77,9 @@ function toPlan(source: Source, read: SourcePlan, before: TicketPlan | undefined
   })
   const inPlan = new Set(keys)
 
-  const toTicket = (key: string, { repo, title, url, text, skip, blockedBy: blockers, linked, unplaced: words }: SourcePart): PlannedTicket => {
+  const toTicket = (key: string, { repo, title, url, text, skip, blockedBy: blockers, linked, needsRelease: released, unplaced: words }: SourcePart): PlannedTicket => {
     const blockedBy = new Set<string>()
+    const needsRelease = new Set(released.map(nameOf))
     const unplaced = words.map((some) => ({ words: some, why: 'That names no issue. Write its number, such as #12' }))
     for (const { key: other, state } of blockers) {
       const name = nameOf(other)
@@ -91,11 +92,14 @@ function toPlan(source: Source, read: SourcePlan, before: TicketPlan | undefined
       // That it was closed since you approved the plan is no change of the plan.
       else if (old.get(key)?.blockedBy.includes(name) && !old.has(name)) blockedBy.add(name)
       else if (task && !isDone) blockedBy.add(name)
+      // It is merged, and its release may still be missing.
+      else if (needsRelease.has(name) && (!task || task.state === 'done')) blockedBy.add(name)
       else if (!isDone) unplaced.push({ words: labelOf(name), why: state === 'missing' ? "That can't be found" : 'That was closed without being done' })
     }
     const own = repoOf(repo)
     return {
-      key, file: labelOf(key), title, text, url, ...(own === read.repo ? {} : { repo: own }), blockedBy: [...blockedBy], unplaced,
+      key, file: labelOf(key), title, text, url, ...(own === read.repo ? {} : { repo: own }), blockedBy: [...blockedBy],
+      ...(needsRelease.size > 0 ? { needsRelease: [...needsRelease].filter((other) => blockedBy.has(other)) } : {}), unplaced,
       ...(linked.length > 0 ? { linked: linked.map((other) => labelOf(nameOf(other))) } : {}),
       ...(skip ? { refused: skip } : {}),
     }

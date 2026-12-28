@@ -17,6 +17,8 @@ export interface PlannedTicket {
   text: string
   /** The keys of what has to be done before it, in this plan or outside it. */
   blockedBy: string[]
+  /** Those of `blockedBy` whose release it needs. That they are merged isn't enough. */
+  needsRelease?: string[]
   /** What the ticket names as a blocker and Kiln can't place, in the ticket's own words, with the reason. */
   unplaced: { words: string; why: string }[]
   /** Where you can look at it. */
@@ -60,10 +62,29 @@ export interface NewTicketPlan {
   next?: NextTickets
   /** The keys of blockers that came to nothing, where you said to go on without them. */
   waived?: string[]
+  /** The releases that you said are out, by the key of the ticket that they are of. */
+  releases?: Record<string, Release>
+  /** The keys of blockers that are done and that Kiln has no task for, while a ticket still needs their release. */
+  doneOutside?: string[]
   /** What was done with the plan as a whole, the oldest first. */
   log?: PlanLogEntry[]
   /** What an agent said about each ticket, by key, once you asked for that. */
   checks?: Record<string, TicketCheck>
+}
+
+export interface Release {
+  by: string
+  at: string
+  /** Its version, or whatever else you noted for the agents. */
+  version?: string
+}
+
+/** Something that is merged, and that tickets need the release of. */
+export interface AwaitedRelease {
+  key: string
+  title: string
+  /** The keys of the tickets that wait for it. */
+  behind: string[]
 }
 
 /** `at` is when Kiln read it, and tells one change from the next. */
@@ -166,6 +187,7 @@ export interface TicketPlanDetails {
   usage: Usage
   changes?: PlanChanges
   lost: LostBlocker[]
+  releases: AwaitedRelease[]
   /** Once it was approved, the newest first. */
   events: PlanEvent[]
   /** The factory has a stage that can check the tickets before the plan starts. */
@@ -199,8 +221,14 @@ export function isRead(name: string): boolean {
 }
 
 /** What a plan needs from you, in a few words. */
-export function asksOf(plan: NewTicketPlan, order: PlanOrder, lost: LostBlocker[] = []): string | undefined {
-  if (plan.approved) return plan.ended ? undefined : plan.paused?.why === 'limit' ? LIMIT_REACHED : lost[0] ? lostLabel(lost[0]) : plan.next ? CHANGED : undefined
+export function asksOf(plan: NewTicketPlan, order: PlanOrder, { lost = [], releases = [] }: Partial<Pick<TicketPlanDetails, 'lost' | 'releases'>> = {}): string | undefined {
+  if (plan.approved) {
+    if (plan.ended) return undefined
+    if (plan.paused?.why === 'limit') return LIMIT_REACHED
+    if (lost[0]) return lostLabel(lost[0])
+    // A release can take days, so it comes after what you can answer at once.
+    return plan.next ? CHANGED : releases.length > 0 ? releaseLabel(releases) : undefined
+  }
   return whyNotClear(order) ?? (plan.later ? undefined : (whyNotReady(plan) ?? START_QUESTION))
 }
 
@@ -232,6 +260,7 @@ Add what is missing to each ${ticketWord(plan)}. Ask me about anything that you 
 export const LIMIT_REACHED = 'This plan reached its spending limit'
 export const CHANGED = 'The tickets of this plan have changed'
 export const lostLabel = ({ task, behind }: LostBlocker) => `"${task.title}" was ${task.state}, and ${behind.length === 1 ? '1 ticket waits' : `${behind.length} tickets wait`} for it`
+export const releaseLabel = ([first, ...more]: AwaitedRelease[]) => (more.length > 0 ? `Are these ${more.length + 1} releases out?` : `Is the release of "${first?.title}" out?`)
 export const START_QUESTION = 'Can Kiln start this plan?'
 
 export function whyNotClear({ unclear, loops }: PlanOrder): string | undefined {
@@ -279,4 +308,8 @@ export function stepsOf({ tickets, approved }: NewTicketPlan, tasks: PlanTasks):
 
 /** What a ticket waits for, without what was already done when you approved the plan. */
 export const openBlockers = (ticket: PlannedTicket | undefined, approved: NewTicketPlan['approved'], tasks: PlanTasks): string[] =>
-  (ticket?.blockedBy ?? []).filter((key) => approved !== undefined || tasks[key]?.state !== 'done')
+  (ticket?.blockedBy ?? []).filter((key) => approved !== undefined || tasks[key]?.state !== 'done' || ticket?.needsRelease?.includes(key))
+
+/** The releases that a ticket still needs, by the key of what they are of. */
+export const missingReleases = ({ tickets, releases = {}, waived = [] }: NewTicketPlan, key: string): string[] =>
+  (tickets.find((ticket) => ticket.key === key)?.needsRelease ?? []).filter((other) => !releases[other] && !waived.includes(other))

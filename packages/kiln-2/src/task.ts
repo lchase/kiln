@@ -87,6 +87,8 @@ export interface WaitsFor {
   name: string
   /** Missing when Kiln doesn't do the work. */
   task?: Pick<Task, 'id' | 'title' | 'state'>
+  /** That it is merged isn't enough. */
+  needsRelease?: true
 }
 
 /** A task's key without its source and without the mark that tells files with the same name apart. */

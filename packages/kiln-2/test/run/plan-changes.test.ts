@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { asksOf, type FolderFile } from '../../src/plan.js'
-import { answerLost, changesOf, leaveChanges, lostIn, takeOverChanges } from '../../src/run/plan-changes.js'
+import { answerLost, answerRelease, changesOf, leaveChanges, lostIn, releasesFor, releasesIn, takeOverChanges } from '../../src/run/plan-changes.js'
 import { approvePlan, waitsForAnswer } from '../../src/run/plans.js'
 import { addTicketFolder } from '../../src/sources/folder.js'
 import { EXAMPLES } from '../factory/helpers.js'
@@ -96,6 +96,63 @@ describe('a plan that changes while it runs', () => {
     expect(k.store.get(old)?.state).toBe('blocked')
   })
 
+  it('asks for a release after the merge, and one answer starts all that waits for it', () => {
+    start(A, file('02-b.md', '# B\n\nNeeds release of: 01'), file('03-c.md', '# C\n\nBlocked by: release of 01'), file('05-e.md', '# E\n\nBlocked by: 01'))
+    const a = task('01-a.md')
+    expect(task('02-b.md')).toMatchObject({ state: 'blocked', reason: 'It waits for 01-a.md' })
+    expect(releasesIn(plan(), k.store)).toEqual([])
+    k.store.record(a.id, { state: 'done' })
+    k.runner.wake()
+    expect(task('05-e.md').state).toBe('queued')
+    expect(task('02-b.md')).toMatchObject({ state: 'blocked', reason: 'It waits for the release of 01-a.md' })
+    const releases = releasesIn(plan(), k.store)
+    expect(releases).toEqual([{ key: a.dedupeKey, title: 'A', behind: [task('02-b.md').dedupeKey, task('03-c.md').dedupeKey] }])
+    expect(asksOf(plan(), { unclear: [], loops: [] }, { releases })).toBe('Is the release of "A" out?')
+
+    answerRelease(1, { blocker: a.dedupeKey, version: ' 1.4.0\n', by: 'lawrence' }, k)
+    expect(['02-b.md', '03-c.md'].map((name) => task(name).state)).toEqual(['queued', 'queued'])
+    expect(releasesFor(plan(), task('02-b.md').dedupeKey, k.store)).toEqual([`"A" in ${REPO}: 1.4.0`])
+    expect(releasesFor(plan(), task('05-e.md').dedupeKey, k.store)).toEqual([])
+    expect(plan().log?.at(-1)).toMatchObject({ by: 'lawrence', what: 'has the release of "A" (1.4.0), confirmed' })
+    expect(() => answerRelease(1, { blocker: a.dedupeKey, by: 'lawrence' }, k)).toThrow('Nothing waits')
+  })
+
+  it('asks for the release of what was merged before the plan started, in every plan that needs it', () => {
+    start(A)
+    const a = task('01-a.md')
+    k.store.record(a.id, { state: 'done' })
+    for (const [id, name] of [[2, '11-x.md'], [3, '12-y.md']] as const) {
+      const { plan } = addTicketFolder(REPO, { name, files: [file(name, `# ${name}\n\n**Needs release of:** 01-a.md`)] }, k.store)
+      expect(plan.id).toBe(id)
+      approvePlan(id, { seen: plan.updatedAt, by: 'lawrence' }, k)
+      expect(releasesIn(k.store.plan(id)!, k.store)).toHaveLength(1)
+    }
+    answerRelease(2, { blocker: a.dedupeKey, by: 'lawrence' }, k)
+    expect(k.store.inState('blocked')).toEqual([])
+    expect(k.store.plan(3)?.releases).toHaveProperty([a.dedupeKey])
+  })
+
+  it('takes over that a ticket needs a release now', () => {
+    start(A, B)
+    k.store.record(task('01-a.md').id, { state: 'done' })
+    k.runner.wake()
+    expect(task('02-b.md').state).toBe('queued')
+    add(A, file('02-b.md', '# B\n\nNeeds release of: 01'), file('03-c.md', '# C\n\nNeeds release of: 01'))
+    expect(changesOf(plan(), k.store)?.changed).toMatchObject([{ hasNewOrder: true }])
+    takeOver()
+    expect(['02-b.md', '03-c.md'].map((name) => task(name).state)).toEqual(['blocked', 'blocked'])
+    expect(releasesIn(plan(), k.store)[0]?.behind).toHaveLength(2)
+  })
+
+  it('goes on without a release when what it is of came to nothing', () => {
+    start(A, file('02-b.md', '# B\n\nNeeds release of: 01'))
+    const { id, dedupeKey } = task('01-a.md')
+    k.store.record(id, { state: 'cancelled' })
+    k.runner.wake()
+    answerLost(1, { blocker: dedupeKey, answer: 'go on', by: 'lawrence' }, k)
+    expect(task('02-b.md').state).toBe('queued')
+  })
+
   it('holds only what an unclear order is about, until it is clear or you leave the changes', () => {
     start(A, B, D)
     add(A, file('02-b.md', '# B\n\nBlocked by: 03'), file('03-c.md', '# C\n\nBlocked by: 02'), D)
@@ -118,7 +175,7 @@ describe('a plan that changes while it runs', () => {
     expect(['02-b.md', '03-c.md', '05-e.md'].map((name) => task(name).state)).toEqual(['blocked', 'blocked', 'blocked'])
     const lost = lostIn(plan(), k.store)
     expect(lost).toMatchObject([{ task: { title: 'A', state: 'rejected' } }])
-    expect(asksOf(plan(), { unclear: [], loops: [] }, lost)).toBe('"A" was rejected, and 3 tickets wait for it')
+    expect(asksOf(plan(), { unclear: [], loops: [] }, { lost })).toBe('"A" was rejected, and 3 tickets wait for it')
 
     answerLost(1, { blocker: lost[0]!.key, answer: 'go on', by: 'lawrence' }, k)
     expect([task('02-b.md'), task('03-c.md'), task('05-e.md')]).toMatchObject([{ state: 'queued' }, { state: 'blocked' }, { state: 'blocked', reason: 'It waits for 04-d.md' }])

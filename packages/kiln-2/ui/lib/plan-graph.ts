@@ -14,8 +14,8 @@ export interface PlanLayout {
   height: number
 }
 
-/** One column for each step. `blockers` gives what a ticket waits for. No line runs behind a box, where it would seem to end or start. */
-export function layOut(steps: PlanStep[], blockers: (key: string) => string[]): PlanLayout {
+/** One column for each step. `blockers` gives what a ticket waits for, and `needsRelease` whether it needs more of that than a merge. No line runs behind a box, where it would seem to end or start. */
+export function layOut(steps: PlanStep[], blockers: (key: string) => string[], needsRelease: (from: string, to: string) => boolean = () => false): PlanLayout {
   const keysOf = ({ tickets, outside }: PlanStep) => [...tickets.map(({ key }) => key), ...outside]
   const columnOf = new Map(steps.flatMap((step, column) => keysOf(step).map((key) => [key, column] as const)))
 
@@ -26,7 +26,7 @@ export function layOut(steps: PlanStep[], blockers: (key: string) => string[]): 
     tickets.flatMap(({ key: to }) => {
       const all = blockers(to).filter((from) => columnOf.has(from))
       // A line that another way already implies only adds clutter. The list of tickets names them all.
-      return all.filter((from) => !all.some((other) => other !== from && before.get(other)?.has(from))).map((from) => ({ from, to }))
+      return all.filter((from) => needsRelease(from, to) || !all.some((other) => other !== from && before.get(other)?.has(from))).map((from) => ({ from, to }))
     }),
   )
   const lastColumn = new Map<string, number>()

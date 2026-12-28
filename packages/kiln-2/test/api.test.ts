@@ -159,6 +159,8 @@ describe('/api/tasks', () => {
     expect((await plans('/1/leave-changes', {})).status).toBe(409)
     expect((await plans('/1/lost', { blocker: 'x', answer: 'maybe' })).status).toBe(400)
     expect((await plans('/1/lost', { blocker: 'x', answer: 'cancel' })).status).toBe(409)
+    expect((await plans('/1/released', { blocker: 'x', version: 1 })).status).toBe(400)
+    expect((await plans('/1/released', { blocker: 'x', version: '1.4.0' })).status).toBe(409)
   })
 
   it('gives what a task changed, one file at a time', async () => {

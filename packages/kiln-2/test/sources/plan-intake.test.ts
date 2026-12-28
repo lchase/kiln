@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GitHubApi } from '../../src/github.js'
-import { takeOverChanges } from '../../src/run/plan-changes.js'
+import { answerRelease, releasesIn, takeOverChanges } from '../../src/run/plan-changes.js'
 import { approvePlan } from '../../src/run/plans.js'
 import { GitHubIssues } from '../../src/sources/github.js'
 import { Intake } from '../../src/sources/intake.js'
@@ -138,6 +138,36 @@ describe('an issue with sub-issues', () => {
     await intake.check()
     expect(task(2).state).toBe('queued')
     expect(plan().next).toBeUndefined()
+  })
+
+  it('waits for releases, also of issues that Kiln has no task for', async () => {
+    github.repos[REPO]!.push({ number: 20, title: 'Outside', labels: [] })
+    Object.assign(issue(2), { body: 'Needs release of: #20' })
+    issue(3).body = 'Needs release of: #2'
+    await intake.check()
+    expect(plan().tickets).toMatchObject([{ needsRelease: [`github:${REPO}#20`] }, { needsRelease: [`github:${REPO}#2`], linked: ['#2'] }, {}])
+    approve()
+    Object.assign(issue(20), { state: 'closed', stateReason: 'completed' })
+    await intake.check()
+    k.runner.wake()
+    expect(task(2)).toMatchObject({ state: 'blocked', reason: `It waits for the release of ${REPO}#20` })
+    expect(plan().next).toBeUndefined()
+    const [release] = releasesIn(plan(), k.store)
+    expect(release).toEqual({ key: `github:${REPO}#20`, title: `${REPO}#20`, behind: [task(2).dedupeKey] })
+    answerRelease(plan().id, { blocker: release!.key, by: 'lawrence' }, k)
+    expect(task(2).state).toBe('queued')
+    await intake.check()
+    expect(plan().next).toBeUndefined()
+  })
+
+  it('asks for the release of an issue that was closed before', async () => {
+    github.repos[REPO]!.push({ number: 20, title: 'Outside', labels: [], state: 'closed', stateReason: 'completed' })
+    issue(2).body = 'Needs release of: #20'
+    await intake.check()
+    expect(why()).toEqual([])
+    approve()
+    await intake.check()
+    expect(releasesIn(plan(), k.store)).toHaveLength(1)
   })
 
   it('is taken back with the label, and a labelled part never starts while the parent is ready', async () => {

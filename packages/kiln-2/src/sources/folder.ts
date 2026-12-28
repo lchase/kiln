@@ -1,7 +1,7 @@
 import { isRead, isTicketFolder, type AddedPlan, type FolderFile, type NewTicketPlan, type PlannedTicket, type TicketPlan } from '../plan.js'
 import { keyLabel, type Task, type TaskStore } from '../store.js'
 import { savePlan } from './save-plan.js'
-import { blockersInFile, FileRefusedError, findTasks, isNumberAlone, matches, namesBlockers, partsOf, readIssueFile, repoOf, titleOf } from './markdown.js'
+import { FileRefusedError, findTasks, isNumberAlone, matches, namedInFile, namesBlockers, partsOf, readIssueFile, repoOf, titleOf } from './markdown.js'
 
 export interface TicketFolder {
   /** Without the folders it is in. */
@@ -57,16 +57,20 @@ export function readTicketFolder(repo: string, { name, files }: TicketFolder, ta
   const tickets = found.map(({ name: file, title, text, dedupeKey: key, own, refused }): PlannedTicket => {
     const find = finder(own)
     const blockedBy = new Set<string>()
+    const needsRelease = new Set<string>()
     const unplaced: PlannedTicket['unplaced'] = []
-    for (const words of blockersInFile(text)) {
+    for (const { words, isRelease } of namedInFile(text)) {
       for (const { said, found: some } of placeEach(words, find)) {
         const [one, ...more] = some
         if (!one) unplaced.push({ words: said, why: 'Neither this folder nor Kiln has it' })
         else if (more.length > 0) unplaced.push({ words: said, why: `It can be ${some.map((other) => keyLabel(other.dedupeKey)).join(' or ')}` })
-        else blockedBy.add(one.dedupeKey)
+        else {
+          blockedBy.add(one.dedupeKey)
+          if (isRelease) needsRelease.add(one.dedupeKey)
+        }
       }
     }
-    return { key, file, title, text, ...(own === repo ? {} : { repo: own }), blockedBy: [...blockedBy], unplaced, ...(refused ? { refused } : {}) }
+    return { key, file, title, text, ...(own === repo ? {} : { repo: own }), blockedBy: [...blockedBy], ...(needsRelease.size > 0 ? { needsRelease: [...needsRelease] } : {}), unplaced, ...(refused ? { refused } : {}) }
   })
   const others = inReach.filter((file) => !isTicket(file))
   return { repo, title: planTitle(name, others, tickets), tickets, leftOut: others.map((file) => file.name) }

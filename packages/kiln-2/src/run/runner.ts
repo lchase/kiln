@@ -6,7 +6,7 @@ import { FactoryLibrary } from '../factory/library.js'
 import { formatProblem } from '../factory/problem.js'
 import type { Factory, Group } from '../factory/types.js'
 import { GitHubApi } from '../github.js'
-import { PlanRefusedError, uncheckedIn, type TicketPlan } from '../plan.js'
+import { missingReleases, PlanRefusedError, uncheckedIn, type TicketPlan } from '../plan.js'
 import { toolVersions } from '../versions.js'
 import { ANSWERED, isFinal, isTakenOver, lastCommit, openRound, ownFailures, pullRequestChecks, TAKEN_OVER, type Answer, type ChangedFile, type ChangeSize, needsHelp, type FactorySummary, type FileDiff, type FollowInfo, type Help, type HistoryEntry, type MainNews, type NewTests, type PlanLimits, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskChanges, type TaskEvent, type TaskStore, type VisitActivity } from '../store.js'
 import { allStages, reviewOf, sourcesFor } from '../review.js'
@@ -20,6 +20,7 @@ import { runChecks, type ChecksOptions } from './checks.js'
 import { judge, runsTests, type OldCode } from './new-tests.js'
 import { isWork, nextStep, nextSteps, stagesInOrder, type CheckStep, type NextStep, type SyncStep, type WorkStep } from './next.js'
 import { TicketChecker, ticketStage } from './ticket-check.js'
+import { releasesFor } from './plan-changes.js'
 import { endsWith, planOf, waitsForAnswer, whyHeld } from './plans.js'
 import { questionsIn, stagePrompt } from './prompt.js'
 import { Follower, idsOf, pullNumber, whatIsLeft } from './follow.js'
@@ -382,7 +383,12 @@ export class TaskRunner {
 
   /** Saves whether a task that hasn't started still has to wait. False when that is as before. */
   #reconsider(task: Task, plan: TicketPlan | undefined, { trouble, blockers, title = task.title, text = task.text }: BlockersNow): boolean {
-    const change: TaskChange = trouble !== undefined ? { state: 'stuck', reason: trouble } : { title, text, ...lookAtBlockers(blockers ?? [], (key) => this.#store.byKey(key)) }
+    const missing = plan ? missingReleases(plan, task.dedupeKey) : []
+    const known = plan?.doneOutside ?? []
+    // Only its source can tell that such work is done, and only now and then.
+    const doneOutside = [...new Set([...known, ...(blockers ?? []).flatMap(({ key, state }) => (state === 'done' && missing.includes(key) && !this.#store.byKey(key) ? [key] : []))])]
+    if (plan && doneOutside.length > known.length) this.#store.notePlan(plan.id, { doneOutside })
+    const change: TaskChange = trouble !== undefined ? { state: 'stuck', reason: trouble } : { title, text, ...lookAtBlockers(blockers ?? [], (key) => this.#store.byKey(key), { missing, doneOutside }) }
     // In a plan, one question is about all that waits for the same thing. See `lostIn`.
     const isTaskLost = blockers?.some(({ key }) => {
       const other = this.#store.byKey(key)
@@ -892,7 +898,7 @@ export class TaskRunner {
       round: roundOf(stage.name, visit, history),
       mayAsk,
       runId,
-      prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, corrects, recheckOf, answered, wasPaused, note }, mayAsk, aside, repository, factory.comments),
+      prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, corrects, recheckOf, answered, wasPaused, note }, mayAsk, aside, repository, factory.comments, releasesFor(planOf(task, this.#store.plans()), task.dedupeKey, this.#store)),
       model: worker.model,
       worktree,
       taskDir,

@@ -1,7 +1,7 @@
 import { blockersInText } from './blockers.js'
 import { type Answers, GitHubApi, mayWrite, orNone, RefusedError } from '../github.js'
 import { PROGRESS, type Progress } from '../task.js'
-import { blockersInFile } from './markdown.js'
+import { namedInFile } from './markdown.js'
 import type { Blocker, ReadyItem, ReadyList, Source, SourceItem, SourcePart, SourcePlan, StatusReport } from './source.js'
 
 const PAGE = 100
@@ -116,7 +116,7 @@ export class GitHubIssues implements Source {
     const key = keyFromUrl(issue.html_url)
     const [repo] = key.split('#') as [string]
     const { isPlan, ...item } = toItem(repo, issue)
-    const part = { ...item, repo, text: '', state: stateOf(issue), blockedBy: [], linked: [], unplaced: [] }
+    const part = { ...item, repo, text: '', state: stateOf(issue), blockedBy: [], linked: [], needsRelease: [], unplaced: [] }
     if (part.state !== 'open') return part
     if (!inFactory.has(repo.toLowerCase())) return { ...part, skip: `The factory doesn't list its repository, ${repo}` }
     if (isPlan) return { ...part, skip: 'It has sub-issues of its own, and Kiln reads only one level' }
@@ -125,9 +125,9 @@ export class GitHubIssues implements Source {
 
     const text = issue.body ?? ''
     const linked = await this.#links(repo, issue.number, signal)
-    const named = blockersInFile(text.replace(/\r\n?/g, '\n')).map((words) => ({ words, keys: blockersInText(`Blocked by ${words}`, repo) }))
+    const named = namedInFile(text.replace(/\r\n?/g, '\n')).map(({ words, isRelease }) => ({ words, isRelease, keys: blockersInText(`Blocked by ${words}`, repo) }))
     const blockedBy = await this.#withStates(linked, named.flatMap(({ keys }) => keys), signal)
-    return { ...part, text, blockedBy, linked: [...linked.keys()], unplaced: named.flatMap(({ words, keys }) => (keys.length > 0 ? [] : [words])) }
+    return { ...part, text, blockedBy, linked: [...linked.keys()], needsRelease: [...new Set(named.flatMap(({ isRelease, keys }) => (isRelease ? keys : [])))], unplaced: named.flatMap(({ words, keys }) => (keys.length > 0 ? [] : [words])) }
   }
 
   /** Leaves every label alone that isn't one of `statusLabels`. */

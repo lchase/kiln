@@ -23,6 +23,13 @@ describe('stagePrompt', () => {
     for (const part of ['You write code.', 'Do build.', 'The plan.', 'Fix export', 'It does nothing.', '"one"', 'A commit.']) {
       expect(text).toContain(part)
     }
+    expect(text).not.toContain('Releases')
+  })
+
+  it('names the releases that the task waited for', () => {
+    const text = stagePrompt({ title: 'Fix export', text: '' } as Task, { name: 'w', role: 'implement', prompt: '', skills: [] }, stage('build', 'end'), [], {}, false, false, undefined, undefined, ['"API" in me/api: 1.4.0'])
+    expect(text).toContain('## Releases that this needs')
+    expect(text).toContain('- "API" in me/api: 1.4.0')
   })
 })
 

@@ -166,27 +166,45 @@ const HEADING = /^#{1,6}\s/
 const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s/
 const NONE = /^(?:(?:none|nothing|no|n\/a|null)(?![\w-])|~|\[\s*\]|$)/i
 
-/** What the file says it is blocked by, in its own words: on the "Blocked by" line itself, in a list below it, or in a
- * section of that name. "None" and ticked items don't count. */
-export function blockersInFile(text: string): string[] {
-  const found: string[] = []
+/** Such as "Needs release of: 01". The colon tells it from a sentence. */
+const RELEASE_LABEL = /^[\s>#*_-]*(?:needs|waits\s+for)\s+(?:the\s+)?releases?\s+of(?=[*_]*\s*(?::|$))(.*)$/i
+const RELEASE_OF = /^(?:the\s+)?releases?\s+of\s+/i
+
+/** What the file says it is blocked by, in its own words. */
+export const blockersInFile = (text: string): string[] => namedInFile(text).map(({ words }) => words)
+
+/** What the file says comes first: on the "Blocked by" line itself, in a list below it, or in a section of that name.
+ * "None" and ticked items don't count. With `isRelease`, it has to be released too. */
+export function namedInFile(text: string): { words: string; isRelease: boolean }[] {
+  const found: { words: string; isRelease: boolean }[] = []
   let within: 'section' | 'list' | undefined
+  let needsRelease = false
+  const add = (words: string) => {
+    if (NONE.test(words)) return
+    const parts = partsOf(words).map((part) => part.trim())
+    const at = needsRelease ? 0 : parts.findIndex((part) => RELEASE_OF.test(part))
+    // "02, release of 01" names one of each kind. From the first release on, all of them are.
+    if (at > 0) found.push(...parts.map((part, place) => ({ words: part.replace(RELEASE_OF, ''), isRelease: place >= at })))
+    else found.push({ words: at === 0 ? words.replace(RELEASE_OF, '') : words, isRelease: at === 0 })
+  }
   for (const line of withoutCode(text)) {
-    const label = LABEL.exec(line)
+    const release = RELEASE_LABEL.exec(line)
+    const label = release ?? LABEL.exec(line)
     if (label) {
       const rest = plain(label[1] ?? '')
       within = HEADING.test(line) ? 'section' : rest === '' ? 'list' : undefined
-      if (!NONE.test(rest)) found.push(rest)
+      needsRelease = release !== null
+      add(rest)
       continue
     }
     if (HEADING.test(line) || line === '---' || (within === 'list' && line.trim() !== '' && !LIST_ITEM.test(line))) within = undefined
-    if (within && !/^\s*[-*+]\s+\[x\]/i.test(line) && !NONE.test(plain(line))) found.push(plain(line))
+    if (within && !/^\s*[-*+]\s+\[x\]/i.test(line)) add(plain(line))
   }
   return found
 }
 
 /** Whether the file says anything about what comes before it, also when that is "None". */
-export const namesBlockers = (text: string): boolean => withoutCode(text).some((line) => LABEL.test(line))
+export const namesBlockers = (text: string): boolean => withoutCode(text).some((line) => LABEL.test(line)) || namedInFile(text).length > 0
 
 /** Without list marks, bold marks and the colon after a label. */
 const plain = (text: string) =>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { blockersInFile, titleOf } from '../../src/sources/markdown.js'
+import { blockersInFile, namedInFile, titleOf } from '../../src/sources/markdown.js'
 
 describe('titleOf', () => {
   it.each([
@@ -37,5 +37,17 @@ describe('blockersInFile', () => {
     ['---\ndepends_on: 01-setup\n---', ['01-setup']],
   ])('finds them in %j', (text, blockers) => {
     expect(blockersInFile(text)).toEqual(blockers)
+  })
+
+  it.each([
+    ['**Blocked by:** 02\n**Needs release of:** 01', [['02', false], ['01', true]]],
+    ['## Needs the release of\n\n- 01\n- 02\n\nBlocked by: 03', [['01', true], ['02', true], ['03', false]]],
+    ['## Blocked by\n\n- 02\n- Release of 01', [['02', false], ['01', true]]],
+    ['Blocked by: 02, release of 01', [['02', false], ['01', true]]],
+    ['Waits for the release of: 01, 02', [['01, 02', true]]],
+    ['Needs release of: none', []],
+    ['It needs release of the lock.\nNeeds release of the lock', []],
+  ])('tells a release from a merge in %j', (text, named) => {
+    expect(namedInFile(text).map(({ words, isRelease }) => [words, isRelease])).toEqual(named)
   })
 })

@@ -1,5 +1,5 @@
 import { useState, type MouseEvent } from 'react'
-import { isClear, openBlockers, reposOf, stepsOf, ticketWord, type PlannedTicket, type TicketCheck, type TicketPlanDetails } from '../../src/plan.js'
+import { isClear, missingReleases, openBlockers, reposOf, stepsOf, ticketWord, type PlannedTicket, type TicketCheck, type TicketPlanDetails } from '../../src/plan.js'
 import { isFinal } from '../../src/task.js'
 import { Fold } from '@/components/fold'
 import { Loading } from '@/components/loading'
@@ -128,6 +128,9 @@ function Ticket({ ticket, details: { plan, order, tasks, said } }: { ticket: Pla
   const word = ticketWord(plan)
   const why = plan.approved ? [] : (order.unclear.find((unclear) => unclear.key === key)?.why ?? [])
   const blockedBy = openBlockers(ticket, plan.approved, tasks)
+  const needsRelease = ticket.needsRelease ?? []
+  const missing = missingReleases(plan, key)
+  const merges = blockedBy.filter((other) => !needsRelease.includes(other))
   const words = said[key] ?? []
   const isYourAnswer = plan.waitsForNothing?.includes(key) ?? false
   const own = tasks[key]
@@ -144,7 +147,18 @@ function Ticket({ ticket, details: { plan, order, tasks, said } }: { ticket: Pla
             {file}
             {reposOf(plan).length > 1 && ` in ${repo ?? plan.repo}`}
           </span>
-          {blockedBy.length > 0 && <span>Waits for {keyNames(blockedBy, plan.tickets, tasks)}</span>}
+          {merges.length > 0 && <span>Waits for {keyNames(merges, plan.tickets, tasks)}</span>}
+          {missing.length > 0 && <span>Waits for the release of {keyNames(missing, plan.tickets, tasks)}</span>}
+          {needsRelease.map((other) => {
+            const release = plan.releases?.[other]
+            return (
+              release && (
+                <span key={other}>
+                  The release of {keyNames([other], plan.tickets, tasks)} is out{release.version && ` (${release.version})`}, says {release.by}
+                </span>
+              )
+            )
+          })}
           {why.length === 0 && (
             <span className="text-muted-foreground">
               {isYourAnswer ? 'It waits for nothing, as you said' : words.length > 0 ? `Its ${word} says: blocked by ${words.join('; ')}` : `Its ${word} says that nothing blocks it`}
