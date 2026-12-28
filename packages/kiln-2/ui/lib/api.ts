@@ -22,7 +22,16 @@ const post = <T>(target: string, body: object) =>
 export const addTask = (task: { repo: string; title: string; text: string }) => post<{ task: Task }>('tasks', task)
 export const addFile = (repo: string, file: { name: string; text: string }) => post<AddedFile>('tasks', { repo, file })
 export const addFolder = (repo: string, folder: string, files: FolderFile[]) => post<AddedPlan>('plans', { repo, folder, files })
-export const removePlan = (id: number) => post(`plans/${id}/remove`, {})
+/** After one of these, every part of the page that shows a plan asks for it again. */
+async function changePlan<T>(id: number, action: string, body = {}): Promise<T> {
+  const answer = await post<T>(`plans/${id}/${action}`, body)
+  window.dispatchEvent(new Event(PLANS_CHANGED))
+  return answer
+}
+const PLANS_CHANGED = 'kiln:plans'
+export const removePlan = (id: number) => changePlan(id, 'remove')
+export const checkPlan = (id: number) => changePlan<TicketPlanDetails>(id, 'check')
+export const waitsForNothing = (id: number, ticket: string, is: boolean) => changePlan(id, 'waits-for-nothing', { ticket, is })
 export const answerApproval = (id: number, answer: { approval: string; answer: Answer; note: string }) => post(`tasks/${id}/answer`, answer)
 export const replyToQuestion = (id: number, reply: { question: string; answer: string }) => post(`tasks/${id}/reply`, reply)
 export const acceptTicket = (id: number, ticket: { visit: string; note: string }) => post(`tasks/${id}/accept-ticket`, ticket)
@@ -101,14 +110,19 @@ export const useDiff = (id: number, file: string, version: number, round?: numbe
 export const useFactory = () => useLoaded<FactorySummary>('factory', 0)
 
 /** Asks again now and then, for what changes without a task changing. */
-function usePolled<T>(target: string, everyMs = 10_000): Loaded<T> {
+function usePolled<T>(target: string, everyMs = 10_000, changedBy?: string): Loaded<T> {
   const [version, setVersion] = useState(0)
   useEffect(() => {
+    const askAgain = () => setVersion((before) => before + 1)
     const timer = setInterval(() => {
-      if (!document.hidden) setVersion((before) => before + 1)
+      if (!document.hidden) askAgain()
     }, everyMs)
-    return () => clearInterval(timer)
-  }, [everyMs])
+    if (changedBy) window.addEventListener(changedBy, askAgain)
+    return () => {
+      clearInterval(timer)
+      if (changedBy) window.removeEventListener(changedBy, askAgain)
+    }
+  }, [everyMs, changedBy])
   return useLoaded(target, version)
 }
 
@@ -126,8 +140,8 @@ export const useSources = () => usePolled<{ sources: SourceStatus[] }>('sources'
 /** The limits of your Claude plan. Nothing with an API key. */
 export const useLimits = () => usePolled<PlanLimits>('limits')
 /** Tickets that were handed over together, oldest first. */
-export const usePlans = () => usePolled<{ plans: TicketPlanSummary[] }>('plans')
-export const usePlan = (id: number) => usePolled<TicketPlanDetails>(`plans/${id}`)
+export const usePlans = () => usePolled<{ plans: TicketPlanSummary[] }>('plans', undefined, PLANS_CHANGED)
+export const usePlan = (id: number) => usePolled<TicketPlanDetails>(`plans/${id}`, undefined, PLANS_CHANGED)
 export const useSetup = () => usePolled<{ problems: SetupProblem[] }>('setup')
 
 /** `position` is the task's latest history entry. A new one loads it again. */

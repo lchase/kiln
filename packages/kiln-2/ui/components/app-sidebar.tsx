@@ -8,7 +8,7 @@ import { Link } from '@/lib/router'
 
 interface AppSidebarProps {
   path: string
-  /** How many tasks need you. */
+  /** How many tasks and plans need you. */
   waiting: number
   /** How many sources have a problem. */
   troubled: number

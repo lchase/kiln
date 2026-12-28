@@ -122,7 +122,8 @@ gives the same to a script. With an API key there are no such limits, and nothin
 ## The pages
 
 - **Inbox** has everything that waits for you: approvals, questions from agents, tickets that lack something, drafts that
-  [are ready for review](#when-a-draft-is-ready), pull requests that you can merge, and tasks that failed or are stuck. The number beside it says how many there are.
+  [are ready for review](#when-a-draft-is-ready), pull requests that you can merge, tasks that failed or are stuck, and plans whose
+  [order isn't clear](#when-the-order-of-a-plan-isnt-clear). The number beside it says how many there are.
 - **Tasks** lists the tasks that aren't finished, those that need you first and those in review last. For a pull
   request it says [who acts next](#who-acts-next). Below them are the
   finished ones. It also shows what each has cost so far, and how many of the issues that Kiln may take in
@@ -578,9 +579,22 @@ the plan's page what each one waits for. The Tasks page lists your plans.
   `prd.md`, are left out, and the page names them. The plan gets its name from the spec's title, or else from the folder.
 - The files can be in any order. "Blocked by: 01" always means the file in the same folder, never one of an older set. For something
   outside it, write the name of the file, its title, or an issue such as `#12`. Kiln needs a task for it.
-- What Kiln can't place is shown on the ticket.
+- [The order must be clear](#when-the-order-of-a-plan-isnt-clear) before a plan can start.
 - Add the folder again after you changed files. Kiln knows the plan by its tickets and takes over what they say now. A ticket is
   only ever in one plan.
+
+### When the order of a plan isn't clear
+
+Kiln never guesses an order. Every ticket has to name what it waits for, or say "Blocked by: None". The whole plan comes to your Inbox when:
+
+- A ticket has no word about it. If it waits for nothing, say so with **Waits for nothing**. Kiln keeps that answer until the file changes.
+- A ticket names something that neither the folder nor Kiln has. If that is finished, take it out of the file.
+- A ticket waits for a task outside the plan that was rejected or cancelled.
+- Tickets wait for each other. The loop is named.
+
+**Copy prompt** gives you a text for the Claude that writes your tickets, with every point to fix. After that, **Check again** reads the files
+once more. That needs a plan that was added with `kiln2 add`, because a browser doesn't tell Kiln where a folder is. For a plan from the
+New task page, add the folder again.
 
 ## When a task waits for another one
 

@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Progress } from '@/components/ui/progress'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { useFactory, useNow, usePlans } from '@/lib/api'
+import { useFactory, useNow } from '@/lib/api'
 import { Link } from '@/lib/router'
 import { ACTORS, asksLabel, costLabel, groupTasks, issueLabel, limitLabel, pullRequestLabel, currentCheckLabel, stateTone, taskLabel, ticketCount, totals, visitLabel, waitLabel, whenLabel, windowLabel, workerOf } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
@@ -21,11 +21,10 @@ const newTask = (
   </Button>
 )
 
-export function TasksPage({ tasks, sources, windows = [] }: { tasks: TaskSummary[]; sources: SourceStatus[]; windows?: PlanWindow[] }) {
+export function TasksPage({ tasks, sources, plans = [], windows = [] }: { tasks: TaskSummary[]; sources: SourceStatus[]; plans?: TicketPlanSummary[]; windows?: PlanWindow[] }) {
   const groups = groupTasks(tasks)
   // Only for the worker of each running stage. New tasks run on this version, so older ones may show another worker.
   const stages = useFactory().data?.stages ?? []
-  const plans = usePlans().data?.plans ?? []
   return (
     <>
       <PageHeader title="Tasks" actions={newTask}>
@@ -176,12 +175,13 @@ function Plans({ plans }: { plans: TicketPlanSummary[] }) {
         Plans
       </h2>
       <ul className="flex flex-col divide-y rounded-md bg-muted/50">
-        {plans.toReversed().map(({ id, title, repo, tickets, createdAt }) => (
+        {plans.toReversed().map(({ id, title, repo, tickets, createdAt, asks }) => (
           <li key={id} className="flex flex-col gap-1 p-4 text-sm md:px-2 md:py-3">
             <Link href={`/plans/${id}`} className="font-semibold wrap-anywhere hover:underline">
               {title}
             </Link>
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+              {asks && <span className="text-human">{asks}</span>}
               <span className="wrap-anywhere">{repo}</span>
               <span>{ticketCount(tickets)}, none started</span>
               <span>Added {whenLabel(createdAt, now)}</span>

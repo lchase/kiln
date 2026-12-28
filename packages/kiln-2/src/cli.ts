@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { mkdirSync, readFileSync, statSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -9,7 +9,7 @@ import { readConfig } from './config.js'
 import { describeFactory } from './factory/describe.js'
 import { formatProblem } from './factory/problem.js'
 import { readFactory } from './factory/read.js'
-import { isRead, isTicketFolder, type AddedPlan } from './plan.js'
+import { isClear, type AddedPlan } from './plan.js'
 import { createRedactor } from './redact.js'
 import { Imports } from './run/imports.js'
 import { checkpointsFor, checkSandbox } from './run/sandbox.js'
@@ -18,6 +18,7 @@ import { startServer } from './server.js'
 import { DEFAULT_PORT, kilnHome } from './settings.js'
 import { Intake } from './sources/intake.js'
 import { createSources } from './sources/index.js'
+import { readFolder } from './sources/read-folder.js'
 import { TaskStore, type AddedFile, type FactorySummary } from './store.js'
 
 const USAGE = `Usage: kiln2 serve [--port ${DEFAULT_PORT}]
@@ -115,14 +116,17 @@ async function add(file: string, port: number, repo?: string): Promise<void> {
     repo = repositories[0]
   }
   if (isFolder) {
-    const { plan, result } = await ask<AddedPlan>('plans', { repo, ...readFolder(file) })
+    const { name, files, path: folder } = readFolder(file)
+    const { plan, order, result } = await ask<AddedPlan>('plans', { repo, folder: name, files, path: folder })
     const said = {
       added: `Added plan ${plan.id}: ${plan.title}`,
       changed: `Plan ${plan.id} now has what the files say: ${plan.title}`,
       'already added': `This folder is already plan ${plan.id}, and nothing in it has changed: ${plan.title}`,
     }
     const left = plan.leftOut.length > 0 ? `\nLeft out, because they aren't tickets: ${plan.leftOut.join(', ')}` : ''
-    console.log(`${said[result]}\nTickets: ${plan.tickets.length}. Nothing has started.${left}\n${base}/plans/${plan.id}`)
+    const points = [...order.unclear.map((ticket) => `- ${ticket.file}: ${ticket.why.join('. ')}.`), ...order.loops.map((loop) => `- ${loop}`)]
+    const unclear = isClear(order) ? '' : `\nThe order isn't clear yet:\n${points.join('\n')}`
+    console.log(`${said[result]}\nTickets: ${plan.tickets.length}. Nothing has started.${left}${unclear}\n${base}/plans/${plan.id}`)
     return
   }
   const { task, result } = await ask<AddedFile>('tasks', { repo, file: { name: path.basename(file), text } })
@@ -132,20 +136,6 @@ async function add(file: string, port: number, repo?: string): Promise<void> {
     'already added': `This file is already task ${task.id}, so nothing was added: ${task.title}`,
   }
   console.log(`${said[result]}\n${base}/tasks/${task.id}`)
-}
-
-function readFolder(folder: string): { folder: string; files: { name: string; text: string }[] } {
-  const inside = (name: string) => readdirSync(path.join(folder, name), { withFileTypes: true })
-  const names = inside('.').flatMap((entry) => {
-    if (entry.isFile()) return [entry.name]
-    return entry.isDirectory() && isTicketFolder(entry.name) ? inside(entry.name).filter((file) => file.isFile()).map((file) => `${entry.name}/${file.name}`) : []
-  })
-  const full = path.resolve(folder)
-  const name = path.basename(full)
-  return {
-    folder: isTicketFolder(name) ? path.basename(path.dirname(full)) : name,
-    files: names.filter(isRead).map((file) => ({ name: file, text: readFileSync(path.join(folder, file), 'utf8') })),
-  }
 }
 
 async function setup(): Promise<void> {
