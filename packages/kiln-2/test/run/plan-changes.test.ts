@@ -39,12 +39,19 @@ describe('a plan that changes while it runs', () => {
     expect(add(A, B, C).result).toBe('changed')
     expect(add(A, B, C).result).toBe('already added')
     expect(k.store.list()).toHaveLength(2)
-    expect(asksOf(plan(), { unclear: [], loops: [] })).toBe('The files of this plan have changed')
+    expect(asksOf(plan(), { unclear: [], loops: [] })).toBe('The tickets of this plan have changed')
     expect(waitsForAnswer(plan(), k.store)).toEqual([])
     takeOver()
     expect(task('03-c.md')).toMatchObject({ state: 'blocked', reason: 'It waits for 02-b.md' })
     expect(plan().next).toBeUndefined()
     expect(add(A, B, C).result).toBe('already added')
+  })
+
+  it('has nothing to ask when only the spec or a note changed', () => {
+    start(A, B)
+    expect(add(A, B, file('spec.md', '# Export of notes'), file('notes.md', 'x')).result).toBe('already added')
+    expect(plan()).toMatchObject({ title: 'Export of notes', leftOut: ['notes.md', 'spec.md'] })
+    expect(plan().next).toBeUndefined()
   })
 
   it('gives a new order and text only to tasks that have not started', () => {

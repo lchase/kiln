@@ -24,9 +24,8 @@ export function nextTickets(plan: TicketPlan, { title, tickets, leftOut }: NewTi
   return { title, tickets: next, leftOut, waitsForNothing: (plan.waitsForNothing ?? []).filter(isAsBefore), at: new Date().toISOString() }
 }
 
-/** Whether the files say something else than the plan. */
-export const isNew = (plan: TicketPlan, next: NextTickets): boolean =>
-  JSON.stringify([plan.title, plan.tickets.filter(({ dropped }) => !dropped), plan.leftOut]) !== JSON.stringify([next.title, next.tickets, next.leftOut])
+/** Whether the tickets say something else than the plan. */
+export const isNew = (plan: TicketPlan, next: NextTickets): boolean => JSON.stringify(plan.tickets.filter(({ dropped }) => !dropped)) !== JSON.stringify(next.tickets)
 
 /** What the files of a running plan say now that the plan doesn't. Undefined when that is nothing, or you answered it. */
 export function changesOf(plan: TicketPlan, store: TaskStore): PlanChanges | undefined {

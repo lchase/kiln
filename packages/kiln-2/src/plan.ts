@@ -212,7 +212,7 @@ ${points.join('\n')}
 Add what is missing to each file. Ask me about anything that you can't know. Don't change the names or titles of the files, or the "Blocked by" lines.`
 }
 export const LIMIT_REACHED = 'This plan reached its spending limit'
-export const CHANGED = 'The files of this plan have changed'
+export const CHANGED = 'The tickets of this plan have changed'
 export const lostLabel = ({ task, behind }: LostBlocker) => `"${task.title}" was ${task.state}, and ${behind.length === 1 ? '1 ticket waits' : `${behind.length} tickets wait`} for it`
 export const START_QUESTION = 'Can Kiln start this plan?'
 

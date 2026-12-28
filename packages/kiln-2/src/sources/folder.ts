@@ -41,10 +41,12 @@ function changeRunning(before: TicketPlan, plan: NewTicketPlan, folder: TicketFo
   const next = nextTickets(before, plan)
   const isChanged = isNew(before, next)
   if (isChanged && before.ended) throw new FileRefusedError(`Plan ${before.id} (${before.title}) was ended. Remove it first, or put new tickets into another folder`)
-  const isKnown = isChanged ? before.next !== undefined && JSON.stringify(before.next.tickets) === JSON.stringify(next.tickets) && before.next.title === next.title : before.next === undefined
+  const isKnown = isChanged ? before.next !== undefined && JSON.stringify(before.next.tickets) === JSON.stringify(next.tickets) : before.next === undefined
   const path = folder.path ?? before.path
-  if (isKnown && path === before.path) return [before, 'already added']
-  const saved = store.changePlan(before.id, { ...content, path, ...(isKnown ? {} : { next: isChanged ? next : undefined }) })
+  // No task depends on these, so there is nothing to ask.
+  const { title, leftOut } = plan
+  if (isKnown && JSON.stringify([path, title, leftOut]) === JSON.stringify([before.path, before.title, before.leftOut])) return [before, 'already added']
+  const saved = store.changePlan(before.id, { ...content, path, title, leftOut, ...(isKnown ? {} : { next: isChanged ? next : undefined }) })
   return [saved, isKnown ? 'already added' : 'changed']
 }
 
