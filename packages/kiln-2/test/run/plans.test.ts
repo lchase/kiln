@@ -154,6 +154,20 @@ describe('running a plan', () => {
     expect(planEvents(plan(), k.store).map(({ text }) => text)).toContain('The plan reached its limit')
   })
 
+  it('asks for no more money once everything is done', async () => {
+    start(1)
+    await until(() => visits(1).length === 1)
+    k.store.record(1, { events: [{ type: 'visit.failed', visit: 'earlier#1', reason: '', usage: { tokens: 1, usd: 1.5 } }] })
+    await k.runner.idle()
+    expect(plan().paused).toMatchObject({ why: 'limit' })
+    for (const { id } of k.store.list()) k.store.record(id, { state: 'done' })
+    k.runner.wake()
+    k.runner.wake()
+    expect(plan().paused).toBeUndefined()
+    expect(asksOf(plan(), { unclear: [], loops: [] })).toBeUndefined()
+    expect(plan().log?.map(({ what }) => what)).toEqual(['was approved', 'reached its limit', 'has nothing left to do, so it is no longer paused'])
+  })
+
   it('ends what has no pull request, and leaves the rest', async () => {
     start()
     await until(() => visits(1).length === 1 && visits(2).length === 1)

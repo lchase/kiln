@@ -7,6 +7,10 @@ import type { TaskRunner } from './runner.js'
 /** Work on it began, so what its file says about others no longer counts. */
 export const hasStarted = (task: Task | undefined): boolean => task !== undefined && (task.factoryVersion !== undefined || task.state === 'running' || isFinal(task.state))
 
+/** Its ticket lacks something, so it is checked again once that changes. */
+const waitsForTicket = (task: Task | undefined, store: TaskStore): boolean =>
+  task?.state === 'waiting' && store.history(task.id).findLast(({ type }) => type !== 'state')?.type === 'ticket.unready'
+
 /** The tickets as the files have them now, for a plan that runs. A file whose title changed is still the same ticket, and keeps its key.
  * For another repository, it is another ticket. */
 export function nextTickets(plan: TicketPlan, { title, tickets, leftOut }: NewTicketPlan): NextTickets {
@@ -48,7 +52,7 @@ export function changesOf(plan: TicketPlan, store: TaskStore): PlanChanges | und
     if (!old) return []
     const hasNewOrder = JSON.stringify([old.blockedBy, old.needsRelease]) !== JSON.stringify([ticket.blockedBy, ticket.needsRelease])
     if (!hasNewOrder && old.title === ticket.title && old.text === ticket.text && !old.dropped) return []
-    return [{ ticket, hasNewOrder, hasStarted: started(ticket.key) }]
+    return [{ ticket, hasNewOrder, hasStarted: started(ticket.key), ...(waitsForTicket(store.byKey(ticket.key), store) ? { isChecked: true as const } : {}) }]
   })
   const dropped = plan.tickets.filter(({ key, dropped }) => !dropped && !now.has(key)).map((ticket) => ({ ticket, hasStarted: started(ticket.key) }))
 

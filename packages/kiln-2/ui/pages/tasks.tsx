@@ -143,7 +143,7 @@ const GROUPS: Record<Group, { title: string; icon: LucideIcon; quiet: TaskState;
         return asks && <span className="line-clamp-2 wrap-anywhere">{asks}</span>
       } },
       // Nothing changes on a task while it waits, so its last change is when it asked.
-      { head: 'Waiting', className: 'w-28', isNumber: true, cell: (task, { now }) => waitLabel(now.getTime() - Date.parse(task.updatedAt)) },
+      { head: 'Waiting', className: 'w-36', isNumber: true, cell: (task, { now }) => waitLabel(now.getTime() - Date.parse(task.updatedAt)) },
     ],
   },
   running: {

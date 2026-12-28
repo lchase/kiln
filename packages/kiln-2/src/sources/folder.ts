@@ -1,7 +1,7 @@
 import { isRead, isTicketFolder, type AddedPlan, type FolderFile, type NewTicketPlan, type PlannedTicket, type TicketPlan } from '../plan.js'
 import { keyLabel, type Task, type TaskStore } from '../store.js'
 import { savePlan } from './save-plan.js'
-import { FileRefusedError, findTasks, isNumberAlone, matches, namedInFile, namesBlockers, partsOf, readIssueFile, repoOf, titleOf } from './markdown.js'
+import { FileRefusedError, findTasks, isNumberAlone, matches, namedInFile, namesBlockers, placeEach, readIssueFile, repoOf, titleOf } from './markdown.js'
 
 export interface TicketFolder {
   /** Without the folders it is in. */
@@ -74,14 +74,6 @@ export function readTicketFolder(repo: string, { name, files }: TicketFolder, ta
   })
   const others = inReach.filter((file) => !isTicket(file))
   return { repo, title: planTitle(name, others, tickets), tickets, leftOut: others.map((file) => file.name) }
-}
-
-/** What each part of the words means. A title can have a comma of its own, so the words are also tried as a whole. */
-function placeEach<T>(words: string, find: (words: string) => T[]): { said: string; found: T[] }[] {
-  const parts = partsOf(words).map((part) => ({ said: part.trim(), found: find(part) }))
-  if (parts.length > 0 && parts.every(({ found }) => found.length > 0)) return parts
-  const whole = find(words)
-  return whole.length > 0 || parts.length === 0 ? [{ said: words, found: whole }] : parts
 }
 
 const SPEC = /^(?:spec|prd)\.\w+$/i

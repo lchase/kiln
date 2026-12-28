@@ -96,6 +96,14 @@ describe('an issue with sub-issues', () => {
     expect(approve).toThrow('6 tickets')
   })
 
+  it('says so when a number in the text is no issue, and reads a line that goes on', async () => {
+    issue(3).body = 'Blocked by: #2, 4'
+    issue(4).body = 'Blocked by: #2 (store),\n#3'
+    await intake.check()
+    expect(why()).toEqual(['#3: It says it is blocked by "4". That names no issue. Write its number, such as #12'])
+    expect(plan().tickets[2]?.blockedBy).toEqual([`github:${REPO}#2`, `github:${REPO}#3`])
+  })
+
   it('follows the issues, asks once the plan runs, and lets begun work be', async () => {
     await intake.check()
     issue(2).title = 'Store it'
