@@ -120,7 +120,7 @@ async function add(file: string, port: number, repo?: string): Promise<void> {
     const { plan, order, result } = await ask<AddedPlan>('plans', { repo, folder: name, files, path: folder })
     const said = {
       added: `Added plan ${plan.id}: ${plan.title}`,
-      changed: `Plan ${plan.id} now has what the files say: ${plan.title}`,
+      changed: plan.next ? `Plan ${plan.id} runs, and its files have changed. Kiln asks you before it takes that over: ${plan.title}` : `Plan ${plan.id} now has what the files say: ${plan.title}`,
       'already added': `This folder is already plan ${plan.id}, and nothing in it has changed: ${plan.title}`,
     }
     const left = plan.leftOut.length > 0 ? `\nLeft out, because they aren't tickets: ${plan.leftOut.join(', ')}` : ''

@@ -581,7 +581,8 @@ You can also pick the folder on the New task page. Kiln reads the tickets and sa
   outside it, write the name of the file, its title, or an issue such as `#12`. Kiln needs a task for it.
 - [The order must be clear](#when-the-order-of-a-plan-isnt-clear) before a plan can start.
 - Add the folder again after you changed files. Kiln knows the plan by its tickets and takes over what they say now. A ticket is
-  only ever in one plan. Once you approved a plan, Kiln can't take over changes to it yet.
+  only ever in one plan. Once you approved a plan, Kiln [asks before
+  it takes over changes](#when-a-plan-changes).
 
 ### When the order of a plan isn't clear
 
@@ -641,6 +642,26 @@ the tasks of a running plan together, with a count such as "2 of 5 merged". What
   one, when you approve the plan or later on its page. With a Claude plan, dollars are an estimate and not a bill.
 
 All of this survives a restart.
+
+### When a plan changes
+
+You can add, reword, reorder or remove tickets while the plan runs. Change the files, then press **Read the files again** on the plan's page or add the
+folder again. Kiln shows what is different and asks in your Inbox. Until you answer, the tasks that the changes are about don't start,
+and the rest of the plan goes on.
+
+With **Take over the changes**:
+
+- A new ticket becomes a task, and starts once nothing blocks it.
+- A task that hasn't started gets the new text and the new order.
+- A task that has begun keeps what it was given. The one exception is a task that waits because its ticket isn't ready: that ticket is
+  checked again.
+- When a file is gone, its task is cancelled, unless work on it has begun.
+
+The order must be [clear](#when-the-order-of-a-plan-isnt-clear) for that, as before. **Leave the plan as it was** drops the changes. A file with a new title is still the
+same ticket. One with a new name is another ticket.
+
+When a task is rejected or cancelled, or its pull request is closed without a merge, everything behind it holds, and you get one question for all of it:
+go on without it, or cancel what waits for it too.
 
 ## When a task waits for another one
 

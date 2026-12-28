@@ -388,12 +388,13 @@ export class TaskStore {
     })
   }
 
-  /** Changes how a plan runs, and notes that in its log. */
-  updatePlan(id: number, change: Partial<Pick<NewTicketPlan, 'paused' | 'ended' | 'spendLimit'>>, entry: Omit<PlanLogEntry, 'at'>): TicketPlan {
+  /** Changes a plan that runs, together with any new tasks for it, and notes that in its log. */
+  updatePlan(id: number, change: Partial<Omit<NewTicketPlan, 'repo' | 'approved' | 'log'>>, entry: Omit<PlanLogEntry, 'at'>, newTasks: NewTask[] = []): TicketPlan {
     const changed = this.transaction(() => {
       const plan = this.plan(id)
       if (!plan) throw new Error(`no plan ${id}`)
       const { id: _, createdAt: __, updatedAt: ___, ...content } = plan
+      for (const task of newTasks) this.insert(task)
       return this.changePlan(id, { ...content, ...change, log: [...(plan.log ?? []), { at: new Date().toISOString(), ...entry }] })
     })
     this.changed()

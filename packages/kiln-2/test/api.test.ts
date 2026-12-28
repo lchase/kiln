@@ -146,8 +146,19 @@ describe('/api/tasks', () => {
     expect((await plans('/1/limit', { usd: null })).body.plan.spendLimit).toBeUndefined()
     expect((await plans('/1/waits-for-nothing', { ticket: plan.tickets[0].key, is: false })).status).toBe(409)
     expect((await plans('', { repo: REPO, folder: 'export', files })).body).toMatchObject({ result: 'already added', plan: { approved: { by: 'lawrence' } } })
-    expect((await plans('', { repo: REPO, folder: 'export', files: [...files, { name: '03-c.md', text: 'Blocked by: 01' }] })).body.error).toContain('has started')
+    const more = (await plans('', { repo: REPO, folder: 'export', files: [...files, { name: '03-c.md', text: 'No word' }] })).body
+    expect(more).toMatchObject({ result: 'changed', plan: { tickets: [{ file: '01-a.md' }, { file: '02-b.md' }], next: { tickets: [{}, {}, { file: '03-c.md' }] } } })
+    const seen = more.plan.next.at
     expect(kiln.store.list()).toHaveLength(2)
+    expect((await plans('/1/take-over', { seen })).body.error).toContain("order isn't clear")
+    expect((await plans('/1/waits-for-nothing', { ticket: more.plan.next.tickets[2].key, is: true })).body.changes.order.unclear).toEqual([])
+    expect((await plans('/1/take-over', {})).status).toBe(400)
+    expect((await plans('/1/take-over', { seen: 'before' })).status).toBe(409)
+    expect((await plans('/1/take-over', { seen })).body).toMatchObject({ plan: { tickets: [{}, {}, { file: '03-c.md' }] } })
+    expect(kiln.store.list()).toHaveLength(3)
+    expect((await plans('/1/leave-changes', {})).status).toBe(409)
+    expect((await plans('/1/lost', { blocker: 'x', answer: 'maybe' })).status).toBe(400)
+    expect((await plans('/1/lost', { blocker: 'x', answer: 'cancel' })).status).toBe(409)
   })
 
   it('gives what a task changed, one file at a time', async () => {

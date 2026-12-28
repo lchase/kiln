@@ -20,7 +20,7 @@ import { runChecks, type ChecksOptions } from './checks.js'
 import { judge, runsTests, type OldCode } from './new-tests.js'
 import { isWork, nextStep, nextSteps, stagesInOrder, type CheckStep, type NextStep, type SyncStep, type WorkStep } from './next.js'
 import { TicketChecker, ticketStage } from './ticket-check.js'
-import { endsWith, planOf, whyHeld } from './plans.js'
+import { endsWith, planOf, waitsForAnswer, whyHeld } from './plans.js'
 import { questionsIn, stagePrompt } from './prompt.js'
 import { Follower, idsOf, pullNumber, whatIsLeft } from './follow.js'
 import { answersOf, wrongAnswers } from './comments.js'
@@ -328,7 +328,7 @@ export class TaskRunner {
     if (this.#closed) return
     const plans = this.#store.plans()
     this.#endWithPlans(plans)
-    for (const task of this.#store.inState('blocked')) this.#reconsider(task, { blockers: task.blockedBy.map((key) => ({ key, state: 'open' })) })
+    for (const task of this.#store.inState('blocked')) this.#reconsider(task, planOf(task, plans), { blockers: task.blockedBy.map((key) => ({ key, state: 'open' })) })
     // Tasks that were running when Kiln stopped come first, and already have their place.
     for (const task of this.#store.inState('running')) if (!this.#active.has(task.id)) this.#begin(task)
     // Nothing new starts where agents can't be kept in their sandbox.
@@ -338,6 +338,7 @@ export class TaskRunner {
     const isPaused = this.planLimits().pause !== undefined
     // While a limit is used up or its plan is paused, only what needs no agent goes on, such as opening the pull request that you approved.
     const held = new Set(plans.filter((plan) => plan.approved && whyHeld(plan, this.#store) !== undefined).flatMap(({ tickets }) => tickets.map(({ key }) => key)))
+    for (const key of plans.flatMap((plan) => waitsForAnswer(plan, this.#store))) held.add(key)
     const queued = this.#store.inState('queued').filter((task) => (!isPaused && !held.has(task.dedupeKey)) || (task.factoryVersion !== undefined && !this.#stepsFor(task).some(({ type }) => type === 'start')))
     for (const task of [...queued.filter((t) => t.factoryVersion), ...queued.filter((t) => !t.factoryVersion)]) {
       if (this.#active.size + this.#tickets.size >= this.#limit) break
@@ -380,8 +381,10 @@ export class TaskRunner {
   }
 
   /** Saves whether a task that hasn't started still has to wait. False when that is as before. */
-  #reconsider(task: Task, { trouble, blockers, title = task.title, text = task.text }: BlockersNow): boolean {
+  #reconsider(task: Task, plan: TicketPlan | undefined, { trouble, blockers, title = task.title, text = task.text }: BlockersNow): boolean {
     const change: TaskChange = trouble !== undefined ? { state: 'stuck', reason: trouble } : { title, text, ...lookAtBlockers(blockers ?? [], (key) => this.#store.byKey(key)) }
+    // In a plan, one question is about all that waits for the same thing. See `lostIn`.
+    if (trouble === undefined && change.state === 'stuck' && plan && !plan.ended) change.state = 'blocked'
     const isSame = change.state === task.state && change.reason === task.reason && title === task.title && text === task.text
     if (!isSame) this.#store.record(task.id, change)
     return !isSame
@@ -397,7 +400,7 @@ export class TaskRunner {
     const task = this.#store.get(id)
     if (!task || (task.state !== 'blocked' && !isHeldUp(task))) return false
     const clean = (words?: string) => (words === undefined ? undefined : this.#store.clean(words))
-    const hasChanged = this.#reconsider(task, { ...now, trouble: clean(now.trouble), title: clean(now.title), text: clean(now.text) })
+    const hasChanged = this.#reconsider(task, planOf(task, this.#store.plans()), { ...now, trouble: clean(now.trouble), title: clean(now.title), text: clean(now.text) })
     if (hasChanged) this.wake()
     return hasChanged
   }

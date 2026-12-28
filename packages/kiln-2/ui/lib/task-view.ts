@@ -1,10 +1,10 @@
 // How tasks read on the page. No React in here, so tests can call it directly.
 import {
-  ANSWERED, checkLabel, openRound, isFinal, nameLabel, needsYou, isPaused, ownFailures, pullRequestChecks, TAKEN_OVER, type HistoryEntry, type MainNews, type PlanLimit, type PlanPause, type PlanWindow, type PullRequestCheck, type CurrentCheck, type SourceStatus, type StageFile, type StageSummary, type Task, type TestChanges, type TaskDetails, type TaskState, type TaskSummary,
+  ANSWERED, checkLabel, openRound, isFinal, keyLabel, nameLabel, needsYou, isPaused, ownFailures, pullRequestChecks, TAKEN_OVER, type HistoryEntry, type MainNews, type PlanLimit, type PlanPause, type PlanWindow, type PullRequestCheck, type CurrentCheck, type SourceStatus, type StageFile, type StageSummary, type Task, type TestChanges, type TaskDetails, type TaskState, type TaskSummary,
   type Usage, type VisitActivity,
   newTestsLabel,
 } from '../../src/task.js'
-import { unreadyIn, type PlanStep, type PlanTasks, type TicketPlan } from '../../src/plan.js'
+import { unreadyIn, type PlannedTicket, type PlanStep, type PlanTasks, type TicketPlan } from '../../src/plan.js'
 import type { Actor, Thread } from '../../src/open-pull-request.js'
 import { findComment, isForYou, isRoundAsked } from '../../src/open-pull-request.js'
 
@@ -121,6 +121,16 @@ export function progressLabel(tasks: Pick<TaskSummary, 'state' | 'turn'>[]): str
     [count('rejected', 'cancelled'), 'dropped'],
   ]
   return [`${count('done')} of ${tasks.length} merged`, ...parts.filter(([n]) => n > 0).map(([n, what]) => `${n} ${what}`)].join(', ')
+}
+
+/** What these keys stand for, in words. */
+export const keyNames = (keys: string[], tickets: PlannedTicket[], tasks: PlanTasks): string => keys.map((key) => keyName(key, tickets, tasks)).join(', ')
+
+function keyName(key: string, tickets: PlannedTicket[], tasks: PlanTasks): string {
+  const inside = tickets.find((ticket) => ticket.key === key)
+  if (inside) return inside.title
+  const task = tasks[key]
+  return task ? `${task.title} (task ${task.id}, not in this plan)` : `${keyLabel(key)} (not in this plan)`
 }
 
 /** What ending a plan does to its tasks. */
