@@ -3,11 +3,12 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Ajv2020, type JSONSchemaType } from 'ajv/dist/2020.js'
 import { ApprovalClosedError, ReasonNeededError, RetryRefusedError, WrongReplyError, type TaskRunner } from './run/runner.js'
 import { waitsFor } from './run/blockers.js'
-import { asksOf, type FolderFile, type TicketPlan, type TicketPlanDetails, type TicketPlanSummary } from './plan.js'
+import { approvePlan, PlanRefusedError } from './run/plans.js'
+import { asksOf, type FolderFile, type NewTicketPlan, type TicketPlan, type TicketPlanDetails, type TicketPlanSummary } from './plan.js'
 import { addTicketFolder } from './sources/folder.js'
 import { checkOrder } from './sources/order.js'
 import { readFolder } from './sources/read-folder.js'
-import { addIssueFile, namesBlockers } from './sources/markdown.js'
+import { addIssueFile, blockersInFile, namesBlockers } from './sources/markdown.js'
 import type { Intake } from './sources/intake.js'
 import { MAX_ADDED_ROUNDS, type Answer, type CurrentCheck, type TaskDetails, type TaskStore } from './store.js'
 
@@ -201,7 +202,7 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
     if (!runner) return error(409, NOT_SET_UP)
     return runner.goOn() ? { status: 200, body: runner.planLimits() } : error(409, 'Nothing is paused')
   }
-  if (collection === 'plans' && rest.length === 0) return handlePlans(req, idText, action, store, runner)
+  if (collection === 'plans' && rest.length === 0) return handlePlans(req, idText, action, { store, runner, user })
   if (collection !== 'tasks' || rest.length > 0) return error(404, 'Not found')
 
   if (req.method === 'POST') {
@@ -353,25 +354,25 @@ function readFactory(runner: TaskRunner | undefined): ApiAnswer {
   }
 }
 
-async function handlePlans(req: IncomingMessage, id: string | undefined, action: string | undefined, store: TaskStore, runner: TaskRunner | undefined): Promise<ApiAnswer> {
+async function handlePlans(req: IncomingMessage, id: string | undefined, action: string | undefined, { store, runner, user }: TaskApi): Promise<ApiAnswer> {
   if (req.method !== 'GET' && req.method !== 'POST') return error(405, 'Method not allowed')
   if (req.method === 'POST' && !isJson(req)) return error(415, 'Send JSON')
   if (id === undefined) {
     if (req.method === 'POST') return addPlan(await readJson(req, MAX_FOLDER_BYTES), store, runner)
     const plans = store.plans().map((plan): TicketPlanSummary => {
       const { id, repo, title, createdAt, updatedAt, tickets } = plan
-      return { id, repo, title, createdAt, updatedAt, tickets: tickets.length, asks: asksOf(checkOrder(plan, store)) }
+      return { id, repo, title, createdAt, updatedAt, tickets: tickets.length, isApproved: plan.approved !== undefined, asks: asksOf(plan, checkOrder(plan, store)) }
     })
     return { status: 200, body: { plans } }
   }
 
   const plan = /^\d{1,15}$/.test(id) ? store.plan(Number(id)) : undefined
   if (!plan) return error(404, `There is no plan ${id}`)
-  if (action === undefined && req.method === 'GET') return { status: 200, body: planDetails(plan, store) }
+  if (action === undefined && req.method === 'GET') return { status: 200, body: planDetails(plan, store, runner) }
   if (action === 'check' && req.method === 'POST') {
     if (!plan.path) return error(409, 'Kiln only got the files of this folder, not where it is. Add the folder again')
     try {
-      return { status: 200, body: planDetails(addTicketFolder(plan.repo, readFolder(plan.path), store, plan.id).plan, store) }
+      return { status: 200, body: planDetails(addTicketFolder(plan.repo, readFolder(plan.path), store, plan.id).plan, store, runner) }
     } catch (err) {
       const isGone = (err as NodeJS.ErrnoException).code === 'ENOENT'
       return error(422, isGone ? `There is no folder ${plan.path} any more` : err instanceof Error ? err.message : String(err))
@@ -384,10 +385,26 @@ async function handlePlans(req: IncomingMessage, id: string | undefined, action:
     if (typeof ticket !== 'string' || typeof is !== 'boolean') return error(400, 'Say in "ticket" which one, by its key, and in "is" whether it waits for nothing: true or false')
     const found = plan.tickets.find(({ key }) => key === ticket)
     if (!found) return error(404, `Plan ${plan.id} has no such ticket`)
+    if (plan.approved) return error(409, `${plan.approved.by} already approved this plan`)
     if (is && namesBlockers(found.text)) return error(409, `${found.file} says itself what it waits for. Change the file`)
     const others = (plan.waitsForNothing ?? []).filter((key) => key !== ticket)
-    const { id: _, createdAt: __, updatedAt: ___, ...content } = plan
-    return { status: 200, body: planDetails(store.changePlan(plan.id, { ...content, waitsForNothing: is ? [...others, ticket] : others }), store) }
+    return { status: 200, body: planDetails(store.changePlan(plan.id, { ...contentOf(plan), waitsForNothing: is ? [...others, ticket] : others }), store, runner) }
+  }
+  if (action === 'later' && req.method === 'POST') {
+    if (plan.approved) return error(409, `${plan.approved.by} already approved this plan`)
+    return { status: 200, body: planDetails(store.changePlan(plan.id, { ...contentOf(plan), later: true }), store, runner) }
+  }
+  if (action === 'approve' && req.method === 'POST') {
+    const body = await readJson(req)
+    if (body instanceof BadBody) return body.answer
+    const { seen } = (body ?? {}) as { seen?: unknown }
+    if (typeof seen !== 'string') return error(400, 'Say in "seen" which version of the plan you approve: its "updatedAt"')
+    if (!runner) return error(409, NOT_SET_UP)
+    try {
+      return { status: 200, body: planDetails(approvePlan(plan.id, { seen, by: user }, { store, runner }), store, runner) }
+    } catch (err) {
+      return error(err instanceof PlanRefusedError ? 409 : 422, err instanceof Error ? err.message : String(err))
+    }
   }
   if (action === 'remove' && req.method === 'POST') {
     store.removePlan(plan.id)
@@ -396,13 +413,16 @@ async function handlePlans(req: IncomingMessage, id: string | undefined, action:
   return error(404, 'Not found')
 }
 
-function planDetails(plan: TicketPlan, store: TaskStore): TicketPlanDetails {
+const contentOf = ({ id: _, createdAt: __, updatedAt: ___, ...content }: TicketPlan): NewTicketPlan => content
+
+function planDetails(plan: TicketPlan, store: TaskStore, runner: TaskRunner | undefined): TicketPlanDetails {
   const tasks: TicketPlanDetails['tasks'] = {}
   for (const key of new Set(plan.tickets.flatMap((ticket) => [ticket.key, ...ticket.blockedBy]))) {
     const task = store.byKey(key)
     if (task) tasks[key] = { id: task.id, title: task.title, state: task.state }
   }
-  return { plan, order: checkOrder(plan, store), tasks }
+  const said = Object.fromEntries(plan.tickets.map(({ key, text }) => [key, blockersInFile(text)]))
+  return { plan, order: checkOrder(plan, store), tasks, said, atOnce: runner?.tasksAtOnce }
 }
 
 function addPlan(body: unknown, store: TaskStore, runner: TaskRunner | undefined): ApiAnswer {

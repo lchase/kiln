@@ -117,7 +117,7 @@ describe('kiln2', () => {
     await writeFile(path.join(issues, '02-names.md'), '# Ask for a name\n\nBlocked by: None')
     const plan = run('add', path.join(home, 'greetings'), '--port', port)
     expect(await plan.exited).toBe(0)
-    expect(plan.output()).toContain(`Added plan 1: More greetings\nTickets: 2. Nothing has started.\nLeft out, because they aren't tickets: spec.md\nhttp://127.0.0.1:${port}/plans/1\n`)
+    expect(plan.output()).toContain(`Added plan 1: More greetings\nTickets: 2. Nothing starts before you approve the plan.\nLeft out, because they aren't tickets: spec.md\nhttp://127.0.0.1:${port}/plans/1\n`)
     const inside = run('add', issues, '--port', port)
     expect(await inside.exited).toBe(0)
     expect(inside.output()).toContain('Plan 1 now has what the files say: Greetings')

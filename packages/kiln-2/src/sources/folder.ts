@@ -23,12 +23,13 @@ export function addTicketFolder(repo: string, folder: TicketFolder, store: TaskS
   const where = folder.path ? { path: folder.path } : {}
   if (!before) return answer(store.addPlan({ ...plan, ...where }), 'added')
 
-  const { repo: _, title, tickets, leftOut, path, waitsForNothing = [] } = before
+  const { repo: _, title, tickets, leftOut, path, waitsForNothing = [], approved, later } = before
   const isSame = JSON.stringify([title, tickets, leftOut]) === JSON.stringify([plan.title, plan.tickets, plan.leftOut])
   if (isSame && (!folder.path || folder.path === path)) return answer(before, 'already added')
+  if (approved && !isSame) throw new FileRefusedError(`Plan ${before.id} (${title}) has started, and Kiln can't take over changes to it yet. Its tasks go on with what the files said when it was approved`)
   // Your answer was about what the ticket said then.
   const kept = waitsForNothing.filter((key) => textOf(plan, key) === textOf(before, key))
-  return answer(store.changePlan(before.id, { ...plan, ...(path ? { path } : {}), ...where, waitsForNothing: kept }), isSame ? 'already added' : 'changed')
+  return answer(store.changePlan(before.id, { ...plan, ...(path ? { path } : {}), ...where, waitsForNothing: kept, ...(isSame ? { approved, later } : {}) }), isSame ? 'already added' : 'changed')
 }
 
 const textOf = ({ tickets }: NewTicketPlan, key: string) => tickets.find((ticket) => ticket.key === key)?.text

@@ -5,11 +5,10 @@ import { namesBlockers } from './markdown.js'
 
 /** Whether every ticket says what it waits for, and it can come to an end. Kiln only reports what isn't clear, and never guesses. */
 export function checkOrder({ tickets, waitsForNothing = [] }: TicketPlan, store: TaskStore): PlanOrder {
-  const inPlan = new Set(tickets.map(({ key }) => key))
   const unclear = tickets.flatMap(({ key, file, title, text, blockedBy, unplaced }): UnclearTicket[] => {
     const saysNothing = !namesBlockers(text) && !waitsForNothing.includes(key)
     const lost = blockedBy.flatMap((other) => {
-      const task = inPlan.has(other) ? undefined : store.byKey(other)
+      const task = store.byKey(other)
       return task && isFinal(task.state) && task.state !== 'done' ? [`It waits for ${keyLabel(other)}, whose task was ${task.state}`] : []
     })
     const why = [
