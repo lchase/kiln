@@ -32,6 +32,7 @@ const PLANS_CHANGED = 'kiln:plans'
 export const removePlan = (id: number) => changePlan(id, 'remove')
 export const checkPlan = (id: number) => changePlan<TicketPlanDetails>(id, 'check')
 export const waitsForNothing = (id: number, ticket: string, is: boolean) => changePlan(id, 'waits-for-nothing', { ticket, is })
+export const checkTickets = (id: number) => changePlan(id, 'check-tickets')
 export const approvePlan = (id: number, seen: string) => changePlan(id, 'approve', { seen })
 export const leavePlan = (id: number) => changePlan(id, 'later')
 export const answerApproval = (id: number, answer: { approval: string; answer: Answer; note: string }) => post(`tasks/${id}/answer`, answer)

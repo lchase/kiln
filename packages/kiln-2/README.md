@@ -610,8 +610,20 @@ them. A ticket that Kiln already has as a task keeps that task. You still approv
 
 **Not now** takes the plan out of the Inbox. You can approve it later on its page.
 
-If the plan changed after you opened its page, Kiln refuses the approval and asks you to look again. Whether each ticket is good enough to
-work on is only checked once its task starts, by the workflow's own stage for that.
+If the plan changed after you opened its page, Kiln refuses the approval and asks you to look again.
+
+#### Checking the tickets first
+
+A ticket that lacks something would otherwise only come to light when its task starts, which can be days later for one that waits. With
+**Check the tickets first**, an agent reads each ticket now, and the plan lists what is missing.
+
+- Kiln uses the stage that would check the ticket in its task. The button is there only when
+  [the workflow starts with such a stage](FACTORY.md#checking-the-ticket).
+- Each agent also gets the tickets that come right before its own, so it doesn't miss what those are going to add.
+- It takes one agent for each ticket, in the `tasksAtOnce` places that tasks leave free, and uses some of your Claude plan. No task is made.
+- When tickets aren't ready, **Copy prompt** gives you a text for the Claude that writes them. Once a file has changed, its ticket and those that
+  wait directly for it can be checked again. The others keep their result.
+- You can approve the plan anyway. Each task still checks its own ticket when it starts, and asks you if something is missing.
 
 Removing a plan that you approved leaves its tasks alone.
 

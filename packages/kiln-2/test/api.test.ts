@@ -127,6 +127,7 @@ describe('/api/tasks', () => {
     expect(await plans('/1/approve', { seen: plan.updatedAt })).toMatchObject({ status: 409, body: { error: expect.stringContaining("order isn't clear") } })
     const { updatedAt } = (await plans('/1/waits-for-nothing', { ticket: plan.tickets[0].key, is: true })).body.plan
     expect((await plans('/1/approve', {})).status).toBe(400)
+    expect(await plans('/1/check-tickets', {})).toMatchObject({ status: 409, body: { error: expect.stringContaining("doesn't start with a stage") } })
     expect(await plans('/1/approve', { seen: 'before' })).toMatchObject({ status: 409, body: { error: expect.stringContaining('has changed') } })
     expect(kiln.store.list()).toEqual([])
 

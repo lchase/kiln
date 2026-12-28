@@ -4,7 +4,7 @@ import {
   type Usage, type VisitActivity,
   newTestsLabel,
 } from '../../src/task.js'
-import type { PlanStep } from '../../src/plan.js'
+import { unreadyIn, type PlanStep, type TicketPlan } from '../../src/plan.js'
 import type { Actor, Thread } from '../../src/open-pull-request.js'
 import { findComment, isForYou, isRoundAsked } from '../../src/open-pull-request.js'
 
@@ -89,6 +89,24 @@ const clock = (at: Date) => at.toLocaleTimeString([], { hour: '2-digit', minute:
 
 /** The time for today, and the day for anything older. */
 export const ticketCount = (count: number): string => (count === 1 ? '1 ticket' : `${count} tickets`)
+
+/** How the agents that read a plan's tickets are doing. Undefined when none was asked to. */
+export function ticketCheckLabel(plan: TicketPlan): string | undefined {
+  const checks = Object.values(plan.checks ?? {})
+  if (checks.length === 0) return undefined
+  const [done, failed, unready] = [checks.filter(({ state }) => state === 'done').length, checks.filter(({ state }) => state === 'failed').length, unreadyIn(plan).length]
+  if (done + failed < checks.length) return `Agents are reading the tickets. ${done + failed} of ${checks.length} are done.`
+  const usage = checks.reduce<Usage>(
+    (sum, check) => {
+      const own = 'usage' in check ? check.usage : undefined
+      return { tokens: sum.tokens + (own?.tokens ?? 0), usd: own?.usd === undefined ? sum.usd : (sum.usd ?? 0) + own.usd }
+    },
+    { tokens: 0 },
+  )
+  const ready = done - unready
+  const parts = [ready > 0 && `${ticketCount(ready)} ready`, unready > 0 && `${ticketCount(unready)} not ready`, failed > 0 && `${ticketCount(failed)} couldn't be checked`].filter(Boolean)
+  return `Checked by an agent: ${parts.join(', ')}. That took ${costLabel(usage)}.${unready > 0 ? ' If you approve now, each one that isn\'t ready comes to your Inbox when its task starts.' : ''}`
+}
 
 /** What approving a plan does, from its steps. */
 export function startLabel([first, ...later]: PlanStep[], atOnce?: number): string {

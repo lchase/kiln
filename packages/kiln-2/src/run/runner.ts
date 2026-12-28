@@ -6,6 +6,7 @@ import { FactoryLibrary } from '../factory/library.js'
 import { formatProblem } from '../factory/problem.js'
 import type { Factory, Group } from '../factory/types.js'
 import { GitHubApi } from '../github.js'
+import { PlanRefusedError, uncheckedIn, type TicketPlan } from '../plan.js'
 import { toolVersions } from '../versions.js'
 import { ANSWERED, isFinal, isTakenOver, lastCommit, openRound, ownFailures, pullRequestChecks, TAKEN_OVER, type Answer, type ChangedFile, type ChangeSize, needsHelp, type FactorySummary, type FileDiff, type FollowInfo, type Help, type HistoryEntry, type MainNews, type NewTests, type PlanLimits, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskChanges, type TaskEvent, type TaskStore, type VisitActivity } from '../store.js'
 import { allStages, reviewOf, sourcesFor } from '../review.js'
@@ -18,6 +19,7 @@ import { Imports } from './imports.js'
 import { runChecks, type ChecksOptions } from './checks.js'
 import { judge, runsTests, type OldCode } from './new-tests.js'
 import { isWork, nextStep, nextSteps, stagesInOrder, type CheckStep, type NextStep, type SyncStep, type WorkStep } from './next.js'
+import { TicketChecker, ticketStage } from './ticket-check.js'
 import { questionsIn, stagePrompt } from './prompt.js'
 import { Follower, idsOf, pullNumber, whatIsLeft } from './follow.js'
 import { answersOf, wrongAnswers } from './comments.js'
@@ -149,6 +151,7 @@ export class TaskRunner {
   readonly #github: GitHubApi
   readonly #follower: Follower
   readonly #limit: number
+  readonly #tickets: TicketChecker
   /** `end` is what to save when it is cancelled. */
   readonly #active = new Map<number, { cancel: AbortController; ended: Promise<void>; end: TaskChange }>()
   /** The session of each agent at work, to see how much of your Claude plan is left. */
@@ -183,6 +186,20 @@ export class TaskRunner {
       quietMs: opts.quietMs,
     })
     this.#limit = opts.tasksAtOnce ?? 3
+    this.#tickets = new TicketChecker({
+      store: opts.store,
+      repositories: this.#repositories,
+      dir: path.join(opts.home, 'ticket-checks'),
+      factoryFor: (repo) => this.factoryFor(repo),
+      folderOf: ({ version }) => this.#library.folder(version),
+      sessions: this.#sessions,
+      onLimits: (limits, status) => this.#learnLimits(limits, status),
+      onEnd: () => this.wake(),
+      adapter: opts.adapter ?? 'claude-code',
+      sandbox: opts.sandbox,
+      commandsHere: opts.commandsHere,
+      command: opts.command,
+    })
     this.#checkSetup = opts.checkSetup ?? (async () => checkSandbox(checkpointsFor(this.#library.refresh(opts.factoryDir).factory?.repositories ?? [], opts.sandbox)))
     // The mock agent runs nothing, so it can go anywhere.
     if (!opts.checkSetup && opts.adapter === 'mock') this.#setup = []
@@ -319,9 +336,29 @@ export class TaskRunner {
     // While a limit is used up, only what needs no agent goes on, such as opening the pull request that you approved.
     const queued = this.#store.inState('queued').filter((task) => !isPaused || (task.factoryVersion !== undefined && !this.#stepsFor(task).some(({ type }) => type === 'start')))
     for (const task of [...queued.filter((t) => t.factoryVersion), ...queued.filter((t) => !t.factoryVersion)]) {
-      if (this.#active.size >= this.#limit) return
+      if (this.#active.size + this.#tickets.size >= this.#limit) break
       if (!this.#active.has(task.id)) this.#begin(task)
     }
+    // Reading tickets for a plan that hasn't started comes last.
+    this.#tickets.wake(isPaused ? 0 : this.#limit - this.#active.size - this.#tickets.size)
+  }
+
+  /** Whether an agent can check a ticket of this repository before its task starts. */
+  canCheckTickets(repo: string): boolean {
+    try {
+      return ticketStage(this.factoryFor(repo)) !== undefined
+    } catch {
+      return false
+    }
+  }
+
+  /** Has an agent read every ticket of the plan that none has read as it is now. */
+  checkTickets(plan: TicketPlan): void {
+    if (plan.approved) throw new PlanRefusedError(`${plan.approved.by} already approved this plan`)
+    if (!ticketStage(this.factoryFor(plan.repo))) throw new PlanRefusedError("The factory's workflow doesn't start with a stage that checks the ticket")
+    const tasks = Object.fromEntries(plan.tickets.flatMap(({ key }) => this.#store.byKey(key) ?? []).map((task) => [task.dedupeKey, task]))
+    for (const { key } of uncheckedIn(plan, tasks)) this.#store.savePlanCheck(plan.id, key, { state: 'waiting' })
+    this.wake()
   }
 
   /** Saves whether a task that hasn't started still has to wait. False when that is as before. */
@@ -649,12 +686,13 @@ export class TaskRunner {
   close(): void {
     this.#closed = true
     this.#follower.close()
+    this.#tickets.close()
     clearInterval(this.#timer)
   }
 
   /** Resolves when nothing is running. */
   async idle(): Promise<void> {
-    while (this.#active.size > 0) await Promise.all([...this.#active.values()].map(({ ended }) => ended))
+    while (this.#active.size + this.#tickets.size > 0) await Promise.all([...[...this.#active.values()].map(({ ended }) => ended), this.#tickets.idle()])
   }
 
   #begin(task: Task): void {

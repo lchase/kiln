@@ -1,5 +1,5 @@
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
-import type { NewTicketPlan, TicketPlan } from './plan.js'
+import type { NewTicketPlan, TicketCheck, TicketPlan } from './plan.js'
 import type { Redactor } from './redact.js'
 import { turnOf } from './open-pull-request.js'
 import { isFinal, type HistoryEntry, type HistoryEvent, type NewTask, type PlanLimits, type Progress, type CurrentCheck, type Task, type TaskEvent, type TaskState, type TaskSummary } from './task.js'
@@ -375,14 +375,31 @@ export class TaskStore {
     return toPlan(row)
   }
 
+  /**
+   * Saves how the check of a ticket goes. With `runId`, only while that run is the one that counts. The plan is the same as
+   * before, so its `updatedAt` stays.
+   */
+  savePlanCheck(id: number, key: string, check: TicketCheck, runId?: string): boolean {
+    return this.transaction(() => {
+      const plan = this.plan(id)
+      const before = plan?.checks?.[key]
+      if (!plan || plan.approved || (runId !== undefined && (before?.state !== 'running' || before.runId !== runId))) return false
+      const { id: _, createdAt: __, updatedAt: ___, ...content } = plan
+      const data = this.redactor.json({ ...content, checks: { ...content.checks, [key]: check } })
+      this.db.prepare('UPDATE ticket_plans SET data = ? WHERE id = ?').run(JSON.stringify(data), id)
+      return true
+    })
+  }
+
   /** Saves that the plan may start, together with its tasks. One that Kiln already has stays as it is. */
   approvePlan(id: number, by: string, tasks: NewTask[]): TicketPlan {
     const approved = this.transaction(() => {
       const plan = this.plan(id)
       if (!plan) throw new Error(`no plan ${id}`)
       for (const task of tasks) this.insert(task)
-      const { id: _, createdAt: __, updatedAt: ___, later: ____, ...content } = plan
-      return this.changePlan(id, { ...content, approved: { by, at: new Date().toISOString() } })
+      const { id: _, createdAt: __, updatedAt: ___, later: ____, checks, ...content } = plan
+      const done = Object.entries(checks ?? {}).filter(([, { state }]) => state === 'done')
+      return this.changePlan(id, { ...content, checks: Object.fromEntries(done), approved: { by, at: new Date().toISOString() } })
     })
     this.changed()
     return approved
