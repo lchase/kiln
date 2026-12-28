@@ -3,7 +3,7 @@ import { CHANGED, isClear, LIMIT_REACHED, lostLabel, START_QUESTION, type Ticket
 import { Loading } from '@/components/loading'
 import { PlanApprovalForm } from '@/components/plan-approval'
 import { LostForm, PlanChangesForm } from '@/components/plan-changes'
-import { PlanOrderForm, UNCLEAR_TITLE } from '@/components/plan-order'
+import { PlanOrderForm, REFUSED_TITLE, UNCLEAR_TITLE } from '@/components/plan-order'
 import { PlanLimitForm } from '@/components/plan-run'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -15,7 +15,7 @@ function questionOf(details: TicketPlanDetails, isInInbox: boolean): { title: st
   const { plan, order, lost, changes } = details
   if (plan.ended) return undefined
   if (!plan.approved) {
-    if (!isClear(order)) return { title: UNCLEAR_TITLE, form: <PlanOrderForm details={details} /> }
+    if (!isClear(order)) return { title: plan.tickets.some(({ refused }) => refused) ? REFUSED_TITLE : UNCLEAR_TITLE, form: <PlanOrderForm details={details} /> }
     return isInInbox && plan.later ? undefined : { title: START_QUESTION, form: <PlanApprovalForm details={details} isInInbox={isInInbox} /> }
   }
   if (plan.paused?.why === 'limit') return { title: LIMIT_REACHED, form: <PlanLimitForm details={details} /> }

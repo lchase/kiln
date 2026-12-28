@@ -1,5 +1,5 @@
 import { useState, type MouseEvent } from 'react'
-import { isClear, openBlockers, stepsOf, ticketWord, type PlannedTicket, type TicketCheck, type TicketPlanDetails } from '../../src/plan.js'
+import { isClear, openBlockers, reposOf, stepsOf, ticketWord, type PlannedTicket, type TicketCheck, type TicketPlanDetails } from '../../src/plan.js'
 import { isFinal } from '../../src/task.js'
 import { Fold } from '@/components/fold'
 import { Loading } from '@/components/loading'
@@ -140,7 +140,10 @@ function Ticket({ ticket, details: { plan, order, tasks, said } }: { ticket: Pla
             <span className="font-semibold">{title}</span>
             {own && <Badge variant={stateTone(own.state)}>{stateLabel(own.state)}</Badge>}
           </span>
-          <span className="font-mono text-xs text-muted-foreground">{file}</span>
+          <span className="font-mono text-xs text-muted-foreground">
+            {file}
+            {reposOf(plan).length > 1 && ` in ${repo ?? plan.repo}`}
+          </span>
           {blockedBy.length > 0 && <span>Waits for {keyNames(blockedBy, plan.tickets, tasks)}</span>}
           {why.length === 0 && (
             <span className="text-muted-foreground">
@@ -172,7 +175,6 @@ function Ticket({ ticket, details: { plan, order, tasks, said } }: { ticket: Pla
             <a href={url} target="_blank" rel="noreferrer" className="underline underline-offset-4">
               Look at it on GitHub
             </a>
-            {repo && `. It is built in ${repo}`}
           </p>
         )}
         {isYourAnswer && !plan.approved && <TakeBack planId={plan.id} ticket={key} />}

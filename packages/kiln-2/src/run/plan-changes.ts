@@ -7,13 +7,14 @@ import type { TaskRunner } from './runner.js'
 /** Work on it began, so what its file says about others no longer counts. */
 export const hasStarted = (task: Task | undefined): boolean => task !== undefined && (task.factoryVersion !== undefined || task.state === 'running' || isFinal(task.state))
 
-/** The tickets as the files have them now, for a plan that runs. A file whose title changed is still the same ticket, and keeps its key. */
+/** The tickets as the files have them now, for a plan that runs. A file whose title changed is still the same ticket, and keeps its key.
+ * For another repository, it is another ticket. */
 export function nextTickets(plan: TicketPlan, { title, tickets, leftOut }: NewTicketPlan): NextTickets {
   const known = new Set(plan.tickets.map(({ key }) => key))
   const given = new Set(tickets.map(({ key }) => key))
   const renamed = new Map(
-    tickets.flatMap(({ key, file }) => {
-      const before = known.has(key) ? undefined : plan.tickets.find((ticket) => ticket.file === file && !given.has(ticket.key))
+    tickets.flatMap(({ key, file, repo }) => {
+      const before = known.has(key) ? undefined : plan.tickets.find((ticket) => ticket.file === file && ticket.repo === repo && !given.has(ticket.key))
       return before ? [[key, before.key] as const] : []
     }),
   )
@@ -74,6 +75,9 @@ export function takeOverChanges(id: number, { seen, by }: { seen: string; by: st
   if (problem) throw new PlanRefusedError(`${problem}. Nothing was taken over`)
   const waived = new Set(plan.waived ?? [])
   const blockersOf = ({ blockedBy }: PlannedTicket) => blockedBy.filter((key) => !waived.has(key))
+
+  // Throws when the factory doesn't have one of them any more, before anything is changed.
+  for (const { repo = plan.repo } of changes.added) runner.factoryFor(repo)
 
   // Until the plan itself is saved, these tasks don't start, and all of this can be done once more.
   for (const { ticket } of changes.changed) {

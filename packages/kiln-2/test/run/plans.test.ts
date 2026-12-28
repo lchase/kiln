@@ -1,3 +1,6 @@
+import { execFileSync } from 'node:child_process'
+import { cpSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRedactor } from '../../src/redact.js'
@@ -161,5 +164,30 @@ describe('running a plan', () => {
     expect(visits(2)).toEqual(['plan#1', 'build#1'])
     expect(() => pausePlan(1, 'lawrence', k.store)).toThrow('was ended')
     expect(planEvents(plan(), k.store).at(-1)).toMatchObject({ text: 'The plan was approved', by: 'lawrence' })
+  })
+
+  it('builds each ticket in its own repository, one after the merge of the other', async () => {
+    k = setup({ plan: [PLAN], build: ['Built it.'] }, {}, path.join(EXAMPLES, 'simple'))
+    k.withoutApproval()
+    const web = path.join(mkdtempSync(path.join(tmpdir(), 'kiln2-web-')), 'web')
+    cpSync(k.repo, web, { recursive: true })
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd: web, encoding: 'utf8' }).trim()
+    git('commit', '--quiet', '--allow-empty', '-m', 'web')
+    const factoryFile = path.join(k.factoryDir, 'factory.yaml')
+    writeFileSync(factoryFile, readFileSync(factoryFile, 'utf8').replace('name: your-repo }', 'name: your-repo }\n  - { owner: your-name, name: web }'))
+    k.runner.close()
+    const runner = k.newRunner({ repos: { [KILN_REPO]: k.repo, 'your-name/web': web } })
+
+    const { repositories } = runner.factory()
+    const files = [file('01-api.md', 'Blocked by: none'), file('02-web.md', 'Repo: web\nBlocked by: 01')]
+    const { plan } = addTicketFolder(KILN_REPO, { name: 'export', files }, k.store, { repositories })
+    approvePlan(plan.id, { seen: plan.updatedAt, by: 'lawrence' }, { store: k.store, runner })
+    expect(k.store.get(2)).toMatchObject({ repo: 'your-name/web', state: 'blocked' })
+    await until(() => k.store.get(2)?.state === 'done')
+    await runner.idle()
+    expect(k.store.get(1)?.state).toBe('done')
+    expect(k.store.get(2)?.baseCommit).toBe(git('rev-parse', 'HEAD'))
+    expect(k.store.get(1)?.baseCommit).toBe(k.git('rev-parse', 'HEAD'))
+    runner.close()
   })
 })

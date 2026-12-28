@@ -22,13 +22,15 @@ export class FileRefusedError extends Error {
  * waits for other work, adding the changed file has it checked again.
  */
 export function addIssueFile(repo: string, file: IssueFile, { store, runner }: { store: TaskStore; runner: TaskRunner }): AddedFile {
-  const workflow = runner.factoryFor(repo).name
-  const { name, title, text, dedupeKey } = readIssueFile(repo, file)
+  const { repo: own, refused } = repoOf(file.text, repo, runner.factory().repositories)
+  if (refused) throw new FileRefusedError(`${file.name}: ${refused}`)
+  const workflow = runner.factoryFor(own).name
+  const { name, title, text, dedupeKey } = readIssueFile(own, file)
   const before = store.byKey(dedupeKey)
   // Once it has started, what the file says about others no longer counts.
-  const blockers = before?.factoryVersion || (before && isFinal(before.state)) ? [] : findBlockers(name, text, dedupeKey, store.list().filter((other) => other.repo === repo && other.id !== before?.id), store)
+  const blockers = before?.factoryVersion || (before && isFinal(before.state)) ? [] : findBlockers(own, { name, title, text, dedupeKey }, store.list().filter((other) => other.id !== before?.id), store)
   const { blockedBy = [], ...change } = lookAtBlockers(blockers, (key) => store.byKey(key))
-  const { task, created } = store.add({ source: 'markdown', dedupeKey, repo, title, text, workflow, blockedBy })
+  const { task, created } = store.add({ source: 'markdown', dedupeKey, repo: own, title, text, workflow, blockedBy })
   if (created) {
     if (blockedBy.length > 0) store.record(task.id, change)
     runner.wake()
@@ -59,14 +61,14 @@ export function readIssueFile(repo: string, file: IssueFile): ReadFile {
 }
 
 /** The tasks that the file is blocked by. Throws when Kiln has none for one of them, because nothing could tell it when that is done. */
-function findBlockers(name: string, text: string, dedupeKey: string, others: Task[], store: TaskStore): Blocker[] {
+function findBlockers(repo: string, { name, text, dedupeKey }: ReadFile, others: Task[], store: TaskStore): Blocker[] {
   const found = new Map<string, Blocker>()
   for (const words of blockersInFile(text)) {
-    const parts = partsOf(words).map((part) => matches(part, others))
+    const parts = partsOf(words).map((part) => findTasks(part, repo, others))
     // A title can have a comma of its own.
-    const tasks = parts.every((some) => some.length > 0) ? parts : [matches(words, others)]
+    const tasks = parts.every((some) => some.length > 0) ? parts : [findTasks(words, repo, others)]
     if (tasks.length === 0 || tasks.some((some) => some.length === 0)) {
-      throw new FileRefusedError(`${name} says it is blocked by ${words}, and Kiln has no task for that in this repository. Add what comes first before it. If that is finished, take it out of the file`)
+      throw new FileRefusedError(`${name} says it is blocked by ${words}, and Kiln has no task for that. Add what comes first before it. If that is finished, take it out of the file`)
     }
     for (const some of tasks) {
       const [task, ...more] = some
@@ -82,6 +84,15 @@ function findBlockers(name: string, text: string, dedupeKey: string, others: Tas
 
 /** The names in a list such as `01, 02 and 03`. */
 export const partsOf = (words: string): string[] => words.split(/[,;&]|\band\b/).filter((part) => /\w/.test(part))
+
+/** Every set of files has a 01 and every repository a #1, so a number alone only means something near. */
+export const isNumberAlone = (words: string): boolean => /^\W*(?:ticket|issue|task)?\W*\d+\W*$/i.test(words)
+
+/** What these words can mean for a ticket of this repository. Only a name also means something in another one. */
+export function findTasks(words: string, repo: string, tasks: Task[]): Task[] {
+  const near = matches(words, tasks.filter((task) => task.repo === repo))
+  return near.length > 0 || isNumberAlone(words) ? near : matches(words, tasks.filter((task) => task.repo !== repo))
+}
 
 /** The tasks that these words can mean: a file by its name, number or title, or a GitHub issue as `#12`. */
 export function matches<T extends Pick<Task, 'source' | 'dedupeKey' | 'title' | 'repo' | 'state'>>(words: string, tasks: T[]): T[] {
@@ -123,6 +134,31 @@ export function titleOf(name: string, text: string): string {
   const heading = withoutCode(text.slice(front?.[0].length ?? 0)).find((line) => /^#\s+\S/.test(line))
   const fromName = name.replace(/\.\w+$/, '').replace(/^\d+[-_. ]+/, '').replace(/[-_]+/g, ' ').trim()
   return named || heading?.replace(/^#\s+|\s+#*\s*$/g, '') || fromName.charAt(0).toUpperCase() + fromName.slice(1) || name
+}
+
+const REPO = /^[\s>*_-]*repo(?:s|sitory|sitories)?[*_]*\s*:(.*)$/i
+const REPO_HEADING = /^#{1,6}\s+repo(?:s|sitory|sitories)?[\s:*_#]*$/i
+
+/** The repository that a ticket is for: the one that its text names on a "Repo:" line or under such a heading, else
+ * `fallback`. `refused` says why it can't be built. */
+export function repoOf(text: string, fallback: string, repositories: string[]): { repo: string; refused?: string } {
+  const named: string[] = []
+  let isWithin = false
+  for (const line of withoutCode(text.replace(/\r\n?/g, '\n'))) {
+    const words = REPO.exec(line)?.[1] ?? (isWithin && !HEADING.test(line) ? line : '')
+    if (HEADING.test(line)) isWithin = REPO_HEADING.test(line)
+    named.push(...partsOf(plain(words)))
+  }
+  const found = new Set<string>()
+  for (const words of named) {
+    const name = plain(words).replace(/[`*]/g, '').replace(/\s\(.*$/, '').replace(/^(?:https:\/\/)?github\.com\//i, '').replace(/(?:\.git)?\/?$/, '')
+    const same = repositories.filter((repo) => [repo, repo.split('/')[1]].some((some) => some?.toLowerCase() === name.toLowerCase()))
+    if (same.length > 1) return { repo: fallback, refused: `It names the repository ${name}, which can be ${same.join(' or ')}` }
+    if (!same[0]) return { repo: fallback, refused: `It names the repository ${name}, which the factory doesn't list` }
+    found.add(same[0])
+  }
+  const [repo = fallback, ...more] = found
+  return more.length > 0 ? { repo: fallback, refused: `It names more than one repository: ${[...found].join(' and ')}. Split it into one ticket for each` } : { repo }
 }
 
 const LABEL = /^[\s>#*_-]*(?:(?:is\s+)?blocked[\s_-]*by\b|depends[\s_-]*on(?=[*_]*:))(.*)$/i

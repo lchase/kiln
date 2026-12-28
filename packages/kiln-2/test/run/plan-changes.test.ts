@@ -85,6 +85,17 @@ describe('a plan that changes while it runs', () => {
     expect(changesOf(plan(), k.store)?.order.unclear).toMatchObject([{ file: '04-d.md', why: [expect.stringContaining('was cancelled')] }])
   })
 
+  it('takes a ticket that moved to another repository for a new one', () => {
+    start(A, B)
+    const old = task('02-b.md').id
+    const moved = [A, file('02-b.md', '# B\n\nRepo: web\nBlocked by: 01')]
+    addTicketFolder(REPO, { name: 'export', files: moved }, k.store, { repositories: [REPO, 'your-name/web'] })
+    expect(changesOf(plan(), k.store)).toMatchObject({ added: [{ repo: 'your-name/web' }], changed: [], dropped: [{ ticket: { file: '02-b.md' } }] })
+    // This factory doesn't have it, so nothing may be taken over halfway.
+    expect(takeOver).toThrow('your-name/web')
+    expect(k.store.get(old)?.state).toBe('blocked')
+  })
+
   it('holds only what an unclear order is about, until it is clear or you leave the changes', () => {
     start(A, B, D)
     add(A, file('02-b.md', '# B\n\nBlocked by: 03'), file('03-c.md', '# C\n\nBlocked by: 02'), D)

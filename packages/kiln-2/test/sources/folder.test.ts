@@ -64,6 +64,41 @@ describe('a folder of tickets', () => {
     expect(read(SET, 'issues').title).toBe('01: Store refunds and 2 more')
   })
 
+  it('has tickets for more than one repository, which wait for each other', () => {
+    const many = ['me/app', 'me/web', 'me/api', 'you/api']
+    const at = (...files: FolderFile[]) => readTicketFolder(REPO, { name: 'refunds', files }, store.list(), many).tickets
+    store.add({ source: 'markdown', dedupeKey: 'markdown:09-far.md#cccccccccccc', repo: 'me/web', title: 'Far', text: '', workflow: 'w' })
+    store.add({ source: 'github', dedupeKey: 'github:me/web#1', repo: 'me/web', title: 'An issue', text: '', workflow: 'w' })
+    task('github', 'github:me/app#1', 'An issue')
+    const tickets = at(
+      file('01-a.md', 'Blocked by: none'),
+      file('02-b.md', '**Repo:** `Web` (the page)\n**Blocked by:** 01, #1'),
+      file('03-c.md', '---\nrepo: me/web\n---\n\nBlocked by: 02, me/app#1, 09-far.md'),
+      file('04-d.md', '## Repository\n\nhttps://github.com/me/api\n\n## Blocked by\n\n- 03'),
+      file('05-e.md', 'Repos: app and me/web\nBlocked by: none'),
+      file('06-f.md', 'Repo: api\nBlocked by: none'),
+      file('07-g.md', 'Repo: me/gone\nBlocked by: none'),
+      file('08-h.md', 'Repo: me/app\nBlocked by: Far\n\n```\nRepo: me/web\n```'),
+    )
+    expect(tickets.map(({ repo }) => repo)).toEqual([undefined, 'me/web', 'me/web', 'me/api', undefined, undefined, undefined, undefined])
+    expect(tickets[1]?.blockedBy).toEqual([tickets[0]?.key, 'github:me/web#1'])
+    expect(tickets[2]?.blockedBy).toEqual([tickets[1]?.key, 'github:me/app#1', 'markdown:09-far.md#cccccccccccc'])
+    expect(tickets[3]?.blockedBy).toEqual([tickets[2]?.key])
+    expect(tickets[7]).toMatchObject({ blockedBy: ['markdown:09-far.md#cccccccccccc'] })
+    expect(tickets.map(({ refused }) => refused)).toEqual([
+      undefined, undefined, undefined, undefined,
+      'It names more than one repository: me/app and me/web. Split it into one ticket for each',
+      'It names the repository api, which can be me/api or you/api',
+      "It names the repository me/gone, which the factory doesn't list",
+      undefined,
+    ])
+  })
+
+  it('asks for more than the order when a ticket names a wrong repository', () => {
+    const { plan, order } = add([file('01-a.md', 'Repo: me/gone\nBlocked by: none')])
+    expect(orderPrompt(plan, order)).toContain("can't be built as they are:\n\n- 01-a.md: It names the repository me/gone, which the factory doesn't list.\n\nCorrect what is wrong with their repositories")
+  })
+
   it('refuses a folder without tickets, an empty ticket and two files with one name', () => {
     expect(() => read([file('notes.md', 'x')])).toThrow('refunds has no tickets')
     expect(() => read([file('01-x.md', ' ')])).toThrow('01-x.md is empty')
