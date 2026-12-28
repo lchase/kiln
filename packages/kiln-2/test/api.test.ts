@@ -82,7 +82,7 @@ describe('/api/tasks', () => {
     kiln.store.add({ source: 'github', dedupeKey: `github:${REPO}#5`, repo: REPO, title: 'An issue', text: '', workflow: 'w', blockedBy: ['github:x/y#1'] })
     expect(await plans('', { repo: REPO, folder: 'export', files })).toMatchObject({ status: 201, body: { result: 'added', plan: { id: 1, title: 'Export' } } })
     expect(await plans('', { repo: REPO, folder: 'export', files })).toMatchObject({ status: 200, body: { result: 'already added' } })
-    expect((await plans()).body.plans).toMatchObject([{ id: 1, title: 'Export', repo: REPO, tickets: 2 }])
+    expect((await plans()).body.plans).toMatchObject([{ id: 1, title: 'Export', repo: REPO, tickets: 2, isApproved: false }])
     const { plan, tasks } = (await plans('/1')).body
     expect(plan.tickets[1].blockedBy).toEqual([plan.tickets[0].key, `github:${REPO}#5`])
     expect(tasks).toEqual({ [`github:${REPO}#5`]: { id: 1, title: 'An issue', state: 'blocked' } })
@@ -94,6 +94,8 @@ describe('/api/tasks', () => {
     expect((await plans('/1/waits-for-nothing', { ticket: 'x', is: true })).status).toBe(404)
     expect((await plans('/1/waits-for-nothing', { ticket: first })).status).toBe(400)
     expect((await plans('/1/waits-for-nothing', { ticket: first, is: true })).body.order).toEqual({ unclear: [], loops: [] })
+    expect((await plans()).body.plans[0].asks).toBe('Can Kiln start this plan?')
+    expect((await plans('/1/later', {})).status).toBe(200)
     expect((await plans()).body.plans[0].asks).toBeUndefined()
     expect((await plans('/1/waits-for-nothing', { ticket: first, is: false })).body.order.unclear).toHaveLength(1)
     expect(await plans('/1/check', {})).toMatchObject({ status: 409, body: { error: expect.stringContaining('Add the folder again') } })
@@ -113,6 +115,32 @@ describe('/api/tasks', () => {
     expect(await plans('/1/check', {})).toMatchObject({ status: 422, body: { error: `There is no folder ${folder} any more` } })
     expect((await plans('/1/remove', {})).status).toBe(200)
     expect((await plans()).body.plans).toEqual([])
+  })
+
+  it('starts a plan only as you saw it, and only once', async () => {
+    const plans = async (target: string, body: unknown) => {
+      const res = await fetch(`${server.url}/api/plans${target}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      return { status: res.status, body: (await res.json()) as Record<string, any> }
+    }
+    const files = [{ name: '02-b.md', text: 'Blocked by: 01' }, { name: '01-a.md', text: '# First' }]
+    const { plan } = (await plans('', { repo: REPO, folder: 'export', files })).body
+    expect(await plans('/1/approve', { seen: plan.updatedAt })).toMatchObject({ status: 409, body: { error: expect.stringContaining("order isn't clear") } })
+    const { updatedAt } = (await plans('/1/waits-for-nothing', { ticket: plan.tickets[0].key, is: true })).body.plan
+    expect((await plans('/1/approve', {})).status).toBe(400)
+    expect(await plans('/1/approve', { seen: 'before' })).toMatchObject({ status: 409, body: { error: expect.stringContaining('has changed') } })
+    expect(kiln.store.list()).toEqual([])
+
+    const { status, body } = await plans('/1/approve', { seen: updatedAt })
+    expect(status).toBe(200)
+    expect(body.plan.approved).toMatchObject({ by: 'lawrence' })
+    expect(kiln.store.get(1)).toMatchObject({ title: 'First', source: 'markdown' })
+    expect(kiln.store.get(2)).toMatchObject({ title: 'B', state: 'blocked', reason: 'It waits for 01-a.md' })
+    expect((await plans('/1/approve', { seen: body.plan.updatedAt })).status).toBe(409)
+    expect((await plans('/1/later', {})).status).toBe(409)
+    expect((await plans('/1/waits-for-nothing', { ticket: plan.tickets[0].key, is: false })).status).toBe(409)
+    expect((await plans('', { repo: REPO, folder: 'export', files })).body).toMatchObject({ result: 'already added', plan: { approved: { by: 'lawrence' } } })
+    expect((await plans('', { repo: REPO, folder: 'export', files: [...files, { name: '03-c.md', text: 'Blocked by: 01' }] })).body.error).toContain('has started')
+    expect(kiln.store.list()).toHaveLength(2)
   })
 
   it('gives what a task changed, one file at a time', async () => {

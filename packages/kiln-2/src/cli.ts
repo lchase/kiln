@@ -126,7 +126,8 @@ async function add(file: string, port: number, repo?: string): Promise<void> {
     const left = plan.leftOut.length > 0 ? `\nLeft out, because they aren't tickets: ${plan.leftOut.join(', ')}` : ''
     const points = [...order.unclear.map((ticket) => `- ${ticket.file}: ${ticket.why.join('. ')}.`), ...order.loops.map((loop) => `- ${loop}`)]
     const unclear = isClear(order) ? '' : `\nThe order isn't clear yet:\n${points.join('\n')}`
-    console.log(`${said[result]}\nTickets: ${plan.tickets.length}. Nothing has started.${left}${unclear}\n${base}/plans/${plan.id}`)
+    const started = plan.approved ? `${plan.approved.by} approved it already.` : isClear(order) ? 'Nothing starts before you approve the plan.' : 'Nothing has started.'
+    console.log(`${said[result]}\nTickets: ${plan.tickets.length}. ${started}${left}${unclear}\n${base}/plans/${plan.id}`)
     return
   }
   const { task, result } = await ask<AddedFile>('tasks', { repo, file: { name: path.basename(file), text } })

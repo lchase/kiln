@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { CheckIcon, CopyIcon } from 'lucide-react'
-import { isClear, orderPrompt, type TicketPlanDetails, type TicketPlanSummary } from '../../src/plan.js'
+import { isClear, orderPrompt, START_QUESTION, type TicketPlanDetails, type TicketPlanSummary } from '../../src/plan.js'
 import { Loading } from '@/components/loading'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
 import { Textarea } from '@/components/ui/textarea'
+import { PlanApprovalForm } from '@/components/plan-approval'
 import { checkPlan, usePlan, waitsForNothing } from '@/lib/api'
 import { Link } from '@/lib/router'
 
@@ -108,7 +109,7 @@ export function PlanOrderForm({ details: { plan, order } }: { details: TicketPla
   )
 }
 
-/** An unclear plan, as the Inbox shows it. */
+/** A plan that needs you, as the Inbox shows it. */
 export function PlanToAnswer({ summary: { id, title } }: { summary: TicketPlanSummary }) {
   const { data, error } = usePlan(id)
   if (!data) {
@@ -121,17 +122,28 @@ export function PlanToAnswer({ summary: { id, title } }: { summary: TicketPlanSu
       <Loading />
     )
   }
+  const isAnswered = data.plan.approved !== undefined || (isClear(data.order) && data.plan.later)
   return (
     <Card className="min-w-0">
       <CardHeader>
-        <CardTitle className="text-base leading-snug wrap-anywhere">{isClear(data.order) ? 'This no longer needs you' : UNCLEAR_TITLE}</CardTitle>
+        <CardTitle className="text-base leading-snug wrap-anywhere">{isAnswered ? 'This no longer needs you' : isClear(data.order) ? START_QUESTION : UNCLEAR_TITLE}</CardTitle>
         <CardDescription>
           <Link href={`/plans/${id}`} className="underline underline-offset-4">
             {title}
           </Link>
         </CardDescription>
       </CardHeader>
-      <CardContent>{isClear(data.order) ? <p className="text-sm">The order of its tickets is clear now.</p> : <PlanOrderForm details={data} />}</CardContent>
+      <CardContent>
+        {data.plan.approved ? (
+          <p className="text-sm">{data.plan.approved.by} approved this plan.</p>
+        ) : isAnswered ? (
+          <p className="text-sm">You left this plan for later. You can still approve it on its page.</p>
+        ) : isClear(data.order) ? (
+          <PlanApprovalForm details={data} isInInbox />
+        ) : (
+          <PlanOrderForm details={data} />
+        )}
+      </CardContent>
     </Card>
   )
 }

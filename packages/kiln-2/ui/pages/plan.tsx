@@ -1,20 +1,24 @@
 import { useState, type MouseEvent } from 'react'
-import { isClear, type PlannedTicket, type TicketPlanDetails } from '../../src/plan.js'
+import { isClear, openBlockers, START_QUESTION, stepsOf, type PlannedTicket, type TicketPlanDetails } from '../../src/plan.js'
 import { keyLabel } from '../../src/task.js'
 import { Fold } from '@/components/fold'
 import { Loading } from '@/components/loading'
 import { Markdown } from '@/components/markdown'
 import { BackLink, PageHeader } from '@/components/page-header'
+import { PlanApprovalForm } from '@/components/plan-approval'
+import { PlanGraph } from '@/components/plan-graph'
 import { PlanOrderForm, UNCLEAR_TITLE } from '@/components/plan-order'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { removePlan, useNow, usePlan, waitsForNothing } from '@/lib/api'
+import { stepLabel } from '@/lib/plan-graph'
 import { Link, navigate } from '@/lib/router'
-import { ticketCount, whenLabel } from '@/lib/task-view'
+import { stateLabel, stateTone, ticketCount, whenLabel } from '@/lib/task-view'
 
 export function PlanPage({ id }: { id: number }) {
   const { data, error } = usePlan(id)
@@ -34,35 +38,47 @@ export function PlanPage({ id }: { id: number }) {
 export function Plan({ details }: { details: TicketPlanDetails }) {
   const { plan, order, tasks } = details
   const now = useNow(60_000)
-  const { id, title, repo, tickets, leftOut, createdAt } = plan
+  const { id, title, repo, tickets, leftOut, createdAt, approved } = plan
+  // The order counted when you approved it. What happens to a task later is told by the task.
+  const steps = approved || isClear(order) ? stepsOf(plan, tasks) : undefined
   return (
     <>
-      <PageHeader title={title} above={<BackLink />} actions={<RemoveButton id={id} />}>
+      <PageHeader title={title} above={<BackLink />} actions={<RemoveButton id={id} isApproved={approved !== undefined} />}>
         <span className="wrap-anywhere">{repo}</span>
-        <span>{ticketCount(tickets.length)}, none started</span>
+        <span>{ticketCount(tickets.length)}{!approved && ', none started'}</span>
         <span>Added {whenLabel(createdAt, now)}</span>
+        {approved && (
+          <span>
+            Approved by {approved.by} {whenLabel(approved.at, now)}
+          </span>
+        )}
       </PageHeader>
-      {isClear(order) ? (
-        <p className="max-w-[70ch] text-[15px] leading-6">The order is clear. Kiln can't start a plan yet. If something is wrong, change the files and add the folder again.</p>
-      ) : (
+      {!approved && (
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">{UNCLEAR_TITLE}</CardTitle>
+            <CardTitle className="text-base">{steps ? START_QUESTION : UNCLEAR_TITLE}</CardTitle>
           </CardHeader>
-          <CardContent>
-            <PlanOrderForm details={details} />
-          </CardContent>
+          <CardContent>{steps ? <PlanApprovalForm details={details} /> : <PlanOrderForm details={details} />}</CardContent>
         </Card>
+      )}
+      {steps && steps.length > 1 && (
+        <section className="hidden flex-col gap-3 md:flex">
+          <h2 className="text-base font-semibold">What runs when</h2>
+          <PlanGraph details={details} steps={steps} />
+        </section>
       )}
       <section className="flex flex-col gap-3">
         <h2 className="text-base font-semibold">Tickets</h2>
-        <ul className="flex flex-col divide-y rounded-md bg-muted/50">
-          {tickets.map((ticket) => (
-            <li key={ticket.key} className="p-4">
-              <Ticket ticket={ticket} details={details} />
-            </li>
-          ))}
-        </ul>
+        {steps ? (
+          steps.map((step, at) => step.tickets.length > 0 && (
+            <div key={at} className="flex flex-col gap-2">
+              <h3 className="text-sm font-semibold">{stepLabel(at, approved !== undefined)}</h3>
+              <Tickets tickets={step.tickets} details={details} />
+            </div>
+          ))
+        ) : (
+          <Tickets tickets={tickets} details={details} />
+        )}
       </section>
       {leftOut.length > 0 && (
         <section className="flex flex-col gap-3 text-sm">
@@ -79,19 +95,41 @@ export function Plan({ details }: { details: TicketPlanDetails }) {
   )
 }
 
-function Ticket({ ticket, details: { plan, order, tasks } }: { ticket: PlannedTicket; details: TicketPlanDetails }) {
-  const { key, file, title, text, blockedBy } = ticket
-  const why = order.unclear.find((unclear) => unclear.key === key)?.why ?? []
+function Tickets({ tickets, details }: { tickets: PlannedTicket[]; details: TicketPlanDetails }) {
+  return (
+    <ul className="flex flex-col divide-y rounded-md bg-muted/50">
+      {tickets.map((ticket) => (
+        <li key={ticket.key} className="p-4">
+          <Ticket ticket={ticket} details={details} />
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function Ticket({ ticket, details: { plan, order, tasks, said } }: { ticket: PlannedTicket; details: TicketPlanDetails }) {
+  const { key, file, title, text } = ticket
+  const why = plan.approved ? [] : (order.unclear.find((unclear) => unclear.key === key)?.why ?? [])
+  const blockedBy = openBlockers(ticket, plan.approved, tasks)
+  const words = said[key] ?? []
   const isYourAnswer = plan.waitsForNothing?.includes(key) ?? false
   const own = tasks[key]
   return (
     <Fold
       title={
         <span className="flex min-w-0 flex-col gap-1">
-          <span className="font-semibold">{title}</span>
+          <span className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold">{title}</span>
+            {own && <Badge variant={stateTone(own.state)}>{stateLabel(own.state)}</Badge>}
+          </span>
           <span className="font-mono text-xs text-muted-foreground">{file}</span>
           {blockedBy.length > 0 && <span>Waits for {blockedBy.map((blocker) => nameOf(blocker, plan.tickets, tasks)).join(', ')}</span>}
-          {blockedBy.length === 0 && why.length === 0 && <span className="text-muted-foreground">Waits for nothing{isYourAnswer && ', as you said'}</span>}
+          {why.length === 0 && (
+            <span className="text-muted-foreground">
+              {isYourAnswer ? 'It waits for nothing, as you said' : words.length > 0 ? `Its file says: blocked by ${words.join('; ')}` : 'Its file says that nothing blocks it'}
+              {words.length > 0 && blockedBy.length === 0 && '. That is done'}
+            </span>
+          )}
           {why.map((reason) => (
             <span key={reason} className="text-changes">
               {reason}.
@@ -103,13 +141,13 @@ function Ticket({ ticket, details: { plan, order, tasks } }: { ticket: PlannedTi
       <div className="flex flex-col gap-3 pt-3 pl-6">
         {own && (
           <p>
-            Kiln already has it as{' '}
+            {plan.approved ? 'This is' : 'Kiln already has it as'}{' '}
             <Link href={`/tasks/${own.id}`} className="underline underline-offset-4">
               task {own.id}
             </Link>
           </p>
         )}
-        {isYourAnswer && <TakeBack planId={plan.id} ticket={key} />}
+        {isYourAnswer && !plan.approved && <TakeBack planId={plan.id} ticket={key} />}
         <Markdown text={text} />
       </div>
     </Fold>
@@ -136,7 +174,7 @@ function nameOf(key: string, tickets: PlannedTicket[], tasks: TicketPlanDetails[
 }
 
 /** Removing it can't be undone, so it asks once more. */
-function RemoveButton({ id }: { id: number }) {
+function RemoveButton({ id, isApproved }: { id: number; isApproved: boolean }) {
   const [problem, setProblem] = useState<string>()
   const [removing, setRemoving] = useState(false)
 
@@ -162,7 +200,9 @@ function RemoveButton({ id }: { id: number }) {
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Remove this plan?</AlertDialogTitle>
-          <AlertDialogDescription>Your files stay as they are, and you can add the folder again.</AlertDialogDescription>
+          <AlertDialogDescription>
+            {isApproved ? 'Its tasks stay and go on. To stop one, cancel it on its own page. Your files stay as they are.' : 'Your files stay as they are, and you can add the folder again.'}
+          </AlertDialogDescription>
         </AlertDialogHeader>
         {problem && (
           <Alert variant="destructive">

@@ -175,7 +175,7 @@ function Plans({ plans }: { plans: TicketPlanSummary[] }) {
         Plans
       </h2>
       <ul className="flex flex-col divide-y rounded-md bg-muted/50">
-        {plans.toReversed().map(({ id, title, repo, tickets, createdAt, asks }) => (
+        {plans.toReversed().map(({ id, title, repo, tickets, createdAt, asks, isApproved }) => (
           <li key={id} className="flex flex-col gap-1 p-4 text-sm md:px-2 md:py-3">
             <Link href={`/plans/${id}`} className="font-semibold wrap-anywhere hover:underline">
               {title}
@@ -183,7 +183,7 @@ function Plans({ plans }: { plans: TicketPlanSummary[] }) {
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
               {asks && <span className="text-human">{asks}</span>}
               <span className="wrap-anywhere">{repo}</span>
-              <span>{ticketCount(tickets)}, none started</span>
+              <span>{ticketCount(tickets)}, {isApproved ? 'approved' : 'none started'}</span>
               <span>Added {whenLabel(createdAt, now)}</span>
             </div>
           </li>

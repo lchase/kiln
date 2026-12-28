@@ -4,6 +4,7 @@ import {
   type Usage, type VisitActivity,
   newTestsLabel,
 } from '../../src/task.js'
+import type { PlanStep } from '../../src/plan.js'
 import type { Actor, Thread } from '../../src/open-pull-request.js'
 import { findComment, isForYou, isRoundAsked } from '../../src/open-pull-request.js'
 
@@ -88,6 +89,16 @@ const clock = (at: Date) => at.toLocaleTimeString([], { hour: '2-digit', minute:
 
 /** The time for today, and the day for anything older. */
 export const ticketCount = (count: number): string => (count === 1 ? '1 ticket' : `${count} tickets`)
+
+/** What approving a plan does, from its steps. */
+export function startLabel([first, ...later]: PlanStep[], atOnce?: number): string {
+  const now = first?.tickets.length ?? 0
+  const rest = later.reduce((sum, { tickets }) => sum + tickets.length, 0)
+  const limit = atOnce !== undefined && now > atOnce ? `, up to ${atOnce} at the same time` : ''
+  const others = rest === 0 ? '' : ` ${rest === 1 ? 'The other one starts' : `The other ${rest} start`} once everything ${rest === 1 ? 'it waits' : 'they wait'} for is merged.`
+  if (now === 0) return `No ticket can start at once. ${rest === 1 ? 'It starts' : 'They start'} once the work outside this plan is done.`
+  return `${now === 1 ? '1 ticket starts' : `${now} tickets start`} now${limit}.${others}`
+}
 
 export function whenLabel(iso: string, now: Date): string {
   const at = new Date(iso)

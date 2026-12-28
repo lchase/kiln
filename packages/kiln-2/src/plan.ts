@@ -27,6 +27,10 @@ export interface NewTicketPlan {
   path?: string
   /** The keys of tickets that don't say what they wait for, where you said that it is nothing. */
   waitsForNothing?: string[]
+  /** Who let it start, and when. From then on its tickets are tasks. */
+  approved?: { by: string; at: string }
+  /** You put it aside, so it isn't in the Inbox. */
+  later?: boolean
 }
 
 export interface UnclearTicket extends Pick<PlannedTicket, 'key' | 'file' | 'title'> {
@@ -52,6 +56,7 @@ export interface TicketPlan extends NewTicketPlan {
 
 export type TicketPlanSummary = Pick<TicketPlan, 'id' | 'repo' | 'title' | 'createdAt' | 'updatedAt'> & {
   tickets: number
+  isApproved: boolean
   /** What it needs from you. */
   asks?: string
 }
@@ -60,8 +65,14 @@ export interface TicketPlanDetails {
   plan: TicketPlan
   order: PlanOrder
   /** The tasks that Kiln has for tickets of the plan or for what they wait for, by key. */
-  tasks: Record<string, Pick<Task, 'id' | 'title' | 'state'>>
+  tasks: PlanTasks
+  /** What each ticket's own text says about blockers, by key. Empty for "None". */
+  said: Record<string, string[]>
+  /** The most tasks that run at the same time, over all plans. */
+  atOnce?: number
 }
+
+export type PlanTasks = Record<string, Pick<Task, 'id' | 'title' | 'state'>>
 
 export interface AddedPlan {
   plan: TicketPlan
@@ -86,8 +97,14 @@ export function isRead(name: string): boolean {
   return /\.(md|markdown)$/i.test(file) && !file.startsWith('.') && (folders.length === 0 || (folders.length === 1 && isTicketFolder(folders[0]!)))
 }
 
-/** What a plan without a clear order needs from you, in a few words. */
-export function asksOf({ unclear, loops }: PlanOrder): string | undefined {
+/** What a plan needs from you, in a few words. */
+export function asksOf({ approved, later }: NewTicketPlan, order: PlanOrder): string | undefined {
+  if (approved) return undefined
+  return whyNotClear(order) ?? (later ? undefined : START_QUESTION)
+}
+export const START_QUESTION = 'Can Kiln start this plan?'
+
+export function whyNotClear({ unclear, loops }: PlanOrder): string | undefined {
   if (unclear.length > 0) return unclear.length === 1 ? "1 ticket's order isn't clear" : `The order of ${unclear.length} tickets isn't clear`
   return loops.length > 0 ? 'Some tickets wait for each other' : undefined
 }
@@ -101,3 +118,34 @@ ${points.join('\n')}
 
 For each of these tickets, work out which other tickets must be merged before it can start. Write that into its file as one line, such as "**Blocked by:** 01, 02" with the numbers of those files, or "**Blocked by:** None" if it can start at once. Tickets must not wait for each other. Change nothing else.`
 }
+
+/** What can run at the same time. The first step can start at once, and every other one waits for something in the one before. */
+export interface PlanStep {
+  tickets: PlannedTicket[]
+  /** The keys of work outside the plan that something waits for. Only in the first step. */
+  outside: string[]
+}
+
+/** The plan as steps. It needs a clear order. What was done before you approved the plan holds nothing up. */
+export function stepsOf({ tickets, approved }: NewTicketPlan, tasks: PlanTasks): PlanStep[] {
+  const byKey = new Map(tickets.map((ticket) => [ticket.key, ticket]))
+  const steps: PlanStep[] = []
+  const stepAt = (at: number) => (steps[at] ??= { tickets: [], outside: [] })
+  const places = new Map<string, number>()
+  const placeOf = (key: string): number => {
+    const known = places.get(key)
+    if (known !== undefined) return known
+    // Only a loop comes back here, and that is no clear order.
+    places.set(key, 0)
+    const place = Math.max(-1, ...openBlockers(byKey.get(key), approved, tasks).map(placeOf)) + 1
+    places.set(key, place)
+    return place
+  }
+  for (const ticket of tickets) stepAt(placeOf(ticket.key)).tickets.push(ticket)
+  for (const [key, place] of places) if (!byKey.has(key)) stepAt(place).outside.push(key)
+  return steps
+}
+
+/** What a ticket waits for, without what was already done when you approved the plan. */
+export const openBlockers = (ticket: PlannedTicket | undefined, approved: NewTicketPlan['approved'], tasks: PlanTasks): string[] =>
+  (ticket?.blockedBy ?? []).filter((key) => approved !== undefined || tasks[key]?.state !== 'done')

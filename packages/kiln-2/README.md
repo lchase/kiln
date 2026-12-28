@@ -571,8 +571,8 @@ Tickets that belong together, such as those Matt Pocock's `to-tickets` skill wri
 node packages/kiln-2/dist/cli.js add .scratch/export --repo your-name/your-repo
 ```
 
-You can also pick the folder on the New task page. **Kiln can't start a plan yet.** For now it reads the tickets, saves them, and shows on
-the plan's page what each one waits for. The Tasks page lists your plans.
+You can also pick the folder on the New task page. Kiln reads the tickets and saves them, and nothing starts before
+[you approve the plan](#approving-a-plan). The Tasks page lists your plans.
 
 - Kiln reads the markdown files at the top of the folder, and those in a folder named `issues` or `tickets` inside it.
 - A ticket has a number in front of its name, such as `01-set-up.md`, or a "Blocked by" line. Other files, and always `spec.md` and
@@ -581,7 +581,7 @@ the plan's page what each one waits for. The Tasks page lists your plans.
   outside it, write the name of the file, its title, or an issue such as `#12`. Kiln needs a task for it.
 - [The order must be clear](#when-the-order-of-a-plan-isnt-clear) before a plan can start.
 - Add the folder again after you changed files. Kiln knows the plan by its tickets and takes over what they say now. A ticket is
-  only ever in one plan.
+  only ever in one plan. Once you approved a plan, Kiln can't take over changes to it yet.
 
 ### When the order of a plan isn't clear
 
@@ -595,6 +595,25 @@ Kiln never guesses an order. Every ticket has to name what it waits for, or say 
 **Copy prompt** gives you a text for the Claude that writes your tickets, with every point to fix. After that, **Check again** reads the files
 once more. That needs a plan that was added with `kiln2 add`, because a browser doesn't tell Kiln where a folder is. For a plan from the
 New task page, add the folder again.
+
+### Approving a plan
+
+A plan with a clear order asks in your Inbox whether it may start. Its page shows:
+
+- **What runs when**: a drawing with one column for each step. Tickets in a column can run side by side, and a line leads from each ticket to
+  the ones that wait for it. A dashed box is work outside the plan. On a phone, the list of tickets has the same steps.
+- **For each ticket**, what it waits for and the words in its file that say so, or that you said it waits for nothing.
+
+**Approve and start** makes a task from every ticket. Those that wait for nothing start at once, up to `tasksAtOnce`. The others are *Blocked*
+and start as [any such task does](#when-a-task-waits-for-another-one). They don't count towards `newTasksPerDay`, because you started
+them. A ticket that Kiln already has as a task keeps that task. You still approve each task's work and merge each pull request.
+
+**Not now** takes the plan out of the Inbox. You can approve it later on its page.
+
+If the plan changed after you opened its page, Kiln refuses the approval and asks you to look again. Whether each ticket is good enough to
+work on is only checked once its task starts, by the workflow's own stage for that.
+
+Removing a plan that you approved leaves its tasks alone.
 
 ## When a task waits for another one
 

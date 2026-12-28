@@ -191,24 +191,27 @@ export class TaskStore {
 
   /** Adds a task, or gives the existing one with the same `dedupeKey`. */
   add(input: NewTask): { task: Task; created: boolean } {
-    const task = this.redactor.json({ ...input, blockedBy: input.blockedBy ?? [] })
-    const added = this.transaction(() => {
-      const existing = this.db.prepare('SELECT * FROM tasks WHERE dedupe_key = ?').get(task.dedupeKey)
-      if (existing) return { task: toTask(existing), created: false }
-
-      const at = new Date().toISOString()
-      const { lastInsertRowid } = this.db
-        .prepare(
-          `INSERT INTO tasks (source, dedupe_key, repo, title, text, url, workflow, blocked_by, state, created_at, updated_at, position)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
-        )
-        .run(task.source, task.dedupeKey, task.repo, task.title, task.text, task.url ?? null, task.workflow, JSON.stringify(task.blockedBy), task.blockedBy.length > 0 ? 'blocked' : 'queued', at, at)
-      const id = Number(lastInsertRowid)
-      this.append(id, at, { type: 'added' })
-      return { task: this.require(id), created: true }
-    })
+    const added = this.transaction(() => this.insert(input))
     if (added.created) this.changed()
     return added
+  }
+
+  /** Part of a transaction. */
+  private insert(input: NewTask): { task: Task; created: boolean } {
+    const task = this.redactor.json({ ...input, blockedBy: input.blockedBy ?? [] })
+    const existing = this.db.prepare('SELECT * FROM tasks WHERE dedupe_key = ?').get(task.dedupeKey)
+    if (existing) return { task: toTask(existing), created: false }
+
+    const at = new Date().toISOString()
+    const { lastInsertRowid } = this.db
+      .prepare(
+        `INSERT INTO tasks (source, dedupe_key, repo, title, text, url, workflow, blocked_by, state, created_at, updated_at, position)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+      )
+      .run(task.source, task.dedupeKey, task.repo, task.title, task.text, task.url ?? null, task.workflow, JSON.stringify(task.blockedBy), task.blockedBy.length > 0 ? 'blocked' : 'queued', at, at)
+    const id = Number(lastInsertRowid)
+    this.append(id, at, { type: 'added' })
+    return { task: this.require(id), created: true }
   }
 
   /** The task for this key. Ignores case, as repository names and issue keys do. */
@@ -370,6 +373,19 @@ export class TaskStore {
     const row = this.db.prepare('UPDATE ticket_plans SET data = ?, updated_at = ? WHERE id = ? RETURNING *').get(JSON.stringify(this.redactor.json(plan)), new Date().toISOString(), id)
     if (!row) throw new Error(`no plan ${id}`)
     return toPlan(row)
+  }
+
+  /** Saves that the plan may start, together with its tasks. One that Kiln already has stays as it is. */
+  approvePlan(id: number, by: string, tasks: NewTask[]): TicketPlan {
+    const approved = this.transaction(() => {
+      const plan = this.plan(id)
+      if (!plan) throw new Error(`no plan ${id}`)
+      for (const task of tasks) this.insert(task)
+      const { id: _, createdAt: __, updatedAt: ___, later: ____, ...content } = plan
+      return this.changePlan(id, { ...content, approved: { by, at: new Date().toISOString() } })
+    })
+    this.changed()
+    return approved
   }
 
   /** False when there is none. */

@@ -79,7 +79,7 @@ export function InboxPage({ tasks, plans = [] }: { tasks: TaskSummary[]; plans?:
         <Empty className="border">
           <EmptyHeader>
             <EmptyTitle>All answered</EmptyTitle>
-            <EmptyDescription>A task shows up here as soon as it has a question for you, fails, gets stuck or can be merged. So does a plan whose order isn't clear.</EmptyDescription>
+            <EmptyDescription>A task shows up here as soon as it has a question for you, fails, gets stuck or can be merged. So does a plan that waits for your approval, or whose order isn't clear.</EmptyDescription>
           </EmptyHeader>
         </Empty>
       )}

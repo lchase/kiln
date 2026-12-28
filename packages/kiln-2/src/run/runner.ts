@@ -347,6 +347,11 @@ export class TaskRunner {
     return hasChanged
   }
 
+  /** How many tasks run at the same time. */
+  get tasksAtOnce(): number {
+    return this.#limit
+  }
+
   /** The limits of your Claude plan, as far as agents reported them and they still hold. */
   planLimits(): PlanLimits {
     return limitsAt(this.#store.planLimits(), new Date())
