@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { PlanPrompt } from '@/components/plan-prompt'
 import { waitsForNothing } from '@/lib/api'
 
+export const REFUSED_TITLE = "Some of these tickets can't be built as they are"
 export const UNCLEAR_TITLE = "The order of these tickets isn't clear"
 
 /** What keeps the order from being clear, and what you can do about it. */

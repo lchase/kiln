@@ -1,4 +1,4 @@
-import { openBlockers, type PlanStep, type TicketPlanDetails } from '../../src/plan.js'
+import { openBlockers, reposOf, type PlanStep, type TicketPlanDetails } from '../../src/plan.js'
 import { keyLabel } from '../../src/task.js'
 import { layOut, NODE, stepLabel } from '@/lib/plan-graph'
 import { stateLabel, stateTone, type Tone } from '@/lib/task-view'
@@ -10,6 +10,7 @@ const COLORS: Partial<Record<Tone, string>> = { human: 'text-human', live: 'text
 /** Draws what runs side by side and what waits. The list of tickets says the same in words, so a screen reader skips the boxes. */
 export function PlanGraph({ details: { plan, tasks }, steps }: { details: TicketPlanDetails; steps: PlanStep[] }) {
   const tickets = new Map(plan.tickets.map((ticket) => [ticket.key, ticket]))
+  const isAcross = reposOf(plan).length > 1
   const { places, lines, width, height } = layOut(steps, (key) => openBlockers(tickets.get(key), plan.approved, tasks))
   return (
     // It takes the focus, so that the arrow keys can scroll it.
@@ -30,7 +31,8 @@ export function PlanGraph({ details: { plan, tasks }, steps }: { details: Ticket
         {[...places].map(([key, { x, y }]) => {
           const task = tasks[key]
           const isInside = tickets.has(key)
-          const note = [!isInside && 'Not in this plan', task && stateLabel(task.state)].filter(Boolean).join(', ')
+          const repo = isInside && isAcross && (tickets.get(key)?.repo ?? plan.repo).split('/')[1]
+          const note = [!isInside && 'Not in this plan', repo, task && stateLabel(task.state)].filter(Boolean).join(', ')
           return (
             <div key={key} className={cn('absolute flex flex-col justify-center rounded-md border bg-card px-3 text-sm', !isInside && 'border-dashed')} style={{ left: x, top: y, ...NODE }}>
               <span className={cn('font-medium', note ? 'truncate' : 'line-clamp-2')}>{tickets.get(key)?.title ?? task?.title ?? keyLabel(key)}</span>

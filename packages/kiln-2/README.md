@@ -580,9 +580,33 @@ You can also pick the folder on the New task page. Kiln reads the tickets and sa
 - The files can be in any order. "Blocked by: 01" always means the file in the same folder, never one of an older set. For something
   outside it, write the name of the file, its title, or an issue such as `#12`. Kiln needs a task for it.
 - [The order must be clear](#when-the-order-of-a-plan-isnt-clear) before a plan can start.
+- A ticket can be [for another repository](#tickets-for-several-repositories) than the one you chose.
 - Add the folder again after you changed files. Kiln knows the plan by its tickets and takes over what they say now. A ticket is
   only ever in one plan. Once you approved a plan, Kiln [asks before
   it takes over changes](#when-a-plan-changes).
+
+### Tickets for several repositories
+
+One plan can change several repositories, such as an API and the web page that calls it. A ticket says which one it is for on a line of its own,
+and otherwise it is for the one you chose with `--repo`:
+
+```markdown
+# Show partial refunds
+
+**Repo:** your-name/web
+**Blocked by:** 01
+```
+
+- The factory must list every one of these repositories. The name without its owner is enough when only one matches.
+- Each task gets its branch and its pull request in its own repository. A ticket can wait for the merge of one in another repository.
+- `#12` means an issue in the ticket's own repository. Write `your-name/api#12` for another one.
+- The plan can't start with a ticket that names two repositories, or one that the factory doesn't list. The page says which. Split the first
+  kind into one ticket for each repository, with the second blocked by the first.
+- A ticket that you move to another repository while the plan runs is a new one, and the old one is taken out.
+- An agent only sees its own repository. Write into the ticket what it needs to know about the other one, such as the address and the answer of a new
+  endpoint. A merge isn't a release: if the web page needs the API to be deployed first, that is for you to check for now.
+
+A single file that you add can have such a line too. For GitHub, a sub-issue is for the repository that it is in.
 
 ### Handing over a GitHub issue with sub-issues
 

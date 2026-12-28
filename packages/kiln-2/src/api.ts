@@ -374,7 +374,7 @@ async function handlePlans(req: IncomingMessage, id: string | undefined, action:
     if (plan.source) return error(409, 'Kiln looks at the issues of this plan by itself, about once a minute')
     if (!plan.path) return error(409, 'Kiln only got the files of this folder, not where it is. Add the folder again')
     try {
-      const { plan: now } = addTicketFolder(plan.repo, readFolder(plan.path), store, plan.id)
+      const { plan: now } = addTicketFolder(plan.repo, readFolder(plan.path), store, { id: plan.id, repositories: runner?.factory().repositories })
       runner?.wake()
       return { status: 200, body: planDetails(now, store, runner) }
     } catch (err) {
@@ -496,7 +496,7 @@ function addPlan(body: unknown, store: TaskStore, runner: TaskRunner | undefined
   try {
     // Throws when the factory doesn't have the repository.
     runner.factoryFor(body.repo)
-    const added = addTicketFolder(body.repo, { name: body.folder, files: body.files, path: body.path ?? undefined }, store)
+    const added = addTicketFolder(body.repo, { name: body.folder, files: body.files, path: body.path ?? undefined }, store, { repositories: runner.factory().repositories })
     // Stops agents that read what a ticket said before.
     runner.wake()
     return { status: added.result === 'added' ? 201 : 200, body: added }

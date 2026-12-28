@@ -1,7 +1,7 @@
 import { isRead, isTicketFolder, type AddedPlan, type FolderFile, type NewTicketPlan, type PlannedTicket, type TicketPlan } from '../plan.js'
 import { keyLabel, type Task, type TaskStore } from '../store.js'
 import { savePlan } from './save-plan.js'
-import { blockersInFile, FileRefusedError, matches, namesBlockers, partsOf, readIssueFile, titleOf } from './markdown.js'
+import { blockersInFile, FileRefusedError, findTasks, isNumberAlone, matches, namesBlockers, partsOf, readIssueFile, repoOf, titleOf } from './markdown.js'
 
 export interface TicketFolder {
   /** Without the folders it is in. */
@@ -13,11 +13,11 @@ export interface TicketFolder {
 /**
  * Saves the tickets of a folder as one plan. Nothing starts. A plan that has
  * most of these tickets already is this one, and gets what the files say now.
- * With `id`, it is that one whatever the files say.
+ * With `id`, it is that one whatever the files say. A ticket that names no repository is for `repo`.
  */
-export function addTicketFolder(repo: string, folder: TicketFolder, store: TaskStore, id?: number): AddedPlan {
+export function addTicketFolder(repo: string, folder: TicketFolder, store: TaskStore, { id, repositories }: { id?: number; repositories?: string[] } = {}): AddedPlan {
   // Without secrets, as Kiln saves it. Otherwise it could never equal what is saved.
-  const plan = store.cleanAll(readTicketFolder(repo, folder, store.list()))
+  const plan = store.cleanAll(readTicketFolder(repo, folder, store.list(), repositories))
   return savePlan({ ...plan, ...(folder.path ? { path: folder.path } : {}) }, findPlan(plan, store.plans(), id), store)
 }
 
@@ -35,24 +35,27 @@ function findPlan({ tickets }: NewTicketPlan, plans: TicketPlan[], id?: number):
 }
 
 /** Reads the files together, so their order doesn't matter. `tasks` are all that Kiln has. */
-export function readTicketFolder(repo: string, { name, files }: TicketFolder, tasks: Task[]): NewTicketPlan {
+export function readTicketFolder(repo: string, { name, files }: TicketFolder, tasks: Task[], repositories: string[] = [repo]): NewTicketPlan {
   const inReach = files.filter((file) => isRead(file.name)).sort((a, b) => fileName(a.name).localeCompare(fileName(b.name), 'en', { numeric: true }))
-  const found = inReach.filter(isTicket).map((file) => readIssueFile(repo, file))
+  const found = inReach.filter(isTicket).map((file) => {
+    const { repo: own, refused } = repoOf(file.text, repo, repositories)
+    return { ...readIssueFile(own, file), own, refused }
+  })
   if (found.length === 0) throw new FileRefusedError(`${name} has no tickets. A ticket is a markdown file with a number in front of its name, such as 01-set-up.md, or with a "Blocked by" line`)
   const twice = found.find((ticket, at) => found.findIndex((other) => other.name.toLowerCase() === ticket.name.toLowerCase()) !== at)
   if (twice) throw new FileRefusedError(`${name} has two files named ${twice.name}`)
 
-  const inFolder = found.map(({ dedupeKey, title }) => ({ source: 'markdown', dedupeKey, title, repo, state: 'queued' as const }))
+  const inFolder = found.map(({ dedupeKey, title, own }) => ({ source: 'markdown', dedupeKey, title, repo: own, state: 'queued' as const }))
   const keys = new Set(inFolder.map(({ dedupeKey }) => dedupeKey))
-  const outside = tasks.filter((task) => task.repo === repo && !keys.has(task.dedupeKey))
+  const outside = tasks.filter((task) => !keys.has(task.dedupeKey))
   const issues = outside.filter(({ source }) => source === 'github')
-  const find = (words: string): { dedupeKey: string }[] => {
-    for (const some of [matches(words, issues), matches(words, inFolder)]) if (some.length > 0) return some
-    // Every set of files has a 01, so a number alone never means one of another set.
-    return /^\W*(?:ticket|issue|task)?\W*\d+\W*$/i.test(words) ? [] : matches(words, outside)
+  const finder = (own: string) => (words: string): { dedupeKey: string }[] => {
+    for (const some of [findTasks(words, own, issues), matches(words, inFolder)]) if (some.length > 0) return some
+    return isNumberAlone(words) ? [] : findTasks(words, own, outside)
   }
 
-  const tickets = found.map(({ name: file, title, text, dedupeKey: key }): PlannedTicket => {
+  const tickets = found.map(({ name: file, title, text, dedupeKey: key, own, refused }): PlannedTicket => {
+    const find = finder(own)
     const blockedBy = new Set<string>()
     const unplaced: PlannedTicket['unplaced'] = []
     for (const words of blockersInFile(text)) {
@@ -63,7 +66,7 @@ export function readTicketFolder(repo: string, { name, files }: TicketFolder, ta
         else blockedBy.add(one.dedupeKey)
       }
     }
-    return { key, file, title, text, blockedBy: [...blockedBy], unplaced }
+    return { key, file, title, text, ...(own === repo ? {} : { repo: own }), blockedBy: [...blockedBy], unplaced, ...(refused ? { refused } : {}) }
   })
   const others = inReach.filter((file) => !isTicket(file))
   return { repo, title: planTitle(name, others, tickets), tickets, leftOut: others.map((file) => file.name) }

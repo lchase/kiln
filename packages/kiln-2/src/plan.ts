@@ -71,6 +71,9 @@ export interface NextTickets extends Pick<NewTicketPlan, 'title' | 'tickets' | '
   at: string
 }
 
+/** Every repository that its tickets are for. */
+export const reposOf = ({ repo, tickets }: NewTicketPlan): string[] => [...new Set(tickets.map((ticket) => ticket.repo ?? repo))]
+
 /** What one of its tickets is. */
 export const ticketWord = ({ source }: NewTicketPlan): 'issue' | 'file' => (source ? 'issue' : 'file')
 
@@ -237,13 +240,14 @@ export function whyNotClear({ unclear, loops }: PlanOrder): string | undefined {
 }
 
 /** For the Claude that writes your tickets. */
-export function orderPrompt({ title, repo, path, source }: TicketPlan, { unclear, loops }: PlanOrder): string {
+export function orderPrompt({ title, repo, path, source, tickets }: TicketPlan, { unclear, loops }: PlanOrder): string {
   const points = [...unclear.map(({ file, why }) => `- ${file}: ${why.join('. ')}.`), ...loops.map((loop) => `- ${loop}`)]
-  return `The tickets for "${title}" in ${repo} don't make clear in which order they must be built${path ? `. They are in ${path}` : ''}:
+  const isRefused = tickets.some(({ refused }) => refused)
+  return `The tickets for "${title}" in ${repo} ${isRefused ? "can't be built as they are" : "don't make clear in which order they must be built"}${path ? `. They are in ${path}` : ''}:
 
 ${points.join('\n')}
 
-For each of these tickets, work out which other tickets must be merged before it can start. ${source ? 'Set it with GitHub\'s own "Blocked by" link, or write it into the issue as one line, such as "**Blocked by:** #12, #13". Write' : 'Write that into its file as one line, such as "**Blocked by:** 01, 02" with the numbers of those files, or'} "**Blocked by:** None" if it can start at once. Tickets must not wait for each other. Change nothing else.`
+${isRefused ? 'Correct what is wrong with their repositories, and ask me if you are not sure. ' : ''}For each ${isRefused ? 'ticket without a clear order' : 'of these tickets'}, work out which other tickets must be merged before it can start. ${source ? 'Set it with GitHub\'s own "Blocked by" link, or write it into the issue as one line, such as "**Blocked by:** #12, #13". Write' : 'Write that into its file as one line, such as "**Blocked by:** 01, 02" with the numbers of those files, or'} "**Blocked by:** None" if it can start at once. Tickets must not wait for each other. Change nothing else.`
 }
 
 /** What can run at the same time. The first step can start at once, and every other one waits for something in the one before. */

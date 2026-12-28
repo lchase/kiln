@@ -31,7 +31,7 @@ export function PlanApprovalForm({ details: { plan, tasks, atOnce, canCheck }, i
   return (
     <div className="flex flex-col gap-5 text-sm">
       <p className="max-w-[70ch] text-[15px] leading-6">
-        {startLabel(stepsOf(plan, tasks), atOnce)} You still approve each task's work and merge each pull request. If the order is wrong, change the files and add the folder again.
+        {startLabel(stepsOf(plan, tasks), atOnce)} You still approve each task's work and merge each pull request. {plan.source ? 'If the order is wrong, change the issues.' : 'If the order is wrong, change the files and add the folder again.'}
       </p>
       {checks && <p role="status">{checks}</p>}
       {unready.length > 0 && (
