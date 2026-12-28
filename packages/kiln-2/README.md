@@ -625,7 +625,22 @@ A ticket that lacks something would otherwise only come to light when its task s
   wait directly for it can be checked again. The others keep their result.
 - You can approve the plan anyway. Each task still checks its own ticket when it starts, and asks you if something is missing.
 
-Removing a plan that you approved leaves its tasks alone.
+Once a plan is over, you can remove it. Its tasks stay.
+
+### While a plan runs
+
+The plan's page shows the state of every task in the drawing, what waits for you, what happened, and the cost so far. The Tasks page keeps
+the tasks of a running plan together, with a count such as "2 of 5 merged". What needs you is also in your Inbox, as for any task.
+
+- **Pause plan** lets agents that work finish their stage, and starts no new one for this plan. Other tasks go on, and so does what needs no
+  agent, such as opening a pull request that you approved. **Go on** ends the pause.
+- **End plan** asks first. Tasks without a pull request are cancelled for good. Those with one stay open on GitHub, and Kiln goes on with
+  them until you merge or close them. What is merged stays merged.
+- **A spending limit** pauses the plan once its tasks have cost that many dollars, and asks in your Inbox. The check of its tickets counts
+  too. Agents that run by then still finish, so it can cost a little more. Raise or remove the limit to go on. There is no limit unless you set
+  one, when you approve the plan or later on its page. With a Claude plan, dollars are an estimate and not a bill.
+
+All of this survives a restart.
 
 ## When a task waits for another one
 

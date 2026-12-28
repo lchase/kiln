@@ -4,7 +4,7 @@ import {
   type Usage, type VisitActivity,
   newTestsLabel,
 } from '../../src/task.js'
-import { unreadyIn, type PlanStep, type TicketPlan } from '../../src/plan.js'
+import { unreadyIn, type PlanStep, type PlanTasks, type TicketPlan } from '../../src/plan.js'
 import type { Actor, Thread } from '../../src/open-pull-request.js'
 import { findComment, isForYou, isRoundAsked } from '../../src/open-pull-request.js'
 
@@ -106,6 +106,34 @@ export function ticketCheckLabel(plan: TicketPlan): string | undefined {
   const ready = done - unready
   const parts = [ready > 0 && `${ticketCount(ready)} ready`, unready > 0 && `${ticketCount(unready)} not ready`, failed > 0 && `${ticketCount(failed)} couldn't be checked`].filter(Boolean)
   return `Checked by an agent: ${parts.join(', ')}. That took ${costLabel(usage)}.${unready > 0 ? ' If you approve now, each one that isn\'t ready comes to your Inbox when its task starts.' : ''}`
+}
+
+/** Such as "2 of 5 merged, 1 running". Zeros are left out, except for what is merged. */
+export function progressLabel(tasks: Pick<TaskSummary, 'state' | 'turn'>[]): string {
+  const count = (...states: TaskState[]) => tasks.filter(({ state }) => states.includes(state)).length
+  const forYou = tasks.filter(isForYou).length
+  const parts: [number, string][] = [
+    [forYou, forYou === 1 ? 'needs you' : 'need you'],
+    [count('running'), 'running'],
+    [tasks.filter((task) => task.state === 'in_review' && !isForYou(task)).length, 'in review'],
+    [count('queued'), 'queued'],
+    [count('blocked'), 'blocked'],
+    [count('rejected', 'cancelled'), 'dropped'],
+  ]
+  return [`${count('done')} of ${tasks.length} merged`, ...parts.filter(([n]) => n > 0).map(([n, what]) => `${n} ${what}`)].join(', ')
+}
+
+/** What ending a plan does to its tasks. */
+export function endLabel({ tickets }: TicketPlan, tasks: PlanTasks): string {
+  const open = tickets.flatMap(({ key }) => tasks[key] ?? []).filter(({ state }) => !isFinal(state))
+  const reviewed = open.filter(({ pullRequest }) => pullRequest !== undefined).length
+  const rest = open.length - reviewed
+  const parts = [
+    rest > 0 && `${rest === 1 ? '1 task is' : `${rest} tasks are`} cancelled, and can't be started again.`,
+    reviewed > 0 && `${reviewed === 1 ? '1 task has' : `${reviewed} tasks have`} a pull request. ${reviewed === 1 ? 'It stays' : 'They stay'} open on GitHub, and Kiln goes on with ${reviewed === 1 ? 'it' : 'them'} until you merge or close ${reviewed === 1 ? 'it' : 'them'}.`,
+    'What is merged stays merged.',
+  ]
+  return parts.filter(Boolean).join(' ')
 }
 
 /** What approving a plan does, from its steps. */

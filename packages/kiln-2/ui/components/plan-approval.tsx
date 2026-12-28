@@ -3,6 +3,7 @@ import { readyPrompt, stepsOf, uncheckedIn, unreadyIn, type TicketPlanDetails } 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { PlanPrompt } from '@/components/plan-prompt'
+import { dollars, SpendLimitField } from '@/components/plan-run'
 import { approvePlan, checkTickets, leavePlan } from '@/lib/api'
 import { Link } from '@/lib/router'
 import { startLabel, ticketCheckLabel, ticketCount } from '@/lib/task-view'
@@ -11,6 +12,7 @@ import { startLabel, ticketCheckLabel, ticketCount } from '@/lib/task-view'
 export function PlanApprovalForm({ details: { plan, tasks, atOnce, canCheck }, isInInbox = false }: { details: TicketPlanDetails; isInInbox?: boolean }) {
   const [problem, setProblem] = useState<string>()
   const [sending, setSending] = useState(false)
+  const [limit, setLimit] = useState('')
   const unchecked = uncheckedIn(plan, tasks)
   const unready = unreadyIn(plan)
   const checks = ticketCheckLabel(plan)
@@ -61,6 +63,7 @@ export function PlanApprovalForm({ details: { plan, tasks, atOnce, canCheck }, i
           <Link href={`/plans/${plan.id}`}>See what runs when</Link>
         </Button>
       )}
+      <SpendLimitField id={`limit-${plan.id}`} value={limit} onChange={setLimit} />
       {problem && (
         <Alert variant="destructive">
           <AlertTitle>That didn't work</AlertTitle>
@@ -73,7 +76,7 @@ export function PlanApprovalForm({ details: { plan, tasks, atOnce, canCheck }, i
             Not now
           </Button>
         )}
-        <Button disabled={sending} onClick={() => void send(() => approvePlan(plan.id, plan.updatedAt))}>
+        <Button disabled={sending || Number.isNaN(dollars(limit))} onClick={() => void send(() => approvePlan(plan.id, plan.updatedAt, dollars(limit)))}>
           Approve and start
         </Button>
       </div>

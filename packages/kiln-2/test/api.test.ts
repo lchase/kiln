@@ -85,7 +85,7 @@ describe('/api/tasks', () => {
     expect((await plans()).body.plans).toMatchObject([{ id: 1, title: 'Export', repo: REPO, tickets: 2, isApproved: false }])
     const { plan, tasks } = (await plans('/1')).body
     expect(plan.tickets[1].blockedBy).toEqual([plan.tickets[0].key, `github:${REPO}#5`])
-    expect(tasks).toEqual({ [`github:${REPO}#5`]: { id: 1, title: 'An issue', state: 'blocked' } })
+    expect(tasks).toEqual({ [`github:${REPO}#5`]: { id: 1, title: 'An issue', state: 'blocked', reason: 'It waits for x/y#1' } })
     expect(kiln.store.list()).toHaveLength(1)
 
     expect((await plans()).body.plans[0].asks).toBe("1 ticket's order isn't clear")
@@ -138,6 +138,12 @@ describe('/api/tasks', () => {
     expect(kiln.store.get(2)).toMatchObject({ title: 'B', state: 'blocked', reason: 'It waits for 01-a.md' })
     expect((await plans('/1/approve', { seen: body.plan.updatedAt })).status).toBe(409)
     expect((await plans('/1/later', {})).status).toBe(409)
+    expect((await plans('/1/pause', {})).body.plan.paused).toMatchObject({ why: 'you', by: 'lawrence' })
+    expect((await plans('/1/pause', {})).status).toBe(409)
+    expect((await plans('/1/go-on', {})).body.plan.paused).toBeUndefined()
+    for (const usd of [0, -1, '5', undefined]) expect((await plans('/1/limit', { usd })).status).toBe(400)
+    expect((await plans('/1/limit', { usd: 5 })).body.plan.spendLimit).toBe(5)
+    expect((await plans('/1/limit', { usd: null })).body.plan.spendLimit).toBeUndefined()
     expect((await plans('/1/waits-for-nothing', { ticket: plan.tickets[0].key, is: false })).status).toBe(409)
     expect((await plans('', { repo: REPO, folder: 'export', files })).body).toMatchObject({ result: 'already added', plan: { approved: { by: 'lawrence' } } })
     expect((await plans('', { repo: REPO, folder: 'export', files: [...files, { name: '03-c.md', text: 'Blocked by: 01' }] })).body.error).toContain('has started')
