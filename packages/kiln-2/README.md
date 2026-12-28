@@ -584,6 +584,25 @@ You can also pick the folder on the New task page. Kiln reads the tickets and sa
   only ever in one plan. Once you approved a plan, Kiln [asks before
   it takes over changes](#when-a-plan-changes).
 
+### Handing over a GitHub issue with sub-issues
+
+An issue with your `label` that has sub-issues is a plan too. Kiln builds the sub-issues and never the issue itself.
+
+- The sub-issues don't need the label. One that has it doesn't start on its own while its parent has it too.
+- Put the label on last. Without any sub-issue yet, Kiln takes the issue for a single task.
+- The order comes from GitHub's own "Blocked by" links, and from "Blocked by #12" in the text. A sub-issue with neither says nothing about
+  order, so you are asked, as for a file.
+- A sub-issue can be in another repository of the factory. It becomes a task there.
+- The plan can't start with a sub-issue that Kiln must not build. The page names it and the reason: its repository isn't in the factory,
+  its author can't write to the repository, or it has sub-issues of its own.
+- Sub-issues that are closed already are left out.
+- Kiln looks at the issues about once a minute. Before you approve the plan, it takes over any change. After that, it
+  [asks you first](#when-a-plan-changes). When you close a sub-issue as completed before work on it began, that is a change too.
+- With `statusLabels`, each sub-issue shows how its task is going, and the parent how the whole plan is going. Kiln never closes the parent.
+- To take back a plan that hasn't started, take the label off the parent or close it. A plan that is over can be removed after that.
+
+These tasks don't count towards `newTasksPerDay`.
+
 ### When the order of a plan isn't clear
 
 Kiln never guesses an order. Every ticket has to name what it waits for, or say "Blocked by: None". The whole plan comes to your Inbox when:
@@ -595,7 +614,7 @@ Kiln never guesses an order. Every ticket has to name what it waits for, or say 
 
 **Copy prompt** gives you a text for the Claude that writes your tickets, with every point to fix. After that, **Check again** reads the files
 once more. That needs a plan that was added with `kiln2 add`, because a browser doesn't tell Kiln where a folder is. For a plan from the
-New task page, add the folder again.
+New task page, add the folder again. A plan from GitHub follows by itself once the issues are changed.
 
 ### Approving a plan
 
@@ -646,7 +665,7 @@ All of this survives a restart.
 ### When a plan changes
 
 You can add, reword, reorder or remove tickets while the plan runs. Change the files, then press **Read the files again** on the plan's page or add the
-folder again. Kiln shows what is different and asks in your Inbox. Until you answer, the tasks that the changes are about don't start,
+folder again. For a plan from GitHub, change the issues, and Kiln notices by itself. It shows what is different and asks in your Inbox. Until you answer, the tasks that the changes are about don't start,
 and the rest of the plan goes on.
 
 With **Take over the changes**:

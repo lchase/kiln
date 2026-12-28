@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { asPlan, isClear, orderPrompt, type LostBlocker, type TicketPlanDetails } from '../../src/plan.js'
+import { asPlan, isClear, orderPrompt, ticketWord, type LostBlocker, type TicketPlanDetails } from '../../src/plan.js'
 import { PlanPrompt } from '@/components/plan-prompt'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -73,7 +73,7 @@ export function PlanChangesForm({ details: { plan, changes, tasks } }: { details
           {changed.map(({ ticket: { key, title, file, blockedBy }, hasNewOrder, hasStarted }) => (
             <Entry key={key} title={title} file={file}>
               {hasStarted ? (
-                <span className="text-muted-foreground">Work on it has begun, so its task goes on with what the file said before</span>
+                <span className="text-muted-foreground">Work on it has begun, so its task goes on with what the {ticketWord(plan)} said before</span>
               ) : (
                 !isUnclear(key) && <span>{hasNewOrder ? (blockedBy.length > 0 ? `Now waits for ${names(blockedBy)}` : 'Now waits for nothing') : 'Has another text or title'}</span>
               )}

@@ -1,7 +1,8 @@
 import { blockersInText } from './blockers.js'
 import { type Answers, GitHubApi, mayWrite, orNone, RefusedError } from '../github.js'
 import { PROGRESS, type Progress } from '../task.js'
-import type { Blocker, ReadyItem, ReadyList, Source, SourceItem, StatusReport } from './source.js'
+import { blockersInFile } from './markdown.js'
+import type { Blocker, ReadyItem, ReadyList, Source, SourceItem, SourcePart, SourcePlan, StatusReport } from './source.js'
 
 const PAGE = 100
 
@@ -19,6 +20,7 @@ interface Issue {
   labels: (string | { name?: string })[]
   /** Only there when it is a pull request, which GitHub lists as an issue too. */
   pull_request?: unknown
+  sub_issues_summary?: { total: number }
 }
 
 export interface GitHubOptions {
@@ -90,6 +92,44 @@ export class GitHubIssues implements Source {
     return issue ? this.#blockers(repo, issue, signal) : []
   }
 
+  async readPlan(key: string, repositories: string[], signal: AbortSignal): Promise<SourcePlan | undefined> {
+    const [repo, number] = key.split('#') as [string, string]
+    const issue = await this.#issue(repo, number, signal)
+    if (!issue || issue.state !== 'open' || issue.pull_request || !this.#isReady(issue)) return undefined
+    const plan = { ...toItem(repo, issue), repo }
+    const skip = await this.#whyNotTrusted(repo, issue, signal)
+    if (skip) return { ...plan, skip, parts: [] }
+    const inFactory = new Set(repositories.map((other) => other.toLowerCase()))
+    const parts: SourcePart[] = []
+    for (const part of await this.#github.askAll<Issue>(`/repos/${repo}/issues/${number}/sub_issues?`, signal, this.#known)) parts.push(await this.#part(part, inFactory, signal))
+    return { ...plan, parts }
+  }
+
+  async parentOf(key: string, signal: AbortSignal): Promise<string | undefined> {
+    const [repo, number] = key.split('#') as [string, string]
+    const parent = await this.#getOrNone<Issue>(`/repos/${repo}/issues/${number}/parent`, signal)
+    return parent?.state === 'open' && this.#isReady(parent) ? keyFromUrl(parent.html_url) : undefined
+  }
+
+  /** Only reads the text of an issue that Kiln may build. */
+  async #part(issue: Issue, inFactory: Set<string>, signal: AbortSignal): Promise<SourcePart> {
+    const key = keyFromUrl(issue.html_url)
+    const [repo] = key.split('#') as [string]
+    const { isPlan, ...item } = toItem(repo, issue)
+    const part = { ...item, repo, text: '', state: stateOf(issue), blockedBy: [], linked: [], unplaced: [] }
+    if (part.state !== 'open') return part
+    if (!inFactory.has(repo.toLowerCase())) return { ...part, skip: `The factory doesn't list its repository, ${repo}` }
+    if (isPlan) return { ...part, skip: 'It has sub-issues of its own, and Kiln reads only one level' }
+    const skip = await this.#whyNotTrusted(repo, issue, signal)
+    if (skip) return { ...part, skip }
+
+    const text = issue.body ?? ''
+    const linked = await this.#links(repo, issue.number, signal)
+    const named = blockersInFile(text.replace(/\r\n?/g, '\n')).map((words) => ({ words, keys: blockersInText(`Blocked by ${words}`, repo) }))
+    const blockedBy = await this.#withStates(linked, named.flatMap(({ keys }) => keys), signal)
+    return { ...part, text, blockedBy, linked: [...linked.keys()], unplaced: named.flatMap(({ words, keys }) => (keys.length > 0 ? [] : [words])) }
+  }
+
   /** Leaves every label alone that isn't one of `statusLabels`. */
   async #showStatus(key: string, label: string | undefined, statusLabels: string[], signal: AbortSignal): Promise<void> {
     const [repo, number] = key.split('#') as [string, string]
@@ -122,14 +162,22 @@ export class GitHubIssues implements Source {
   /** The text tells an agent what to do, so it must come from someone who could change the code anyway. */
   async #whyNotTrusted(repo: string, { user }: Issue, signal: AbortSignal): Promise<string | undefined> {
     if (!user) return "Its author's GitHub account is gone, so Kiln can't tell if they may write to the repository"
-    return (await mayWrite(this.#github, repo, user.login, signal)) ? undefined : `${user.login} wrote it, and can't write to ${repo}`
+    return (await mayWrite(this.#github, repo, user.login, signal, this.#known)) ? undefined : `${user.login} wrote it, and can't write to ${repo}`
   }
 
   /** GitHub's own links, and the ones that are only in the text. */
   async #blockers(repo: string, { number, body }: Issue, signal: AbortSignal): Promise<Blocker[]> {
+    return this.#withStates(await this.#links(repo, number, signal), blockersInText(body ?? '', repo), signal)
+  }
+
+  async #links(repo: string, number: number, signal: AbortSignal): Promise<Map<string, Blocker['state']>> {
     const linked = await this.#github.ask<Issue[]>(`/repos/${repo}/issues/${number}/dependencies/blocked_by?per_page=${PAGE}`, signal, { known: this.#known })
-    const blockers = new Map(linked.map((issue) => [keyFromUrl(issue.html_url), stateOf(issue)]))
-    for (const key of blockersInText(body ?? '', repo)) {
+    return new Map(linked.map((issue) => [keyFromUrl(issue.html_url), stateOf(issue)]))
+  }
+
+  async #withStates(linked: Map<string, Blocker['state']>, named: string[], signal: AbortSignal): Promise<Blocker[]> {
+    const blockers = new Map(linked)
+    for (const key of named) {
       if (blockers.has(key)) continue
       const [blockerRepo, blockerNumber] = key.split('#') as [string, string]
       const issue = await this.#issue(blockerRepo, blockerNumber, signal)
@@ -150,7 +198,9 @@ export class GitHubIssues implements Source {
 /** In lower case, because GitHub ignores case in them. */
 const labelNames = ({ labels }: Issue) => labels.map((label) => (typeof label === 'string' ? label : (label.name ?? '')).toLowerCase())
 
-const toItem = (repo: string, { number, title, html_url, updated_at }: Issue): ReadyItem => ({ key: `${repo}#${number}`, title, url: html_url, changedAt: updated_at })
+const toItem = (repo: string, { number, title, html_url, updated_at, sub_issues_summary: parts }: Issue): ReadyItem => ({
+  key: `${repo}#${number}`, title, url: html_url, changedAt: updated_at, ...(parts && parts.total > 0 ? { isPlan: true } : {}),
+})
 
 function stateOf({ state, state_reason: reason }: Issue): Blocker['state'] {
   if (state === 'open') return 'open'

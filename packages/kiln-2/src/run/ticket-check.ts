@@ -112,7 +112,7 @@ export class TicketChecker {
   /** What to save. Undefined when it was stopped. */
   async #read(plan: TicketPlan, ticket: PlannedTicket, run: TicketCheck & { state: 'running' }, taskDir: string, signal: AbortSignal): Promise<TicketCheck | undefined> {
     const { repositories, sessions, factoryFor, folderOf, onLimits, adapter, sandbox, commandsHere, command } = this.#opts
-    const { repo } = plan
+    const { repo = plan.repo } = ticket
     const factory = factoryFor(repo)
     const stage = ticketStage(factory)
     const worker = factory.workers.find(({ name }) => name === stage?.worker)
@@ -181,7 +181,7 @@ function whatComesBefore({ tickets }: TicketPlan, { blockedBy }: PlannedTicket, 
   const intro = 'This is a check before the work is planned to start. Only say whether the ticket is ready. Nobody builds it now.'
   const first = blockedBy.flatMap((key) => {
     const found = tickets.find((ticket) => ticket.key === key) ?? store.byKey(key)
-    return found ? [`### ${found.title}\n\n${found.text}`] : []
+    return found && !('refused' in found) ? [`### ${found.title}\n\n${found.text}`] : []
   })
   if (first.length === 0) return intro
   return `${intro} It starts after the work below is merged, so nothing that these tickets add is missing, even if the code doesn't have it yet:\n\n${first.join('\n\n')}`

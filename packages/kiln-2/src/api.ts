@@ -5,7 +5,7 @@ import { ApprovalClosedError, ReasonNeededError, RetryRefusedError, WrongReplyEr
 import { waitsFor } from './run/blockers.js'
 import { answerLost, changesOf, leaveChanges, lostIn, takeOverChanges } from './run/plan-changes.js'
 import { approvePlan, endPlan, limitPlan, pausePlan, planEvents, resumePlan } from './run/plans.js'
-import { asksOf, PlanRefusedError, type FolderFile, type NewTicketPlan, type TicketPlan, type TicketPlanDetails, type TicketPlanSummary } from './plan.js'
+import { asksOf, PlanRefusedError, ticketWord, type FolderFile, type NewTicketPlan, type TicketPlan, type TicketPlanDetails, type TicketPlanSummary } from './plan.js'
 import { addTicketFolder } from './sources/folder.js'
 import { checkOrder } from './sources/order.js'
 import { readFolder } from './sources/read-folder.js'
@@ -371,6 +371,7 @@ async function handlePlans(req: IncomingMessage, id: string | undefined, action:
   if (!plan) return error(404, `There is no plan ${id}`)
   if (action === undefined && req.method === 'GET') return { status: 200, body: planDetails(plan, store, runner) }
   if (action === 'check' && req.method === 'POST') {
+    if (plan.source) return error(409, 'Kiln looks at the issues of this plan by itself, about once a minute')
     if (!plan.path) return error(409, 'Kiln only got the files of this folder, not where it is. Add the folder again')
     try {
       const { plan: now } = addTicketFolder(plan.repo, readFolder(plan.path), store, plan.id)
@@ -391,7 +392,8 @@ async function handlePlans(req: IncomingMessage, id: string | undefined, action:
     const found = said.tickets.find(({ key }) => key === ticket)
     if (!found) return error(404, `Plan ${plan.id} has no such ticket`)
     if (plan.approved && !plan.next) return error(409, `${plan.approved.by} already approved this plan`)
-    if (is && namesBlockers(found.text)) return error(409, `${found.file} says itself what it waits for. Change the file`)
+    if (found.refused) return error(409, `${found.file}: ${found.refused}`)
+    if (is && (found.linked || namesBlockers(found.text))) return error(409, `${found.file} says itself what it waits for. Change the ${ticketWord(plan)}`)
     const others = (said.waitsForNothing ?? []).filter((key) => key !== ticket)
     const waitsForNothing = is ? [...others, ticket] : others
     const change = plan.next ? { next: { ...plan.next, waitsForNothing } } : { waitsForNothing }
@@ -461,6 +463,7 @@ async function handlePlans(req: IncomingMessage, id: string | undefined, action:
     }
   }
   if (action === 'remove' && req.method === 'POST') {
+    if (plan.source && !plan.source.isGone) return error(409, `Kiln would add it again. Close ${plan.source.key} or take your label off it${plan.approved ? ', then remove the plan' : ', and the plan goes by itself'}`)
     store.removePlan(plan.id)
     // Stops agents that still read its tickets.
     runner?.wake()
@@ -482,7 +485,7 @@ function planDetails(plan: TicketPlan, store: TaskStore, runner: TaskRunner | un
     const { id, title, state, reason, pullRequest, turn } = store.summary(task)
     tasks[key] = { id, title, state, reason, pullRequest, turn }
   }
-  const said = Object.fromEntries(plan.tickets.map(({ key, text }) => [key, blockersInFile(text)]))
+  const said = Object.fromEntries(plan.tickets.map(({ key, text, linked = [] }) => [key, [...linked, ...blockersInFile(text)]]))
   return { plan, order: checkOrder(plan, store), tasks, said, atOnce: runner?.tasksAtOnce, usage: store.planUsage(plan), changes: changesOf(plan, store), lost: lostIn(plan, store), events: plan.approved ? planEvents(plan, store) : [], canCheck: runner?.canCheckTickets(plan.repo) ?? false }
 }
 

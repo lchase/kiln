@@ -5,7 +5,7 @@ import { lookAtBlockers } from './blockers.js'
 import type { TaskRunner } from './runner.js'
 
 /** Work on it began, so what its file says about others no longer counts. */
-const hasStarted = (task: Task | undefined) => task !== undefined && (task.factoryVersion !== undefined || task.state === 'running' || isFinal(task.state))
+export const hasStarted = (task: Task | undefined): boolean => task !== undefined && (task.factoryVersion !== undefined || task.state === 'running' || isFinal(task.state))
 
 /** The tickets as the files have them now, for a plan that runs. A file whose title changed is still the same ticket, and keeps its key. */
 export function nextTickets(plan: TicketPlan, { title, tickets, leftOut }: NewTicketPlan): NextTickets {
@@ -22,6 +22,12 @@ export function nextTickets(plan: TicketPlan, { title, tickets, leftOut }: NewTi
   // Your answer was about what the ticket said then.
   const isAsBefore = (key: string) => next.find((ticket) => ticket.key === key)?.text === plan.tickets.find((ticket) => ticket.key === key)?.text
   return { title, tickets: next, leftOut, waitsForNothing: (plan.waitsForNothing ?? []).filter(isAsBefore), at: new Date().toISOString() }
+}
+
+/** Throws when the factory doesn't have the ticket's repository any more. */
+export function taskFor(plan: TicketPlan, { key, title, text, url, repo = plan.repo }: PlannedTicket, blockedBy: string[], { store, runner }: { store: TaskStore; runner: TaskRunner }): NewTask {
+  const source = plan.source?.name ?? 'markdown'
+  return { source, dedupeKey: key, repo, title, text, url, workflow: runner.factoryFor(repo).name, blockedBy: blockedBy.filter((other) => store.byKey(other)?.state !== 'done') }
 }
 
 /** Whether the tickets say something else than the plan. */
@@ -48,7 +54,7 @@ export function changesOf(plan: TicketPlan, store: TaskStore): PlanChanges | und
   const order = checkOrder({ ...asPlan(plan, next), tickets: next.tickets.filter(({ key }) => !started(key) || !before.has(key)) }, store, { skipsLost: true })
   for (const { key, file, title } of added) {
     const task = store.byKey(key)
-    if (task && isFinal(task.state) && task.state !== 'done') order.unclear.push({ key, file, title, why: [`Its task ${task.id} was ${task.state} and can't start again. Give the file another name`], saysNothing: false })
+    if (task && isFinal(task.state) && task.state !== 'done') order.unclear.push({ key, file, title, why: [`Its task ${task.id} was ${task.state} and can't start again. ${plan.source ? 'Open a new issue for it' : 'Give the file another name'}`], saysNothing: false })
   }
   return { added, changed, dropped, order }
 }
@@ -63,10 +69,9 @@ export function takeOverChanges(id: number, { seen, by }: { seen: string; by: st
   const plan = store.plan(id)
   const changes = plan && changesOf(plan, store)
   if (!plan?.next || !changes) throw new PlanRefusedError('There is nothing to take over any more')
-  if (plan.next.at !== seen) throw new PlanRefusedError('The files have changed again since you looked. Look at it again')
+  if (plan.next.at !== seen) throw new PlanRefusedError('The tickets have changed again since you looked. Look at it again')
   const problem = whyNotClear(changes.order)
   if (problem) throw new PlanRefusedError(`${problem}. Nothing was taken over`)
-  const workflow = runner.factoryFor(plan.repo).name
   const waived = new Set(plan.waived ?? [])
   const blockersOf = ({ blockedBy }: PlannedTicket) => blockedBy.filter((key) => !waived.has(key))
 
@@ -87,24 +92,16 @@ export function takeOverChanges(id: number, { seen, by }: { seen: string; by: st
   const gone = plan.tickets.filter(({ key, dropped }) => dropped && !plan.next!.tickets.some((ticket) => ticket.key === key))
   const now = asPlan(plan, { ...plan.next, tickets: [...plan.next.tickets, ...kept, ...gone] })
   const isNewTicket = new Set(changes.added.map(({ key }) => key))
-  const tasks = stepsOf(now, {}).flatMap(({ tickets }) => tickets).filter(({ key }) => isNewTicket.has(key)).map((ticket): NewTask => ({
-    source: 'markdown',
-    dedupeKey: ticket.key,
-    repo: plan.repo,
-    title: ticket.title,
-    text: ticket.text,
-    workflow,
-    blockedBy: blockersOf(ticket).filter((key) => store.byKey(key)?.state !== 'done'),
-  }))
+  const tasks = stepsOf(now, {}).flatMap(({ tickets }) => tickets).filter(({ key }) => isNewTicket.has(key)).map((ticket) => taskFor(plan, ticket, blockersOf(ticket), { store, runner }))
   const { title, tickets, leftOut, waitsForNothing } = now
-  store.updatePlan(id, { title, tickets, leftOut, waitsForNothing, next: undefined }, { what: 'took over changes in its files', by }, tasks)
+  store.updatePlan(id, { title, tickets, leftOut, waitsForNothing, next: undefined }, { what: 'took over changes in its tickets', by }, tasks)
   runner.wake()
 }
 
 /** The plan goes on as it was. */
 export function leaveChanges(id: number, by: string, store: TaskStore): void {
   if (!store.plan(id)?.next) throw new PlanRefusedError('There is nothing to take over any more')
-  store.updatePlan(id, { next: undefined }, { what: 'was left as it was, without the changes in its files', by })
+  store.updatePlan(id, { next: undefined }, { what: 'was left as it was, without the changes in its tickets', by })
 }
 
 /** What came to nothing, although tickets of this plan still wait for it. */

@@ -1,4 +1,6 @@
 import type { StatusUpdatesInfo, TaskStore } from '../store.js'
+import { planProgress } from '../run/plans.js'
+import type { Progress } from '../task.js'
 import { SourceDownError, type Source, type StatusReport } from './source.js'
 
 const CHECK_EVERY_MS = 60_000
@@ -20,8 +22,8 @@ export interface StatusUpdatesOptions {
 export class StatusUpdates {
   readonly #opts: StatusUpdatesOptions
   readonly #closed = new AbortController()
-  /** By task, with when to try again. */
-  readonly #failed = new Map<number, { problem: string; tryAt: number }>()
+  /** By key, with when to try again. */
+  readonly #failed = new Map<string, { problem: string; tryAt: number }>()
   #down: { message: string; retryAt?: Date } | undefined
   #sending: Promise<void> | undefined
   #changed = false
@@ -51,10 +53,10 @@ export class StatusUpdates {
   }
 
   status(): StatusUpdatesInfo {
-    const { store, source, report } = this.#opts
+    const { report } = this.#opts
     return {
       supported: report.supported,
-      unsent: store.unsentProgress(source.name).length,
+      unsent: this.#unsent().length,
       down: this.#down?.message,
       problems: [...this.#failed.values()].map(({ problem }) => problem),
     }
@@ -69,6 +71,18 @@ export class StatusUpdates {
       if (this.#changed && !this.#down && !this.#closed.signal.aborted) void this.send()
     })
     return this.#sending
+  }
+
+  /** What the source doesn't know yet about its tasks, and about its plans as a whole. */
+  #unsent(): { key: string; progress?: Progress; sent: () => void }[] {
+    const { store, source } = this.#opts
+    const tasks = store.unsentProgress(source.name).map(({ id, dedupeKey, progress }) => ({ key: dedupeKey.slice(source.name.length + 1), progress, sent: () => store.progressSent(id, progress) }))
+    const plans = store.plans().flatMap((plan) => {
+      if (plan.source?.name !== source.name) return []
+      const progress = planProgress(plan, store)
+      return progress === plan.shown ? [] : [{ key: plan.source.key, progress, sent: () => store.notePlan(plan.id, { shown: progress }) }]
+    })
+    return [...tasks, ...plans]
   }
 
   #follow(): void {
@@ -91,26 +105,25 @@ export class StatusUpdates {
   }
 
   async #sendOnce(): Promise<void> {
-    const { store, source, report } = this.#opts
+    const { report } = this.#opts
     const { signal } = this.#closed
-    const unsent = store.unsentProgress(source.name)
-    for (const id of this.#failed.keys()) if (!unsent.some((task) => task.id === id)) this.#failed.delete(id)
+    const unsent = this.#unsent()
+    for (const key of this.#failed.keys()) if (!unsent.some((one) => one.key === key)) this.#failed.delete(key)
 
-    for (const { id, dedupeKey, progress } of unsent) {
-      if ((this.#failed.get(id)?.tryAt ?? 0) > Date.now()) continue
-      const key = dedupeKey.slice(source.name.length + 1)
+    for (const { key, progress, sent } of unsent) {
+      if ((this.#failed.get(key)?.tryAt ?? 0) > Date.now()) continue
       try {
         await report.send(key, progress, signal)
       } catch (err) {
         if (signal.aborted) return
         if (err instanceof SourceDownError) throw err
-        this.#failed.set(id, { problem: `${key}: ${err instanceof Error ? err.message : String(err)}`, tryAt: Date.now() + TRY_AGAIN_MS })
+        this.#failed.set(key, { problem: `${key}: ${err instanceof Error ? err.message : String(err)}`, tryAt: Date.now() + TRY_AGAIN_MS })
         continue
       }
       // The store may be closed by now. Sending the same status again does no harm.
       if (signal.aborted) return
-      store.progressSent(id, progress)
-      this.#failed.delete(id)
+      sent()
+      this.#failed.delete(key)
     }
   }
 }

@@ -1,5 +1,5 @@
 import { useState, type MouseEvent } from 'react'
-import { isClear, openBlockers, stepsOf, type PlannedTicket, type TicketCheck, type TicketPlanDetails } from '../../src/plan.js'
+import { isClear, openBlockers, stepsOf, ticketWord, type PlannedTicket, type TicketCheck, type TicketPlanDetails } from '../../src/plan.js'
 import { isFinal } from '../../src/task.js'
 import { Fold } from '@/components/fold'
 import { Loading } from '@/components/loading'
@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/button'
 import { checkPlan, removePlan, useNow, usePlan, waitsForNothing } from '@/lib/api'
 import { stepLabel } from '@/lib/plan-graph'
 import { Link, navigate } from '@/lib/router'
+import { cn } from '@/lib/utils'
 import { costLabel, keyNames, progressLabel, stateLabel, stateTone, ticketCount, whenLabel } from '@/lib/task-view'
 
 export function PlanPage({ id }: { id: number }) {
@@ -44,8 +45,14 @@ export function Plan({ details }: { details: TicketPlanDetails }) {
   const steps = approved || isClear(order) ? stepsOf(plan, tasks) : undefined
   return (
     <>
-      <PageHeader title={title} above={<BackLink />} actions={isRunning ? <PlanActions details={details} /> : <RemoveButton id={id} isApproved={approved !== undefined} />}>
-        <span className="wrap-anywhere">{repo}</span>
+      <PageHeader title={title} above={<BackLink />} actions={isRunning ? <PlanActions details={details} /> : (!plan.source || plan.source.isGone) && <RemoveButton id={id} isApproved={approved !== undefined} />}>
+        {plan.source?.url ? (
+          <a href={plan.source.url} target="_blank" rel="noreferrer" className="wrap-anywhere underline underline-offset-4">
+            {plan.source.key}
+          </a>
+        ) : (
+          <span className="wrap-anywhere">{repo}</span>
+        )}
         {plan.paused && <span className={plan.paused.why === 'limit' ? 'text-human' : undefined}>Paused</span>}
         {plan.ended && <span>Ended by {plan.ended.by}</span>}
         <span>{approved ? progressLabel(own) : `${ticketCount(tickets.length)}, none started`}</span>
@@ -92,8 +99,8 @@ export function Plan({ details }: { details: TicketPlanDetails }) {
       {leftOut.length > 0 && (
         <section className="flex flex-col gap-3 text-sm">
           <h2 className="text-base font-semibold">Left out</h2>
-          <p>These files aren't tickets. A ticket has a number in front of its name, or a "Blocked by" line.</p>
-          <ul className="flex list-disc flex-col gap-1 pl-5 font-mono wrap-anywhere">
+          <p>{plan.source ? 'These sub-issues are closed, so Kiln builds nothing for them.' : 'These files aren\'t tickets. A ticket has a number in front of its name, or a "Blocked by" line.'}</p>
+          <ul className={cn('flex list-disc flex-col gap-1 pl-5 wrap-anywhere', !plan.source && 'font-mono')}>
             {leftOut.map((name) => (
               <li key={name}>{name}</li>
             ))}
@@ -117,7 +124,8 @@ function Tickets({ tickets, details }: { tickets: PlannedTicket[]; details: Tick
 }
 
 function Ticket({ ticket, details: { plan, order, tasks, said } }: { ticket: PlannedTicket; details: TicketPlanDetails }) {
-  const { key, file, title, text } = ticket
+  const { key, file, title, text, url, repo } = ticket
+  const word = ticketWord(plan)
   const why = plan.approved ? [] : (order.unclear.find((unclear) => unclear.key === key)?.why ?? [])
   const blockedBy = openBlockers(ticket, plan.approved, tasks)
   const words = said[key] ?? []
@@ -136,11 +144,11 @@ function Ticket({ ticket, details: { plan, order, tasks, said } }: { ticket: Pla
           {blockedBy.length > 0 && <span>Waits for {keyNames(blockedBy, plan.tickets, tasks)}</span>}
           {why.length === 0 && (
             <span className="text-muted-foreground">
-              {isYourAnswer ? 'It waits for nothing, as you said' : words.length > 0 ? `Its file says: blocked by ${words.join('; ')}` : 'Its file says that nothing blocks it'}
+              {isYourAnswer ? 'It waits for nothing, as you said' : words.length > 0 ? `Its ${word} says: blocked by ${words.join('; ')}` : `Its ${word} says that nothing blocks it`}
               {words.length > 0 && blockedBy.length === 0 && '. That is done'}
             </span>
           )}
-          {ticket.dropped && <span className="text-muted-foreground">Its file is gone. Work on it had begun, so it goes on</span>}
+          {ticket.dropped && <span className="text-muted-foreground">{word === 'issue' ? "It isn't in the plan's issue any more" : 'Its file is gone'}. Work on it had begun, so it goes on</span>}
           {check && <CheckLine check={check} />}
           {why.map((reason) => (
             <span key={reason} className="text-changes">
@@ -157,6 +165,14 @@ function Ticket({ ticket, details: { plan, order, tasks, said } }: { ticket: Pla
             <Link href={`/tasks/${own.id}`} className="underline underline-offset-4">
               task {own.id}
             </Link>
+          </p>
+        )}
+        {url && (
+          <p>
+            <a href={url} target="_blank" rel="noreferrer" className="underline underline-offset-4">
+              Look at it on GitHub
+            </a>
+            {repo && `. It is built in ${repo}`}
           </p>
         )}
         {isYourAnswer && !plan.approved && <TakeBack planId={plan.id} ticket={key} />}

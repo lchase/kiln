@@ -1,5 +1,7 @@
 import type { TaskRunner } from '../run/runner.js'
 import type { SkippedItem, SourceStatus, TaskStore } from '../store.js'
+import { planOf } from '../run/plans.js'
+import { takeInPlans } from './plan-intake.js'
 import { StatusUpdates } from './status-updates.js'
 import { findLoop, loopLabel, lookAtBlockers } from '../run/blockers.js'
 import { SourceDownError, type Blocker, type ReadyItem, type Source } from './source.js'
@@ -105,8 +107,10 @@ export class Intake {
     const { signal } = this.#closed
     const { repositories } = runner.factory()
     const { items, problems: listProblems } = await source.list(repositories, signal)
-    const problems = [...listProblems, ...(await this.#lookForChanges(watched, items)), ...(await this.#lookAtWaiting(source))]
-    const fresh = signal.aborted ? [] : items.filter(({ key }) => !store.byKey(keyOf(source, key)))
+    const plans = await takeInPlans(source, items, { store, runner, repositories, signal })
+    const problems = [...listProblems, ...plans.problems, ...(await this.#lookForChanges(watched, items)), ...(await this.#lookAtWaiting(source))]
+    const planned = new Set(store.plans().flatMap(({ tickets, next }) => [...tickets, ...(next?.tickets ?? [])]).map(({ key }) => key.toLowerCase()))
+    const fresh = signal.aborted ? [] : items.filter(({ key, isPlan }) => !store.byKey(keyOf(source, key)) && !planned.has(keyOf(source, key).toLowerCase()) && !(isPlan && source.readPlan))
     for (const key of skipped.keys()) if (!fresh.some((item) => item.key === key)) skipped.delete(key)
 
     let held = 0
@@ -128,15 +132,17 @@ export class Intake {
         problems.push(`${key}: ${messageOf(err)}`)
       }
     }
-    return { problems, held, skipped: [...skipped.values()].map(({ at: _, ...item }) => item) }
+    return { problems, held, skipped: [...plans.skipped, ...[...skipped.values()].map(({ at: _, ...item }) => item)] }
   }
 
   /** Has tickets checked again that weren't ready and were changed since. Gives what went wrong. */
   async #lookForChanges({ source, read }: Watched, items: ReadyItem[]): Promise<string[]> {
-    const { runner } = this.#opts
+    const { runner, store } = this.#opts
     const { signal } = this.#closed
     const problems: string[] = []
-    const waiting = new Map(runner.waitingForTicket(source.name).map((task) => [task.dedupeKey.toLowerCase(), task]))
+    const plans = store.plans()
+    // You are asked about any change in a plan.
+    const waiting = new Map(runner.waitingForTicket(source.name).filter((task) => !planOf(task, plans)).map((task) => [task.dedupeKey.toLowerCase(), task]))
     for (const { key, changedAt } of items) {
       const task = waiting.get(keyOf(source, key).toLowerCase())
       if (!task || (changedAt !== undefined && read.get(key) === changedAt)) continue
@@ -161,6 +167,11 @@ export class Intake {
     const item = await source.read(key, this.#closed.signal)
     if (!item || this.#closed.signal.aborted) return undefined
     if (item.skip) return item.skip
+    // It got parts just now, so the next check reads it as a plan.
+    if (item.isPlan && source.readPlan) return undefined
+    const parent = await source.parentOf?.(key, this.#closed.signal)
+    if (this.#closed.signal.aborted) return undefined
+    if (parent && !store.byKey(keyOf(source, parent))) return `It is part of ${parent}, which is handed over as a whole`
     const { repo, title, text, url } = item
     if (!repositories.includes(repo)) return `The factory doesn't list its repository, ${repo}`
 
@@ -182,13 +193,24 @@ export class Intake {
 
   /** Looks again at what tasks from this source wait for. Gives what went wrong. */
   async #lookAtWaiting(source: Source): Promise<string[]> {
-    const { runner } = this.#opts
+    const { runner, store } = this.#opts
     const { signal } = this.#closed
     const problems: string[] = []
-    for (const { id, dedupeKey } of runner.waitingForOthers(source.name)) {
+    const plans = store.plans()
+    for (const task of runner.waitingForOthers(source.name)) {
       if (signal.aborted) break
+      const { id, dedupeKey, title, text, blockedBy } = task
       const key = dedupeKey.slice(source.name.length + 1)
       try {
+        const plan = planOf(task, plans)
+        if (plan?.source?.name === source.name && !plan.ended) {
+          // The plan says what it waits for. Here it only matters whether work that Kiln has no task for is done.
+          if (blockedBy.every((other) => store.byKey(other))) continue
+          const states = new Map((await source.blockersOf(key, signal)).map((blocker) => [keyOf(source, blocker.key).toLowerCase(), blocker.state]))
+          if (signal.aborted) break
+          runner.changeBlockers(id, { title, text, blockers: blockedBy.map((other) => ({ key: other, state: states.get(other.toLowerCase()) ?? 'open' })) })
+          continue
+        }
         const item = await source.read(key, signal)
         const loop = item && !item.skip && (await this.#loopFrom(source, key, item.blockedBy))
         if (signal.aborted) break
