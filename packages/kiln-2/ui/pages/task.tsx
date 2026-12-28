@@ -460,7 +460,7 @@ function Events({ entries, now }: { entries: HistoryEntry[]; now: Date }) {
   )
 }
 
-function Facts({ details: { task }, summary, now }: { details: TaskDetails; summary: TaskSummary; now: Date }) {
+function Facts({ details: { task, history }, summary, now }: { details: TaskDetails; summary: TaskSummary; now: Date }) {
   const end = isFinal(summary.state) ? Date.parse(summary.updatedAt) : now.getTime()
   const facts = [
     ['Time', durationLabel(end - Date.parse(task.createdAt))],
@@ -469,7 +469,8 @@ function Facts({ details: { task }, summary, now }: { details: TaskDetails; summ
     ['Workflow', task.workflow],
     ['Branch', task.branch ?? '–'],
     ['Factory version', task.factoryVersion?.slice(0, 7) ?? '–'],
-  ]
+    ...history.flatMap((entry) => (entry.type === 'repo.readable' ? [[`Could read`, `${entry.repo} at ${entry.commit.slice(0, 7)}`] as const] : [])),
+  ] as const
   return (
     <Card className="gap-4">
       <CardHeader>
@@ -478,7 +479,7 @@ function Facts({ details: { task }, summary, now }: { details: TaskDetails; summ
       <CardContent>
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
           {facts.map(([name, value]) => (
-            <div key={name} className="contents">
+            <div key={`${name} ${value}`} className="contents">
               <dt className="text-muted-foreground">{name}</dt>
               <dd className="text-right wrap-anywhere">{value}</dd>
             </div>

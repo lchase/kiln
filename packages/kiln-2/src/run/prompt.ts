@@ -8,7 +8,7 @@ import { MAX_HELPERS, mayStartAgents, SKILLS, TEXT } from './visit.js'
 
 /** Everything an agent is told for one visit to a stage. It starts with no
  * memory of earlier stages, so their outputs are part of it. */
-export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, history: HistoryEntry[], { sentBack, retryOf, corrects, recheckOf, answered, wasPaused, note }: Arrival = {}, mayAsk = false, aside = false, repository?: Repository, comments?: AnsweredComments, releases: string[] = []): string {
+export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, history: HistoryEntry[], { sentBack, retryOf, corrects, recheckOf, answered, wasPaused, note }: Arrival = {}, mayAsk = false, aside = false, repository?: Repository, comments?: AnsweredComments, releases: string[] = [], readable: { repo: string; dir: string; commit: string }[] = []): string {
   const earlier = newest(history).flatMap((entry) => {
     if (entry.type === 'visit.finished') return [`### ${entry.visit}\n\n${JSON.stringify(entry.output, null, 2)}`]
     if (entry.type === 'approval.answered' && entry.note) {
@@ -21,6 +21,7 @@ export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, histor
   const answers = questionsIn(history).flatMap(({ visit, question, answer }) => (answer === undefined ? [] : [`${visit} asked: ${question}\n\nThe answer: ${answer}`]))
   const open = openRound(history)
   const failing = open ? pullRequestChecks(history, open.position).filter(({ result }) => result === 'failed') : []
+  const stay = readable.length > 0 ? 'Stay in this folder, except to read the other repositories.' : 'Stay in this folder.'
   const claims = stage.checks.map(describeCheck)
   if (open && comments && names.includes(comments.answers.output)) {
     const { text } = comments.answers
@@ -58,6 +59,10 @@ export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, histor
         (accepted.note ? ` Their note: ${accepted.note}` : ' Fill each gap with the simplest choice.'),
     note && `## A note for you\n\nFrom the person this work is for:\n\n${note}`,
     earlier.length > 0 && `## What earlier stages produced\n\n${earlier.join('\n\n')}`,
+    readable.length > 0 &&
+      `## Other repositories\n\nThis task is part of a plan that also changes these repositories. You can read them, for example to see how something there is called. ` +
+        `They are as they were on their main branch when this task began, without their history:\n\n${readable.map(({ repo, dir, commit }) => `- ${repo} at ${commit.slice(0, 7)}: \`${dir}\``).join('\n')}\n\n` +
+        `They are read-only, and a change there is never part of your work. If this task needs one, say so in your answer.`,
     repository?.setup &&
       `## Setup\n\nKiln already ran these commands in this folder. Run them again only when your changes call for it, such as a new dependency:\n\n${commandList(repository.setup)}`,
     repository?.checks &&
@@ -70,8 +75,8 @@ export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, histor
         `They don't see this text, so tell each one what it needs to know, and give it the rules below. Never let two of them change the same files.`,
     `## Rules\n\n` +
       (aside
-        ? `You are in your own copy of this task's files, while other agents look at theirs. Stay in this folder. Don't commit: git is read-only here. Nothing you change here is kept. Only your answer counts. `
-        : `You are in a git worktree on this task's own branch. Stay in this folder. Don't commit: git is read-only here, and Kiln commits your changes when you are done. `) +
+        ? `You are in your own copy of this task's files, while other agents look at theirs. ${stay} Don't commit: git is read-only here. Nothing you change here is kept. Only your answer counts. `
+        : `You are in a git worktree on this task's own branch. ${stay} Don't commit: git is read-only here, and Kiln commits your changes when you are done. `) +
       (task.baseCommit ? `\`git diff ${task.baseCommit}\` shows everything this task has changed so far, except new files. ` : '') +
       `Never push, and never open or comment on a pull request. Nobody can answer you while you work.` +
       (stage.lead || stage.skills.length > 0 ? ` These rules come before anything a skill says.` : ''),

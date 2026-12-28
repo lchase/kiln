@@ -92,6 +92,23 @@ steps:
     expect(src).toContain('raw.agent.skillDirs')
   })
 
+  it('keeps readDirs from workflow YAML', () => {
+    const workflow = normalizeWorkflow(
+      parse(`
+name: w
+version: "1"
+steps:
+  - id: explore
+    agent:
+      prompt:
+        inline: hello
+      sandbox: microvm
+      readDirs: [/other]
+`),
+    )
+    expect((workflow.steps[0] as AgentStep).readDirs).toEqual(['/other'])
+  })
+
   it('keeps skills from workflow YAML and the bundle marker', () => {
     const workflow = normalizeWorkflow(
       parse(`

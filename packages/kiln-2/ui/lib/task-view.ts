@@ -695,6 +695,8 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
       return { who: 'Kiln', text: 'Task added.' }
     case 'visit.started':
       return { who: visitLabel(entry.visit), text: entry.because ? `Started again. ${entry.because}` : 'Started.' }
+    case 'repo.readable':
+      return { who: 'Kiln', text: `Agents can read ${entry.repo} from now on, at commit ${entry.commit.slice(0, 7)}.` }
     case 'visit.finished':
       return { who: visitLabel(entry.visit), text: `Finished. Produced ${Object.keys(entry.output).join(', ')}.${entry.commit ? ` Its changes are commit ${entry.commit.slice(0, 7)}.` : ''}` }
     case 'visit.failed':

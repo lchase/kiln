@@ -12,6 +12,8 @@ export interface AgentLaunch {
   allowedDomains?: string[]
   /** Absolute host directories to expose read-only at the same path. */
   skillMounts: readonly string[]
+  /** More of them, which hold no skills. */
+  readMounts?: readonly string[]
 }
 
 /** A prepared sandbox for one agent step. */

@@ -62,6 +62,13 @@ export interface AgentStep extends BaseStep {
    */
   skillPlugin?: string
   /**
+   * Absolute host directories that the agent may read and never change. They
+   * are mounted read-only at the same path. Needs a `sandbox`, because
+   * nothing else would keep the agent from writing there. Unlike with
+   * `skillDirs`, no skills or settings are loaded from them.
+   */
+  readDirs?: string[]
+  /**
    * Lets the agent start others with the `Task` tool, at most this many at a
    * time. They can't start more themselves, and the agent waits for them, so
    * none is cut off when it answers. `tokens` then counts them too. Needs
