@@ -693,6 +693,15 @@ export function openRound(history: HistoryEntry[]): RoundStarted | undefined {
   return last?.type === 'round.started' ? last : undefined
 }
 
+/** The name of the visits in which the lead of a group chooses where the work goes next. No stage can have it. */
+export const FOREMAN = 'foreman'
+/** Whether it is such a visit. */
+export const isDecision = (visit: string): boolean => new RegExp(`(^|/)${FOREMAN}#\\d+$`).test(visit)
+/** The output of such a visit, with `to` and `reason`. */
+export const NEXT_STAGE = 'next_stage'
+/** Its `to` when no route clearly applies. */
+export const NONE = 'none'
+
 /** What happened since the author last asked for your review. All of it for any other task. */
 export const sinceAsked = (history: HistoryEntry[]): HistoryEntry[] => history.slice(history.findLastIndex(({ type }) => type === 'review.asked') + 1)
 

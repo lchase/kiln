@@ -4,7 +4,7 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { describeFactory } from '../../src/factory/describe.js'
 import type { GroupStage, WorkStage } from '../../src/factory/types.js'
-import { copyExample, copyRunnableDelivery } from './helpers.js'
+import { copyExample } from './helpers.js'
 
 describe('the example factories', () => {
   it('loads a straight workflow that Kiln can run', () => {
@@ -39,14 +39,10 @@ describe('the example factories', () => {
   })
 
   it('names what it cannot run yet, with the line', () => {
-    const { notYet } = copyExample('delivery').load()
-    expect(notYet).toContainEqual({
-      file: 'factory.yaml',
-      line: 80,
-      message: expect.stringContaining("can't let the foreman choose a route yet"),
-    })
-    expect(notYet).toHaveLength(1)
-    expect(copyRunnableDelivery().load().notYet).toEqual([])
+    const factory = copyExample('delivery')
+    expect(factory.load().notYet).toEqual([])
+    factory.replace('factory.yaml', '          prompt: Is this ready to become a pull request?\n', '          prompt: Is this ready to become a pull request?\n          when: The change is large.\n')
+    expect(factory.load().notYet).toEqual([{ file: 'factory.yaml', line: expect.any(Number), message: expect.stringContaining("can't ask for an approval only sometimes yet") }])
   })
 })
 

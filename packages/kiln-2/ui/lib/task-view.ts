@@ -1,5 +1,6 @@
 // How tasks read on the page. No React in here, so tests can call it directly.
 import {
+  FOREMAN, isDecision, NEXT_STAGE, NONE,
   ANSWERED, checkLabel, openRound, isFinal, keyLabel, kindKey, nameLabel, needsYou, isPaused, ownFailures, pullRequestChecks, sinceAsked, TAKEN_OVER, type HistoryEntry, type MainNews, type PlanLimit, type PlanPause, type PlanWindow, type PullNews, type PullRequestCheck, type CurrentCheck, type SourceStatus, type StageFile, type StageSummary, type Task, type TestChanges, type TaskDetails, type TaskState, type TaskSummary,
   type Usage, type VisitActivity,
   newTestsLabel,
@@ -63,6 +64,8 @@ export function visitLabel(visit: string): string {
     .map((part) => {
       const [id = '', count] = part.split('#')
       const name = id.replaceAll('_', ' ')
+      // Each of these is another choice, and no new try at the last one.
+      if (id === FOREMAN) return name
       return Number(count ?? 1) > 1 ? `${name}, try ${count}` : name
     })
     .join(' / ')
@@ -506,7 +509,9 @@ export function pathOf({ stages, round, history, task }: TaskDetails, now: Date)
   const stepAt = (place: Place, visit: string) =>
     'stage' in place ? stageStep(place.stage, visit, history, task, now) : approvalStep(place.approval, visit, history, task)
 
-  const been = history.flatMap((entry) => (entry.type === 'visit.started' || entry.type === 'approval.opened' ? [entry.visit] : []))
+  const all = history.flatMap((entry) => (entry.type === 'visit.started' || entry.type === 'approval.opened' ? [entry.visit] : []))
+  // Choices of the foreman are no place in the workflow, so what lies ahead doesn't depend on them.
+  const been = all.filter((visit) => !isDecision(visit))
   // What was cut off in an earlier review never goes on.
   const reviews = history.filter(({ type }) => type === 'review.asked')
   const reviewOf = (visit: string) => {
@@ -532,7 +537,12 @@ export function pathOf({ stages, round, history, task }: TaskDetails, now: Date)
   const inRound = (step: PathStep, number: number | string | undefined) => (number === undefined ? step : { ...step, name: `Round ${number}: ${step.name}` })
   const inReview = (step: PathStep, number: number) => (reviews.length === 0 ? step : { ...step, name: `Review ${number}: ${step.name}` })
   return [
-    ...been.flatMap((visit) => {
+    ...all.flatMap((visit) => {
+      if (isDecision(visit)) {
+        const chooses = { name: FOREMAN, displayName: 'Choose what comes next', worker: workerOf(round ? [...stages, round] : stages, visit) ?? FOREMAN, approvals: [] }
+        const step = inReview(inRound(stageStep(chooses, visit, history, task, now), IN_ROUND.exec(visit)?.[1]), reviewOf(visit))
+        return [step.state === 'now' && reviewOf(visit) <= reviews.length ? { ...step, detail: 'stopped', state: 'failed' as const } : step]
+      }
       const place = places[placeOf(visit)]
       if (!place) return []
       const number = IN_ROUND.exec(visit)?.[1]
@@ -684,7 +694,10 @@ export function workerOf(stages: StageSummary[], visit: string): string | undefi
   let worker: string | undefined
   let inside: StageSummary[] | undefined = stages
   for (const part of visit.split('/')) {
-    const stage: StageSummary | undefined = inside?.find(({ name }) => name === part.replace(/#\d+$/, ''))
+    const name = part.replace(/#\d+$/, '')
+    const stage: StageSummary | undefined = inside?.find((each) => each.name === name)
+    // The lead of the group, which has no worker here when it is the whole workflow.
+    if (name === FOREMAN) return worker ?? FOREMAN
     if (!stage) break
     worker = stage.worker
     inside = stage.stages
@@ -710,6 +723,10 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
     case 'repo.readable':
       return { who: 'Kiln', text: `Agents can read ${entry.repo} from now on, at commit ${entry.commit.slice(0, 7)}.` }
     case 'visit.finished':
+      if (isDecision(entry.visit)) {
+        const { to, reason } = entry.output[NEXT_STAGE] as { to: string; reason: string }
+        return { who: visitLabel(entry.visit), text: `${to === NONE ? 'Chose none of the ways on.' : to === 'end' ? 'Chose to end this part of the work.' : `Chose ${nameLabel(to)} as the next stage.`} ${reason}` }
+      }
       return { who: visitLabel(entry.visit), text: `Finished. Produced ${Object.keys(entry.output).join(', ')}.${entry.commit ? ` Its changes are commit ${entry.commit.slice(0, 7)}.` : ''}` }
     case 'visit.failed':
       return { who: visitLabel(entry.visit), text: `Failed. ${entry.reason}` }

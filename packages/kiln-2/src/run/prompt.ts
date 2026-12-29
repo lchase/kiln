@@ -80,11 +80,13 @@ export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, histor
       `## Other agents\n\nYou can start other agents with the Agent tool, for example when a skill asks for it, at most ${MAX_HELPERS} at a time. They work in this same folder, and can't start others. ` +
         `They don't see this text, so tell each one what it needs to know, and give it the rules below. Never let two of them change the same files.`,
     `## Rules\n\n` +
-      (aside
-        ? `You are in your own copy of this task's files, while other agents look at theirs. ${stay} Don't commit: git is read-only here. Nothing you change here is kept. Only your answer counts. `
-        : task.pull
-          ? `You are in a git worktree with the code of the pull request. ${stay} Git is read-only here. Kiln throws away what you change when your stage ends, and only your answer counts. `
-          : `You are in a git worktree on this task's own branch. ${stay} Don't commit: git is read-only here, and Kiln commits your changes when you are done. `) +
+      (stage.decides
+        ? `You are in a copy of this task's files. ${stay} Git is read-only here. Nothing you change here is kept. Only your answer counts. `
+        : aside
+          ? `You are in your own copy of this task's files, while other agents look at theirs. ${stay} Don't commit: git is read-only here. Nothing you change here is kept. Only your answer counts. `
+          : task.pull
+            ? `You are in a git worktree with the code of the pull request. ${stay} Git is read-only here. Kiln throws away what you change when your stage ends, and only your answer counts. `
+            : `You are in a git worktree on this task's own branch. ${stay} Don't commit: git is read-only here, and Kiln commits your changes when you are done. `) +
       (task.baseCommit && !task.pull ? `\`git diff ${task.baseCommit}\` shows everything this task has changed so far, except new files. ` : '') +
       `Never push, and never open or comment on a pull request. Nobody can answer you while you work.` +
       (stage.lead || stage.skills.length > 0 ? ` These rules come before anything a skill says.` : ''),

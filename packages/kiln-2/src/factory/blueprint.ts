@@ -279,7 +279,6 @@ class BlueprintReader {
       }
       if (kiln?.if === undefined && !otherwise) {
         sawJudgment = true
-        this.#later(path, "Kiln can't let the foreman choose a route yet. Give it a fixed rule with \"if\"")
       }
       if (kiln?.pullRequest !== undefined && (edge.stage !== END || !leaves)) {
         this.#problem([...path, 'x-kiln', 'pullRequest'], `only works on a route to "${END}" from a stage at the top of the blueprint`)

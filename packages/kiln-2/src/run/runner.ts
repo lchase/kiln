@@ -1043,7 +1043,9 @@ export class TaskRunner {
     if (aside) await this.#repositories.createCopy(repo, worktree, lastCommit(history, task) ?? 'HEAD', signal)
     if (this.#closed) return undefined
 
+    // Whoever only chooses a route reads, so nothing has to be installed.
     const repository = repositoryIn(factory, repo)
+    const told = stage.decides ? undefined : repository
     const setUp = setUpFile(taskDir, worktree)
     const mayAsk = questionsIn(history).filter((asked) => placeOf(asked.visit) === placeOf(visit)).length < stage.maxQuestions
     const readable = readableIn(history, taskDir)
@@ -1055,14 +1057,14 @@ export class TaskRunner {
       round: roundOf(stage.name, visit, history),
       mayAsk,
       runId,
-      prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, corrects, recheckOf, answered, wasPaused, note }, mayAsk, aside, repository, factory.comments, releasesFor(planOf(task, this.#store.plans()), task.dedupeKey, this.#store), readable, factory.automations.find(({ name }) => name === task.automation)?.prompt),
+      prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, corrects, recheckOf, answered, wasPaused, note }, mayAsk, aside, told, factory.comments, releasesFor(planOf(task, this.#store.plans()), task.dedupeKey, this.#store), readable, factory.automations.find(({ name }) => name === task.automation)?.prompt),
       model: worker.model,
       worktree,
       readDirs: readable.map(({ dir }) => dir),
       taskDir,
       adapter: this.#opts.adapter ?? 'claude-code',
       sandbox: sandboxFor(repository, this.#opts.sandbox),
-      setup: existsSync(setUp) ? [] : repository?.setup,
+      setup: existsSync(setUp) ? [] : told?.setup,
       commandsHere: this.#opts.commandsHere,
       command: this.#opts.command,
       factoryDir: this.#library.folder(factory.version),

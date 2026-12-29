@@ -128,6 +128,8 @@ export interface WorkStage extends StageBase {
   skills: Skill[]
   /** How many questions its agents may ask in one task. */
   maxQuestions: number
+  /** Kiln's own: the lead of the group chooses where the work goes next. It isn't in the blueprint. */
+  decides?: true
   /** The repository's checks may fail after this stage. */
   skipsChecks?: boolean
 }
@@ -163,7 +165,7 @@ export interface Artifact {
   schema: JsonSchema
 }
 
-/** One possible next stage. With neither `rule` nor `otherwise`, `when` is for the foreman to judge. */
+/** One possible next stage. With neither `rule` nor `otherwise`, `when` is for the lead of the group to judge. */
 export interface Route {
   /** A stage in the same group, or `end`. */
   to: string
