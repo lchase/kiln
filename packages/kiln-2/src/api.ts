@@ -4,8 +4,9 @@ import { Ajv2020, type JSONSchemaType } from 'ajv/dist/2020.js'
 import { ApprovalClosedError, NewCommitsError, ReasonNeededError, RetryRefusedError, WrongReplyError, type TaskRunner } from './run/runner.js'
 import { waitsFor } from './run/blockers.js'
 import { answerLost, changesOf, leaveChanges, lostIn, releasesIn, answerRelease, takeOverChanges } from './run/plan-changes.js'
+import { decideStart, startAlone } from './run/start-alone.js'
 import { approvePlan, endPlan, limitPlan, pausePlan, planEvents, planOf, resumePlan } from './run/plans.js'
-import { asksOf, missingReleases, PlanRefusedError, ticketWord, type FolderFile, type NewTicketPlan, type TicketPlan, type TicketPlanDetails, type TicketPlanSummary } from './plan.js'
+import { asksOf, missingReleases, PlanRefusedError, startedLabel, ticketWord, type AddedPlan, type FolderFile, type NewTicketPlan, type TicketPlan, type TicketPlanDetails, type TicketPlanSummary } from './plan.js'
 import { addTicketFolder } from './sources/folder.js'
 import { checkOrder } from './sources/order.js'
 import { readFolder } from './sources/read-folder.js'
@@ -245,6 +246,8 @@ export interface TaskApi {
   runner?: TaskRunner
   /** Missing until a factory is set up. */
   intake?: Intake
+  /** The most tickets of a folder that starts without your approval. Without this, every one asks. */
+  startFoldersUpTo?: number
   /** Whoever uses this Kiln. Saved with each answer. */
   user: string
 }
@@ -255,7 +258,7 @@ const error = (status: number, message: string): ApiAnswer => ({ status, body: {
 const isJson = (req: IncomingMessage) => /^application\/json\b/i.test(req.headers['content-type'] ?? '')
 
 /** Answers a request under `/api/`. */
-export async function handleApi(req: IncomingMessage, pathname: string, { store, runner, intake, user }: TaskApi, query = new URLSearchParams()): Promise<ApiAnswer> {
+export async function handleApi(req: IncomingMessage, pathname: string, { store, runner, intake, user, startFoldersUpTo }: TaskApi, query = new URLSearchParams()): Promise<ApiAnswer> {
   const [, , collection, idText, action, ...rest] = pathname.split('/')
   if (collection === 'factory' && idText === undefined && req.method === 'GET') return readFactory(runner)
   if (collection === 'sources' && idText === undefined && req.method === 'GET') return { status: 200, body: { sources: intake?.status() ?? [] } }
@@ -289,7 +292,7 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
     if (!runner) return error(409, NOT_SET_UP)
     return runner.goOn() ? { status: 200, body: runner.planLimits() } : error(409, 'Nothing is paused')
   }
-  if (collection === 'plans' && rest.length === 0) return handlePlans(req, idText, action, { store, runner, user })
+  if (collection === 'plans' && rest.length === 0) return handlePlans(req, idText, action, { store, runner, user, startFoldersUpTo })
   if (collection !== 'tasks' || rest.length > 0) return error(404, 'Not found')
 
   if (req.method === 'POST') {
@@ -471,14 +474,14 @@ function readFactory(runner: TaskRunner | undefined): ApiAnswer {
   }
 }
 
-async function handlePlans(req: IncomingMessage, id: string | undefined, action: string | undefined, { store, runner, user }: TaskApi): Promise<ApiAnswer> {
+async function handlePlans(req: IncomingMessage, id: string | undefined, action: string | undefined, { store, runner, user, startFoldersUpTo }: TaskApi): Promise<ApiAnswer> {
   if (req.method !== 'GET' && req.method !== 'POST') return error(405, 'Method not allowed')
   if (req.method === 'POST' && !isJson(req)) return error(415, 'Send JSON')
   if (id === undefined) {
-    if (req.method === 'POST') return addPlan(await readJson(req, MAX_FOLDER_BYTES), store, runner)
+    if (req.method === 'POST') return addPlan(await readJson(req, MAX_FOLDER_BYTES), store, runner, startFoldersUpTo)
     const plans = store.plans().map((plan): TicketPlanSummary => {
       const { id, repo, title, createdAt, updatedAt, tickets } = plan
-      return { id, repo, title, createdAt, updatedAt, tickets: tickets.length, isApproved: plan.approved !== undefined, isPaused: plan.paused !== undefined, isEnded: plan.ended !== undefined, taskIds: plan.approved ? plan.tickets.flatMap(({ key }) => store.byKey(key)?.id ?? []) : [], asks: asksOf(plan, checkOrder(plan, store), { lost: lostIn(plan, store), releases: releasesIn(plan, store) }) }
+      return { id, repo, title, createdAt, updatedAt, tickets: tickets.length, isApproved: plan.approved !== undefined, isPaused: plan.paused !== undefined, isEnded: plan.ended !== undefined, startsAlone: plan.start === 'alone', startedAlone: plan.approved?.byItself && !plan.isStartSeen ? plan.approved.at : undefined, taskIds: plan.approved ? plan.tickets.flatMap(({ key }) => store.byKey(key)?.id ?? []) : [], asks: asksOf(plan, checkOrder(plan, store), { lost: lostIn(plan, store), releases: releasesIn(plan, store) }) }
     })
     return { status: 200, body: { plans } }
   }
@@ -490,7 +493,8 @@ async function handlePlans(req: IncomingMessage, id: string | undefined, action:
     if (plan.source) return error(409, 'Kiln looks at the issues of this plan by itself, about once a minute')
     if (!plan.path) return error(409, 'Kiln only got the files of this folder, not where it is. Add the folder again')
     try {
-      const { plan: now } = addTicketFolder(plan.repo, readFolder(plan.path), store, { id: plan.id, repositories: runner?.factory().repositories })
+      const added = addTicketFolder(plan.repo, readFolder(plan.path), store, { id: plan.id, repositories: runner?.factory().repositories })
+      const { plan: now } = runner ? startIfClear(added, store, runner, startFoldersUpTo) : added
       runner?.wake()
       return { status: 200, body: planDetails(now, store, runner) }
     } catch (err) {
@@ -507,7 +511,7 @@ async function handlePlans(req: IncomingMessage, id: string | undefined, action:
     const said = plan.next ?? plan
     const found = said.tickets.find(({ key }) => key === ticket)
     if (!found) return error(404, `Plan ${plan.id} has no such ticket`)
-    if (plan.approved && !plan.next) return error(409, `${plan.approved.by} already approved this plan`)
+    if (plan.approved && !plan.next) return error(409, startedLabel(plan.approved))
     if (found.refused) return error(409, `${found.file}: ${found.refused}`)
     if (is && (found.linked || namesBlockers(found.text))) return error(409, `${found.file} says itself what it waits for. Change the ${ticketWord(plan)}`)
     const others = (said.waitsForNothing ?? []).filter((key) => key !== ticket)
@@ -515,9 +519,13 @@ async function handlePlans(req: IncomingMessage, id: string | undefined, action:
     const change = plan.next ? { next: { ...plan.next, waitsForNothing } } : { waitsForNothing }
     return { status: 200, body: planDetails(store.changePlan(plan.id, { ...contentOf(plan), ...change }), store, runner) }
   }
+  if (action === 'seen' && req.method === 'POST') {
+    store.notePlan(plan.id, { isStartSeen: true })
+    return { status: 200, body: planDetails(store.plan(plan.id) ?? plan, store, runner) }
+  }
   if (action === 'later' && req.method === 'POST') {
-    if (plan.approved) return error(409, `${plan.approved.by} already approved this plan`)
-    return { status: 200, body: planDetails(store.changePlan(plan.id, { ...contentOf(plan), later: true }), store, runner) }
+    if (plan.approved) return error(409, startedLabel(plan.approved))
+    return { status: 200, body: planDetails(store.changePlan(plan.id, { ...contentOf(plan), later: true, start: LOOK_FIRST }), store, runner) }
   }
   if ((action === 'pause' || action === 'go-on' || action === 'end' || action === 'limit') && req.method === 'POST') {
     const body = await readJson(req)
@@ -563,6 +571,7 @@ async function handlePlans(req: IncomingMessage, id: string | undefined, action:
     if (!runner) return error(409, NOT_SET_UP)
     try {
       runner.checkTickets(plan)
+      store.notePlan(plan.id, { start: LOOK_FIRST })
       return { status: 200, body: planDetails(store.plan(plan.id) ?? plan, store, runner) }
     } catch (err) {
       return error(err instanceof PlanRefusedError ? 409 : 422, err instanceof Error ? err.message : String(err))
@@ -591,6 +600,9 @@ async function handlePlans(req: IncomingMessage, id: string | undefined, action:
   return error(404, 'Not found')
 }
 
+/** From here on, only you start it. */
+const LOOK_FIRST = { asks: 'You wanted to look at it first.', byYou: true } as const
+
 const isLimit = (usd: unknown): usd is number => typeof usd === 'number' && Number.isFinite(usd) && usd > 0
 const LIMIT_HELP = 'A spending limit is a number of dollars above 0'
 
@@ -608,14 +620,22 @@ function planDetails(plan: TicketPlan, store: TaskStore, runner: TaskRunner | un
   return { plan, order: checkOrder(plan, store), tasks, said, atOnce: runner?.tasksAtOnce, usage: store.planUsage(plan), changes: changesOf(plan, store), lost: lostIn(plan, store), releases: releasesIn(plan, store), events: plan.approved ? planEvents(plan, store) : [], canCheck: runner?.canCheckTickets(plan) ?? false }
 }
 
-function addPlan(body: unknown, store: TaskStore, runner: TaskRunner | undefined): ApiAnswer {
+/** Starts a folder's plan that needs nobody's look. Its files are handed over all at once, so there is nothing to wait for. */
+function startIfClear(added: AddedPlan, store: TaskStore, runner: TaskRunner, upTo: number | undefined): AddedPlan {
+  // One that already waited for you when you allowed this goes on waiting.
+  if (added.result === 'already added') return added
+  const plan = decideStart(added.plan, { upTo }, store)
+  return { ...added, plan: plan.start === 'alone' ? startAlone(plan, { store, runner }) : plan }
+}
+
+function addPlan(body: unknown, store: TaskStore, runner: TaskRunner | undefined, startUpTo: number | undefined): ApiAnswer {
   if (body instanceof BadBody) return body.answer
   if (!isNewFolder(body)) return error(400, 'A plan needs "repo", the name of its "folder", and "files", each with "name" and "text"')
   if (!runner) return error(409, NOT_SET_UP)
   try {
     // Throws when the factory doesn't have the repository.
     runner.factoryFor(body.repo)
-    const added = addTicketFolder(body.repo, { name: body.folder, files: body.files, path: body.path ?? undefined }, store, { repositories: runner.factory().repositories })
+    const added = startIfClear(addTicketFolder(body.repo, { name: body.folder, files: body.files, path: body.path ?? undefined }, store, { repositories: runner.factory().repositories }), store, runner, startUpTo)
     // Stops agents that read what a ticket said before.
     runner.wake()
     return { status: added.result === 'added' ? 201 : 200, body: added }

@@ -2,7 +2,9 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GitHubApi } from '../../src/github.js'
 import { answerRelease, releasesIn, takeOverChanges } from '../../src/run/plan-changes.js'
-import { approvePlan } from '../../src/run/plans.js'
+import { asksOf, START_QUESTION } from '../../src/plan.js'
+import { kindKey } from '../../src/task.js'
+import { approvePlan, planEvents } from '../../src/run/plans.js'
 import { GitHubIssues } from '../../src/sources/github.js'
 import { Intake } from '../../src/sources/intake.js'
 import { checkOrder } from '../../src/sources/order.js'
@@ -31,11 +33,20 @@ describe('an issue with sub-issues', () => {
   const approve = () => approvePlan(plan().id, { seen: plan().updatedAt, by: 'lawrence' }, k)
   const labels = (number: number) => issue(number).labels
 
-  const start = (statusLabels = {}) => {
+  let now: Date | undefined
+  const start = (statusLabels = {}, { startPlansUpTo, newTasksPerDay = 1 }: { startPlansUpTo?: number; newTasksPerDay?: number } = {}) => {
     const source = new GitHubIssues({ label: 'ready', statusLabels, github: new GitHubApi({ api: github.url, token: async () => github.token }) })
-    intake = new Intake({ store: k.store, runner: k.runner, sources: [{ source, newTasksPerDay: 1 }], checkEveryMs: 60_000 })
+    intake = new Intake({ store: k.store, runner: k.runner, sources: [{ source, newTasksPerDay, startPlansUpTo }], checkEveryMs: 60_000, now: () => now ?? new Date() })
+  }
+  /** Checks, and again after nothing changed for a while. */
+  const settle = async () => {
+    await intake.check()
+    now = new Date(Date.now() + 130_000)
+    await intake.check()
+    now = undefined
   }
   beforeEach(async () => {
+    now = undefined
     github = await startFakeGitHub({ [REPO]: issues(), [OTHER]: [{ number: 9, title: 'Elsewhere', body: 'Secret plans' }] })
     // Nothing starts by itself here.
     k = setup({}, { checkSetup: async () => [{ problem: 'none', fix: '' } as never], adapter: 'claude-code' }, path.join(EXAMPLES, 'simple'))
@@ -75,6 +86,108 @@ describe('an issue with sub-issues', () => {
     expect(task(3)).toMatchObject({ state: 'blocked', reason: `It waits for ${REPO}#2` })
     expect(intake.status()[0]).toMatchObject({ addedToday: 0, problems: [] })
     expect(k.store.byKey(`github:${REPO}#1`)).toBeUndefined()
+  })
+
+  describe('that may start by itself', () => {
+    beforeEach(() => start({}, { startPlansUpTo: 3, newTasksPerDay: 3 }))
+
+    it('starts once its issues stay the same, and says so', async () => {
+      await intake.check()
+      await intake.check()
+      expect(plan()).toMatchObject({ start: 'alone' })
+      expect(asksOf(plan(), checkOrder(plan(), k.store))).toBeUndefined()
+      expect(k.store.list()).toEqual([])
+
+      issue(4).title = 'Show it'
+      now = new Date(Date.now() + 130_000)
+      await intake.check()
+      expect(plan().approved).toBeUndefined()
+      await settle()
+      expect(plan()).toMatchObject({ approved: { by: 'Kiln', byItself: true } })
+      expect(plan().start).toBeUndefined()
+      expect(planEvents(plan(), k.store).at(-1)?.text).toBe('The plan started by itself, because every ticket says what it waits for')
+      expect(k.store.list()).toHaveLength(3)
+      // Nobody chose to start them, so they use up the limit and stop with their kind of work.
+      expect(intake.status()[0]).toMatchObject({ addedToday: 3 })
+      expect(k.store.isKindPaused(task(2))).toBe(false)
+      k.store.pauseKind(kindKey('github'), true)
+      expect(k.store.isKindPaused(task(2))).toBe(true)
+
+      // Later changes are a question, as always.
+      github.repos[REPO]!.push({ number: 5, title: 'New', body: 'Blocked by #4', labels: [] })
+      issue(1).parts!.push(`${REPO}#5`)
+      k.store.pauseKind(kindKey('github'), false)
+      await settle()
+      expect(plan().next).toBeDefined()
+      expect(k.store.list()).toHaveLength(3)
+    })
+
+    it('asks while a ticket is unclear, and starts once the issue says it', async () => {
+      issue(3).blockedBy = []
+      await settle()
+      expect(plan()).toMatchObject({ start: { asks: "Its order isn't clear." } })
+      issue(3).blockedBy = [`${REPO}#2`]
+      await settle()
+      expect(plan().approved?.byItself).toBe(true)
+    })
+
+    it('asks when you filled in the order', async () => {
+      issue(2).body = 'Says nothing'
+      await intake.check()
+      const { id: _, createdAt: __, updatedAt: ___, ...content } = plan()
+      k.store.changePlan(plan().id, { ...content, waitsForNothing: [`github:${REPO}#2`] })
+      issue(4).title = 'Show it'
+      await settle()
+      expect(plan()).toMatchObject({ start: { asks: 'You filled in a part of its order yourself.' } })
+      expect(k.store.list()).toEqual([])
+    })
+
+    it('asks above the size, above the daily limit, and for a paused kind', async () => {
+      start({}, { startPlansUpTo: 2, newTasksPerDay: 9 })
+      await settle()
+      expect(plan()).toMatchObject({ start: { asks: 'It has 3 tickets, and plans start by themselves with up to 2.' } })
+      expect(asksOf(plan(), checkOrder(plan(), k.store))).toBe(START_QUESTION)
+
+      k.store.removePlan(plan().id)
+      start({}, { startPlansUpTo: 3, newTasksPerDay: 2 })
+      await settle()
+      expect(plan()).toMatchObject({ start: { asks: 'It would add 3 tasks, and the daily limit leaves room for 2.' } })
+
+      k.store.removePlan(plan().id)
+      start({}, { startPlansUpTo: 3, newTasksPerDay: 3 })
+      await intake.check()
+      k.store.pauseKind(kindKey('github'), true)
+      await settle()
+      expect(plan()).toMatchObject({ start: { asks: 'This kind of work is paused or turned off.' } })
+      expect(k.store.list()).toEqual([])
+    })
+
+    it('goes on asking once you wanted to look, and for one that waited before', async () => {
+      await intake.check()
+      k.store.notePlan(plan().id, { start: { asks: 'You wanted to look at it first.', byYou: true } })
+      for (const title of ['One', 'Two']) {
+        issue(4).title = title
+        await settle()
+      }
+      expect(plan()).toMatchObject({ start: { byYou: true }, tickets: [{}, {}, { title: 'Two' }] })
+
+      k.store.removePlan(plan().id)
+      start()
+      await intake.check()
+      expect(plan().start).toBeUndefined()
+      start({}, { startPlansUpTo: 3, newTasksPerDay: 3 })
+      await settle()
+      expect(plan().approved).toBeUndefined()
+      expect(asksOf(plan(), checkOrder(plan(), k.store))).toBe(START_QUESTION)
+    })
+
+    it('stops when the setting is taken out before it started', async () => {
+      await intake.check()
+      start()
+      await settle()
+      expect(plan().start).toBeUndefined()
+      expect(k.store.list()).toEqual([])
+    })
   })
 
   it('names what is unclear or must not be built, and never uses its text', async () => {

@@ -13,6 +13,7 @@ import { HelpForm } from '@/components/help-form'
 import { Loading } from '@/components/loading'
 import { asksToPick, SuggestionsForm } from '@/components/suggestions'
 import { asksToPost, PostReviewForm } from '@/components/post-review-form'
+import { StartedAlone } from '@/components/started-alone'
 import { PlanToAnswer } from '@/components/plan-question'
 import { PageHeader } from '@/components/page-header'
 import { reviewFor, ReviewGlance } from '@/components/review'
@@ -95,6 +96,7 @@ export function InboxPage({ tasks, plans = [] }: { tasks: TaskSummary[]; plans?:
       <PageHeader title="Inbox">
         <WaitingLine count={others.length} plans={asking.length} updates={safe.length} />
       </PageHeader>
+      <StartedAlone plans={plans.filter(({ startedAlone }) => startedAlone)} />
       {!open && !openPlan && !isSafeOpen && (
         <Empty className="border">
           <EmptyHeader>

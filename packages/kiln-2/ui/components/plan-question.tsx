@@ -5,6 +5,7 @@ import { PlanApprovalForm } from '@/components/plan-approval'
 import { LostForm, PlanChangesForm } from '@/components/plan-changes'
 import { PlanOrderForm, REFUSED_TITLE, UNCLEAR_TITLE } from '@/components/plan-order'
 import { PlanLimitForm } from '@/components/plan-run'
+import { StartsAlone } from '@/components/started-alone'
 import { PlanReleasesForm } from '@/components/plan-releases'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -17,6 +18,7 @@ function questionOf(details: TicketPlanDetails, isInInbox: boolean): { title: st
   if (plan.ended) return undefined
   if (!plan.approved) {
     if (!isClear(order)) return { title: plan.tickets.some(({ refused }) => refused) ? REFUSED_TITLE : UNCLEAR_TITLE, form: <PlanOrderForm details={details} /> }
+    if (plan.start === 'alone') return isInInbox ? undefined : { title: 'This plan starts by itself soon', form: <StartsAlone plan={plan} /> }
     return isInInbox && plan.later ? undefined : { title: START_QUESTION, form: <PlanApprovalForm details={details} isInInbox={isInInbox} /> }
   }
   if (plan.paused?.why === 'limit') return { title: LIMIT_REACHED, form: <PlanLimitForm details={details} /> }
@@ -64,7 +66,7 @@ export function PlanToAnswer({ summary: { id, title } }: { summary: TicketPlanSu
           </Link>
         </CardDescription>
       </CardHeader>
-      <CardContent>{question?.form ?? <p className="text-sm">{data.plan.approved ? 'This plan goes on. Its page shows how far it is.' : 'You left this plan for later. You can still approve it on its page.'}</p>}</CardContent>
+      <CardContent>{question?.form ?? <p className="text-sm">{data.plan.approved ? 'This plan goes on. Its page shows how far it is.' : data.plan.start === 'alone' ? 'It starts by itself soon.' : 'You left this plan for later. You can still approve it on its page.'}</p>}</CardContent>
     </Card>
   )
 }

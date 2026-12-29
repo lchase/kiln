@@ -33,6 +33,7 @@ export function PlanApprovalForm({ details: { plan, tasks, atOnce, canCheck }, i
       <p className="max-w-[70ch] text-[15px] leading-6">
         {startLabel(stepsOf(plan, tasks), atOnce)} You still approve each task's work and merge each pull request. {plan.source ? 'If the order is wrong, change the issues.' : 'If the order is wrong, change the files and add the folder again.'}
       </p>
+      {typeof plan.start === 'object' && !plan.start.byYou && <p className="max-w-[70ch]">It doesn't start by itself. {plan.start.asks}</p>}
       {checks && <p role="status">{checks}</p>}
       {unready.length > 0 && (
         <>

@@ -203,6 +203,8 @@ know is an error, so a typing mistake can't go unnoticed.
 | `sandbox.allow` | The websites that agents may reach besides Claude | None |
 | `sources.github.label` | The label that marks an [issue](#taking-in-github-issues) as ready | Only the factory's [automations](FACTORY.md#each-kind-of-work-with-its-own-start) take in issues |
 | `sources.github.newTasksPerDay` | The most issues to take in within 24 hours | 10 |
+| `sources.github.startPlansUpTo` | The most sub-issues of a plan that [starts without your approval](#plans-that-start-by-themselves) | Every plan asks |
+| `sources.folders.startPlansUpTo` | The same for the tickets of a folder that you add | Every plan asks |
 | `sources.github.statusLabels` | The labels that show a task's status on its issue | Kiln writes nothing to issues |
 | `adapter` | `mock` replays prepared answers, at no cost | `claude-code` |
 
@@ -840,7 +842,7 @@ An issue with your `label` that has sub-issues is a plan too. Kiln builds the su
 - With `statusLabels`, each sub-issue shows how its task is going, and the parent how the whole plan is going. Kiln never closes the parent.
 - To take back a plan that hasn't started, take the label off the parent or close it. A plan that is over can be removed after that.
 
-These tasks don't count towards `newTasksPerDay`.
+These tasks don't count towards `newTasksPerDay`, unless the plan [started by itself](#plans-that-start-by-themselves).
 
 ### When the order of a plan isn't clear
 
@@ -870,6 +872,32 @@ them. A ticket that Kiln already has as a task keeps that task. You still approv
 **Not now** takes the plan out of the Inbox. You can approve it later on its page.
 
 If the plan changed after you opened its page, Kiln refuses the approval and asks you to look again.
+
+#### Plans that start by themselves
+
+You can let small, clear plans start without your approval. This is off until you say, for each source, how many tickets such a plan may have:
+
+```json
+"sources": { "github": { "label": "your-label", "startPlansUpTo": 5 }, "folders": { "startPlansUpTo": 8 } }
+```
+
+`github` is for issues with sub-issues, whichever automation found them. `folders` is for the markdown tickets that you add. You still approve
+each task's work and merge each pull request.
+
+A plan asks you as before, and its page says why, when:
+
+- Its order isn't clear, or you filled in a part of it with **Waits for nothing**.
+- It has more tickets than you allowed.
+- You pressed **Not now** or **Check the tickets first**. Then it goes on asking, also after its tickets change.
+- For GitHub, its tasks would go over `newTasksPerDay`, or its kind of work is paused or turned off.
+- It was already waiting for you when you turned this on, and hasn't changed since.
+
+A folder starts as soon as you add it. An issue starts once its sub-issues haven't changed for two minutes, so that Kiln doesn't start a plan that
+is still being written. Until then its page has **Not now** and **Start now**.
+
+The Inbox lists each plan that started by itself until you press **OK**, and the plan's page says so under *What happened*. Nobody chose to start
+these tasks, so those from GitHub count towards `newTasksPerDay`, and they wait when you pause their kind of work. Such a plan has no spending
+limit until you set one on its page. When its tickets change later, Kiln [asks you](#when-a-plan-changes) as for any plan.
 
 #### Checking the tickets first
 

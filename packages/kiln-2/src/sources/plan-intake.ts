@@ -1,13 +1,20 @@
 import { isFinal, keyLabel, type SkippedItem, type TaskStore } from '../store.js'
 import type { NewTicketPlan, PlannedTicket, TicketPlan } from '../plan.js'
+import { decideStart, startAlone, whyAsks, type StartRule } from '../run/start-alone.js'
 import { hasStarted } from '../run/plan-changes.js'
 import type { TaskRunner } from '../run/runner.js'
 import { savePlan } from './save-plan.js'
 import { SourceDownError, type ReadyItem, type Source, type SourcePart, type SourcePlan } from './source.js'
 
+/** Sub-issues and their links are made one after the other, so a plan that is still being written isn't started half. */
+const UNCHANGED_FOR_MS = 2 * 60_000
+
 interface Setting {
   store: TaskStore
-  runner: Pick<TaskRunner, 'waitingForTicket' | 'wake'>
+  runner: Pick<TaskRunner, 'waitingForTicket' | 'wake' | 'factoryFor'>
+  /** When a plan may start by itself. */
+  rule?: StartRule
+  now?: () => Date
   repositories: string[]
   signal: AbortSignal
 }
@@ -17,7 +24,7 @@ interface Setting {
  * are saved up to date. Only those of one kind of work. Gives what went wrong, and which items are no plan now.
  */
 export async function takeInPlans(source: Source, items: ReadyItem[], setting: Setting, automation?: string): Promise<{ problems: string[]; skipped: SkippedItem[] }> {
-  const { store, runner, signal } = setting
+  const { store, runner, signal, rule = {}, now: clock = () => new Date() } = setting
   const problems: string[] = []
   const skipped: SkippedItem[] = []
   const all = store.plans().filter((plan) => plan.source?.name === source.name)
@@ -39,9 +46,12 @@ export async function takeInPlans(source: Source, items: ReadyItem[], setting: S
         const now = before && store.plan(before.id)
         // You can have removed it meanwhile.
         if (before && !now) continue
-        const { result } = savePlan(store.cleanAll(toPlan(source, read, now, setting, automation)), now, store)
+        const { plan, result } = savePlan(store.cleanAll(toPlan(source, read, now, setting, automation)), now, store)
         // Stops agents that read what a ticket said before.
         if (result === 'changed') runner.wake()
+        // One that already waited for you when you allowed this goes on waiting.
+        if (result !== 'already added' || (plan.start === 'alone' && whyAsks(plan, rule, store) !== undefined)) decideStart(plan, rule, store)
+        else if (!plan.approved && plan.start === 'alone' && clock().getTime() - Date.parse(plan.updatedAt) >= UNCHANGED_FOR_MS) startAlone(plan, { store, runner })
       } else if (before && !before.approved) {
         // It was taken back before anything started.
         if (before.shown) await source.report?.send(key, undefined, signal)

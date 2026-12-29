@@ -117,6 +117,35 @@ describe('/api/tasks', () => {
     expect((await plans()).body.plans).toEqual([])
   })
 
+  it('starts a small and clear folder by itself where you allow that, and asks about any other', async () => {
+    const own = await startServer({ port: 0, uiDir: kiln.home, api: { store: kiln.store, runner: kiln.runner, startFoldersUpTo: 2, user: 'lawrence' } })
+    const plans = async (target = '', body?: unknown) => {
+      const init = body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }
+      return (await (await fetch(`${own.url}/api/plans${target}`, init)).json()) as Record<string, any>
+    }
+    const add = (folder: string, ...texts: string[]) => plans('', { repo: REPO, folder, files: texts.map((text, at) => ({ name: `0${at + 1}-${folder}-${at}.md`, text })) })
+    const clear = ['Blocked by: none', 'Blocked by: 01']
+    try {
+      expect(await add('small', ...clear)).toMatchObject({ result: 'added', plan: { approved: { by: 'Kiln', byItself: true } } })
+      expect(kiln.store.list()).toHaveLength(2)
+      expect((await plans()).plans).toMatchObject([{ isApproved: true, startedAlone: expect.any(String) }])
+      expect(await plans('/1/approve', { seen: 'x' })).toMatchObject({ error: 'This plan started by itself already' })
+      await plans('/1/seen', {})
+      expect((await plans()).plans[0].startedAlone).toBeUndefined()
+
+      expect((await add('large', ...clear, 'Blocked by: 02')).plan).toMatchObject({ start: { asks: 'It has 3 tickets, and plans start by themselves with up to 2.' } })
+      expect((await add('vague', 'No word')).plan.approved).toBeUndefined()
+      expect((await plans()).plans.map(({ asks }: { asks?: string }) => asks)).toEqual([undefined, 'Can Kiln start this plan?', "1 ticket's order isn't clear"])
+      // Once you put it aside, only you start it.
+      await plans('/3/later', {})
+      expect((await add('vague', 'Blocked by: none')).plan).toMatchObject({ id: 3, start: { byYou: true } })
+      expect((await add('vague', 'Blocked by: none', 'Blocked by: 01')).plan.approved).toBeUndefined()
+      expect(kiln.store.list()).toHaveLength(2)
+    } finally {
+      await own.close()
+    }
+  })
+
   it('starts a plan only as you saw it, and only once', async () => {
     const plans = async (target: string, body: unknown) => {
       const res = await fetch(`${server.url}/api/plans${target}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })

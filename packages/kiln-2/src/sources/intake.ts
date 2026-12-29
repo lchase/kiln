@@ -25,6 +25,8 @@ export interface SourceSetup {
   source: Source
   /** The most tasks it may add in any 24 hours. */
   newTasksPerDay: number
+  /** The most tickets of a plan that starts without your approval. Without this, every plan asks. */
+  startPlansUpTo?: number
   /** Set when an automation of the factory asks for this. */
   automation?: Automation
   /** What it leaves to other automations. */
@@ -57,7 +59,7 @@ export interface IntakeOptions {
   sources: SourceSetup[]
   automated?: AutomatedSource[]
   checkEveryMs?: number
-  /** For tests of schedules. */
+  /** For tests of schedules, and of plans that start by themselves. */
   now?: () => Date
 }
 
@@ -272,7 +274,10 @@ export class Intake {
     for (const { key } of own) taken.add(key)
     const isPaused = store.pausedKinds().has(kindKey(source.name, automation?.name))
     const ready = mistake ? [] : own
-    const plans = await takeInPlans(source, isPaused ? [] : ready, { store, runner, repositories, signal }, automation?.name)
+    const plans = await takeInPlans(source, isPaused ? [] : ready, {
+      store, runner, repositories, signal, now: this.#opts.now,
+      rule: { upTo: watched.startPlansUpTo, left: () => watched.newTasksPerDay - (this.#today(watched).addedToday ?? 0), isOff: isPaused || !isOn || mistake !== undefined },
+    }, automation?.name)
     const problems = [...(mistake ? [mistake] : []), ...listProblems, ...plans.problems, ...(await this.#lookForChanges(watched, items)), ...(await this.#lookAtWaiting(watched))]
     const planned = new Set(store.plans().flatMap(({ tickets, next }) => [...tickets, ...(next?.tickets ?? [])]).map(({ key }) => key.toLowerCase()))
     const fresh = signal.aborted ? [] : ready.filter(({ key, isPlan }) => !store.byKey(keyOf(source, key)) && !planned.has(keyOf(source, key).toLowerCase()) && !(isPlan && source.readPlan))

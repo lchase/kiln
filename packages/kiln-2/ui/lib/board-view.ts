@@ -74,9 +74,9 @@ export const VERDICT_TONES: Record<Verdict, 'pass' | 'changes' | 'destructive'> 
 
 const sinceLabel = (iso: string, now: Date) => waitLabel(now.getTime() - Date.parse(iso))
 
-export function planStatus({ asks, tickets, isApproved, createdAt, updatedAt }: TicketPlanSummary, now: Date): CardStatus {
+export function planStatus({ asks, startsAlone, tickets, isApproved, createdAt, updatedAt }: TicketPlanSummary, now: Date): CardStatus {
   const count = isApproved ? ticketCount(tickets) : `${ticketCount(tickets)}, none started`
-  if (!asks) return { label: 'Put aside', aside: whenLabel(createdAt, now), at: createdAt, says: count }
+  if (!asks) return { label: startsAlone ? 'Starts by itself soon' : 'Put aside', aside: whenLabel(createdAt, now), at: createdAt, says: count }
   const isApproval = asks === START_QUESTION
   return { tone: 'human', label: isApproval ? 'Approval' : 'Question', aside: sinceLabel(updatedAt, now), at: updatedAt, says: isApproval ? count : asks }
 }

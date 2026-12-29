@@ -241,7 +241,7 @@ function Plans({ plans, tasks }: { plans: TicketPlanSummary[]; tasks: TaskSummar
 }
 
 function PlanRow({ plan, tasks, now }: { plan: TicketPlanSummary; tasks: TaskSummary[]; now: Date }) {
-  const { id, title, repo, tickets, createdAt, asks, isApproved, isPaused, isEnded } = plan
+  const { id, title, repo, tickets, createdAt, asks, isApproved, isPaused, isEnded, startsAlone } = plan
   return (
     <li className="flex flex-col gap-1 p-4 text-sm md:px-2 md:py-3">
       <Link href={`/plans/${id}`} className="font-semibold wrap-anywhere hover:underline">
@@ -252,6 +252,7 @@ function PlanRow({ plan, tasks, now }: { plan: TicketPlanSummary; tasks: TaskSum
         <span className="wrap-anywhere">{repo}</span>
         {isPaused && !asks && <span>Paused</span>}
         {isEnded && <span>Ended</span>}
+        {startsAlone && <span>Starts by itself soon</span>}
         <span>{isApproved ? progressLabel(tasks) : `${ticketCount(tickets)}, none started`}</span>
         <span>Added {whenLabel(createdAt, now)}</span>
       </div>
