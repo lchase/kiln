@@ -29,6 +29,9 @@ export interface SourceItem extends ReadyItem {
   blockedBy: Blocker[]
   /** Set when the item is a pull request to read. */
   pull?: ReviewedPull
+  /** The bot that wrote it, when you trust it for this kind of work. */
+  reportedBy?: string
+  createdAt?: string
   /** Why Kiln must not work on it, for a reason only this source knows. Kiln shows it, and looks again later. */
   skip?: string
 }

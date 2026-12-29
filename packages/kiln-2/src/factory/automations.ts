@@ -2,6 +2,7 @@ import type { FactoryFiles } from './files.js'
 import type { Problem } from './problem.js'
 import { checkSchema } from './schemas.js'
 import type { Automation, Factory, Group, Repository, Stage, WorkStage } from './types.js'
+import { BOT } from '../github.js'
 import { splitFrontmatter, YamlSource } from './yaml-source.js'
 
 /** Parts of the spec's automations that Kiln can't use yet. */
@@ -16,7 +17,7 @@ interface RawAutomation {
   enabled?: boolean
   stage?: string
   triggers?: { provider: string; event: string; filter?: Record<string, unknown> & { repos?: Filter; labels?: Filter; reviewer_teams?: Filter; authors?: Filter } }[]
-  'x-kiln'?: { newTasksPerDay?: number }
+  'x-kiln'?: { newTasksPerDay?: number; trustedBots?: string[] }
 }
 
 const EVENTS: readonly string[] = ['issue_labeled', 'pull_request_review_requested', 'pull_request_opened'] satisfies Automation['event'][]
@@ -61,7 +62,7 @@ export function readAutomations(files: FactoryFiles, repositories: Pick<Reposito
     problems.push(...mistakes)
     if (mistakes.length > 0) continue
 
-    const { enabled = true, stage, triggers = [], 'x-kiln': { newTasksPerDay } = {} } = source.value as RawAutomation
+    const { enabled = true, stage, triggers = [], 'x-kiln': { newTasksPerDay, trustedBots } = {} } = source.value as RawAutomation
     const [trigger, second] = triggers
     if (second) notYet.push(source.problem(['triggers', 1], "Kiln can't use more than one trigger in an automation yet"))
     if (!trigger) continue
@@ -80,18 +81,29 @@ export function readAutomations(files: FactoryFiles, repositories: Pick<Reposito
         continue
       }
       // This is how Kiln treats everything else that it finds.
-      if (key === 'skip_bots' && value === 'all') continue
+      if (key === 'skip_bots' && value === 'all') {
+        if (trustedBots) problems.push(source.problem([...at, 'filter', key], 'would leave out the bots that "trustedBots" names. Take it out: all others are skipped anyway'))
+        continue
+      }
+      if (key === 'skip_bots' && event === 'issue_labeled') {
+        notYet.push(source.problem([...at, 'filter', key], "Kiln can't take in the issues of every bot. Name those that you trust under x-kiln.trustedBots"))
+        continue
+      }
       notYet.push(source.problem([...at, 'filter', key], "Kiln can't use this filter yet"))
     }
     const wanted = valuesOf(names as Filter | undefined) ?? []
     if (event === 'issue_labeled' && wanted.length === 0) problems.push(source.problem([...at, 'filter'], 'needs "labels", or every issue would become a task'))
     if (isUpdate && wanted.length === 0) problems.push(source.problem([...at, 'filter'], 'needs "authors", the bots that update your dependencies, such as "dependabot[bot]"'))
+    if (trustedBots && event !== 'issue_labeled') problems.push(source.problem(['x-kiln', 'trustedBots'], 'only works for issues, so with the event "issue_labeled"'))
+    // Anyone can take a name without the ending, which GitHub keeps for bots.
+    const noBots = (trustedBots ?? []).filter((bot) => !bot.toLowerCase().endsWith(BOT))
+    if (noBots.length > 0) problems.push(source.problem(['x-kiln', 'trustedBots'], `${noBots.map((bot) => `"${bot}"`).join(' and ')} must end with "${BOT}", as every bot's name on GitHub does. A tool with an ordinary account needs to be allowed to write to the repository instead`))
     for (const repo of valuesOf(repos) ?? []) {
       if (!known.some((other) => isSame(other, repo))) problems.push(source.problem([...at, 'filter', 'repos'], `${repo} isn't in factory.yaml`))
     }
     const inRepos = valuesOf(repos)
     const automation: Automation = {
-      name, enabled, event, stage, labels: event === 'issue_labeled' ? wanted : [], teams: isReview && wanted.length > 0 ? wanted : undefined, authors: isUpdate ? wanted : undefined, newTasksPerDay, prompt: parts.body,
+      name, enabled, event, stage, labels: event === 'issue_labeled' ? wanted : [], teams: isReview && wanted.length > 0 ? wanted : undefined, authors: isUpdate ? wanted : undefined, trustedBots, newTasksPerDay, prompt: parts.body,
       repositories: inRepos?.length ? known.filter((repo) => inRepos.some((other) => isSame(other, repo))) : undefined,
     }
     if (isUpdate && enabled) {
@@ -126,7 +138,7 @@ const startingAt = (workflow: Group, stage: string): Group => ({ ...workflow, st
 /** Whether nothing that the later one asks for is left to it. */
 function takesAllOf(first: Automation, later: Automation): boolean {
   const has = (names: string[] = [], wanted: string[] = []) => wanted.every((name) => names.some((other) => isSame(other, name)))
-  return first.event === later.event && has(first.labels, later.labels) && has(first.teams, later.teams) && has(first.authors, later.authors) && (first.repositories === undefined || (later.repositories?.every((repo) => first.repositories!.includes(repo)) ?? false))
+  return first.event === later.event && has(first.labels, later.labels) && has(first.teams, later.teams) && has(first.authors, later.authors) && has(first.trustedBots, later.trustedBots) && (first.repositories === undefined || (later.repositories?.every((repo) => first.repositories!.includes(repo)) ?? false))
 }
 
 /** Why the blueprint can't start at this stage. */

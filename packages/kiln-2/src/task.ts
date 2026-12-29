@@ -60,6 +60,8 @@ export interface NewTask {
   automation?: string
   /** The pull request that it is about, when Kiln reads somebody's change and makes none itself. */
   pull?: ReviewedPull
+  /** The bot that wrote its text, by its name on GitHub. So the text is a report to check, and orders nothing. */
+  reportedBy?: string
   /** The keys of what this one waits for, written like `dedupeKey`. Kiln may have no task for some. */
   blockedBy?: string[]
 }
@@ -607,6 +609,8 @@ export interface SkippedItem {
   title: string
   url?: string
   reason: string
+  /** The task that is about the same finding. */
+  taskId?: number
 }
 
 /** How a source is doing, as of its last check. */

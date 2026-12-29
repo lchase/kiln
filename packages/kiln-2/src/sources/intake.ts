@@ -7,6 +7,7 @@ import { judgedIn } from '../update.js'
 import { planOf } from '../run/plans.js'
 import { takeInPlans } from './plan-intake.js'
 import { StatusUpdates } from './status-updates.js'
+import { isSameFinding } from './findings.js'
 import { findLoop, loopLabel, lookAtBlockers } from '../run/blockers.js'
 import { SourceDownError, type Blocker, type ReadyItem, type Source, type SourceItem } from './source.js'
 
@@ -23,6 +24,8 @@ export interface SourceSetup {
   newTasksPerDay: number
   /** Set when an automation of the factory asks for this. */
   automation?: Automation
+  /** What it leaves to other automations. */
+  leftTo?: object[]
   /** Why nothing can come in, when that is known before asking the source. */
   mistake?: string
 }
@@ -133,8 +136,8 @@ export class Intake {
       // With mistakes in the factory nothing comes in, and each check says so.
       return
     }
-    const known = new Map(kinds.map((kind) => [JSON.stringify(kind.automation), kind]))
-    place.kinds = [...automated.setupsFor(automations).map((setup) => known.get(JSON.stringify(setup.automation)) ?? watch(setup)), ...fixed]
+    const known = new Map(kinds.map((kind) => [idOf(kind), kind]))
+    place.kinds = [...automated.setupsFor(automations).map((setup) => known.get(idOf(setup)) ?? watch(setup)), ...fixed]
   }
 
   async #keepChecking(place: Place): Promise<void> {
@@ -295,7 +298,7 @@ export class Intake {
       try {
         const reason = await this.#add(watched, kinds, listed, repositories)
         if (signal.aborted) break
-        if (reason) skipped.set(key, { key, title: listed.title, url: listed.url, reason, at: Date.now() })
+        if (reason) skipped.set(key, { key, title: listed.title, url: listed.url, ...(typeof reason === 'string' ? { reason } : reason), at: Date.now() })
         else skipped.delete(key)
       } catch (err) {
         if (err instanceof SourceDownError) throw err
@@ -367,7 +370,7 @@ export class Intake {
   }
 
   /** Adds the item as a task, or gives the reason why not. */
-  async #add({ source, automation: kindOfWork }: Watched, kinds: Watched[], { key }: ReadyItem, repositories: string[]): Promise<string | undefined> {
+  async #add({ source, automation: kindOfWork }: Watched, kinds: Watched[], { key }: ReadyItem, repositories: string[]): Promise<string | Pick<SkippedItem, 'reason' | 'taskId'> | undefined> {
     const { store, runner } = this.#opts
     const automation = kindOfWork?.name
     const item = await source.read(key, this.#closed.signal)
@@ -382,8 +385,10 @@ export class Intake {
       if (this.#closed.signal.aborted) return undefined
       if (parent && !store.byKey(keyOf(source, parent))) return `It is part of ${parent}, which is handed over as a whole. To build it alone, take the label off that one`
     }
-    const { repo, title, text, url, pull } = item
+    const { repo, title, text, url, pull, reportedBy } = item
     if (!repositories.includes(repo)) return `The factory doesn't list its repository, ${repo}. Add it to factory.yaml, or take the label off`
+    const same = reportedBy === undefined ? undefined : this.#sameAs(source, item)
+    if (same) return { reason: `It reports the same as ${same.dedupeKey.slice(source.name.length + 1)}, which has a task already. If it means something else, open an issue of your own that says so`, taskId: same.id }
 
     const blockers = item.blockedBy.map((blocker) => ({ ...blocker, key: keyOf(source, blocker.key) }))
     const missing = blockers.find((blocker) => blocker.state === 'missing' && !store.byKey(blocker.key))
@@ -395,10 +400,20 @@ export class Intake {
 
     const workflow = runner.factoryFor(repo, automation).name
     const { blockedBy = [], ...change } = lookAtBlockers(blockers, (other) => store.byKey(other))
-    const { task, created } = store.add({ source: source.name, dedupeKey: keyOf(source, key), repo, title, text, url, pull, workflow, automation, blockedBy })
+    const { task, created } = store.add({ source: source.name, dedupeKey: keyOf(source, key), repo, title, text, url, pull, reportedBy, workflow, automation, blockedBy })
     if (created && blockedBy.length > 0) store.record(task.id, change)
     runner.wake()
     return undefined
+  }
+
+  /** The task about the same finding. A finding that is reported again after its fix was merged is a new one. */
+  #sameAs({ name }: Source, item: SourceItem): Task | undefined {
+    const { store } = this.#opts
+    return store.list().map(({ id }) => store.get(id)!).find((task) => {
+      if (task.source !== name || task.reportedBy === undefined || task.repo !== item.repo || !isSameFinding(task, item)) return false
+      const merged = store.history(task.id).findLast(({ type }) => type === 'pull_request.merged')
+      return !merged || item.createdAt === undefined || Date.parse(item.createdAt) <= Date.parse(merged.at)
+    })
   }
 
   /** Looks again at what tasks of this kind wait for. Gives what went wrong. */
@@ -470,5 +485,6 @@ function watch(setup: SourceSetup): Watched {
   return { ...setup, status: { name, ...(kind ? { automation: kind } : {}), title, ready, newTasksPerDay, addedToday: 0, problems: [], held: 0, skipped: [] }, skipped: new Map(), read: new Map() }
 }
 
+const idOf = ({ automation, leftTo }: SourceSetup) => JSON.stringify([automation, leftTo])
 const keyOf = (source: Source, key: string) => `${source.name}:${key}`
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err))

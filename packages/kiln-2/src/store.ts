@@ -122,6 +122,9 @@ const MIGRATIONS = [
   `
   ALTER TABLE tasks ADD COLUMN pull TEXT;
   `,
+  `
+  ALTER TABLE tasks ADD COLUMN reported_by TEXT;
+  `,
 ]
 
 /** What a task's source should be told. A task that ended without a result takes its last status back. */
@@ -150,6 +153,7 @@ function toTask(row: Row): Task {
     ...(row.outcome !== null ? { outcome: row.outcome as string } : {}),
     ...(row.automation !== null ? { automation: row.automation as string } : {}),
     ...(row.pull !== null ? { pull: JSON.parse(row.pull as string) as ReviewedPull } : {}),
+    ...(row.reported_by !== null ? { reportedBy: row.reported_by as string } : {}),
     blockedBy: JSON.parse(row.blocked_by as string) as string[],
     state: row.state as TaskState,
     ...(row.reason !== null ? { reason: row.reason as string } : {}),
@@ -230,10 +234,10 @@ export class TaskStore {
     const at = new Date().toISOString()
     const { lastInsertRowid } = this.db
       .prepare(
-        `INSERT INTO tasks (source, dedupe_key, repo, title, text, url, workflow, automation, pull, blocked_by, state, created_at, updated_at, position)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+        `INSERT INTO tasks (source, dedupe_key, repo, title, text, url, workflow, automation, pull, reported_by, blocked_by, state, created_at, updated_at, position)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
       )
-      .run(task.source, task.dedupeKey, task.repo, task.title, task.text, task.url ?? null, task.workflow, task.automation ?? null, task.pull ? JSON.stringify(task.pull) : null, JSON.stringify(task.blockedBy), task.blockedBy.length > 0 ? 'blocked' : 'queued', at, at)
+      .run(task.source, task.dedupeKey, task.repo, task.title, task.text, task.url ?? null, task.workflow, task.automation ?? null, task.pull ? JSON.stringify(task.pull) : null, task.reportedBy ?? null, JSON.stringify(task.blockedBy), task.blockedBy.length > 0 ? 'blocked' : 'queued', at, at)
     const id = Number(lastInsertRowid)
     this.append(id, at, { type: 'added' })
     return { task: this.require(id), created: true }

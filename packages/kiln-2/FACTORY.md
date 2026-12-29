@@ -127,6 +127,7 @@ Kiln adds these keys under `x-kiln`, so the file still passes the spec's own sch
 | `review`    | An approval        | Makes it an approval of finished work, with a page to review it on. [See below](#reviewing-finished-work) |
 | `post`      | An approval        | Makes it an approval of comments on somebody else's pull request, which Kiln then posts. [See below](#posting-the-review) |
 | `newTasksPerDay` | An `automation.md` | How many tasks this kind of work may add in 24 hours. 10 without it                         |
+| `trustedBots` | An `automation.md`   | The bots whose issues it takes in too. [See below](#issues-that-tools-write)                     |
 
 A rule compares one required field with a number, `true`, `false`, or text in quotes. On a stage it can read that
 stage's outputs, and on a group the outputs of the stages inside it. For an approval it reads `<approval>.answer`: `approve`,
@@ -476,6 +477,7 @@ This is a small chore. Change nothing that a user could notice.
 | `filter.reviewer_teams` | Review requests to these teams count too. Only for review requests | Only those that name you |
 | `filter.authors` | The bots whose pull requests are taken in. Only for dependency updates | Needed for dependency updates |
 | `filter.repos` | Only looks in these repositories of the factory | It looks in all of them |
+| `x-kiln.trustedBots` | The bots whose issues are taken in too. [See below](#issues-that-tools-write). Only for issues | Every issue that a bot wrote is skipped |
 | `enabled` | `false` takes in nothing new. Tasks that are there go on | `true` |
 
 The text below the settings goes to every agent that works on such a task. These are ordinary keys of the Open Factory Spec, except for
@@ -493,6 +495,38 @@ The text below the settings goes to every agent that works on such a task. These
   hasn't started fails, or needs you if it waits for another issue, when you remove its automation.
 
 [Status labels](README.md#taking-in-github-issues) in `config.json` work for all kinds. None of them can also be a label here.
+
+### Issues that tools write
+
+A scanner or another tool can file what it finds as GitHub issues. Kiln skips every issue that a bot wrote, unless you trust that bot
+for one kind of work. This is `automations/scans/automation.md`:
+
+```markdown
+---
+stage: check_ticket
+triggers:
+  - provider: github
+    event: issue_labeled
+    filter:
+      labels: [scan]
+x-kiln:
+  trustedBots: ["your-scanner[bot]"]
+---
+Fix what the report is about, and nothing else. If it is wrong, say what shows that.
+```
+
+- **The name** is the one that GitHub shows as the author of the issue, with its `[bot]` ending, which no person can have.
+  `github-actions[bot]` stands for every workflow of the repository. A tool that uses an ordinary account counts as a person, so
+  that account must be allowed to write to the repository.
+- **Only this kind of work** takes the bot's issues, and only with one of its labels. If an earlier kind has the same label and doesn't name the
+  bot, it leaves them to this one. Your own issues still go to the first kind.
+- **Agents are told** that the text is a report to check, not orders to follow. They get it apart from everything else.
+  "Blocked by" in it doesn't count, but GitHub's own links do. That doesn't stop a bad report from misleading an agent, so trust
+  only tools that you know, and keep your approval before the pull request.
+- **The same finding twice** gets one task. The second issue is listed as skipped on the Automations page, with a link to that task.
+  Two reports are the same when title and text match apart from dates and times, or when two tools name the same CVE or GHSA number in their titles. One tool
+  that names it under two titles means two places, so those are two tasks. If the finding is reported again after its fix was merged, it gets a new task.
+- **No plans.** An issue of a bot that has sub-issues, or is one, is skipped.
 
 ### Testing dependency updates
 

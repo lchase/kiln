@@ -34,6 +34,19 @@ describe('automations', () => {
     expect(describeFactory(factory)).toContain('later (turned off): issues labeled later, from the start')
   })
 
+  it('can name the bots whose issues count, by names that only bots can have', () => {
+    const trust = (bots: string, filter = '') => `${issues('[scan]', filter)}\nx-kiln: { trustedBots: ${bots} }`
+    const factory = factoryWith({ bugs: text(trust('["scanner[bot]"]')) }).load()
+    expect(factory.automations[0]).toMatchObject({ trustedBots: ['scanner[bot]'] })
+    expect(describeFactory(factory)).toContain('issues labeled scan, also those by scanner[bot], from the start')
+    expect(problemsOf(trust('[scanner]'))).toEqual([expect.stringContaining('"scanner" must end with "[bot]"')])
+    expect(problemsOf(trust('["scanner[bot]"]', ', skip_bots: all'))).toEqual([expect.stringContaining('would leave out the bots that "trustedBots" names')])
+    expect(problemsOf(`triggers:\n  - { provider: github, event: pull_request_review_requested }\nx-kiln: { trustedBots: ["scanner[bot]"] }`)).toEqual([expect.stringContaining('only works for issues')])
+    expect(notYetOf(issues('[scan]', ', skip_bots: none'))).toEqual([expect.stringContaining('Name those that you trust under x-kiln.trustedBots')])
+    // The first one leaves the bot's issues to the second, so both have something to do.
+    expect(factoryWith({ a: text(issues('[scan]')), b: text(trust('["scanner[bot]"]')) }).load().automations).toHaveLength(2)
+  })
+
   it('can look for review requests, by your name or also that of a team', () => {
     const reviews = (filter = '') => text(`stage: build\ntriggers:\n  - provider: github\n    event: pull_request_review_requested\n    filter: { ${filter} }`, '')
     const factory = factoryWith({ bugs: text(issues()), core: reviews('reviewer_teams: [core], skip_bots: all') }).load()

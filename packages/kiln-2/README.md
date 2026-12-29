@@ -568,7 +568,9 @@ The Automations page shows whether that works, how many issues wait because `new
 skipped, why, and what you can do about it:
 
 - The author can't write to the repository. An issue tells an agent what to do, so it must come from someone who could
-  change the code anyway. This also skips issues that a bot wrote.
+  change the code anyway. Issues that a bot wrote are skipped too, unless an automation
+  [names that bot](FACTORY.md#issues-that-tools-write).
+- A tool reported the same finding before. The reason links to the task that is about it.
 - It says "Blocked by #12", and there is no such issue.
 - It is part of issues that wait for each other. The reason names the whole loop.
 
