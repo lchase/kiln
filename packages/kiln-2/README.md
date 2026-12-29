@@ -129,7 +129,8 @@ gives the same to a script. With an API key there are no such limits, and nothin
   finished ones, each with its pull request or how else it ended. With more than one kind of work, you can look at just one. It also shows what each has cost so far, and how many of the issues that Kiln may take in
   within 24 hours it has [already taken](#taking-in-github-issues), and how full the
   [limits of your Claude plan](#when-a-limit-of-your-claude-plan-is-reached) are. While Kiln runs a repository's checks, the
-  task's row names the command, its place in the list and how long it has run. You add a task here.
+  task's row names the command, its place in the list and how long it has run. You add a task here. *Board* shows the same
+  tasks [as cards](#the-board).
 - **A task's own page** has what needs you at the top, and these tabs below it. While Kiln runs [the
   repository's checks](FACTORY.md#what-each-repository-needs), a line above the tabs shows the command, such as "Check 2 of 3",
   with a clock. It says so when the command runs on the old code, to try the new tests there:
@@ -162,6 +163,27 @@ command, but it can also mean that the agent hangs. **Cancel task** stops it.
 Once the stage has ended, the same list is under "What the agent did". It holds the newest 500 lines. The whole record
 is in `tasks/<number>/runs/` in [Kiln's home folder](#kilns-home-folder). Passwords and tokens are taken out of what the
 page shows, but not out of that record.
+
+### The board
+
+*List* and *Board* at the top of the Tasks page show the same tasks in two ways. The page opens with the one that you picked last in
+this browser. On the board, each task is a card in one of five columns:
+
+| Column | What is in it |
+| ------ | ------------- |
+| Needs you | The same as in your Inbox, the longest wait first. This includes plans |
+| Not started | Tasks that are queued, paused or blocked, with what starts next on top, and plans that you put aside |
+| Running | Tasks that an agent works on, or that wait for their next stage |
+| In review | Tasks with an open pull request, with [who acts next](#who-acts-next). While GitHub's checks run, it counts them |
+| Finished | The five that ended last. A button shows the others |
+
+- **The colored part of a card** says where the task is. Orange waits for you, and red is stuck or failed. The color of the *Running*
+  heading means that an agent or Kiln is at work. Green can be merged, and yellow is a pull request that is yours to look at. Without a color, nothing
+  is asked of you. These are the colors of the dark theme.
+- **A plan's name on a card** picks out its tasks and dims all others. The line above the board then says how far the plan is, and links to
+  it. Press the name again, or *Clear*, to go back.
+- **Kiln moves the cards**, so you can't drag them.
+- **On a phone**, swipe sideways to get to the next column.
 
 ## Settings
 

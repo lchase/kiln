@@ -141,7 +141,11 @@ export class Follower {
     const { store } = this.#opts
     const inRounds = (['queued', 'running', 'waiting', 'stuck', 'failed'] as const).flatMap((state) => store.inState(state).filter((task) => task.pullRequest !== undefined))
     const tasks = [...store.inState('in_review'), ...inRounds]
-    for (const id of this.#known.keys()) if (!tasks.some((task) => task.id === id)) this.#known.delete(id)
+    for (const id of this.#known.keys()) {
+      if (tasks.some((task) => task.id === id)) continue
+      this.#known.delete(id)
+      store.setPullRequestChecks(id, undefined)
+    }
     const lookedAt = ({ id }: Task) => this.info(id).lookedAt ?? ''
     // When GitHub's limit ends a round early, the next one starts with those that were left out.
     tasks.sort((a, b) => lookedAt(a).localeCompare(lookedAt(b)))
@@ -359,6 +363,7 @@ export class Follower {
   async #endedChecks({ id, repo }: Task, commit: string, known: Known, signal: AbortSignal): Promise<FoundCheck[] | undefined> {
     const checks = await findChecks(this.#opts.github, repo, commit, signal, known.answers)
     known.checks = { commit, all: checks.map(({ name, url, result }) => ({ name, url, result })) }
+    if (!signal.aborted) this.#opts.store.setPullRequestChecks(id, known.checks)
     // A job that waits for another one only shows up once that has ended. So they must look the same twice.
     const mayStillStart = checks.length === 0 && !hasStoodFor(this.#opts.store.history(id), NO_CHECKS_MS)
     const ended = !mayStillStart && checks.every(({ result }) => result !== undefined) ? resultsOf(commit, checks) : undefined

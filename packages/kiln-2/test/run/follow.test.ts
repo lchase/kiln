@@ -212,6 +212,29 @@ describe('following a pull request', () => {
     expect(runner.followInfo(k.store.get(id)!).checks).toMatchObject({ commit, all: [{ name: 'lint', result: undefined }] })
   })
 
+  it('counts the checks for the list of tasks, but only those on the newest commit', async () => {
+    const { id, number } = await inReview()
+    const counts = () => k.store.summary(k.store.get(id)!).checkCounts
+    expect(counts()).toBeUndefined()
+    const check = (name: string, conclusion: string | null) => ({ name, status: conclusion ? 'completed' : 'in_progress', conclusion })
+    Object.assign(github.pulls[number - 1]!, { checks: [check('lint', 'success'), check('types', 'success'), check('test', 'failure'), check('docs', 'skipped'), check('build', null)] })
+    await runner.follow()
+    expect(counts()).toEqual({ passed: 2, failed: 1, running: 1 })
+
+    // Nothing new, so the page isn't told again.
+    let changes = 0
+    const stop = k.store.onChange(() => changes++)
+    await runner.follow()
+    stop()
+    expect(changes).toBe(0)
+
+    k.store.record(id, { events: [{ type: 'pull_request.pushed', commit: 'f'.repeat(40), by: ['maria'] }] })
+    expect(counts()).toBeUndefined()
+    k.store.record(id, { state: 'done' })
+    await runner.follow()
+    expect(k.store.liveTasks().has(id)).toBe(false)
+  })
+
   it('notes who opened the pull request and when it stops being a draft, and says who is next', async () => {
     const { id, number } = await inReview()
     Object.assign(github.pulls[number - 1]!, { checks: [{ name: 'lint', status: 'completed', conclusion: 'success' }] })
