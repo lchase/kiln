@@ -4,6 +4,7 @@ import type { Turn } from './open-pull-request.js'
 import type { PostSources } from './posted-review.js'
 import type { ReviewSources } from './review.js'
 import type { UpdateTest, UpdateVerdict } from './update.js'
+import type { BotPull } from './vulnerability.js'
 
 export type TaskState =
   | 'queued'
@@ -456,6 +457,9 @@ export type TaskEvent =
   /** The stages are done. It waits for you until its pull request is merged or closed, or you put it aside. */
   | { type: 'update.judged'; verdict: UpdateVerdict }
   | { type: 'update.put_aside'; by: string }
+  /** Before an agent finds out whether a vulnerability affects the repository, Kiln looked for pull requests of bots that may
+   * fix it. `output` has the agent's answer once the visit is over. `problem` says why Kiln couldn't look. */
+  | { type: 'vulnerability.looked'; visit: string; output: string; pulls: BotPull[]; problem?: string }
   /** Kiln read what you said about the pull request before. */
   | { type: 'review.read'; earlier: EarlierReview }
   /** What GitHub says about the pull request itself. `author` is who opened it there, which is you. `conflicts`: with the main

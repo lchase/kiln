@@ -48,6 +48,21 @@ describe('every', () => {
   })
 })
 
+describe('installed', () => {
+  const raw = { installed: 'fix.updates.name', versions: 'fix.updates.installed' }
+  const fix = (...installed: string[]) => ({ fix: { updates: [{ name: 'lib', installed }] } })
+
+  it('compares with the lock files, and says nothing without any', async () => {
+    expect(await claims(raw, fix('1.0.0'))).toEqual([])
+    const lock = path.join(worktree, 'package-lock.json')
+    writeFileSync(lock, JSON.stringify({ packages: { 'node_modules/lib': { version: '2.0.0' }, 'node_modules/x/node_modules/lib': { version: '1.0.0' } } }))
+    expect(await claims(raw, fix('v2.0.0', '1.0.0'))).toEqual([])
+    expect(await claims(raw, fix('2.0.0'))).toEqual(['fix.updates.name: the lock files have "lib" in 1.0.0, 2.0.0, and `installed` says 2.0.0.'])
+    expect(await claims(raw, { fix: { updates: [{ name: 'gone', installed: ['1.0.0'] }] } })).toEqual(['fix.updates.name: the lock files have "gone" in no version, and `installed` says 1.0.0.'])
+    rmSync(lock)
+  })
+})
+
 describe('changed', () => {
   const change = (...files: string[]) => ({ change: { files } })
   it.each([

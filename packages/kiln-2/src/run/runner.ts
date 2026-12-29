@@ -10,6 +10,8 @@ import { GitHubApi } from '../github.js'
 import { missingReleases, PlanRefusedError, reposOf, uncheckedIn, type TicketPlan } from '../plan.js'
 import { toolVersions } from '../versions.js'
 import { readEarlier } from './earlier-review.js'
+import { wrongAssessment, type Assessment } from '../vulnerability.js'
+import { findBotPulls } from './bot-pulls.js'
 import { judgedIn, readVerdict, sumUp, testedIn, VERDICT_LABELS, wrongVerdict, type UpdateVerdict } from '../update.js'
 import { draftOf, earlierReview, postedIn, postFor } from '../posted-review.js'
 import { newsOf, noteFor, postReview } from './post-review.js'
@@ -1043,6 +1045,15 @@ export class TaskRunner {
     if (aside) await this.#repositories.createCopy(repo, worktree, lastCommit(history, task) ?? 'HEAD', signal)
     if (this.#closed) return undefined
 
+    let looked = lookedAt(history, visit)
+    if (stage.vulnerability !== undefined && !looked) {
+      const found = await findBotPulls(this.#github, repo, signal)
+      if (this.#closed) return undefined
+      if (signal.aborted) return 'cancelled'
+      this.#store.record(id, { events: [{ type: 'vulnerability.looked', visit, output: stage.vulnerability, ...found }] })
+      looked = lookedAt(this.#store.history(id), visit)
+    }
+
     // Whoever only chooses a route reads, so nothing has to be installed.
     const repository = repositoryIn(factory, repo)
     const told = stage.decides ? undefined : repository
@@ -1057,7 +1068,7 @@ export class TaskRunner {
       round: roundOf(stage.name, visit, history),
       mayAsk,
       runId,
-      prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, corrects, recheckOf, answered, wasPaused, note }, mayAsk, aside, told, factory.comments, releasesFor(planOf(task, this.#store.plans()), task.dedupeKey, this.#store), readable, factory.automations.find(({ name }) => name === task.automation)?.prompt),
+      prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, corrects, recheckOf, answered, wasPaused, note }, mayAsk, aside, told, factory.comments, releasesFor(planOf(task, this.#store.plans()), task.dedupeKey, this.#store), readable, factory.automations.find(({ name }) => name === task.automation)?.prompt, looked),
       model: worker.model,
       worktree,
       readDirs: readable.map(({ dir }) => dir),
@@ -1095,6 +1106,7 @@ export class TaskRunner {
         })
         if (!aside) wrong.push(...leftConflicts(worktree, history))
         if (stage.verdict !== undefined) wrong.push(...wrongVerdict(stage.verdict, readVerdict(result.output[stage.verdict]), testedIn(history)))
+        if (stage.vulnerability !== undefined) wrong.push(...wrongAssessment(stage.vulnerability, result.output[stage.vulnerability] as Assessment, looked?.pulls ?? []))
         const open = openRound(history)
         if (open && factory.comments && factory.comments.answers.output in result.output) {
           const last = lastCommit(history, task) ?? 'HEAD'
@@ -1114,7 +1126,7 @@ export class TaskRunner {
         files = collectFiles(worktree, filesDir(taskDir, runId), (text) => this.#store.clean(text))
         // Done again after a stop right here, it finds nothing left to commit.
         if (task.pull && !aside) await this.#repositories.reset(repo, worktree, lastCommit(history, task)!)
-        else if (!aside) commit = await this.#repositories.commit(repo, worktree, `${stage.displayName ?? stage.name}: ${task.title}`)
+        else if (!aside) commit = await this.#repositories.commit(repo, worktree, commitMessage(stage, task, history))
       } catch (err) {
         result = { status: 'failed', usage: result.usage, agent: result.agent, reason: `${stage.name}: ${err instanceof Error ? err.message : String(err)}` }
       }
@@ -1468,6 +1480,17 @@ export class TaskRunner {
 function asksForAnotherLook(history: HistoryEntry[]): boolean {
   const last = history.findLast((entry) => entry.type === 'approval.answered' || entry.type === 'visit.started' || entry.type === 'review.asked')
   return last?.type === 'approval.answered' && last.answer === 'revise'
+}
+
+/** Everyone can read it once it is pushed, and the title of a vulnerability report can say how to attack. */
+function commitMessage({ displayName, name }: WorkStage, { title }: Task, history: HistoryEntry[]): string {
+  return history.some(({ type }) => type === 'vulnerability.looked') ? (displayName ?? name) : `${displayName ?? name}: ${title}`
+}
+
+/** What Kiln found on GitHub for this visit, or for an earlier try at the same. */
+function lookedAt(history: HistoryEntry[], visit: string) {
+  const found = history.findLast((entry) => entry.type === 'vulnerability.looked' && entry.visit === visit)
+  return found?.type === 'vulnerability.looked' ? found : undefined
 }
 
 /** What the stages that ran left as their verdict on the update. The last one counts. */

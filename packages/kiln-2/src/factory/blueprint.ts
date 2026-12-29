@@ -25,6 +25,8 @@ interface StageKeys {
   maxQuestions?: number
   runChecks?: boolean
   verdict?: string
+  vulnerability?: string
+  publishes?: string
 }
 
 const END = 'end'
@@ -251,9 +253,14 @@ class BlueprintReader {
     checks.push(...this.#posts(gates, artifacts, at))
     if (ticket) checks.push({ kind: 'quoted', field: ticket.criteria })
     if (kiln?.verdict !== undefined) checks.push(...this.#verdict(kiln.verdict, artifacts, [...at, 'x-kiln', 'verdict']))
+    if (kiln?.vulnerability !== undefined) checks.push(...this.#vulnerability(kiln.vulnerability, artifacts, [...at, 'x-kiln', 'vulnerability']))
+    if (kiln?.publishes !== undefined) {
+      const own = new Map(artifacts.map(({ name, schema }) => [name, [schema]]))
+      for (const part of ['title', 'text']) this.#checkField({ text: `${kiln.publishes}.${part}`, output: kiln.publishes, path: [part] }, ['string'], own, [...at, 'x-kiln', 'publishes'])
+    }
     // What a ticket lacks comes to you as a list, not as one question after the other.
     const maxQuestions = kiln?.maxQuestions ?? (ticket ? 0 : MAX_QUESTIONS)
-    return { ...base, kind: 'work', worker, prompt, artifacts, checks, ticket, verdict: kiln?.verdict, files: kiln?.files, lead, skills, maxQuestions, skipsChecks: kiln?.runChecks === false || undefined, to: routes() }
+    return { ...base, kind: 'work', worker, prompt, artifacts, checks, ticket, verdict: kiln?.verdict, vulnerability: kiln?.vulnerability, publishes: kiln?.publishes, files: kiln?.files, lead, skills, maxQuestions, skipsChecks: kiln?.runChecks === false || undefined, to: routes() }
   }
 
   #routes(raw: RawEdges, at: Path, siblings: string[], canEnd: boolean, outputs: Map<string, JsonSchema[]>, leaves = false): Route[] {
@@ -425,6 +432,19 @@ class BlueprintReader {
     return file && line ? [{ kind: 'exists', field: file, line: 'line' }] : []
   }
 
+  #vulnerability(name: string, artifacts: Artifact[], at: Path): Check[] {
+    const own = new Map(artifacts.map((artifact) => [artifact.name, [artifact.schema]]))
+    const read = (path: string, type: string): Field | undefined => {
+      const field = { text: `${name}.${path}`, output: name, path: path.split('.') }
+      return this.#checkField(field, [type], own, at) ? field : undefined
+    }
+    if (!read('affected', 'boolean')) return []
+    for (const path of ['why', 'packages.fixedIn', 'places.shows']) read(path, 'string')
+    read('fixedBy', 'integer')
+    const [installed, versions, file, line] = [read('packages.name', 'string'), read('packages.installed', 'string'), read('places.file', 'string'), read('places.line', 'integer')]
+    return [...(installed && versions ? [{ kind: 'installed' as const, field: installed, versions: 'installed' }] : []), ...(file && line ? [{ kind: 'exists' as const, field: file, line: 'line' }] : [])]
+  }
+
   #checks(kiln: StageKeys | undefined, artifacts: Artifact[], at: Path): Check[] {
     const own = new Map(artifacts.map(({ name, schema }) => [name, [schema]]))
     return (kiln?.checks ?? []).flatMap((raw, i) => {
@@ -442,6 +462,10 @@ class BlueprintReader {
       if (isKnown && check.kind === 'exists' && check.line !== undefined) {
         const beside = [...check.field.path.slice(0, -1), check.line]
         this.#checkField({ ...check.field, path: beside, text: [check.field.output, ...beside].join('.') }, ['integer'], own, path)
+      }
+      if (isKnown && check.kind === 'installed') {
+        const beside = [...check.field.path.slice(0, -1), check.versions]
+        this.#checkField({ ...check.field, path: beside, text: [check.field.output, ...beside].join('.') }, ['string'], own, path)
       }
       if (check.kind === 'handedOver' && !kiln?.files) this.#problem(path, 'needs "files", or the stage hands nothing over')
       return [check]

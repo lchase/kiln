@@ -22,6 +22,8 @@ export type Check =
   | { kind: 'earlier'; field: Field }
   /** These words are in the ticket. */
   | { kind: 'quoted'; field: Field }
+  /** The lock files have each of these packages in the versions beside it, and in no others. */
+  | { kind: 'installed'; field: Field; versions: string }
   /** The stage handed these files over. */
   | { kind: 'handedOver'; field: Field }
 
@@ -31,6 +33,8 @@ export interface RawCheck {
   changed?: string
   exists?: string
   line?: string
+  installed?: string
+  versions?: string
   handedOver?: string
 }
 
@@ -50,10 +54,15 @@ export function parseCheck(raw: RawCheck): Check {
       if (parentOf(field) !== parentOf(line)) throw new Error(`${line.text} must be beside ${field.text}`)
       return { kind: 'exists', field, line: line.path.at(-1) }
     }
+    case 'installed versions': {
+      const [field, versions] = [parseField(raw.installed), parseField(raw.versions)]
+      if (parentOf(field) !== parentOf(versions)) throw new Error(`${versions.text} must be beside ${field.text}`)
+      return { kind: 'installed', field, versions: versions.path.at(-1)! }
+    }
     case 'handedOver':
       return { kind: 'handedOver', field: parseField(raw.handedOver) }
     default:
-      throw new Error('must be one of: { every, in }, { changed }, { exists }, { exists, line }, { handedOver }')
+      throw new Error('must be one of: { every, in }, { changed }, { exists }, { exists, line }, { installed, versions }, { handedOver }')
   }
 }
 

@@ -1,10 +1,8 @@
-import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { copyFileSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { reviewOf, sourcesFor } from '../../src/review.js'
-import { copyExample } from '../factory/helpers.js'
+import { exampleWithoutSkills } from './example.js'
 import { REPO, setup } from './setup.js'
 
 let k: ReturnType<typeof setup> | undefined
@@ -13,29 +11,6 @@ afterEach(() => {
   k?.store.close()
   k = undefined
 })
-
-/** The example with stand-ins for the skills that it imports, so nothing is fetched from GitHub. */
-function example() {
-  const factory = copyExample('ticket-to-pr')
-  const repos: Record<string, string> = {}
-  for (const file of readdirSync(factory.file('imports'))) {
-    const text = readFileSync(factory.file(`imports/${file}`), 'utf8')
-    const [, source = '', commit = ''] = /source: (.+)@([\da-f]{40})/.exec(text) ?? []
-    const [, folder = ''] = /path: (.+)/.exec(text) ?? []
-    const names = /include: \[(.+)\]/.exec(text)?.[1]?.split(', ') ?? []
-    const dir = (repos[source] = mkdtempSync(path.join(tmpdir(), 'kiln2-skills-')))
-    for (const name of names) {
-      mkdirSync(path.join(dir, folder, name), { recursive: true })
-      writeFileSync(path.join(dir, folder, name, 'SKILL.md'), `---\nname: ${name}\n---\n\nA stand-in.\n`)
-    }
-    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd: dir, encoding: 'utf8' }).trim()
-    git('init', '--quiet')
-    git('add', '-A')
-    git('commit', '--quiet', '-m', 'start')
-    factory.replace(`imports/${file}`, commit, git('rev-parse', 'HEAD'))
-  }
-  return { root: factory.root, repos }
-}
 
 const FINDING = { severity: 'P1', lens: 'correctness', file: 'README.md', line: 1, problem: 'The name can be empty.', fix: 'Refuse it.' }
 const review = (more: object = {}) => ({ verdict: 'pass', users_notice: true, users_notice_why: 'The export page changes.', findings: [], report: '## Smart Review', ...more })
@@ -48,7 +23,7 @@ const proof = (status: string, verdict = 'passed') => ({ verdict, entries: [{ cr
 const TICKET = { kind: 'feature', criteria: [{ id: 'saves', text: 'use {{ braces }}', test: 'The export page' }], missing: [] }
 
 async function run(answers: Record<string, unknown[]>) {
-  const { root, repos } = example()
+  const { root, repos } = exampleWithoutSkills()
   k = setup({ check_ticket: [TICKET], foreman: [begin('none')], build_backend: [backend()], build_frontend: [frontend], finish: ['Export works.'], ...answers }, {}, root)
   // `setup` leaves out the last approval, which this is about.
   copyFileSync(path.join(root, 'factory.yaml'), path.join(k.factoryDir, 'factory.yaml'))

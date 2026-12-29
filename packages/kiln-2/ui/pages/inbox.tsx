@@ -3,6 +3,7 @@ import { ArrowLeftIcon } from 'lucide-react'
 import type { TicketPlanSummary } from '../../src/plan.js'
 import { allStages, sourcesFor } from '../../src/review.js'
 import { isForYou, isReadyAsked, isRoundAsked, isSafeUpdate, READY_QUESTION, ROUND_QUESTION, threadsOf, turnOf } from '../../src/open-pull-request.js'
+import { assessedIn } from '../../src/vulnerability.js'
 import { judgedIn, VERDICT_LABELS } from '../../src/update.js'
 import { needsHelp, pullRequestChecks, type TaskDetails, type TaskSummary } from '../../src/task.js'
 import { AnswerForm } from '@/components/answer-form'
@@ -21,6 +22,7 @@ import { Said } from '@/components/said'
 import { StageFiles } from '@/components/stage-files'
 import { StageOutput } from '@/components/stage-output'
 import { TicketForm } from '@/components/ticket-form'
+import { AssessmentBadge, AssessmentDetails } from '@/components/assessment'
 import { SafeUpdates, safeLabel, VerdictDetails } from '@/components/update-verdict'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -218,6 +220,9 @@ function Question({ task, now, onAnswered }: { task: TaskSummary; now: Date; onA
   const approval = openApproval(data)
   const asked = openQuestion(data)
   const verdict = data.task.state === 'waiting' ? judgedIn(data.history) : undefined
+  const found = assessedIn(data.history)
+  // What this approval is about. Another stage's answer is on the task's page.
+  const assessed = found?.visit === approval?.about ? found : undefined
   const unready = openTicket(data)
   const isReady = isReadyAsked(data.task, data.history)
   const isRound = isRoundAsked(data.task, data.history)
@@ -236,7 +241,13 @@ function Question({ task, now, onAnswered }: { task: TaskSummary; now: Date; onA
       <CardContent className="flex flex-col gap-5">
         {approval ? (
           <>
-            {!asksToPost(data, approval.visit) && outputsOf(data.history, approval.about).map((output) => <StageOutput key={output.name} {...output} />)}
+            {assessed && (
+              <>
+                <AssessmentBadge found={assessed} />
+                <AssessmentDetails found={assessed} />
+              </>
+            )}
+            {!asksToPost(data, approval.visit) && outputsOf(data.history, approval.about).filter(({ name }) => name !== assessed?.output).map((output) => <StageOutput key={output.name} {...output} />)}
             <StageFiles taskId={task.id} history={data.history} visit={approval.about} />
             {asksToPost(data, approval.visit) ? (
               <PostReviewForm key={approval.visit} details={data} approval={approval} onAnswered={onAnswered} />
