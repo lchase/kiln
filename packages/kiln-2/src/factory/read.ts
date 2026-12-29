@@ -101,7 +101,8 @@ function read(files: FactoryFiles, problems: Problem[], find: FindImport | undef
   }
   problems.push(...misplacedKilnKeys(source, kilnKeys))
 
-  const automations = readAutomations(files, repositories, workflow, problems, notYet)
+  const named = repositories.map(({ owner, name, codeForge, 'x-kiln': needs }) => ({ owner, name, codeForge, ...needs }))
+  const automations = readAutomations(files, named, workflow, problems, notYet)
   for (const [folder, what] of Object.entries(LATER_FOLDERS)) {
     if (files.readAll(folder).length > 0) notYet.push({ file: `${folder}/`, message: `Kiln can't use ${what} yet` })
   }
@@ -109,7 +110,7 @@ function read(files: FactoryFiles, problems: Problem[], find: FindImport | undef
   return {
     version: files.version(),
     name: source.value.name as string,
-    repositories: repositories.map(({ owner, name, codeForge, 'x-kiln': needs }) => ({ owner, name, codeForge, ...needs })),
+    repositories: named,
     workers: workers.map((worker) => ({ ...worker, model: worker.model ?? defaults.model })),
     workflow,
     round,

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { CheckIcon, CircleDotIcon, CircleIcon, LoaderCircleIcon, XIcon, type LucideIcon } from 'lucide-react'
 import { isFinal, isTakenOver, nameLabel, needsHelp, openRound, pullRequestChecks, type HistoryEntry, type Task, type TaskDetails, type TaskSummary, type WaitsFor } from '../../src/task.js'
 import { postedIn } from '../../src/posted-review.js'
+import { testedIn } from '../../src/update.js'
 import { allStages, sourcesFor } from '../../src/review.js'
 import { isReadyAsked, isRoundAsked, READY_QUESTION, ROUND_QUESTION } from '../../src/open-pull-request.js'
 import { LiveActivity, PastActivity } from '@/components/activity'
@@ -23,6 +24,7 @@ import { StageFiles } from '@/components/stage-files'
 import { StageOutput } from '@/components/stage-output'
 import { TakeOverButton } from '@/components/take-over-button'
 import { TicketForm } from '@/components/ticket-form'
+import { UpdateResult } from '@/components/update-result'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -41,6 +43,7 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
   const now = useNow()
   const approval = data && openApproval(data)
   const asked = data && openQuestion(data)
+  const tested = data?.task.pull?.isUpdate && testedIn(data.history)
   const unready = data && openTicket(data)
   const isReview = approval !== undefined && data !== undefined && sourcesFor(allStages(data), approval.visit) !== undefined
   // The findings to send back, for the approval that is open.
@@ -87,6 +90,7 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
       </PageHeader>
       <Outcome task={summary} posted={data && postedIn(data.history)?.url} />
       {summary.state === 'running' && summary.currentCheck && <CheckInProgress check={summary.currentCheck} now={now} />}
+      {tested && <UpdateResult test={tested} into={data.task.pull!.into} />}
       {data?.waitsFor && <WaitsForCard waitsFor={data.waitsFor} isHeldUp={data.help !== undefined} />}
       {data?.task.state === 'in_review' && <InReview task={data.task} history={data.history} now={now} />}
       {data && <TestsInRounds history={data.history} />}
@@ -213,14 +217,16 @@ interface TaskTabsProps {
 }
 
 function TaskTabs({ details, summary, now, isReview, about, picked, onPick }: TaskTabsProps) {
-  const first: Tab = isReview ? 'review' : details.task.pullRequest ? 'pull-request' : 'stages'
+  const first: Tab = isReview ? 'review' : details.task.pullRequest ? 'pull-request' : details.task.pull?.isUpdate ? 'ticket' : 'stages'
   const [chosen, setTab] = useState(() => tabIn(location.search) ?? first)
   const hasTab: Partial<Record<Tab, boolean>> = {
+    // No agent works on an update.
+    stages: !details.task.pull?.isUpdate,
     'pull-request': details.task.pullRequest !== undefined,
     review: details.history.some((entry) => entry.type === 'visit.finished' && entry.commit !== undefined),
   }
   const tabs = TABS.filter((name) => hasTab[name] ?? true)
-  const tab = tabs.includes(chosen) ? chosen : 'stages'
+  const tab = tabs.includes(chosen) ? chosen : first
   // In the address, so that a reload or a shared link opens the same one.
   const show = (next: string) => {
     const search = next === first ? '' : `?tab=${next}`

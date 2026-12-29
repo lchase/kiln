@@ -3,6 +3,7 @@
 import type { Turn } from './open-pull-request.js'
 import type { PostSources } from './posted-review.js'
 import type { ReviewSources } from './review.js'
+import type { UpdateTest } from './update.js'
 
 export type TaskState =
   | 'queued'
@@ -39,6 +40,8 @@ export interface ReviewedPull {
   team?: string
   /** You handed it over by its link. */
   byHand?: true
+  /** A bot opened it to update a dependency, so Kiln tests it. */
+  isUpdate?: true
 }
 
 export interface NewTask {
@@ -194,6 +197,8 @@ export interface CheckResult {
   exitCode: number
   /** The end of what it printed. */
   output: string
+  /** It is the repository's setup, which failed, so no check could run. */
+  isSetup?: true
 }
 
 /** The command that Kiln runs now while it checks a task. Never saved, because yak's own files have it after a restart. */
@@ -206,6 +211,8 @@ export interface CurrentCheck {
   startedAt: string
   /** It runs on the code from before the task, where the new tests should fail. */
   onOldCode?: true
+  /** It tests a dependency update, on the code with it or without it. */
+  update?: 'with' | 'without'
 }
 
 /** The name a rule reads it by, such as `newTests.result == 'unproven'`. */
@@ -430,8 +437,13 @@ export type TaskEvent =
   | { type: 'pull_request.pushed'; commit: string; commits?: number; by: string[] }
   /** Kiln got the code of the pull request that the task is about, as it was then. */
   | { type: 'pull_request.fetched'; commit: string }
-  /** The task had ended, and the author asked for your review again, or you did by its link. Its stages start from the first one. */
-  | { type: 'review.asked'; byHand?: true }
+  /** The task had ended, and the author asked for your review again, or you did by its link. Its stages start from the first one.
+   * `isUpdate`: a dependency update has other commits now, or is open again. */
+  | { type: 'review.asked'; byHand?: true; isUpdate?: true }
+  /** Kiln runs the repository's checks on a dependency update. `commit` is the update's own, `main` the code without it, and
+   * `tested` the two together. */
+  | { type: 'update.testing'; runId: string; commit: string; main: string; tested: string; hasConflicts?: true }
+  | { type: 'update.tested'; test: UpdateTest }
   /** Kiln read what you said about the pull request before. */
   | { type: 'review.read'; earlier: EarlierReview }
   /** What GitHub says about the pull request itself. `author` is who opened it there, which is you. `conflicts`: with the main

@@ -19,10 +19,10 @@ export function describeFactory(factory: Factory): string {
   if (factory.round) lines.push('', `A round on the open pull request, at most ${factory.maxRounds} for each`, ...describeGroup(factory.round, '  '))
   if (factory.comments) lines.push('', `Comments on the pull request that Kiln answers: those of ${factory.comments.from.join(', ')}${factory.comments.people ? ', and of people once you agree' : ''}`)
   if (factory.automations.length > 0) lines.push('', 'Work that Kiln finds by itself')
-  for (const { name, enabled, event, stage, labels, teams, repositories } of factory.automations) {
+  for (const { name, enabled, event, stage, labels, teams, authors, repositories } of factory.automations) {
     const where = repositories ? ` in ${repositories.join(', ')}` : ''
-    const what = event === 'issue_labeled' ? `issues labeled ${labels.join(' or ')}` : `pull requests that ask for your review${teams ? `, or that of ${teams.join(' or ')}` : ''}`
-    lines.push(`  ${name}${enabled ? '' : ' (turned off)'}: ${what}${where}, from ${stage ? `the stage ${stage}` : 'the start'}`)
+    const what = event === 'issue_labeled' ? `issues labeled ${labels.join(' or ')}`  : event === 'pull_request_opened' ? `dependency updates by ${authors?.join(' or ')}` : `pull requests that ask for your review${teams ? `, or that of ${teams.join(' or ')}` : ''}`
+    lines.push(`  ${name}${enabled ? '' : ' (turned off)'}: ${what}${where}, ${event === 'pull_request_opened' ? 'to run the checks on them' : `from ${stage ? `the stage ${stage}` : 'the start'}`}`)
   }
   if (factory.notYet.length > 0) {
     lines.push('', "Kiln can't run this factory yet, because it uses:")

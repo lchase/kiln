@@ -470,9 +470,10 @@ This is a small chore. Change nothing that a user could notice.
 | Key | What it does | Without it |
 | --- | ------------ | ---------- |
 | `stage` | The stage where its tasks begin. It must be at the top of the blueprint, not inside a group | They begin where all others do |
-| `triggers` | What to look for. For now that is one `issue_labeled` or [`pull_request_review_requested`](#reviewing-somebody-elses-pull-request) from `github` | Needed |
+| `triggers` | What to look for. For now that is one `issue_labeled`, [`pull_request_review_requested`](#reviewing-somebody-elses-pull-request) or [`pull_request_opened`](#testing-dependency-updates) from `github` | Needed |
 | `filter.labels` | An open issue with any of these is taken in. Only for issues | Needed for issues |
 | `filter.reviewer_teams` | Review requests to these teams count too. Only for review requests | Only those that name you |
+| `filter.authors` | The bots whose pull requests are taken in. Only for dependency updates | Needed for dependency updates |
 | `filter.repos` | Only looks in these repositories of the factory | It looks in all of them |
 | `enabled` | `false` takes in nothing new. Tasks that are there go on | `true` |
 
@@ -491,6 +492,31 @@ The text below the settings goes to every agent that works on such a task. These
   hasn't started fails, or needs you if it waits for another issue, when you remove its automation.
 
 [Status labels](README.md#taking-in-github-issues) in `config.json` work for all kinds. None of them can also be a label here.
+
+### Testing dependency updates
+
+This automation takes in the pull requests that a bot opens to update a dependency, and [tests each one](README.md#testing-dependency-updates).
+It is `automations/updates/automation.md`:
+
+```markdown
+---
+triggers:
+  - provider: github
+    event: pull_request_opened
+    filter:
+      authors: ["dependabot[bot]", "renovate[bot]"]
+      skip_bots: none
+---
+```
+
+- **`authors` names the bots.** `dependabot` means the same as `dependabot[bot]`, but never a person who has that name. Quote the name with
+  the brackets, or YAML reads a list. By naming a bot you trust it to open pull requests in these repositories.
+- **`skip_bots: none`** is for other tools that read this file. In the spec, bots are left out by default. Kiln goes by `authors`.
+- **Every repository that it looks in needs `x-kiln.checks`** in `factory.yaml`, because those are what Kiln runs. Otherwise the
+  factory has a mistake, and Kiln says so. Name the ones that have checks under `filter.repos`.
+- **It has no `stage` yet**, and no agent works on an update. So it costs nothing of your Claude plan.
+
+The [ticket-to-pr](examples/ticket-to-pr) example has this automation, turned off until you take out `enabled: false`.
 
 ### Reviewing somebody else's pull request
 

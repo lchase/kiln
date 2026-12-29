@@ -1,26 +1,8 @@
-import { type Answers, type GitHubApi, mayWrite, orNone, RefusedError } from '../github.js'
+import { type Answers, type GitHubApi, mayWrite } from '../github.js'
 import { BRANCH_PREFIX } from '../settings.js'
 import type { ReviewedPull, Task } from '../task.js'
-import type { ReadyItem, ReadyList, Source, SourceItem } from './source.js'
-
-/** The parts of GitHub's pull request that Kiln uses. */
-interface Pull {
-  number: number
-  title: string
-  body: string | null
-  html_url: string
-  state: string
-  draft?: boolean
-  /** Only there when it is read alone. */
-  merged?: boolean
-  created_at: string
-  updated_at: string
-  user: { login: string } | null
-  head: { ref: string }
-  base: { ref: string }
-  requested_reviewers?: { login: string }[] | null
-  requested_teams?: { slug: string }[] | null
-}
+import { isSame, listPulls, type Pull, readPull, toSourceItem, whyEnded } from './pulls.js'
+import type { ReadyList, Since, Source, SourceItem } from './source.js'
 
 /** Something that happened on GitHub. Most kinds have neither a reviewer nor a team. */
 interface RequestEvent {
@@ -58,26 +40,12 @@ export class ReviewRequests implements Source {
 
   async list(repositories: string[], signal: AbortSignal): Promise<ReadyList> {
     const me = await this.#me(signal)
-    const found: (ReadyItem & { createdAt: string })[] = []
-    const problems: string[] = []
-    for (const repo of repositories) {
-      if (this.#only && !this.#only.includes(repo)) continue
-      try {
-        for (const pull of await this.#github.askAll<Pull>(`/repos/${repo}/pulls?state=open`, signal, this.#known)) {
-          if (this.#asked(repo, pull, me)) found.push({ ...toItem(repo, pull), createdAt: pull.created_at })
-        }
-      } catch (err) {
-        if (!(err instanceof RefusedError)) throw err
-        problems.push(err.status === 404 ? `GitHub shows no repository ${repo}. Check its name, and that your GitHub token may read it.` : `${repo}: ${err.message}`)
-      }
-    }
-    found.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-    return { items: found.map(({ createdAt: _, ...item }) => item), problems }
+    return listPulls(this.#github, repositories, (repo, pull) => this.#asked(repo, pull, me) !== false, signal, this.#known)
   }
 
   async read(key: string, signal: AbortSignal): Promise<SourceItem | undefined> {
     const [repo] = key.split('#') as [string]
-    const pull = await this.#pull(key, signal)
+    const pull = await readPull(this.#github, key, signal, this.#known)
     const asked = pull?.state === 'open' && this.#asked(repo, pull, await this.#me(signal))
     if (!pull || !asked) return undefined
     const item = toSourceItem(repo, pull, asked)
@@ -86,14 +54,14 @@ export class ReviewRequests implements Source {
   }
 
   /** GitHub takes the request away once you reviewed, but not when Kiln posted nothing. So only one that was made later counts. */
-  async isAskedAgain(key: string, since: string, signal: AbortSignal): Promise<boolean> {
+  async isAskedAgain(key: string, { at: since }: Since, signal: AbortSignal): Promise<boolean> {
     const [repo, number] = key.split('#') as [string, string]
     const me = await this.#me(signal)
     const [owner] = repo.split('/')
     const events = await this.#github.askAll<RequestEvent>(`/repos/${repo}/issues/${number}/events?`, signal, this.#known)
     return events.some(
-      ({ event, created_at: at, requested_reviewer: person, requested_team: team }) =>
-        event === 'review_requested' && Date.parse(at) > Date.parse(since) &&
+      ({ event, created_at: when, requested_reviewer: person, requested_team: team }) =>
+        event === 'review_requested' && Date.parse(when) > Date.parse(since) &&
         (isSame(person?.login ?? '', me) || (team != null && this.#teams.some((name) => isSame(name, team.slug) || isSame(name, `${owner}/${team.slug}`)))),
     )
   }
@@ -105,7 +73,7 @@ export class ReviewRequests implements Source {
   /** One that you hand over yourself, so it can be anyone's, and a draft. Throws when there is nothing to review. */
   async readByHand(key: string, signal: AbortSignal): Promise<SourceItem> {
     const [repo, number] = key.split('#') as [string, string]
-    const pull = await this.#pull(key, signal)
+    const pull = await readPull(this.#github, key, signal, this.#known)
     if (!pull) throw new Error(`GitHub shows no pull request #${number} in ${repo}. Check the link, and that your GitHub token may read it`)
     if (pull.state !== 'open') throw new Error(`Pull request #${number} is already ${pull.merged ? 'merged' : 'closed'}`)
     return toSourceItem(repo, pull, { byHand: true })
@@ -114,10 +82,11 @@ export class ReviewRequests implements Source {
   /** Why the task is of no use any more. */
   async whyOver({ dedupeKey, pull: asked }: Pick<Task, 'dedupeKey' | 'pull'>, signal: AbortSignal): Promise<string | undefined> {
     const key = dedupeKey.slice(this.name.length + 1)
-    const pull = await this.#pull(key, signal)
+    const pull = await readPull(this.#github, key, signal, this.#known)
     // Not being shown it can also be the token's fault.
     if (!pull) return undefined
-    if (pull.state !== 'open') return `Pull request #${pull.number} was ${pull.merged ? 'merged' : 'closed'}`
+    const ended = whyEnded(pull)
+    if (ended) return ended
     if (!asked || asked.byHand) return undefined
     const me = await this.#me(signal)
     if (isAsked(pull, me) || (asked.team !== undefined && pull.requested_teams?.some(({ slug }) => isSame(slug, asked.team!)))) return undefined
@@ -142,11 +111,6 @@ export class ReviewRequests implements Source {
     return (await mayWrite(this.#github, repo, user.login, signal, this.#known)) ? undefined : `${user.login} opened it, and can't write to ${repo}. ${byHand}`
   }
 
-  #pull(key: string, signal: AbortSignal): Promise<Pull | undefined> {
-    const [repo, number] = key.split('#') as [string, string]
-    return orNone(this.#github.ask<Pull>(`/repos/${repo}/pulls/${number}`, signal, { known: this.#known }))
-  }
-
   /** Your name on GitHub. Asked each time, because the login can change while Kiln runs. The same answer is free. */
   async #me(signal: AbortSignal): Promise<string> {
     return (await this.#github.ask<{ login: string }>('/user', signal, { known: this.#known })).login
@@ -165,16 +129,4 @@ export function pullKeyIn(link: string, web = 'https://github.com'): string | un
   return url.host === new URL(web).host && number !== undefined ? `${repo}#${number}` : undefined
 }
 
-const isSame = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
-
 const isAsked = ({ requested_reviewers: asked }: Pull, me: string) => asked?.some(({ login }) => isSame(login, me)) ?? false
-
-const toItem = (repo: string, { number, title, html_url: url, updated_at: changedAt }: Pull): ReadyItem => ({ key: `${repo}#${number}`, title, url, changedAt })
-
-const toSourceItem = (repo: string, pull: Pull, how: Pick<ReviewedPull, 'team' | 'byHand'>): SourceItem => ({
-  ...toItem(repo, pull),
-  repo,
-  text: pull.body ?? '',
-  blockedBy: [],
-  pull: { number: pull.number, author: pull.user?.login ?? 'ghost', into: pull.base.ref, ...how },
-})

@@ -98,6 +98,31 @@ describe('automations', () => {
     expect(fine.filter((problem) => !problem.startsWith('imports/'))).toEqual([])
   })
 
+  describe('for dependency updates', () => {
+    const updates = (filter = 'authors: [dependabot]') => `triggers:\n  - provider: github\n    event: pull_request_opened\n    filter: { ${filter} }`
+    const withChecks = (settings: string) => {
+      const factory = factoryWith({ bugs: text(settings) })
+      factory.replace('factory.yaml', '  - { owner: your-name, name: your-repo }', '  - { owner: your-name, name: your-repo, x-kiln: { checks: [npm test] } }')
+      return factory
+    }
+
+    it('name the bots, and go through no stage', () => {
+      const factory = withChecks(updates('authors: { in: [dependabot] }, skip_bots: none')).load()
+      expect(factory.notYet).toEqual([])
+      expect(factory.automations).toMatchObject([{ event: 'pull_request_opened', authors: ['dependabot'], labels: [] }])
+      expect(enterBy(factory, 'bugs').workflow).toMatchObject({ stages: [], start: [{ to: 'end' }] })
+      expect(describeFactory(factory)).toContain('bugs: dependency updates by dependabot, to run the checks on them')
+    })
+
+    it('need bots, and checks to run', () => {
+      expect(withChecks(updates('repos: [your-name/your-repo]')).problems()).toEqual([expect.stringContaining('needs "authors"')])
+      expect(withChecks(updates('authors: [x], skip_bots: all')).problems()).toEqual([expect.stringContaining('would leave out the bots')])
+      expect(problemsOf(updates())).toEqual([expect.stringMatching(/:3: .*your-name\/your-repo has no x-kiln\.checks/)])
+      expect(problemsOf(`enabled: false\n${updates()}`)).toEqual([])
+      expect(withChecks(`stage: build\n${updates()}`).load().notYet.map(formatProblem)).toEqual([expect.stringContaining('no stage can follow')])
+    })
+  })
+
   it('need a folder each, with the file in it', () => {
     const factory = copyExample('simple')
     factory.write('automations/bugs.md', 'x')
