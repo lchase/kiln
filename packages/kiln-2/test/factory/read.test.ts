@@ -4,6 +4,7 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { describeFactory } from '../../src/factory/describe.js'
 import type { GroupStage, WorkStage } from '../../src/factory/types.js'
+import { exampleWithoutSkills } from '../run/example.js'
 import { copyExample } from './helpers.js'
 
 describe('the example factories', () => {
@@ -162,6 +163,11 @@ describe('the ticket check', () => {
 })
 
 describe('a stage for a vulnerability', () => {
+  it('has Kiln look into the versions and places in its answer', () => {
+    const stage = exampleWithoutSkills().load().workflow!.stages.find(({ name }) => name === 'vulnerability')
+    expect(stage).toMatchObject({ vulnerability: 'assessment', checks: [{ kind: 'installed', field: { text: 'assessment.packages.name' }, versions: 'installed' }, { kind: 'exists', field: { text: 'assessment.places.file' }, line: 'line' }] })
+  })
+
   it.each([
     ['schemas/assessment.json', '"fixedIn": {', '"fixed_in": {', /x-kiln\.vulnerability: assessment\.packages doesn't define "fixedIn"/],
     ['factory.yaml', 'vulnerability: assessment', 'vulnerability: found', /x-kiln\.vulnerability: this stage never produces "found"/],

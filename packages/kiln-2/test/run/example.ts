@@ -24,5 +24,5 @@ export function exampleWithoutSkills() {
     git('commit', '--quiet', '-m', 'start')
     factory.replace(`imports/${file}`, commit, git('rev-parse', 'HEAD'))
   }
-  return { root: factory.root, repos }
+  return { root: factory.root, repos, load: () => factory.load(({ repo }) => ({ dir: repos[repo]! })) }
 }
