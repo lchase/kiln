@@ -4,7 +4,7 @@ import type { NewTicketPlan, PlanLogEntry, TicketCheck, TicketPlan } from './pla
 import type { Redactor } from './redact.js'
 import { turnOf } from './open-pull-request.js'
 import { judgedIn } from './update.js'
-import { isFinal, kindKey, type HistoryEntry, type HistoryEvent, type NewTask, type PlanLimits, type Progress, type ReviewedPull, type CheckCounts, type CurrentCheck, type FollowInfo, lastCommit, type Task, type TaskEvent, type TaskState, type TaskSummary, type Usage } from './task.js'
+import { isFinal, kindKey, type HistoryEntry, type HistoryEvent, type NewTask, type PlanLimits, type Progress, type OtherIssue, type ReviewedPull, type CheckCounts, type CurrentCheck, type FollowInfo, lastCommit, type Task, type TaskEvent, type TaskState, type TaskSummary, type Usage } from './task.js'
 
 export * from './task.js'
 
@@ -125,6 +125,11 @@ const MIGRATIONS = [
   `
   ALTER TABLE tasks ADD COLUMN reported_by TEXT;
   `,
+  // The other issues that a task handles, as JSON.
+  `
+  ALTER TABLE tasks ADD COLUMN others TEXT;
+  ALTER TABLE tasks ADD COLUMN first_title TEXT;
+  `,
 ]
 
 /** What a task's source should be told. A task that ended without a result takes its last status back. */
@@ -154,6 +159,8 @@ function toTask(row: Row): Task {
     ...(row.automation !== null ? { automation: row.automation as string } : {}),
     ...(row.pull !== null ? { pull: JSON.parse(row.pull as string) as ReviewedPull } : {}),
     ...(row.reported_by !== null ? { reportedBy: row.reported_by as string } : {}),
+    ...(row.others !== null ? { others: JSON.parse(row.others as string) as OtherIssue[] } : {}),
+    ...(row.first_title !== null ? { firstTitle: row.first_title as string } : {}),
     blockedBy: JSON.parse(row.blocked_by as string) as string[],
     state: row.state as TaskState,
     ...(row.reason !== null ? { reason: row.reason as string } : {}),
@@ -234,18 +241,19 @@ export class TaskStore {
     const at = new Date().toISOString()
     const { lastInsertRowid } = this.db
       .prepare(
-        `INSERT INTO tasks (source, dedupe_key, repo, title, text, url, workflow, automation, pull, reported_by, blocked_by, state, created_at, updated_at, position)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+        `INSERT INTO tasks (source, dedupe_key, repo, title, text, url, workflow, automation, pull, reported_by, others, first_title, blocked_by, state, created_at, updated_at, position)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
       )
-      .run(task.source, task.dedupeKey, task.repo, task.title, task.text, task.url ?? null, task.workflow, task.automation ?? null, task.pull ? JSON.stringify(task.pull) : null, task.reportedBy ?? null, JSON.stringify(task.blockedBy), task.blockedBy.length > 0 ? 'blocked' : 'queued', at, at)
+      .run(task.source, task.dedupeKey, task.repo, task.title, task.text, task.url ?? null, task.workflow, task.automation ?? null, task.pull ? JSON.stringify(task.pull) : null, task.reportedBy ?? null, task.others ? JSON.stringify(task.others) : null, task.firstTitle ?? null, JSON.stringify(task.blockedBy), task.blockedBy.length > 0 ? 'blocked' : 'queued', at, at)
     const id = Number(lastInsertRowid)
     this.append(id, at, { type: 'added' })
     return { task: this.require(id), created: true }
   }
 
-  /** The task for this key. Ignores case, as repository names and issue keys do. */
+  /** The task for this key, also when it is one of several issues in it. Ignores case, as repository names and issue keys do. */
   byKey(dedupeKey: string): Task | undefined {
-    const row = this.db.prepare('SELECT * FROM tasks WHERE dedupe_key = ? COLLATE NOCASE').get(this.redactor.text(dedupeKey))
+    const row = this.db.prepare(`SELECT * FROM tasks WHERE dedupe_key = ?1 COLLATE NOCASE
+         OR (others IS NOT NULL AND EXISTS (SELECT 1 FROM json_each(others) WHERE value ->> '$.key' = ?1 COLLATE NOCASE)) ORDER BY id LIMIT 1`).get(this.redactor.text(dedupeKey))
     return row && toTask(row)
   }
 
@@ -278,11 +286,11 @@ export class TaskStore {
   }
 
   /** The tasks whose source doesn't know their newest status. No `progress` means to take the last one back. */
-  unsentProgress(source: string): { id: number; dedupeKey: string; progress?: Progress }[] {
+  unsentProgress(source: string): { id: number; keys: string[]; progress?: Progress }[] {
     return this.db
-      .prepare(`SELECT id, dedupe_key, ${PROGRESS_NOW} AS progress FROM tasks WHERE source = ? AND progress_sent <> ${PROGRESS_NOW} ORDER BY id`)
+      .prepare(`SELECT id, dedupe_key, others, ${PROGRESS_NOW} AS progress FROM tasks WHERE source = ? AND progress_sent <> ${PROGRESS_NOW} ORDER BY id`)
       .all(source)
-      .map((row) => ({ id: row.id as number, dedupeKey: row.dedupe_key as string, progress: (row.progress as Progress | '') || undefined }))
+      .map((row) => ({ id: row.id as number, keys: [row.dedupe_key as string, ...(row.others === null ? [] : (JSON.parse(row.others as string) as OtherIssue[]).map(({ key }) => key))], progress: (row.progress as Progress | '') || undefined }))
   }
 
   progressOf(id: number): Progress | undefined {

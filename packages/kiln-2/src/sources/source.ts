@@ -9,6 +9,8 @@ export interface ReadyItem {
   url?: string
   /** When it was last changed. Without it, Kiln reads an item each time to find out. */
   changedAt?: string
+  /** The rule of a tool that it names, such as `java:S1128`, when there is just one. */
+  rule?: string
   /** It has parts, so Kiln reads it with `readPlan` and never builds it itself. */
   isPlan?: boolean
 }

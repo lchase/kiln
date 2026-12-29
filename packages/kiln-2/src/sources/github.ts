@@ -1,5 +1,6 @@
 import type { Automation } from '../factory/types.js'
 import { blockersInText } from './blockers.js'
+import { ruleIn } from './findings.js'
 import { isSame } from './pulls.js'
 import { type Answers, BOT, GitHubApi, mayWrite, orNone, RefusedError } from '../github.js'
 import { PROGRESS, type Progress } from '../task.js'
@@ -237,9 +238,10 @@ const isBot = (user: Issue['user']) => user !== null && (user.type === 'Bot' || 
 /** In lower case, because GitHub ignores case in them. */
 const labelNames = ({ labels }: Issue) => labels.map((label) => (typeof label === 'string' ? label : (label.name ?? '')).toLowerCase())
 
-const toItem = (repo: string, { number, title, html_url, updated_at, sub_issues_summary: parts }: Issue): ReadyItem => ({
-  key: `${repo}#${number}`, title, url: html_url, changedAt: updated_at, ...(parts && parts.total > 0 ? { isPlan: true } : {}),
-})
+function toItem(repo: string, { number, title, body, html_url, updated_at, sub_issues_summary: parts }: Issue): ReadyItem {
+  const rule = ruleIn(`${title}\n${body ?? ''}`)
+  return { key: `${repo}#${number}`, title, url: html_url, changedAt: updated_at, ...(rule ? { rule } : {}), ...(parts && parts.total > 0 ? { isPlan: true } : {}) }
+}
 
 function stateOf({ state, state_reason: reason }: Issue): Blocker['state'] {
   if (state === 'open') return 'open'

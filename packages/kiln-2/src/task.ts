@@ -45,6 +45,15 @@ export interface ReviewedPull {
   isUpdate?: true
 }
 
+/** An issue that a task handles beside its own, because one change fixes both. */
+export interface OtherIssue {
+  /** Like `dedupeKey`. */
+  key: string
+  title: string
+  text: string
+  url?: string
+}
+
 export interface NewTask {
   /** Where it came from: `manual`, or the name of a source such as `github`. */
   source: string
@@ -63,6 +72,10 @@ export interface NewTask {
   pull?: ReviewedPull
   /** The bot that wrote its text, by its name on GitHub. So the text is a report to check, and orders nothing. */
   reportedBy?: string
+  /** More issues of the same kind, which one pull request handles too. `title` is then about all of them. */
+  others?: OtherIssue[]
+  /** What the first issue is called, when there are `others`. */
+  firstTitle?: string
   /** The keys of what this one waits for, written like `dedupeKey`. Kiln may have no task for some. */
   blockedBy?: string[]
 }
@@ -407,7 +420,9 @@ export type TaskEvent =
   | { type: 'visit.started'; visit: string; runId: string; because?: string; versions?: ToolVersions }
   /** From here on, agents of this task can read this other repository of its plan, as it was at this commit. */
   | { type: 'repo.readable'; repo: string; commit: string }
-  | { type: 'visit.finished'; visit: string; output: Record<string, unknown>; usage?: Usage; agent?: AgentInfo; commit?: string; files?: StageFile[]; testChanges?: TestChanges }
+  | { type: 'visit.finished'; visit: string; output: Record<string, unknown>; usage?: Usage; agent?: AgentInfo; commit?: string; files?: StageFile[]; testChanges?: TestChanges
+      /** The name of the output that has a decision about each issue. */
+      decides?: string }
   /** It ended with an answer that isn't true. The stage goes on from there, with the reason. */
   | { type: 'visit.refused'; visit: string; reason: string; output: Record<string, unknown>; usage?: Usage; agent?: AgentInfo }
   | { type: 'visit.failed'; visit: string; reason: string; usage?: Usage; agent?: AgentInfo }
@@ -457,6 +472,8 @@ export type TaskEvent =
   /** The stages are done. It waits for you until its pull request is merged or closed, or you put it aside. */
   | { type: 'update.judged'; verdict: UpdateVerdict }
   | { type: 'update.put_aside'; by: string }
+  /** The repository's checks passed on the code as it was, before a stage that has to keep its behavior. */
+  | { type: 'behavior.checked'; results: CheckResult[] }
   /** Before an agent finds out whether a vulnerability affects the repository, Kiln looked for pull requests of bots that may
    * fix it. `output` has the agent's answer once the visit is over. `problem` says why Kiln couldn't look. */
   | { type: 'vulnerability.looked'; visit: string; output: string; pulls: BotPull[]; problem?: string }

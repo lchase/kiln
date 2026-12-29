@@ -9,6 +9,18 @@ export interface Report {
   reportedBy?: string
 }
 
+/** Sonar's names for its rules, with or without the language in front. */
+const RULE = /(?<![\w:-])(?:[a-z][\w-]*:)?S\d{3,5}\b/g
+
+/** The one Sonar rule that a text names. Undefined when there is none, or more than one. */
+export function ruleIn(text: string): string | undefined {
+  const rules = [...new Set(text.match(RULE) ?? [])]
+  // A text often has both forms, such as `java:S1128` and the `S1128` of a link.
+  const full = rules.filter((rule) => rule.includes(':'))
+  const [rule, second] = rules.filter((one) => one.includes(':') || !full.some((other) => other.endsWith(`:${one}`)))
+  return second === undefined ? rule : undefined
+}
+
 /** The public names of a vulnerability. */
 const ADVISORY = /\b(?:CVE-\d{4}-\d{4,}|GHSA(?:-[2-9cfghjmpqrvwx]{4}){3})\b/gi
 

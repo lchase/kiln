@@ -71,12 +71,12 @@ export function visitLabel(visit: string): string {
     .join(' / ')
 }
 
-export function sourceLabel({ source, dedupeKey, pull }: Pick<Task, 'source' | 'dedupeKey' | 'pull'>): string {
+export function sourceLabel({ source, dedupeKey, pull, others = [] }: Pick<Task, 'source' | 'dedupeKey' | 'pull' | 'others'>): string {
   if (pull) return `Pull request #${pull.number} by ${pull.author}`
   if (source === 'manual') return 'Added here'
   if (source === 'markdown') return dedupeKey.replace(/^markdown:|#\w+$/g, '')
   const name = source === 'github' ? 'GitHub' : capitalize(source)
-  return `${name} ${dedupeKey.replace(`${source}:`, '')}`
+  return `${name} ${dedupeKey.replace(`${source}:`, '')}${others.length > 0 ? ` and ${others.length} more` : ''}`
 }
 
 /** `https://github.com/me/app/pull/12` is `Pull request #12`. */
@@ -787,6 +787,8 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
       const attention = packages.filter(({ needsAttention }) => needsAttention).map(({ name }) => name)
       return { who: 'Kiln', text: `The verdict on the update: ${VERDICT_LABELS[verdict].toLowerCase()}. ${why}${attention.length > 0 ? ` To look at: ${listLabel(attention)}.` : ''}` }
     }
+    case 'behavior.checked':
+      return { who: 'Kiln', text: `Ran the repository's checks before the change, and all of them pass: ${entry.results.map(({ command }) => command).join(', ')}.` }
     case 'vulnerability.looked': {
       const { pulls, problem } = entry
       if (problem !== undefined) return { who: 'Kiln', text: `Couldn't look for pull requests of bots that may fix it already. ${problem}` }

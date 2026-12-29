@@ -289,6 +289,11 @@ export class Intake {
         continue
       }
       const { key } = listed
+      // It went into a group with one before it.
+      if (automation?.sameRule && store.byKey(keyOf(source, key))) {
+        skipped.delete(key)
+        continue
+      }
       if (Date.now() - (skipped.get(key)?.at ?? 0) < LOOK_AGAIN_MS) continue
       if (this.#today(watched).nextAt !== undefined) {
         // Not looked at now, so it still counts as skipped if it was.
@@ -296,7 +301,7 @@ export class Intake {
         continue
       }
       try {
-        const reason = await this.#add(watched, kinds, listed, repositories)
+        const reason = await this.#add(watched, kinds, listed, repositories, fresh)
         if (signal.aborted) break
         if (reason) skipped.set(key, { key, title: listed.title, url: listed.url, ...(typeof reason === 'string' ? { reason } : reason), at: Date.now() })
         else skipped.delete(key)
@@ -370,7 +375,7 @@ export class Intake {
   }
 
   /** Adds the item as a task, or gives the reason why not. */
-  async #add({ source, automation: kindOfWork }: Watched, kinds: Watched[], { key }: ReadyItem, repositories: string[]): Promise<string | Pick<SkippedItem, 'reason' | 'taskId'> | undefined> {
+  async #add({ source, automation: kindOfWork }: Watched, kinds: Watched[], { key }: ReadyItem, repositories: string[], fresh: ReadyItem[]): Promise<string | Pick<SkippedItem, 'reason' | 'taskId'> | undefined> {
     const { store, runner } = this.#opts
     const automation = kindOfWork?.name
     const item = await source.read(key, this.#closed.signal)
@@ -378,13 +383,9 @@ export class Intake {
     if (item.skip) return item.skip
     // It got parts just now, so the next check reads it as a plan.
     if (item.isPlan && source.readPlan) return undefined
-    // The whole can be another kind of work than this part of it.
-    for (const kind of kinds) {
-      if (kind.automation?.enabled === false) continue
-      const parent = await kind.source.parentOf?.(key, this.#closed.signal)
-      if (this.#closed.signal.aborted) return undefined
-      if (parent && !store.byKey(keyOf(source, parent))) return `It is part of ${parent}, which is handed over as a whole. To build it alone, take the label off that one`
-    }
+    const whole = await this.#wholeOf(source, kinds, key)
+    if (this.#closed.signal.aborted) return undefined
+    if (whole) return `It is part of ${whole}, which is handed over as a whole. To build it alone, take the label off that one`
     const { repo, title, text, url, pull, reportedBy } = item
     if (!repositories.includes(repo)) return `The factory doesn't list its repository, ${repo}. Add it to factory.yaml, or take the label off`
     const same = reportedBy === undefined ? undefined : this.#sameAs(source, item)
@@ -400,17 +401,50 @@ export class Intake {
 
     const workflow = runner.factoryFor(repo, automation).name
     const { blockedBy = [], ...change } = lookAtBlockers(blockers, (other) => store.byKey(other))
-    const { task, created } = store.add({ source: source.name, dedupeKey: keyOf(source, key), repo, title, text, url, pull, reportedBy, workflow, automation, blockedBy })
+    const others = kindOfWork?.sameRule && item.rule && item.blockedBy.length === 0 ? await this.#withSameRule(source, kinds, item, fresh, kindOfWork.sameRule - 1) : []
+    if (this.#closed.signal.aborted) return undefined
+    const group = others.length > 0 ? { title: `Fix ${others.length + 1} issues of ${item.rule}`, firstTitle: title, others: others.map((other) => ({ key: keyOf(source, other.key), title: other.title, text: other.text, url: other.url })) } : { title }
+    const { task, created } = store.add({ source: source.name, dedupeKey: keyOf(source, key), repo, ...group, text, url, pull, reportedBy, workflow, automation, blockedBy })
     if (created && blockedBy.length > 0) store.record(task.id, change)
     runner.wake()
     return undefined
+  }
+
+  /** The plan that this item is a part of, when Kiln has no task for that. The whole can be another kind of work than its part. */
+  async #wholeOf(source: Source, kinds: Watched[], key: string): Promise<string | undefined> {
+    for (const kind of kinds) {
+      if (kind.automation?.enabled === false) continue
+      const parent = await kind.source.parentOf?.(key, this.#closed.signal)
+      if (this.#closed.signal.aborted) return undefined
+      if (parent && !this.#opts.store.byKey(keyOf(source, parent))) return parent
+    }
+    return undefined
+  }
+
+  /** Other new items that the same change can fix: of the same rule, in the same repository, and free to start. The rest get their own look. */
+  async #withSameRule(source: Source, kinds: Watched[], first: SourceItem, fresh: ReadyItem[], most: number): Promise<SourceItem[]> {
+    const { signal } = this.#closed
+    const found: SourceItem[] = []
+    for (const { key, rule, isPlan } of fresh) {
+      if (found.length >= most) break
+      if (key === first.key || rule !== first.rule || isPlan || !key.startsWith(`${first.repo}#`) || this.#opts.store.byKey(keyOf(source, key))) continue
+      const item = await source.read(key, signal)
+      if (signal.aborted) break
+      if (!item || item.skip || item.isPlan || item.rule !== first.rule || item.reportedBy !== first.reportedBy || item.blockedBy.length > 0) continue
+      if (item.reportedBy !== undefined && (this.#sameAs(source, item) || [first, ...found].some((other) => isSameFinding(other, item)))) continue
+      if (await this.#wholeOf(source, kinds, key)) continue
+      found.push(item)
+    }
+    return found
   }
 
   /** The task about the same finding. A finding that is reported again after its fix was merged is a new one. */
   #sameAs({ name }: Source, item: SourceItem): Task | undefined {
     const { store } = this.#opts
     return store.list().map(({ id }) => store.get(id)!).find((task) => {
-      if (task.source !== name || task.reportedBy === undefined || task.repo !== item.repo || !isSameFinding(task, item)) return false
+      if (task.source !== name || task.reportedBy === undefined || task.repo !== item.repo) return false
+      const { reportedBy, others = [], firstTitle = task.title } = task
+      if (![{ title: firstTitle, text: task.text }, ...others].some((one) => isSameFinding({ ...one, reportedBy }, item))) return false
       const merged = store.history(task.id).findLast(({ type }) => type === 'pull_request.merged')
       return !merged || item.createdAt === undefined || Date.parse(item.createdAt) <= Date.parse(merged.at)
     })

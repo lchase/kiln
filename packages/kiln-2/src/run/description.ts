@@ -1,5 +1,6 @@
 import type { Group, WorkStage } from '../factory/types.js'
 import { checkLabel, checksOf, isDecision, nameLabel, newTestsLabel, testChangesOf, type HistoryEntry, type Task, type TestLine } from '../task.js'
+import { issuesOf } from '../grouped.js'
 import { newest } from './prompt.js'
 import type { PullRequestText } from './pull-request.js'
 
@@ -17,7 +18,7 @@ export function describePullRequest(task: Task, workflow: Group, history: Histor
   const inPublic = publishedIn(workflow, history)
   const summary = inPublic?.text ?? outputs.at(-1)?.output
   // First, so no text of an agent can swallow it.
-  let body = [linkTo(task), summary && show(summary), describeChecks(history), describeTestChanges(history)].filter(Boolean).join('\n\n')
+  let body = [linkTo(task, history), summary && show(summary), describeChecks(history), describeTestChanges(history)].filter(Boolean).join('\n\n')
   for (const { visit, output } of inPublic ? [] : outputs.slice(0, -1)) {
     const section = `\n\n<details>\n<summary>${stageName(workflow, visit)}</summary>\n\n${show(output)}\n\n</details>`
     if (body.length + section.length > BODY_LENGTH) {
@@ -86,8 +87,10 @@ function inCode(text: string): string {
 }
 
 /** GitHub shows the pull request on an issue that it closes. */
-function linkTo({ source, dedupeKey, url }: Task): string | undefined {
-  if (source === 'github') return `Closes ${dedupeKey.slice('github:'.length)}`
+function linkTo(task: Task, history: HistoryEntry[]): string | undefined {
+  const { source, url } = task
+  // What isn't worth a change stays open. GitHub needs the word before each.
+  if (source === 'github') return issuesOf(task, history).flatMap(({ name, decision }) => (decision?.worth === false ? [] : [`Closes ${name}`])).join('\n')
   return url && `Ticket: ${url}`
 }
 

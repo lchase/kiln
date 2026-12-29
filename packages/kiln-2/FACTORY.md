@@ -147,6 +147,8 @@ Kiln adds these keys under `x-kiln`, so the file still passes the spec's own sch
 | `verdict`   | A stage            | The output with its verdict on a dependency update. [See below](#testing-dependency-updates)      |
 | `vulnerability` | A stage        | The output that says whether a reported vulnerability affects the repository. [See below](#vulnerability-reports) |
 | `publishes` | A stage            | The output with the `title` and `text` of the pull request, which then shows nothing else that agents wrote. [See below](#what-everyone-can-read) |
+| `perIssue`  | A stage            | The output that says for each issue of the task whether it is worth a change. [See below](#sonar-issues) |
+| `keepsBehavior` | A stage        | `true` runs the checks before its change too, and refuses changes to tests. [See below](#sonar-issues) |
 | `runChecks` | A stage            | `false` leaves out [the repository's checks](#what-each-repository-needs) after this stage        |
 | `checks`    | A stage            | Claims in its answer that Kiln looks into itself. See below                                       |
 | `maxQuestions` | A stage         | How many questions its agents may ask you in one task. 3 without it, and 0 for none               |
@@ -154,6 +156,7 @@ Kiln adds these keys under `x-kiln`, so the file still passes the spec's own sch
 | `post`      | An approval        | Makes it an approval of comments on somebody else's pull request, which Kiln then posts. [See below](#posting-the-review) |
 | `newTasksPerDay` | An `automation.md` | How many tasks this kind of work may add in 24 hours. 10 without it                         |
 | `trustedBots` | An `automation.md`   | The bots whose issues it takes in too. [See below](#issues-that-tools-write)                     |
+| `sameRule`  | An `automation.md` | Puts up to this many issues of one Sonar rule in one task. [See below](#sonar-issues)              |
 
 A rule compares one required field with a number, `true`, `false`, or text in quotes. On a stage it can read that
 stage's outputs, and on a group the outputs of the stages inside it. For an approval it reads `<approval>.answer`: `approve`,
@@ -505,6 +508,7 @@ This is a small chore. Change nothing that a user could notice.
 | `filter.authors` | The bots whose pull requests are taken in. Only for dependency updates | Needed for dependency updates |
 | `filter.repos` | Only looks in these repositories of the factory | It looks in all of them |
 | `x-kiln.trustedBots` | The bots whose issues are taken in too. [See below](#issues-that-tools-write). Only for issues | Every issue that a bot wrote is skipped |
+| `x-kiln.sameRule` | How many issues of one Sonar rule can share a task, from 2 to 50. [See below](#sonar-issues). Only for issues | Every issue is a task of its own |
 | `enabled` | `false` takes in nothing new. Tasks that are there go on | `true` |
 
 The text below the settings goes to every agent that works on such a task. These are ordinary keys of the Open Factory Spec, except for
@@ -621,6 +625,45 @@ announce:
 - After a stage with `vulnerability`, commits have only the name of their stage, without the title of the issue.
 - Kiln can't tell whether a text explains an attack. The prompts of the example say to leave that out, another agent looks at the change for it, and you approve
   the text. The change itself always shows what was fixed, and an issue in the same repository is as public as the pull request.
+
+### Sonar issues
+
+The [ticket-to-pr](examples/ticket-to-pr) example has stages for small fixes that change no behavior, and `automations/sonar`, which starts there. It is
+turned off until you take out `enabled: false`. The repository needs [checks](#what-each-repository-needs), because they show that nothing broke.
+
+| Stage | What happens | Where it goes next |
+| ----- | ------------ | ------------------ |
+| Is it worth a change | An agent decides for each issue, and says why | To the fix, or to Leave it when no issue is worth a change |
+| Leave it | Another agent looks at those reasons again | You agree, and the task ends as "Not worth a change". Or you send it back |
+| Small fix | An agent makes the smallest fix, and can still find that an issue isn't worth it. Then Kiln runs the checks | To the review, or to Leave it when nothing is left to fix |
+| Same behavior | Another agent looks for anything that works differently now | Back to Small fix when it finds something, at most 3 times |
+| Describe the fixes | An agent writes what the pull request says | You approve it, send it back or reject it |
+
+**Several issues in one pull request:** with `sameRule`, an `automation.md` puts issues of the same rule in one task:
+
+```yaml
+x-kiln:
+  sameRule: 5
+```
+
+- The number is the most issues that one task gets, from 2 to 50. Without it, every issue is a task of its own.
+- They have to be in the same repository, written by the same tool or all by people, and open at the same check. An issue that comes later goes into a new task.
+- Kiln finds the rule in the title or the text, when it looks like Sonar's own names, such as `java:S1128`. An issue without one stays alone, and so does one that
+  is blocked by another.
+- A group counts as one task towards `newTasksPerDay`. All of its issues get the same status labels.
+
+**A decision for each issue:** `perIssue` names the output that has them. Its schema has to define `any`, and `issues` with `issue`, `worth` and `why`, as in
+`schemas/decisions.json` of the example. Kiln sends the answer back when it leaves out an issue of the task. The pull request closes only the issues that
+were worth a change. The task's page shows the decision and the pull request for each one.
+
+**The same behavior:** with `keepsBehavior: true` on a stage, Kiln
+
+- runs the repository's checks on the code before the first change. When they fail already, the task stops there and says which ones.
+- runs them again after the stage, as always.
+- sends the change back when it touches a test, a file that decides what is checked, or Sonar's settings, or when it adds something that hides a finding, such as
+  `NOSONAR` or a disabled rule. So a finding in a test file can't be fixed this way.
+
+The checks only show what they test. That is why another agent looks at the change too, and you approve it.
 
 ### Testing dependency updates
 
