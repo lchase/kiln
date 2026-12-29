@@ -9,7 +9,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Field, FieldLabel } from '@/components/ui/field'
-import { Progress } from '@/components/ui/progress'
+import { LimitBar, limitTone } from '@/components/limit-bar'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -132,6 +132,7 @@ function DailyLimits({ sources }: { sources: SourceStatus[] }) {
     const title = kindLabel(source)
     const { name, automation, pausedAt, addedToday, newTasksPerDay, nextAt } = source
     const key = kindKey(name, automation?.name)
+    const used = addedToday / newTasksPerDay
     if (pausedAt) {
       return (
         <Link key={key} href="/automations" className="hover:underline">
@@ -140,40 +141,26 @@ function DailyLimits({ sources }: { sources: SourceStatus[] }) {
       )
     }
     return (
-      <Link key={key} href="/automations" title={limitLabel(source, now)} className={cn('inline-flex flex-wrap items-center gap-x-2 gap-y-1 hover:underline', nextAt && 'text-changes')}>
+      <Link key={key} href="/automations" title={limitLabel(source, now)} className={cn('inline-flex flex-wrap items-center gap-x-2 gap-y-1 hover:underline', limitTone(used) === 'nearlyUsed' && 'text-destructive')}>
         <span className="tabular-nums">
           {addedToday} of {newTasksPerDay} new from {title} in 24h
         </span>
-        <Progress
-          value={Math.min(100, (addedToday / newTasksPerDay) * 100)}
-          aria-label={`Daily limit of ${title}`}
-          className={cn('h-1 w-16 bg-muted [&>[data-slot=progress-indicator]]:bg-muted-foreground', nextAt && '[&>[data-slot=progress-indicator]]:bg-changes')}
-        />
+        <LimitBar used={used} label={`Daily limit of ${title}`} className="w-16" />
         {nextAt && <span>{limitLabel(source, now)}</span>}
       </Link>
     )
   })
 }
 
-/** From here on, a limit of your Claude plan stands out. */
-const NEARLY_USED = 0.9
-
 /** How full the limits of your Claude plan are. Nothing with an API key. */
 function PlanUse({ windows }: { windows: PlanWindow[] }) {
   const now = useNow(60_000)
-  return windows.map((window) => {
-    const isNearlyUsed = window.used >= NEARLY_USED
-    return (
-      <span key={window.limit} className={cn('inline-flex flex-wrap items-center gap-x-2 gap-y-1', isNearlyUsed && 'text-changes')}>
-        <span className="tabular-nums">{windowLabel(window, now)}</span>
-        <Progress
-          value={Math.min(100, window.used * 100)}
-          aria-label={`Claude's ${window.limit} limit`}
-          className={cn('h-1 w-16 bg-muted [&>[data-slot=progress-indicator]]:bg-muted-foreground', isNearlyUsed && '[&>[data-slot=progress-indicator]]:bg-changes')}
-        />
-      </span>
-    )
-  })
+  return windows.map((window) => (
+    <span key={window.limit} className={cn('inline-flex flex-wrap items-center gap-x-2 gap-y-1', limitTone(window.used) === 'nearlyUsed' && 'text-destructive')}>
+      <span className="tabular-nums">{windowLabel(window, now)}</span>
+      <LimitBar used={window.used} label={`Claude's ${window.limit} limit`} className="w-16" />
+    </span>
+  ))
 }
 
 /** How many finished tasks show at first. */
