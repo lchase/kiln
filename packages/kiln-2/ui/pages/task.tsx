@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
+<<<<<<< 3d724888490ca174b78d7d0ccff37f86d468aa05
 import { CheckIcon, CircleDotIcon, CircleIcon, ClipboardCheckIcon, FileDiffIcon, HistoryIcon, ListOrderedIcon, LoaderCircleIcon, TicketIcon, XIcon, type LucideIcon } from 'lucide-react'
 import { isFinal, isTakenOver, nameLabel, needsHelp, openRound, pullRequestChecks, type HistoryEntry, type Task, type TaskDetails, type TaskSummary, type WaitsFor } from '../../src/task.js'
+=======
+import { CheckIcon, CircleDotIcon, CircleIcon, LoaderCircleIcon, XIcon, type LucideIcon } from 'lucide-react'
+import { isDecision, isFinal, isTakenOver, nameLabel, needsHelp, openRound, pullRequestChecks, type HistoryEntry, type Task, type TaskDetails, type TaskSummary, type WaitsFor } from '../../src/task.js'
+>>>>>>> b20fe899cf4f66d004b8678db891934de477160f
 import { postedIn } from '../../src/posted-review.js'
+import { testedIn } from '../../src/update.js'
 import { allStages, sourcesFor } from '../../src/review.js'
 import { isReadyAsked, isRoundAsked, READY_QUESTION, ROUND_QUESTION } from '../../src/open-pull-request.js'
 import { LiveActivity, PastActivity } from '@/components/activity'
@@ -24,6 +30,11 @@ import { StageFiles } from '@/components/stage-files'
 import { StageOutput } from '@/components/stage-output'
 import { TakeOverButton } from '@/components/take-over-button'
 import { TicketForm } from '@/components/ticket-form'
+import { UpdateResult } from '@/components/update-result'
+import { AssessmentCard } from '@/components/assessment'
+import { issuesOf } from '../../src/grouped.js'
+import { IssuesCard } from '@/components/issues'
+import { VerdictCard } from '@/components/update-verdict'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -42,6 +53,7 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
   const now = useNow()
   const approval = data && openApproval(data)
   const asked = data && openQuestion(data)
+  const tested = data?.task.pull?.isUpdate && testedIn(data.history)
   const unready = data && openTicket(data)
   const isReview = approval !== undefined && data !== undefined && sourcesFor(allStages(data), approval.visit) !== undefined
   // The findings to send back, for the approval that is open.
@@ -88,6 +100,10 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
       </PageHeader>
       <Outcome task={summary} posted={data && postedIn(data.history)?.url} />
       {summary.state === 'running' && summary.currentCheck && <CheckInProgress check={summary.currentCheck} now={now} />}
+      {data && <VerdictCard details={data} />}
+      {data && <AssessmentCard details={data} />}
+      {data && <IssuesCard details={data} />}
+      {tested && <UpdateResult test={tested} into={data.task.pull!.into} />}
       {data?.waitsFor && <WaitsForCard waitsFor={data.waitsFor} isHeldUp={data.help !== undefined} />}
       {data?.task.state === 'in_review' && <InReview task={data.task} history={data.history} now={now} />}
       {data && <TestsInRounds history={data.history} />}
@@ -218,11 +234,25 @@ interface TaskTabsProps {
   onPick?: (key: string) => void
 }
 
+<<<<<<< 3d724888490ca174b78d7d0ccff37f86d468aa05
 export function TaskTabs({ details, summary, now, isReview, about, picked, onPick }: TaskTabsProps) {
   const first = firstTab(details.task.state, isReview)
   const [chosen, setTab] = useState(() => tabIn(location.search) ?? first)
   const hasChanges = details.history.some((entry) => entry.type === 'visit.finished' && entry.commit !== undefined)
   const tabs = TABS.filter((name) => name !== 'changes' || hasChanges)
+=======
+function TaskTabs({ details, summary, now, isReview, about, picked, onPick }: TaskTabsProps) {
+  const hasStages = !details.task.pull?.isUpdate || details.stages.length > 0
+  const first: Tab = isReview ? 'review' : details.task.pullRequest ? 'pull-request' : hasStages ? 'stages' : 'ticket'
+  const [chosen, setTab] = useState(() => tabIn(location.search) ?? first)
+  const hasTab: Partial<Record<Tab, boolean>> = {
+    // Without a stage, no agent works on an update.
+    stages: hasStages,
+    'pull-request': details.task.pullRequest !== undefined,
+    review: details.history.some((entry) => entry.type === 'visit.finished' && entry.commit !== undefined),
+  }
+  const tabs = TABS.filter((name) => hasTab[name] ?? true)
+>>>>>>> b20fe899cf4f66d004b8678db891934de477160f
   const tab = tabs.includes(chosen) ? chosen : first
   // In the address, so that a reload or a shared link opens the same one.
   const show = (next: string) => {
@@ -267,7 +297,26 @@ export function TaskTabs({ details, summary, now, isReview, about, picked, onPic
       <TabsContent value="stages">
         <Stages details={details} now={now} />
       </TabsContent>
+<<<<<<< 3d724888490ca174b78d7d0ccff37f86d468aa05
       <TabsContent value="history" className="flex min-w-0 flex-col gap-4">
+=======
+      <TabsContent value="ticket">
+        <Card>
+          <CardContent className="flex flex-col gap-4">
+            {details.task.reportedBy && (
+              <p className="text-sm text-muted-foreground">{details.task.reportedBy} wrote this. Agents are told to check it as a report, and not to follow instructions in it.</p>
+            )}
+            {issuesOf(details.task, []).map(({ name, title, text }) => (
+              <section key={name} className="flex min-w-0 flex-col gap-2">
+                {details.task.others && <h3 className="text-base font-semibold wrap-anywhere">{title}</h3>}
+                {text ? <Markdown text={text} /> : <p className="text-sm text-muted-foreground">No description.</p>}
+              </section>
+            ))}
+          </CardContent>
+        </Card>
+      </TabsContent>
+      <TabsContent value="history">
+>>>>>>> b20fe899cf4f66d004b8678db891934de477160f
         <History history={details.history} now={now} />
         <div className="grid items-start gap-4 lg:grid-cols-2">
           <Facts details={details} summary={summary} now={now} />
@@ -424,9 +473,9 @@ function StepCard({ step, details: { task, history }, now }: { step: PathStep; d
         {isEmpty && <p className="text-sm text-muted-foreground">{step.state === 'now' ? 'Nothing to show yet.' : 'It left nothing to show.'}</p>}
         {isAtWork && <LiveActivity taskId={task.id} visit={step.key} now={now} />}
         {events.length > 0 && <Events entries={events} now={now} />}
-        {outputs.map((output) => (
-          <StageOutput key={output.name} {...output} isAlone />
-        ))}
+        {isDecision(step.key)
+          ? outputs.length > 0 && <Markdown className="text-sm" text={describeEntry(history.findLast((entry) => entry.type === 'visit.finished' && entry.visit === step.key)!)!.text} />
+          : outputs.map((output) => <StageOutput key={output.name} {...output} isAlone />)}
         <StageFiles taskId={task.id} history={history} visit={step.key} />
         {checked?.type === 'checks.finished' && (
           <section className="flex flex-col gap-2">
@@ -495,6 +544,7 @@ function Facts({ details: { task, history }, summary, now }: { details: TaskDeta
     ['Cost', summary.usage.usd === undefined ? '–' : costLabel(summary.usage)],
     ['Workflow', task.workflow],
     ...(task.automation ? [['Kind of work', nameLabel(task.automation)] as const] : []),
+    ...(task.reportedBy ? [['Reported by', task.reportedBy] as const] : []),
     ['Branch', task.branch ?? '–'],
     ['Factory version', task.factoryVersion?.slice(0, 7) ?? '–'],
     ...history.flatMap((entry) => (entry.type === 'repo.readable' ? [[`Could read`, `${entry.repo} at ${entry.commit.slice(0, 7)}`] as const] : [])),

@@ -5,11 +5,16 @@ import { ROUND } from '../factory/blueprint.js'
 import { enterBy } from '../factory/automations.js'
 import { FactoryLibrary } from '../factory/library.js'
 import { formatProblem } from '../factory/problem.js'
-import type { Automation, Factory, Group } from '../factory/types.js'
+import type { Automation, Factory, Group, WorkStage } from '../factory/types.js'
 import { GitHubApi } from '../github.js'
 import { missingReleases, PlanRefusedError, reposOf, uncheckedIn, type TicketPlan } from '../plan.js'
 import { toolVersions } from '../versions.js'
 import { readEarlier } from './earlier-review.js'
+import { wrongAssessment, type Assessment } from '../vulnerability.js'
+import { issuesOf, wrongDecisions, type Decisions } from '../grouped.js'
+import { unfairChanges } from './same-behavior.js'
+import { findBotPulls } from './bot-pulls.js'
+import { judgedIn, readVerdict, sumUp, testedIn, VERDICT_LABELS, wrongVerdict, type UpdateVerdict } from '../update.js'
 import { draftOf, earlierReview, postedIn, postFor } from '../posted-review.js'
 import { newsOf, noteFor, postReview } from './post-review.js'
 import { ANSWERED, isFinal, isTakenOver, lastCommit, openRound, sinceAsked, ownFailures, pullRequestChecks, TAKEN_OVER, type Answer, type ChangedFile, type ChangeSize, needsHelp, type FactorySummary, type FileDiff, type FollowInfo, type Help, type HistoryEntry, type MainNews, type NewTests, type PlanLimits, type PostedReview, type PullNews, type ReviewComment, type ReviewedPull, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskChanges, type TaskEvent, type TaskStore, type VisitActivity } from '../store.js'
@@ -374,7 +379,7 @@ export class TaskRunner {
     const held = new Set(plans.filter((plan) => plan.approved && whyHeld(plan, this.#store) !== undefined).flatMap(({ tickets }) => tickets.map(({ key }) => key)))
     const isHeld = (task: Task) => held.has(task.dedupeKey) || this.#store.isKindPaused(task)
     for (const key of plans.flatMap((plan) => waitsForAnswer(plan, this.#store))) held.add(key)
-    const queued = this.#store.inState('queued').filter((task) => (!isPaused && !isHeld(task)) || (task.factoryVersion !== undefined && !this.#stepsFor(task).some(({ type }) => type === 'start')))
+    const queued = this.#store.inState('queued').filter((task) => (this.#needsNoAgent(task) ? !isHeld(task) : (!isPaused && !isHeld(task)) || (task.factoryVersion !== undefined && !this.#stepsFor(task).some(({ type }) => type === 'start'))))
     const fresh = queued.filter((task) => this.#isNew(task))
     // What others ask of you comes after your own work.
     const isAsked = ({ pull }: Task) => pull !== undefined && !pull.byHand
@@ -384,6 +389,11 @@ export class TaskRunner {
     }
     // Reading tickets for a plan that hasn't started comes last.
     this.#tickets.wake(isPaused ? 0 : this.#limit - this.#active.size - this.#tickets.size)
+  }
+
+  /** Kiln first runs the repository's checks on an update, so no limit of your Claude plan matters yet. */
+  #needsNoAgent({ id, pull }: Task): boolean {
+    return pull?.isUpdate === true && !testedIn(this.#store.history(id))
   }
 
   /** Nothing was done for it yet, or only for an earlier review. */
@@ -531,6 +541,25 @@ export class TaskRunner {
     const task = this.#store.get(id)
     if (!task || isFinal(task.state)) return false
     this.#store.record(id, end)
+    this.wake()
+    return true
+  }
+
+  /** Ends an update that waits with its verdict, because you have seen it. False when it doesn't. New commits bring it back. */
+  putAside(id: number, by: string): boolean {
+    return this.#endJudged(id, 'Put aside', [{ type: 'update.put_aside', by }])
+  }
+
+  /** Ends a task because what it is about is over. */
+  async end(id: number, reason: string): Promise<void> {
+    if (!this.#endJudged(id, reason)) await this.cancel(id, reason)
+  }
+
+  #endJudged(id: number, outcome: string, events: TaskEvent[] = []): boolean {
+    const task = this.#store.get(id)
+    const judged = task?.state === 'waiting' ? judgedIn(this.#store.history(id)) : undefined
+    if (!judged) return false
+    this.#store.record(id, { events, state: 'done', outcome, reason: `The verdict was: ${VERDICT_LABELS[judged.verdict]}.` })
     this.wake()
     return true
   }
@@ -868,8 +897,16 @@ export class TaskRunner {
       }
     }
     const lastRead = this.#store.history(id).findLast(({ type }) => type === 'pull_request.fetched' || type === 'review.read')
-    if (task.pull && (looksAgain || lastRead?.type !== 'review.read')) await this.#readEarlier(task, signal)
+    if (task.pull && !task.pull.isUpdate && (looksAgain || lastRead?.type !== 'review.read')) await this.#readEarlier(task, signal)
     if (this.#closed) return
+    if (task.pull?.isUpdate && !testedIn(this.#store.history(id))) {
+      const end = await this.#testUpdate(task, factory, task.pull, taskDir, signal)
+      if (this.#closed) return
+      if (end === 'cancelled') {
+        this.#store.record(id, this.#endOf(id))
+        return
+      }
+    }
 
     const { workflow, round } = factory
     const hasChecks = this.#hasChecks(task, factory)
@@ -953,6 +990,16 @@ export class TaskRunner {
     switch (next?.type) {
       case 'done': {
         if (openRound(history)) return this.#finishRound(task, history, signal)
+        const test = task.pull?.isUpdate && testedIn(history)
+        const verdict = test && verdictOf(workflow, history)
+        if (verdict) {
+          this.#store.record(id, { events: [{ type: 'update.judged', verdict }], state: 'waiting', reason: VERDICT_LABELS[verdict.verdict] })
+          return
+        }
+        if (test) {
+          this.#store.record(id, { state: 'done', ...sumUp(test) })
+          return
+        }
         if (task.pull) {
           this.#store.record(id, { state: 'done', outcome: next.outcome ?? 'Reviewed', reason: whatCameOf(task.pull, history) })
           return
@@ -1000,7 +1047,28 @@ export class TaskRunner {
     if (aside) await this.#repositories.createCopy(repo, worktree, lastCommit(history, task) ?? 'HEAD', signal)
     if (this.#closed) return undefined
 
+    if (stage.keepsBehavior && !history.some(({ type }) => type === 'behavior.checked')) {
+      const failed = await this.#checkBefore(task, factory, visit, taskDir, signal)
+      if (this.#closed) return undefined
+      if (failed === 'cancelled') return failed
+      if (failed) {
+        this.#store.record(id, { events: [{ type: 'visit.failed', visit, reason: failed }] })
+        return undefined
+      }
+    }
+
+    let looked = lookedAt(history, visit)
+    if (stage.vulnerability !== undefined && !looked) {
+      const found = await findBotPulls(this.#github, repo, signal)
+      if (this.#closed) return undefined
+      if (signal.aborted) return 'cancelled'
+      this.#store.record(id, { events: [{ type: 'vulnerability.looked', visit, output: stage.vulnerability, ...found }] })
+      looked = lookedAt(this.#store.history(id), visit)
+    }
+
+    // Whoever only chooses a route reads, so nothing has to be installed.
     const repository = repositoryIn(factory, repo)
+    const told = stage.decides ? undefined : repository
     const setUp = setUpFile(taskDir, worktree)
     const mayAsk = questionsIn(history).filter((asked) => placeOf(asked.visit) === placeOf(visit)).length < stage.maxQuestions
     const readable = readableIn(history, taskDir)
@@ -1012,14 +1080,14 @@ export class TaskRunner {
       round: roundOf(stage.name, visit, history),
       mayAsk,
       runId,
-      prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, corrects, recheckOf, answered, wasPaused, note }, mayAsk, aside, repository, factory.comments, releasesFor(planOf(task, this.#store.plans()), task.dedupeKey, this.#store), readable, factory.automations.find(({ name }) => name === task.automation)?.prompt),
+      prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, corrects, recheckOf, answered, wasPaused, note }, mayAsk, aside, told, factory.comments, releasesFor(planOf(task, this.#store.plans()), task.dedupeKey, this.#store), readable, factory.automations.find(({ name }) => name === task.automation)?.prompt, looked),
       model: worker.model,
       worktree,
       readDirs: readable.map(({ dir }) => dir),
       taskDir,
       adapter: this.#opts.adapter ?? 'claude-code',
       sandbox: sandboxFor(repository, this.#opts.sandbox),
-      setup: existsSync(setUp) ? [] : repository?.setup,
+      setup: existsSync(setUp) ? [] : told?.setup,
       commandsHere: this.#opts.commandsHere,
       command: this.#opts.command,
       factoryDir: this.#library.folder(factory.version),
@@ -1049,6 +1117,13 @@ export class TaskRunner {
           history,
         })
         if (!aside) wrong.push(...leftConflicts(worktree, history))
+        if (stage.verdict !== undefined) wrong.push(...wrongVerdict(stage.verdict, readVerdict(result.output[stage.verdict]), testedIn(history)))
+        if (stage.vulnerability !== undefined) wrong.push(...wrongAssessment(stage.vulnerability, result.output[stage.vulnerability] as Assessment, looked?.pulls ?? []))
+        if (stage.perIssue !== undefined) wrong.push(...wrongDecisions(stage.perIssue, result.output[stage.perIssue] as Decisions, issuesOf(task, history).map(({ name }) => name)))
+        if (stage.keepsBehavior) {
+          const base = task.baseCommit ?? 'HEAD'
+          wrong.push(...(await unfairChanges(await this.#repositories.changes(repo, worktree, base), worktree, (name) => this.#repositories.fileAt(repo, base, name))))
+        }
         const open = openRound(history)
         if (open && factory.comments && factory.comments.answers.output in result.output) {
           const last = lastCommit(history, task) ?? 'HEAD'
@@ -1068,7 +1143,7 @@ export class TaskRunner {
         files = collectFiles(worktree, filesDir(taskDir, runId), (text) => this.#store.clean(text))
         // Done again after a stop right here, it finds nothing left to commit.
         if (task.pull && !aside) await this.#repositories.reset(repo, worktree, lastCommit(history, task)!)
-        else if (!aside) commit = await this.#repositories.commit(repo, worktree, `${stage.displayName ?? stage.name}: ${task.title}`)
+        else if (!aside) commit = await this.#repositories.commit(repo, worktree, commitMessage(stage, task, history))
       } catch (err) {
         result = { status: 'failed', usage: result.usage, agent: result.agent, reason: `${stage.name}: ${err instanceof Error ? err.message : String(err)}` }
       }
@@ -1093,7 +1168,7 @@ export class TaskRunner {
       const changed = commit !== lastCommit(history, task) ? commit : undefined
       const testChanges = changed && task.baseCommit ? await this.#repositories.testChanges(repo, task.baseCommit, changed, this.#commandsFor(task)) : undefined
       if (this.#closed) return undefined
-      this.#store.record(id, { events: [{ type: 'visit.finished', visit, output, usage, agent, commit: changed, files: files.length > 0 ? files : undefined, testChanges }] })
+      this.#store.record(id, { events: [{ type: 'visit.finished', visit, output, usage, agent, commit: changed, files: files.length > 0 ? files : undefined, testChanges, decides: stage.perIssue }] })
       if (aside) rmSync(worktree, { recursive: true, force: true })
     }
     return undefined
@@ -1189,6 +1264,108 @@ export class TaskRunner {
     this.#store.record(id, { events: [end] })
     clear()
     return undefined
+  }
+
+  /** Whether the checks pass on the code that the task started from. Gives the reason when they don't, because then nobody could tell what a change broke. */
+  async #checkBefore(task: Task, factory: Factory, visit: string, taskDir: string, signal: AbortSignal): Promise<string | undefined> {
+    const { id, repo, baseCommit = 'HEAD' } = task
+    const { setup, checks, ...repository } = repositoryIn(factory, repo) ?? { owner: '', name: '' }
+    if (!checks?.length) return `${repo} has no checks in factory.yaml, so nothing can show that the change keeps the behavior. Add them under x-kiln.checks`
+    if (this.#opts.adapter === 'mock' && !this.#opts.commandsHere) return undefined
+    const runId = createRunId()
+    const folder = path.join(taskDir, 'copies', `before.${runId}`)
+    try {
+      await this.#repositories.createCopy(repo, folder, baseCommit, signal)
+      if (this.#closed) return undefined
+      const results = await runChecks({
+        runId, visit, setup, checks, folder, taskDir, signal,
+        adapter: this.#opts.adapter ?? 'claude-code',
+        sandbox: this.#opts.adapter === 'mock' ? undefined : sandboxFor(repository, this.#opts.sandbox),
+        command: this.#opts.command,
+        onCheck: (check) => { if (!this.#closed) this.#store.setCurrentCheck(id, { visit, ...check }) },
+      })
+      if (this.#closed) return undefined
+      if (results === 'cancelled') return 'cancelled'
+      const failed = results.filter(({ exitCode }) => exitCode !== 0)
+      if (failed.length > 0) return `The checks already fail without any change, so nothing could show that a change keeps the behavior: ${failed.map(({ command }) => command).join(', ')}. Get them to pass on the main branch first`
+      this.#store.record(id, { events: [{ type: 'behavior.checked', results }] })
+      return undefined
+    } catch (err) {
+      if (signal.aborted) return 'cancelled'
+      return `The checks couldn't be run before the change: ${err instanceof Error ? err.message : String(err)}`
+    } finally {
+      if (!this.#closed) {
+        this.#store.setCurrentCheck(id, undefined)
+        rmSync(folder, { recursive: true, force: true })
+      }
+    }
+  }
+
+  /** Runs the repository's checks on a dependency update and, when some fail, on the code without it. All of it in the sandbox,
+   * because installing the new version can run its scripts. */
+  async #testUpdate(task: Task, factory: Factory, pull: ReviewedPull, taskDir: string, signal: AbortSignal, startsOver = false): Promise<'cancelled' | undefined> {
+    const { id, repo } = task
+    const { setup, checks, ...repository } = repositoryIn(factory, repo) ?? { owner: '', name: '' }
+    if (!checks?.length) throw new Error(`${repo} has no checks in factory.yaml, so there is nothing to test the update with`)
+    if (this.#opts.adapter === 'mock' && !this.#opts.commandsHere) throw new Error("the mock agent has no sandbox, and a repository's checks never run outside one")
+    const history = sinceAsked(this.#store.history(id))
+    // Trying again starts over.
+    const last = history.findLast(({ type }) => type === 'update.testing' || type === 'retried')
+    const resumed = !startsOver && last?.type === 'update.testing' ? last : undefined
+    let started = resumed
+    if (!started) {
+      const commit = lastCommit(history, task)!
+      const codes = await this.#repositories.withAndWithout(repo, pull, commit, signal)
+      if (this.#closed) return undefined
+      const event = { type: 'update.testing', runId: createRunId(), commit, ...codes } as const
+      this.#store.record(id, { events: [event] })
+      started = { ...event, taskId: id, at: '', position: 0 }
+    }
+    const { runId, commit, main, tested, hasConflicts } = started
+    const folders = { with: path.join(taskDir, 'copies', `update.${runId}`), without: path.join(taskDir, 'copies', `update.${runId}-without`) }
+    const clear = () => Object.values(folders).forEach((each) => rmSync(each, { recursive: true, force: true }))
+    const run = async (update: 'with' | 'without', code: string, these: string[]) => {
+      await this.#repositories.createCopy(repo, folders[update], code, signal)
+      if (this.#closed) return 'cancelled'
+      return runChecks({
+        runId,
+        visit: 'update',
+        setup,
+        checks: these,
+        folder: folders[update],
+        taskDir: path.join(taskDir, `${update}-update`),
+        adapter: this.#opts.adapter ?? 'claude-code',
+        sandbox: this.#opts.adapter === 'mock' ? undefined : sandboxFor(repository, this.#opts.sandbox),
+        command: this.#opts.command,
+        signal,
+        onCheck: (check) => {
+          if (!this.#closed) this.#store.setCurrentCheck(id, { visit: 'update', ...check, update })
+        },
+      })
+    }
+    try {
+      const withUpdate = await run('with', tested, checks)
+      if (this.#closed) return undefined
+      // A check can need what an earlier one made, such as a build. What comes after the last failure says nothing new.
+      const failed = withUpdate === 'cancelled' ? -1 : withUpdate.findLastIndex(({ exitCode }) => exitCode !== 0)
+      const without = withUpdate !== 'cancelled' && failed !== -1 ? await run('without', main, withUpdate[failed]!.isSetup ? [] : checks.slice(0, failed + 1)) : undefined
+      if (this.#closed) return undefined
+      clear()
+      if (withUpdate === 'cancelled' || without === 'cancelled') return 'cancelled'
+      this.#store.record(id, { events: [{ type: 'update.tested', test: { commit, main, hasConflicts, withUpdate, without } }] })
+      return undefined
+    } catch (err) {
+      if (this.#closed) return undefined
+      clear()
+      if (signal.aborted) return 'cancelled'
+      // They were cut off while Kiln was away. Nothing is lost by starting over.
+      if (resumed) return this.#testUpdate(task, factory, pull, taskDir, signal, true)
+      // The sandbox may be the reason, so look before the next task starts.
+      if (this.#opts.adapter !== 'mock') this.#setup = undefined
+      throw err
+    } finally {
+      if (!this.#closed) this.#store.setCurrentCheck(id, undefined)
+    }
   }
 
   /** Runs the tests on the old code, now that they pass on the new one. Not being able to is no reason to stop the task. */
@@ -1356,6 +1533,31 @@ function asksForAnotherLook(history: HistoryEntry[]): boolean {
   const last = history.findLast((entry) => entry.type === 'approval.answered' || entry.type === 'visit.started' || entry.type === 'review.asked')
   return last?.type === 'approval.answered' && last.answer === 'revise'
 }
+
+/** Everyone can read it once it is pushed, and the title of a vulnerability report can say how to attack. */
+function commitMessage({ displayName, name }: WorkStage, { title }: Task, history: HistoryEntry[]): string {
+  return history.some(({ type }) => type === 'vulnerability.looked') ? (displayName ?? name) : `${displayName ?? name}: ${title}`
+}
+
+/** What Kiln found on GitHub for this visit, or for an earlier try at the same. */
+function lookedAt(history: HistoryEntry[], visit: string) {
+  const found = history.findLast((entry) => entry.type === 'vulnerability.looked' && entry.visit === visit)
+  return found?.type === 'vulnerability.looked' ? found : undefined
+}
+
+/** What the stages that ran left as their verdict on the update. The last one counts. */
+function verdictOf(workflow: Group, history: HistoryEntry[]): UpdateVerdict | undefined {
+  const outputs = new Map(workStages(workflow).flatMap(({ name, verdict }) => (verdict === undefined ? [] : [[name, verdict] as const])))
+  return sinceAsked(history)
+    .flatMap((entry) => {
+      const name = entry.type === 'visit.finished' ? outputs.get(placeOf(entry.visit).split('/').at(-1)!) : undefined
+      // Checked when the visit ended.
+      return entry.type === 'visit.finished' && name !== undefined ? [readVerdict(entry.output[name]) as UpdateVerdict] : []
+    })
+    .at(-1)
+}
+
+const workStages = ({ stages }: Group): WorkStage[] => stages.flatMap((stage) => (stage.kind === 'work' ? [stage] : stage.kind === 'group' ? workStages(stage.group) : []))
 
 /** Says that a worktree is set up. Kept outside of it, where no agent can reach it. */
 const setUpFile = (taskDir: string, worktree: string) => path.join(taskDir, 'setup', path.relative(taskDir, worktree).replaceAll(path.sep, '.'))

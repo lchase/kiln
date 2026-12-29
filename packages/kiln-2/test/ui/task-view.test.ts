@@ -122,6 +122,23 @@ describe('pathOf', () => {
     expect(ahead('check#1', 'delivery#1/build#1')).toEqual(['Review', 'Proof?', 'Finish'])
   })
 
+  it('has a step for each choice of the foreman, and says what it chose', () => {
+    const stages: StageSummary[] = [{ name: 'delivery', worker: 'lead', approvals: [], next: ['end'], stages: [
+      { name: 'build', worker: 'builder', approvals: [], next: ['proof', 'end'] }, { name: 'proof', worker: 'builder', approvals: [], next: ['end'] },
+    ] }]
+    const chose = (to: string) => entry({ type: 'visit.finished', visit: 'delivery#1/foreman#2', output: { next_stage: { to, reason: 'It fits.' } } })
+    const history = [entry({ type: 'visit.started', visit: 'delivery#1/build#1' }), entry({ type: 'visit.finished', visit: 'delivery#1/build#1', output: {} }), entry({ type: 'visit.started', visit: 'delivery#1/foreman#2' })]
+    const steps = pathOf({ stages, history, task: { state: 'running' } as Task }, NOW)
+    expect(steps.map(({ name, state }) => `${name}: ${state}`)).toEqual(['Build: done', 'Choose what comes next: now', 'Proof: later'])
+    expect(steps[1]?.detail).toContain('lead')
+    expect(visitLabel('delivery#1/foreman#2')).toBe('delivery / foreman')
+    expect(workerOf(stages, 'delivery#1/foreman#2')).toBe('lead')
+    expect(workerOf(stages, 'foreman#1')).toBe('foreman')
+    expect(describeEntry(chose('proof'))).toEqual({ who: 'delivery / foreman', text: 'Chose Proof as the next stage. It fits.' })
+    expect(describeEntry(chose('end'))?.text).toBe('Chose to end this part of the work. It fits.')
+    expect(describeEntry(chose('none'))?.text).toBe('Chose none of the ways on. It fits.')
+  })
+
   it('says what each round was for, what it changed and what came of it', () => {
     const checked = (commit: string, ...failed: string[]) =>
       entry({ type: 'pull_request.checked', commit, checks: [{ name: 'build', result: 'passed' }, ...failed.map((name) => ({ name, result: 'failed' as const }))] })

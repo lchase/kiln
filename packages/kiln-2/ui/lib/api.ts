@@ -51,6 +51,7 @@ export const acceptTicket = (id: number, ticket: { visit: string; note: string }
 export const fileUrl = (task: number, visit: string, name: string) => `/api/files?${new URLSearchParams({ task: String(task), visit, name })}`
 export const retryTask = (id: number, how: { position: number; note: string; rounds?: number }) => post(`tasks/${id}/retry`, how)
 export const cancelTask = (id: number) => post(`tasks/${id}/cancel`, {})
+export const putAside = (id: number) => post(`tasks/${id}/put-aside`, {})
 export const takeOver = (id: number) => post(`tasks/${id}/take-over`, {})
 export const answerReady = (id: number, ready: boolean) => post(`tasks/${id}/ready`, { ready })
 export const answerRound = (id: number, answer: { asked: number; answer: 'approve' | 'revise'; note?: string; replies?: { comment: number; reply: string }[] }) => post(`tasks/${id}/round`, answer)

@@ -1,18 +1,22 @@
 import { useId, useState, type ReactNode } from 'react'
-import { CheckIcon, GitPullRequestIcon, InboxIcon, ListTreeIcon, LoaderCircleIcon, PlusIcon, TicketIcon, type LucideIcon } from 'lucide-react'
+import { CheckIcon, Columns3Icon, InboxIcon, ListIcon, ListTreeIcon, LoaderCircleIcon, PlusIcon, type LucideIcon } from 'lucide-react'
 import type { TicketPlanSummary } from '../../src/plan.js'
 import { isFinal, kindKey, type PlanWindow, type SourceStatus, type StageSummary, type TaskState, type TaskSummary } from '../../src/task.js'
 import { PageHeader } from '@/components/page-header'
+import { TaskBoard } from '@/components/task-board'
+import { CurrentCheckLine, IssueLink, PullRequestLink } from '@/components/task-links'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Field, FieldLabel } from '@/components/ui/field'
-import { Progress } from '@/components/ui/progress'
+import { LimitBar, limitTone } from '@/components/limit-bar'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useFactory, useNow } from '@/lib/api'
 import { Link, useQuery } from '@/lib/router'
-import { ACTORS, asksLabel, costLabel, groupTasks, progressLabel, issueLabel, kindLabel, kindOf, limitLabel, pullRequestLabel, currentCheckLabel, stateTone, taskLabel, ticketCount, totals, visitLabel, waitLabel, whenLabel, windowLabel, workerOf } from '@/lib/task-view'
+import { ACTORS, asksLabel, costLabel, groupTasks, progressLabel, kindLabel, kindOf, limitLabel, stateTone, taskLabel, ticketCount, totals, visitLabel, waitLabel, whenLabel, windowLabel, workerOf } from '@/lib/task-view'
+import { useTasksView, type TasksView } from '@/lib/tasks-view-choice'
 import { cn } from '@/lib/utils'
 
 const newTask = (
@@ -28,6 +32,7 @@ const ALL = 'all'
 
 export function TasksPage({ tasks: all, sources, plans: allPlans = [], windows = [] }: { tasks: TaskSummary[]; sources: SourceStatus[]; plans?: TicketPlanSummary[]; windows?: PlanWindow[] }) {
   const [wanted, setWanted] = useQuery('kind')
+  const [view, setView] = useTasksView()
   const kinds = [...new Map(all.map((task) => [kindOf(task).key, kindOf(task).label]))].sort(([, a], [, b]) => a.localeCompare(b))
   const tasks = wanted === undefined ? all : all.filter((task) => kindOf(task).key === wanted)
   const plans = wanted === undefined ? allPlans : allPlans.filter(({ taskIds }) => tasks.some(({ id }) => taskIds.includes(id)))
@@ -38,16 +43,14 @@ export function TasksPage({ tasks: all, sources, plans: allPlans = [], windows =
   const groups = { needsYou, running: others.running.filter(({ id }) => !inPlans.has(id)), finished: others.finished.filter(({ id }) => !inPlans.has(id)) }
   // Only for the worker of each running stage. New tasks run on this version, so older ones may show another worker.
   const stages = useFactory().data?.stages ?? []
+  const showsKind = kinds.length > 1 && wanted === undefined
   return (
     <>
       <PageHeader title="Tasks" actions={newTask}>
-        <Counts tasks={tasks} />
+        <Counts tasks={tasks} plans={plans.filter(({ asks }) => asks).length} />
         <DailyLimits sources={sources} />
         <PlanUse windows={windows} />
       </PageHeader>
-      {plans.length > 0 && <Plans plans={plans} tasks={tasks} />}
-      {(kinds.length > 1 || wanted !== undefined) && <KindFilter kinds={kinds} wanted={wanted} onChange={setWanted} />}
-      {wanted !== undefined && tasks.length === 0 && <p className="text-sm text-muted-foreground">There are no tasks of this kind.</p>}
       {all.length === 0 && allPlans.length === 0 ? (
         <Empty className="border">
           <EmptyHeader>
@@ -56,9 +59,27 @@ export function TasksPage({ tasks: all, sources, plans: allPlans = [], windows =
           </EmptyHeader>
         </Empty>
       ) : (
-        <>
-          {GROUP_ORDER.map((group) => groups[group].length > 0 && <TaskGroup key={group} group={group} tasks={groups[group]} stages={stages} showsKind={kinds.length > 1 && wanted === undefined} />)}
-        </>
+        <Tabs value={view} onValueChange={(next) => setView(next as TasksView)} className="gap-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            {(kinds.length > 1 || wanted !== undefined) && <KindFilter kinds={kinds} wanted={wanted} onChange={setWanted} />}
+            <TabsList aria-label="View" className="sm:ml-auto">
+              <TabsTrigger value="list">
+                <ListIcon aria-hidden /> List
+              </TabsTrigger>
+              <TabsTrigger value="board">
+                <Columns3Icon aria-hidden /> Board
+              </TabsTrigger>
+            </TabsList>
+          </div>
+          {wanted !== undefined && tasks.length === 0 && <p className="text-sm text-muted-foreground">There are no tasks of this kind.</p>}
+          <TabsContent value="list" className="flex min-w-0 flex-col gap-6">
+            {plans.length > 0 && <Plans plans={plans} tasks={tasks} />}
+            {GROUP_ORDER.map((group) => groups[group].length > 0 && <TaskGroup key={group} group={group} tasks={groups[group]} stages={stages} showsKind={showsKind} />)}
+          </TabsContent>
+          <TabsContent value="board" className="min-w-0">
+            <TaskBoard tasks={tasks} plans={plans} all={{ tasks: all, plans: allPlans }} stages={stages} showsKind={showsKind} />
+          </TabsContent>
+        </Tabs>
       )}
     </>
   )
@@ -88,9 +109,10 @@ function KindFilter({ kinds, wanted, onChange }: { kinds: [string, string][]; wa
   )
 }
 
-/** How many tasks need you, run and wait to run, and what they cost. Zeros are left out. */
-export function Counts({ tasks }: { tasks: TaskSummary[] }) {
-  const { running, queued, blocked, waiting, usage } = totals(tasks)
+/** How many tasks need you, run and wait to run, and what they cost. Zeros are left out. `plans` need you too, as in the Inbox. */
+export function Counts({ tasks, plans = 0 }: { tasks: TaskSummary[]; plans?: number }) {
+  const { running, queued, blocked, usage, ...counted } = totals(tasks)
+  const waiting = counted.waiting + plans
   const hasCost = usage.usd === undefined ? usage.tokens > 0 : usage.usd > 0
   return (
     <>
@@ -110,6 +132,7 @@ function DailyLimits({ sources }: { sources: SourceStatus[] }) {
     const title = kindLabel(source)
     const { name, automation, pausedAt, addedToday, newTasksPerDay, nextAt } = source
     const key = kindKey(name, automation?.name)
+    const used = addedToday / newTasksPerDay
     if (pausedAt) {
       return (
         <Link key={key} href="/automations" className="hover:underline">
@@ -118,40 +141,26 @@ function DailyLimits({ sources }: { sources: SourceStatus[] }) {
       )
     }
     return (
-      <Link key={key} href="/automations" title={limitLabel(source, now)} className={cn('inline-flex flex-wrap items-center gap-x-2 gap-y-1 hover:underline', nextAt && 'text-changes')}>
+      <Link key={key} href="/automations" title={limitLabel(source, now)} className={cn('inline-flex flex-wrap items-center gap-x-2 gap-y-1 hover:underline', limitTone(used) === 'nearlyUsed' && 'text-destructive')}>
         <span className="tabular-nums">
           {addedToday} of {newTasksPerDay} new from {title} in 24h
         </span>
-        <Progress
-          value={Math.min(100, (addedToday / newTasksPerDay) * 100)}
-          aria-label={`Daily limit of ${title}`}
-          className={cn('h-1 w-16 bg-muted [&>[data-slot=progress-indicator]]:bg-muted-foreground', nextAt && '[&>[data-slot=progress-indicator]]:bg-changes')}
-        />
+        <LimitBar used={used} label={`Daily limit of ${title}`} className="w-16" />
         {nextAt && <span>{limitLabel(source, now)}</span>}
       </Link>
     )
   })
 }
 
-/** From here on, a limit of your Claude plan stands out. */
-const NEARLY_USED = 0.9
-
 /** How full the limits of your Claude plan are. Nothing with an API key. */
 function PlanUse({ windows }: { windows: PlanWindow[] }) {
   const now = useNow(60_000)
-  return windows.map((window) => {
-    const isNearlyUsed = window.used >= NEARLY_USED
-    return (
-      <span key={window.limit} className={cn('inline-flex flex-wrap items-center gap-x-2 gap-y-1', isNearlyUsed && 'text-changes')}>
-        <span className="tabular-nums">{windowLabel(window, now)}</span>
-        <Progress
-          value={Math.min(100, window.used * 100)}
-          aria-label={`Claude's ${window.limit} limit`}
-          className={cn('h-1 w-16 bg-muted [&>[data-slot=progress-indicator]]:bg-muted-foreground', isNearlyUsed && '[&>[data-slot=progress-indicator]]:bg-changes')}
-        />
-      </span>
-    )
-  })
+  return windows.map((window) => (
+    <span key={window.limit} className={cn('inline-flex flex-wrap items-center gap-x-2 gap-y-1', limitTone(window.used) === 'nearlyUsed' && 'text-destructive')}>
+      <span className="tabular-nums">{windowLabel(window, now)}</span>
+      <LimitBar used={window.used} label={`Claude's ${window.limit} limit`} className="w-16" />
+    </span>
+  ))
 }
 
 /** How many finished tasks show at first. */
@@ -342,7 +351,6 @@ function TaskGroup({ group, tasks, stages, showsKind }: { group: Group; tasks: T
 
 /** The title, and under it the repository, the kind of work, the issue and a state that the group's heading doesn't already say. */
 function TaskName({ task, quiet, showsKind }: { task: TaskSummary; quiet: TaskState; showsKind: boolean }) {
-  const issue = issueLabel(task)
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <Link href={`/tasks/${task.id}`} className="font-semibold wrap-anywhere hover:underline">
@@ -352,29 +360,9 @@ function TaskName({ task, quiet, showsKind }: { task: TaskSummary; quiet: TaskSt
         {task.state !== quiet && <Badge variant={stateTone(task.state)}>{taskLabel(task)}</Badge>}
         <span className="wrap-anywhere">{task.repo}</span>
         {showsKind && <span className="wrap-anywhere">{kindOf(task).label}</span>}
-        {issue &&
-          (task.url ? (
-            <a href={task.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 wrap-anywhere hover:underline">
-              <TicketIcon aria-hidden className="size-3.5" />
-              {issue}
-            </a>
-          ) : (
-            <span className="inline-flex items-center gap-1 wrap-anywhere">
-              <TicketIcon aria-hidden className="size-3.5" />
-              {issue}
-            </span>
-          ))}
+        <IssueLink task={task} />
       </div>
     </div>
-  )
-}
-
-function PullRequestLink({ url }: { url: string }) {
-  return (
-    <a href={url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline underline-offset-4">
-      <GitPullRequestIcon aria-hidden className="size-4 shrink-0" />
-      {pullRequestLabel(url)}
-    </a>
   )
 }
 
@@ -401,7 +389,7 @@ function stageOf(task: TaskSummary, now: Date): ReactNode | undefined {
       {visitLabel(task.visit)}
       {currentCheck && (
         <span className="line-clamp-2 text-xs text-muted-foreground">
-          {currentCheckLabel(currentCheck)}: <code className="font-mono">{currentCheck.command}</code>, {waitLabel(now.getTime() - Date.parse(currentCheck.startedAt))}
+          <CurrentCheckLine check={currentCheck} now={now} />
         </span>
       )}
     </span>

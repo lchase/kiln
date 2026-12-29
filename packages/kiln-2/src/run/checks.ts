@@ -52,7 +52,7 @@ export async function runChecks(opts: ChecksOptions): Promise<CheckResult[] | 'c
     return { command: name, exitCode, output: endOf(stdout) }
   }
   const prepared = setup && read(SETUP, setup.join('; '))
-  if (prepared && prepared.exitCode !== 0) return [prepared]
+  if (prepared && prepared.exitCode !== 0) return [{ ...prepared, isSetup: true }]
 
   const last = events.at(-1)
   if (last?.t !== 'run.finished') throw new Error('The checks ended before they were finished')

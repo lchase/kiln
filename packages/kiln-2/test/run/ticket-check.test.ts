@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { asksOf, readyPrompt, uncheckedIn, type FolderFile } from '../../src/plan.js'
 import { approvePlan } from '../../src/run/plans.js'
 import { addTicketFolder } from '../../src/sources/folder.js'
-import { copyRunnableDelivery } from '../factory/helpers.js'
+import { copyExample } from '../factory/helpers.js'
 import { FAKE_YAK, REPO, setup, until } from './setup.js'
 
 const file = (name: string, text: string): FolderFile => ({ name, text })
@@ -17,7 +17,7 @@ describe('checking the tickets of a plan', () => {
     k.runner.close()
     k.store.close()
   })
-  const start = (answers: Record<string, unknown[]>, options = {}, root = copyRunnableDelivery().root) => {
+  const start = (answers: Record<string, unknown[]>, options = {}, root = copyExample('delivery').root) => {
     k = setup(answers, options, root)
     const { plan } = addTicketFolder(REPO, { name: 'export', files: FILES }, k.store)
     return plan
@@ -38,7 +38,7 @@ describe('checking the tickets of a plan', () => {
   })
 
   it('has an answer corrected that is not true', async () => {
-    k = setup({ check_ticket: [answer([], 'It is fast'), answer([], 'Save a CSV')] }, {}, copyRunnableDelivery().root)
+    k = setup({ check_ticket: [answer([], 'It is fast'), answer([], 'Save a CSV')] }, {}, copyExample('delivery').root)
     k.runner.checkTickets(addTicketFolder(REPO, { name: 'export', files: FILES.slice(0, 1) }, k.store).plan)
     await k.runner.idle()
     // The mock agent starts with its first answer in every run, so it never gets better. Asked the very same again, yak repeats its answer for free.

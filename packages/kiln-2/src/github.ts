@@ -44,6 +44,9 @@ interface Question {
 export const withoutTokens = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
   Object.fromEntries(Object.entries(env).filter(([name]) => !TOKEN_NAMES.includes(name)))
 
+/** What GitHub ends the names of bots with. No person can have such a name. */
+export const BOT = '[bot]'
+
 /** Kiln's own access to GitHub. Agents never get it. */
 export class GitHubApi {
   readonly web: string

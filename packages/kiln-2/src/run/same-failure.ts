@@ -21,7 +21,8 @@ export function failureId(output: unknown, field: string[]): string | undefined 
   return JSON.stringify(output, (_, value: unknown) => (typeof value === 'string' ? withoutVolatile(value) : value))
 }
 
-const withoutVolatile = (text: string) => VOLATILE.reduce((rest, pattern) => rest.replace(pattern, '…'), text).replace(/\s+/g, ' ').trim()
+/** On one line, without what changes on every run. */
+export const withoutVolatile = (text: string) => VOLATILE.reduce((rest, pattern) => rest.replace(pattern, '…'), text).replace(/\s+/g, ' ').trim()
 
 function hasText(value: unknown, except: string[] | undefined): boolean {
   if (except?.length === 0) return false

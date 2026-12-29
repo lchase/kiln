@@ -308,6 +308,15 @@ export function turnOf(task: Task, history: HistoryEntry[]): Turn | undefined {
   return next?.who ? { who: next.who, why: next.text } : { who: 'you', why: 'It is approved and its checks have passed, so you can merge it', canMerge: true }
 }
 
+/** A dependency update that needs nothing but your merge. The Inbox has all of them as one entry. */
+export const isSafeUpdate = ({ verdict }: Pick<TaskSummary, 'verdict'>): boolean => verdict?.verdict === 'safe'
+
+/** How many entries the Inbox has for these tasks. */
+export const inboxCount = (tasks: TaskSummary[]): number => {
+  const waiting = tasks.filter(isForYou)
+  return waiting.filter((task) => !isSafeUpdate(task)).length + (waiting.some(isSafeUpdate) ? 1 : 0)
+}
+
 /** Whether the task needs you now: for an answer, for help, for a reviewer, or to merge its pull request. */
 export const isForYou = ({ state, turn }: Pick<TaskSummary, 'state' | 'turn'>): boolean => needsYou(state) || turn?.canMerge === true || turn?.hasReturned === true
 

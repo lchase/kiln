@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { formatProblem } from '../../src/factory/problem.js'
 import { readFactory } from '../../src/factory/read.js'
+import type { FindImport } from '../../src/factory/skills.js'
 import type { Factory } from '../../src/factory/types.js'
 
 export const EXAMPLES = path.join(import.meta.dirname, '..', '..', 'examples')
@@ -29,17 +30,11 @@ export function copyExample(name: 'simple' | 'delivery' | 'ticket-to-pr') {
       const result = readFactory(root)
       return result.ok ? [] : result.problems.map(formatProblem)
     },
-    load(): Factory {
-      const result = readFactory(root)
+    /** `find` gives the skills that the example imports. */
+    load(find?: FindImport): Factory {
+      const result = readFactory(root, find)
       if (!result.ok) throw new Error(result.problems.map(formatProblem).join('\n'))
       return result.factory
     },
   }
-}
-
-/** The delivery example without the one thing Kiln can't do yet: routes that the foreman decides. */
-export function copyRunnableDelivery() {
-  const factory = copyExample('delivery')
-  factory.replace('factory.yaml', '            - stage: end\n              when: Nothing changes for users, so there is nothing to show.\n', '')
-  return factory
 }

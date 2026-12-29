@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { PauseIcon, PlayIcon } from 'lucide-react'
 import { kindKey, nameLabel, PROGRESS, type SkippedItem, type SourceStatus, type StatusUpdatesInfo } from '../../src/task.js'
+import { LimitBar } from '@/components/limit-bar'
 import { Loading } from '@/components/loading'
 import { PageHeader } from '@/components/page-header'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -8,15 +9,13 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
-import { Progress } from '@/components/ui/progress'
 import { pauseKind, useNow, type Loaded } from '@/lib/api'
 import { Link } from '@/lib/router'
-import { hasProblem, itemsLabel, kindHref, kindLabel, limitLabel, listLabel, whenLabel } from '@/lib/task-view'
+import { hasProblem, itemsLabel, kindHref, kindLabel, limitLabel, listLabel, readsPulls, whenLabel } from '@/lib/task-view'
 
 export function AutomationsPage({ data, error }: Loaded<{ sources: SourceStatus[] }>) {
   // What is sent back is the same for all kinds of work from one source.
-  // Nothing is ever sent back about a review request but the review.
-  const sending = data?.sources.filter(({ name }, index, all) => name !== 'review' && all.findIndex((other) => other.name === name) === index) ?? []
+  const sending = data?.sources.filter(({ name }, index, all) => !readsPulls(name) && all.findIndex((other) => other.name === name) === index) ?? []
   return (
     <>
       <PageHeader title="Automations">The work that Kiln finds by itself. It looks about once a minute.</PageHeader>
@@ -32,7 +31,7 @@ export function AutomationsPage({ data, error }: Loaded<{ sources: SourceStatus[
           <EmptyHeader>
             <EmptyTitle>Kiln doesn't look for work yet</EmptyTitle>
             <EmptyDescription>
-              To take in GitHub issues with a label of yours, or pull requests that ask for your review, add an automation to your factory, as FACTORY.md shows. For issues you can also add this to config.json in the
+              To take in GitHub issues with a label of yours, pull requests that ask for your review, or dependency updates, add an automation to your factory, as FACTORY.md shows. For issues you can also add this to config.json in the
               Kiln home folder, then restart Kiln:
               <code className="mt-2 block font-mono">{'"sources": { "github": { "label": "your-label" } }'}</code>
             </EmptyDescription>
@@ -65,7 +64,7 @@ function KindCard({ source }: { source: SourceStatus }) {
           <Status source={source} />
         </CardTitle>
         <CardDescription>
-          {ready}.{automation && ` Tasks begin at ${automation.stage ? `“${nameLabel(automation.stage)}”` : 'the first stage'}.`}
+          {ready}.{source.name === 'update' ? ` Kiln runs the repository's checks on each${automation?.stage ? `, and then has an agent judge it at “${nameLabel(automation.stage)}”` : ''}.` : automation && ` Tasks begin at ${automation.stage ? `“${nameLabel(automation.stage)}”` : 'the first stage'}.`}
         </CardDescription>
         {!isOff && (
           <CardAction>
@@ -104,14 +103,10 @@ function KindCard({ source }: { source: SourceStatus }) {
               <span className="tabular-nums">
                 {addedToday} of {newTasksPerDay} in 24 hours
               </span>
-              <Progress
-                value={Math.min(100, (addedToday / newTasksPerDay) * 100)}
-                aria-label={`Daily limit of ${kindLabel(source)}`}
-                className="h-1 max-w-40 flex-1 bg-muted [&>[data-slot=progress-indicator]]:bg-muted-foreground"
-              />
+              <LimitBar used={addedToday / newTasksPerDay} label={`Daily limit of ${kindLabel(source)}`} className="max-w-40 flex-1" />
             </div>
             {nextAt && !pausedAt && (
-              <p className="text-changes">
+              <p className="text-destructive">
                 {limitLabel(source, now)} To allow more, change newTasksPerDay in {automation ? `automations/${automation.name}/automation.md` : 'config.json'}.
               </p>
             )}
@@ -135,7 +130,7 @@ function Skipped({ items }: { items: SkippedItem[] }) {
     <section className="flex flex-col gap-2">
       <h3 className="font-semibold">Skipped</h3>
       <ul className="flex flex-col gap-3">
-        {items.map(({ key, title, url, reason }) => (
+        {items.map(({ key, title, url, reason, taskId }) => (
           <li key={key} className="flex flex-col wrap-anywhere">
             <span>
               {url ? (
@@ -147,7 +142,17 @@ function Skipped({ items }: { items: SkippedItem[] }) {
               )}{' '}
               <span className="text-xs text-muted-foreground">{key}</span>
             </span>
-            <span className="text-muted-foreground">{reason}.</span>
+            <span className="text-muted-foreground">
+              {reason}.
+              {taskId !== undefined && (
+                <>
+                  {' '}
+                  <Link href={`/tasks/${taskId}`} className="underline underline-offset-4">
+                    See that task
+                  </Link>
+                </>
+              )}
+            </span>
           </li>
         ))}
       </ul>

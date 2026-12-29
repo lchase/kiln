@@ -49,6 +49,11 @@
 /* shadcn/ui components use `dark:` for small adjustments. theme.ts sets the class from the theme's color-scheme. */
 @custom-variant dark (&:is(.dark *));
 
+/* Behind a card's status on the board: a little of a meaning color on the page's own, such as bg-tint-human. */
+@utility bg-tint-* {
+  background-color: color-mix(in srgb, --value(--color-*) var(--tint), var(--background));
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

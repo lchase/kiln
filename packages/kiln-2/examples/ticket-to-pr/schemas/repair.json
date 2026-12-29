@@ -1,0 +1,24 @@
+{
+  "type": "object",
+  "required": ["kind", "summary", "files", "updates", "tried"],
+  "additionalProperties": false,
+  "properties": {
+    "kind": { "description": "\"package\" when you only updated packages. \"code\" when you changed any of the repository's own code.", "enum": ["package", "code"] },
+    "summary": { "description": "What you changed, and why that fixes it.", "type": "string", "minLength": 1 },
+    "files": { "description": "Every file that you changed.", "type": "array", "items": { "type": "string" } },
+    "updates": {
+      "description": "Each package that you updated for the fix.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "installed"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "installed": { "description": "Every version that is installed now.", "type": "array", "items": { "type": "string", "minLength": 1 } }
+        }
+      }
+    },
+    "tried": { "description": "Each smaller update that you tried first, and why it wasn't enough. Empty when the smallest one worked.", "type": "array", "items": { "type": "string", "minLength": 1 } }
+  }
+}

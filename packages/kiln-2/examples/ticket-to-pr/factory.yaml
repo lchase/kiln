@@ -1,4 +1,4 @@
-# From a ticket to a draft pull request, with skills: is the ticket ready, build, review, proof, and your approval.
+# From a ticket to a draft pull request, with skills: is the ticket ready, build the backend and the frontend, review, proof, and your approval.
 # A bug is reproduced first. An investigation ends with a report instead.
 schemaVersion: "0.2.0"
 name: Ticket to pull request
@@ -95,17 +95,295 @@ blueprint:
           when: You posted it, or decided not to.
           x-kiln: { otherwise: true, pullRequest: false, outcome: Reviewed }
 
+    # Only for automations/updates, which starts here once Kiln has run the repository's checks on the update.
+    dependency_update:
+      displayName: Judge a dependency update
+      worker: reviewer
+      prompt: { file: stages/dependency-update.md }
+      x-kiln:
+        skills: []
+        maxQuestions: 0
+        artifacts: { verdict: { schema: schemas/verdict.json } }
+        # Kiln compares it with what the checks said, and shows it in your Inbox.
+        verdict: verdict
+      to:
+        - stage: end
+          when: The verdict is there.
+          x-kiln: { otherwise: true, pullRequest: false }
+
+    # Only for automations/vulnerabilities, which starts here. Kiln looks up the installed versions and the open pull requests of bots itself.
+    vulnerability:
+      displayName: Is it affected
+      worker: investigator
+      prompt: { file: stages/vulnerability.md }
+      x-kiln:
+        skills: []
+        runChecks: false
+        artifacts: { assessment: { schema: schemas/assessment.json } }
+        vulnerability: assessment
+      to:
+        - stage: second_look
+          when: The repository isn't affected.
+          x-kiln: { if: assessment.affected == false }
+        - stage: second_look
+          when: A bot's pull request fixes it already.
+          x-kiln: { if: assessment.fixedBy > 0 }
+        - stage: fix_vulnerability
+          when: Anything else.
+          x-kiln: { otherwise: true }
+
+    # Another agent checks an answer that would end the task without a fix. Then you do.
+    second_look:
+      worker: reviewer
+      prompt: { file: stages/second-look.md }
+      x-kiln:
+        skills: []
+        runChecks: false
+        artifacts: { assessment: { schema: schemas/assessment.json } }
+        vulnerability: assessment
+      gates:
+        agreed:
+          prompt: Do you agree with this answer?
+          outputs: Approve, or say what to look at again.
+      to:
+        - stage: vulnerability
+          when: You want it to look again.
+          x-kiln: { if: agreed.answer == 'revise', maxVisits: 5 }
+        - stage: end
+          when: You agree that the repository isn't affected.
+          x-kiln: { if: assessment.affected == false, pullRequest: false, outcome: Not affected }
+        - stage: end
+          when: You agree that a bot's pull request fixes it already.
+          x-kiln: { if: assessment.fixedBy > 0, pullRequest: false, outcome: Fixed by another pull request }
+        - stage: fix_vulnerability
+          when: The second look found that it is affected after all.
+          x-kiln: { otherwise: true }
+
+    fix_vulnerability:
+      displayName: Fix the vulnerability
+      worker: delivery-lead
+      start: { to: fix }
+      stages:
+        fix:
+          worker: builder
+          prompt: { file: stages/fix-vulnerability.md }
+          x-kiln:
+            skills: [tdd]
+            artifacts: { repair: { schema: schemas/repair.json } }
+            checks:
+              - { changed: repair.files }
+              - { installed: repair.updates.name, versions: repair.updates.installed }
+          to:
+            - stage: recheck
+              when: Only packages were updated, so a new test isn't needed.
+              x-kiln: { if: repair.kind == 'package' }
+            - stage: fix
+              when: The new tests also pass without the fix. Add one that fails without it.
+              x-kiln: { if: newTests.result == 'unproven', maxVisits: 3 }
+            - stage: fix
+              when: There is no new test. Add one that fails without the fix.
+              x-kiln: { if: newTests.result == 'none', maxVisits: 3 }
+            - stage: recheck
+              when: Anything else.
+              x-kiln: { otherwise: true }
+        # Asks the first question again, about the code as it is now.
+        recheck:
+          displayName: Is it fixed
+          worker: reviewer
+          prompt: { file: stages/recheck-vulnerability.md }
+          x-kiln:
+            skills: []
+            artifacts:
+              assessment: { schema: schemas/assessment.json }
+              recheck: { schema: schemas/recheck.json }
+            vulnerability: assessment
+            checks:
+              - { exists: recheck.findings.file, line: recheck.findings.line }
+          to:
+            - stage: fix
+              when: The repository is still affected.
+              x-kiln: { if: assessment.affected == true, maxVisits: 3 }
+            - stage: fix
+              when: The fix has a problem.
+              x-kiln: { if: recheck.verdict == 'changes', maxVisits: 3 }
+            - stage: end
+              when: Anything else.
+              x-kiln: { otherwise: true }
+      to: announce
+
+    announce:
+      displayName: Pull request without the attack
+      worker: lead
+      prompt: { file: stages/announce.md }
+      x-kiln:
+        skills: []
+        artifacts: { announcement: { schema: schemas/announcement.json } }
+        # The pull request shows this, and nothing else that agents or the report say.
+        publishes: announcement
+      gates:
+        publish:
+          prompt: Should this become a pull request?
+          outputs: Approve, or say what to change. Everyone who can see the repository can read it.
+          x-kiln: { review: { findings: [recheck.findings] } }
+      to:
+        - stage: fix_vulnerability
+          when: You asked for changes.
+          x-kiln: { if: publish.answer == 'revise', maxVisits: 5 }
+        - stage: end
+          when: You approved it.
+          x-kiln: { otherwise: true }
+
+    # Only for automations/sonar, which starts here with one issue, or with several that name the same rule.
+    code_smells:
+      displayName: Worth a change
+      worker: investigator
+      prompt: { file: stages/code-smells.md }
+      x-kiln:
+        skills: []
+        runChecks: false
+        artifacts: { decisions: { schema: schemas/decisions.json } }
+        perIssue: decisions
+      to:
+        - stage: leave
+          when: None of them is worth a change.
+          x-kiln: { if: decisions.any == false }
+        - stage: fix_code_smells
+          when: Anything else.
+          x-kiln: { otherwise: true }
+
+    # Another agent checks the reasons. Then you do.
+    leave:
+      displayName: Leave it as it is
+      worker: reviewer
+      prompt: { file: stages/leave-code-smells.md }
+      x-kiln:
+        skills: []
+        runChecks: false
+        artifacts: { decisions: { schema: schemas/decisions.json } }
+        perIssue: decisions
+      gates:
+        left:
+          prompt: Do you agree with these decisions?
+          outputs: Approve, or say what is worth a change after all.
+      to:
+        - stage: code_smells
+          when: You want it to look again.
+          x-kiln: { if: left.answer == 'revise', maxVisits: 5 }
+        - stage: end
+          when: You agree that nothing here is worth a change.
+          x-kiln: { if: decisions.any == false, pullRequest: false, outcome: Not worth a change }
+        - stage: fix_code_smells
+          when: The second look found something that is worth a change after all.
+          x-kiln: { otherwise: true }
+
+    fix_code_smells:
+      displayName: Small fixes
+      worker: delivery-lead
+      start: { to: tidy }
+      stages:
+        # Kiln runs the repository's checks before and after it, and refuses a change to a test or to what is checked.
+        tidy:
+          displayName: Tidy up
+          worker: builder
+          prompt: { file: stages/tidy.md }
+          x-kiln:
+            skills: []
+            keepsBehavior: true
+            perIssue: decisions
+            artifacts:
+              decisions: { schema: schemas/decisions.json }
+              tidied: { schema: schemas/tidied.json }
+            checks:
+              - { changed: tidied.files }
+          to:
+            - stage: end
+              when: In the end nothing was worth a change.
+              x-kiln: { if: decisions.any == false }
+            - stage: same_behavior
+              when: Anything else.
+              x-kiln: { otherwise: true }
+        same_behavior:
+          displayName: Same behavior
+          worker: reviewer
+          prompt: { file: stages/same-behavior.md }
+          x-kiln:
+            skills: []
+            artifacts: { behavior: { schema: schemas/recheck.json } }
+            checks:
+              - { exists: behavior.findings.file, line: behavior.findings.line }
+          to:
+            - stage: tidy
+              when: Something behaves differently now, or an issue isn't fixed.
+              x-kiln: { if: behavior.verdict == 'changes', maxVisits: 3 }
+            - stage: end
+              when: Anything else.
+              x-kiln: { otherwise: true }
+      to:
+        - stage: leave
+          when: In the end nothing was worth a change.
+          x-kiln: { if: decisions.any == false, maxVisits: 5 }
+        - stage: describe_fixes
+          when: Anything else.
+          x-kiln: { otherwise: true }
+
+    describe_fixes:
+      displayName: Pull request
+      worker: lead
+      prompt: { file: stages/describe-fixes.md }
+      x-kiln: { skills: [] }
+      gates:
+        merge_ready:
+          prompt: Should this become a pull request?
+          outputs: Approve, or say what to change.
+          x-kiln: { review: { findings: [behavior.findings] } }
+      to:
+        - stage: fix_code_smells
+          when: You asked for changes.
+          x-kiln: { if: merge_ready.answer == 'revise', maxVisits: 5 }
+        - stage: end
+          when: You approved it.
+          x-kiln: { otherwise: true }
+
     delivery:
       worker: delivery-lead
-      start: { to: build }
+      # The delivery lead reads the ticket, or your note, and says where to begin. Work that has both parts begins at the backend, which hands it on.
+      start:
+        to:
+          - stage: build_backend
+            when: The main branch was merged into it, and the two have to fit together again.
+            x-kiln: { if: entry.reason == 'main_moved' }
+          - stage: build_frontend
+            when: All that is left to build or fix is what people see on a screen, such as a page, its layout, its text or how it reacts. Nothing behind it has to change first.
+          - stage: build_backend
+            when: Anything else, also when there is something to do on both sides.
+            x-kiln: { otherwise: true }
       stages:
-        # Kiln runs the repository's checks after this one, and sends the work back when they fail.
-        build:
+        # Kiln runs the repository's checks after each of these two, and sends the work back when they fail.
+        build_backend:
+          displayName: Build backend
           worker: builder
-          prompt: { file: stages/build.md }
+          prompt: { file: stages/build-backend.md }
           outputs: The change, with its tests. Say what you changed, how you read the ticket, and every gap you filled yourself.
           x-kiln:
             skill: implement
+            skills: [tdd, codebase-design]
+            artifacts:
+              change: { schema: schemas/backend-change.json }
+              reading: { schema: schemas/reading.json }
+          to:
+            - stage: build_frontend
+              when: Something that people see is still to be built or fixed.
+              x-kiln: { if: change.frontend_left == true }
+            - stage: review
+              when: Anything else.
+              x-kiln: { otherwise: true }
+        build_frontend:
+          displayName: Build frontend
+          worker: frontend-builder
+          prompt: { file: stages/build-frontend.md }
+          outputs: The change, with its tests. Say what you changed, how you read the ticket, and every gap you filled yourself.
+          x-kiln:
+            skill: frontend-design
             skills: [tdd]
             artifacts:
               change: { schema: schemas/change.json }
@@ -121,9 +399,12 @@ blueprint:
             checks:
               - { exists: review.findings.file, line: review.findings.line }
           to:
-            - stage: build
-              when: The review found P0 or P1 problems.
-              x-kiln: { if: review.verdict == 'changes', maxVisits: 3 }
+            - stage: build_backend
+              when: The review found P0 or P1 problems, and not all of them are in the frontend.
+              x-kiln: { if: review.verdict == 'backend', maxVisits: 3 }
+            - stage: build_frontend
+              when: The review found P0 or P1 problems, all in the frontend.
+              x-kiln: { if: review.verdict == 'frontend', maxVisits: 3 }
             - stage: end
               when: Nobody who uses the software could notice the change, so there is nothing to show.
               x-kiln: { if: review.users_notice == false }
@@ -142,9 +423,12 @@ blueprint:
               - { every: ticket.criteria.id, in: proof.entries.criterion }
               - { handedOver: proof.entries.files }
           to:
-            - stage: build
-              when: A criterion isn't met when the software runs.
-              x-kiln: { if: proof.verdict == 'failed', maxVisits: 2 }
+            - stage: build_backend
+              when: A criterion isn't met when the software runs, and the cause isn't only in the frontend.
+              x-kiln: { if: proof.verdict == 'backend', maxVisits: 2 }
+            - stage: build_frontend
+              when: A criterion isn't met when the software runs, because of the frontend.
+              x-kiln: { if: proof.verdict == 'frontend', maxVisits: 2 }
             - stage: end
               when: Anything else.
               x-kiln: { otherwise: true }
@@ -185,13 +469,13 @@ x-kiln:
     worker: lead
     start: { to: fix }
     stages:
-      # Kiln runs the repository's checks after this one too.
+      # Kiln runs the repository's checks after this one too. It is one stage for both sides, because one stage has to answer all comments.
       fix:
         worker: builder
         prompt: { file: stages/fix.md }
         outputs: The fix. Say why each check failed, what you changed, and what you answer to each comment.
         x-kiln:
-          skills: [tdd]
+          skills: [tdd, frontend-design]
           artifacts: { fix: { schema: schemas/fix.json } }
         to:
           - stage: end
@@ -212,7 +496,7 @@ x-kiln:
         to:
           - stage: fix
             when: The review found P0 or P1 problems.
-            x-kiln: { if: review.verdict == 'changes', maxVisits: 3 }
+            x-kiln: { if: review.verdict != 'pass', maxVisits: 3 }
           - stage: end
             when: Anything else.
             x-kiln: { otherwise: true }

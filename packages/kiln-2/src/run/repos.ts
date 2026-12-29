@@ -105,6 +105,23 @@ export class Repositories {
     })
   }
 
+  /** The code that a pull request would leave, and the one without it. It is merged with the newest of the branch that it goes into,
+   * unless they conflict. Then both are as when the pull request was made. */
+  async withAndWithout(repo: string, pull: { number: number; into: string }, commit: string, signal?: AbortSignal): Promise<{ main: string; tested: string; hasConflicts?: true }> {
+    return this.#inTurn(repo, async () => {
+      const copy = this.#copyOf(repo)
+      const git = (...args: string[]) => runGit(copy, args, signal, SAFE_GIT.env)
+      const newest = await this.#newestMain(repo, signal, 60_000)
+      const main = (await git('rev-parse', '--verify', '--quiet', `refs/remotes/origin/${pull.into}^{commit}`).catch(() => signal?.throwIfAborted())) || newest.commit
+      const base = await this.#leftAt(copy, pull, commit, signal)
+      if (base === main) return { main, tested: commit }
+      const { tree, conflicts } = await tryMerge(copy, main, commit)
+      if (conflicts.length > 0) return { main: base, tested: commit, hasConflicts: true }
+      const { name, email } = await (this.#author ??= readAuthor())
+      return { main, tested: await git('-c', `user.name=${name}`, '-c', `user.email=${email}`, 'commit-tree', tree, '-p', main, '-p', commit, '-m', `Merge pull request #${pull.number}`) }
+    })
+  }
+
   /** Where a pull request left the branch that it goes into. */
   async #leftAt(copy: string, { number, into }: { number: number; into: string }, commit: string, signal?: AbortSignal): Promise<string> {
     const git = (...args: string[]) => runGit(copy, args, signal, SAFE_GIT.env)
@@ -192,6 +209,11 @@ export class Repositories {
   /** The files in a worktree that differ from the commit `since`. */
   async changes(repo: string, worktree: string, since: string): Promise<string[]> {
     return changedFiles(this.#copyOf(repo), worktree, since)
+  }
+
+  /** A file as it is in a commit. */
+  async fileAt(repo: string, commit: string, name: string): Promise<string> {
+    return this.#reader(repo)(['cat-file', 'blob', `${commit}:${name}`])
   }
 
   /** The files to hand over that aren't at the top of a worktree. */
