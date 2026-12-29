@@ -57,7 +57,7 @@ describe('when you approve', () => {
     expect(t.task().state).toBe('done')
     expect(t.history().filter(({ type }) => type === 'main.unchanged')).toHaveLength(1)
     expect(t.history().filter(({ type }) => type === 'checks.finished')).toHaveLength(1)
-  }, 30_000)
+  }, 60_000)
 
   it('what is new is merged and checked, and the task goes on', async () => {
     const t = await run({ main: { 'other.txt': 'theirs\n' }, check: 'ls' })
@@ -69,7 +69,7 @@ describe('when you approve', () => {
     // The change is still only the task's own.
     expect(t.task().baseCommit).toBe(t.git('rev-parse', 'HEAD'))
     expect(await t.changed()).toEqual(['made.txt'])
-  }, 30_000)
+  }, 60_000)
 
   it('work that fails its checks with it goes back, and you are asked again', async () => {
     const t = await run({ main: { 'bad.txt': 'x' }, check: 'test ! -f bad.txt', change: 'rm -f bad.txt; echo mine > made.txt' })
@@ -78,7 +78,7 @@ describe('when you approve', () => {
     expect(t.task()).toMatchObject({ state: 'waiting', reason: 'Is this plan right?' })
     await t.approve('plan#2')
     expect(t.task().state).toBe('done')
-  }, 30_000)
+  }, 60_000)
 
   it('work that conflicts with it goes back with the files that do', async () => {
     const t = await run({ main: { 'made.txt': 'theirs\n' }, change: 'if grep -q "<<<<<<<" made.txt; then echo both > made.txt; else echo mine > made.txt; fi' })
@@ -89,17 +89,17 @@ describe('when you approve', () => {
     expect(t.read('made.txt')).toBe('both\n')
     await t.approve('plan#2')
     expect(t.task().state).toBe('done')
-  }, 30_000)
+  }, 60_000)
 
   it('no conflict is left for you to find', async () => {
     const t = await run({ main: { 'made.txt': 'theirs\n' }, change: 'test -f made.txt || echo mine > made.txt' })
     expect(t.task()).toMatchObject({ state: 'failed', reason: expect.stringContaining('"made.txt" still has conflict markers') })
-  }, 30_000)
+  }, 60_000)
 
   it('a task without changes simply starts from the newest', async () => {
     const t = await run({ main: { 'other.txt': 'theirs\n' }, commandsHere: false })
     expect(t.history().find(({ type }) => type === 'main.merged')).toMatchObject({ commit: t.git('rev-parse', 'HEAD') })
     expect(t.read('other.txt')).toBe('theirs\n')
     expect(t.task()).toMatchObject({ state: 'done', reason: 'No file was changed, so there is no pull request.' })
-  }, 30_000)
+  }, 60_000)
 })

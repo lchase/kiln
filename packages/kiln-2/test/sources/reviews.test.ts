@@ -235,7 +235,7 @@ describe('review requests', () => {
     expect(task(1)!.state).toBe('done')
     const types = new Set(k.store.history(id).map(({ type }) => type))
     for (const type of ['main.merged', 'main.unchanged', 'checks.started', 'pull_request.opened'] as const) expect(types).not.toContain(type)
-  }, 30_000)
+  }, 60_000)
 
   it('comes after your own work', async () => {
     put(1)

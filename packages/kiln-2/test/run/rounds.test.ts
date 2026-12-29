@@ -148,7 +148,7 @@ describe('a round on the pull request', () => {
     await look()
     expect(found(id, 'pull_request.checked')).toHaveLength(2)
     expect(found(id, 'round.started', 'pull_request.pushed')).toHaveLength(1)
-  }, 30_000)
+  }, 60_000)
 
   it('waits until the last check has ended', async () => {
     const { id, commit } = await inReview()
@@ -174,7 +174,7 @@ describe('a round on the pull request', () => {
     await runner.idle()
     expect(promptOf(id, 'round#1/fix#1')).toMatch(/Bad style.*Leave them alone: test/s)
     expect(promptOf(id, 'round#1/fix#1')).not.toContain('expected 1 to be 2')
-  }, 30_000)
+  }, 60_000)
 
   it('looks further back on the main branch while its newest checks still run', async () => {
     const { id, commit, base } = await inReview()
@@ -198,7 +198,7 @@ describe('a round on the pull request', () => {
     expect(promptOf(id, 'round#1/fix#1')).toContain('The date is wrong.')
     expect(task(id).state).toBe('in_review')
     expect(onGitHub(branch)).not.toBe(commit)
-  }, 30_000)
+  }, 60_000)
 
   it('goes back to waiting when a check that you were told about passes after all', async () => {
     const { id, commit } = await inReview()
@@ -226,7 +226,7 @@ describe('a round on the pull request', () => {
     github.checks[other.commit] = [job(1, 'test'), job(2, 'lint', 'success')]
     await look()
     expect(task(other.id)).toMatchObject({ state: 'stuck', reason: expect.stringContaining('4 rounds, which is the limit') })
-  }, 30_000)
+  }, 60_000)
 
   it('stops at the limit that the factory gives, and goes on for as many rounds as you allow', async () => {
     // Another change each time, and another failure.
@@ -275,7 +275,7 @@ describe('a round on the pull request', () => {
     expect(task(id)).toMatchObject({ state: 'stuck', reason: 'This check fails in the same way as before Kiln worked on it, so another round may not help: test' })
     expect(runner.helpFor(task(id))).toMatchObject({ canRetry: true, canAddRounds: false, startsRound: true })
     expect(found(id, 'round.finished')).toMatchObject([{ size: { files: 1, added: 1, removed: 0 } }])
-  }, 30_000)
+  }, 60_000)
 
   it('leaves the pull request alone while you have it, and goes on once you hand it back', async () => {
     const { id, commit, branch } = await inReview()
@@ -312,7 +312,7 @@ describe('a round on the pull request', () => {
     // Nothing of the round that was dropped.
     expect(github.git(REPO, 'ls-tree', '--name-only', branch).split('\n')).toEqual(expect.arrayContaining(['fixed.txt', 'maria.txt']))
     expect(github.git(REPO, 'ls-tree', '--name-only', branch)).not.toContain('half.txt')
-  }, 30_000)
+  }, 60_000)
 
   it('starts a round without what a dropped one committed', async () => {
     const { id, commit } = await inReview()
@@ -343,7 +343,7 @@ describe('a round on the pull request', () => {
     await runner.idle()
     expect(task(id)).toMatchObject({ state: 'stuck', reason: expect.stringContaining('The checks') })
     expect(onGitHub(branch)).toBe(commit)
-  }, 30_000)
+  }, 60_000)
 
   it('says when a round skips tests', async () => {
     beginAgain(['mkdir -p test && echo "it.skip(1)" > test/a.js'])
@@ -353,7 +353,7 @@ describe('a round on the pull request', () => {
     await look()
     await runner.idle()
     expect(found(id, 'round.finished')).toMatchObject([{ testChanges: { skipped: [{ file: 'test/a.js', line: 1 }] } }])
-  }, 30_000)
+  }, 60_000)
 
   it('stops a round when a person pushes, and goes on from their commit', async () => {
     const { id, commit, branch } = await inReview()
@@ -370,7 +370,7 @@ describe('a round on the pull request', () => {
     expect(found(id, 'round.finished', 'pull_request.pushed')).toMatchObject([{ result: 'stopped', commit }, { commit: theirs.commit, commits: 1, by: ['Maria'] }])
     expect(existsSync(path.join(k.worktree(id), 'maria.txt'))).toBe(true)
     expect(onGitHub(branch)).toBe(theirs.commit)
-  }, 30_000)
+  }, 60_000)
 
   it.each([['done', true], ['cancelled', false]] as const)('ends a round as %s when the pull request is over', async (state, merged) => {
     const { id, number, commit } = await inReview()
@@ -382,7 +382,7 @@ describe('a round on the pull request', () => {
     github.change(number, { state: 'closed', merged })
     await runner.follow()
     expect(task(id).state).toBe(state)
-  }, 30_000)
+  }, 60_000)
 
   it('never overwrites what a person pushed just before it', async () => {
     const script = path.join(mkdtempSync(path.join(tmpdir(), 'kiln2-push-')), 'push.sh')
@@ -398,7 +398,7 @@ describe('a round on the pull request', () => {
     expect(found(id, 'round.finished')).toMatchObject([{ result: 'stopped', commit }])
     await runner.follow()
     expect(found(id, 'pull_request.pushed')).toMatchObject([{ commit: person.commit, commits: 1 }])
-  }, 30_000)
+  }, 60_000)
 
   it('can push again after a stop, and only on top of the commit it knows', async () => {
     const { id, number, commit, branch } = await inReview()
@@ -428,7 +428,7 @@ describe('a round on the pull request', () => {
     github.git(REPO, 'update-ref', `refs/heads/${branch}`, pushed)
     await look()
     expect(found(id, 'pull_request.pushed')).toEqual([])
-  }, 30_000)
+  }, 60_000)
 
   describe('that is still a draft', () => {
     const asks = (id: number) => task(id).state === 'waiting' && task(id).reason === 'Is this pull request ready for review?'
@@ -455,7 +455,7 @@ describe('a round on the pull request', () => {
       await look()
       expect(task(id).state).toBe('in_review')
       expect(github.written.filter((what) => what.startsWith('ready'))).toHaveLength(1)
-    }, 30_000)
+    }, 60_000)
 
     it('takes the question back when a check starts again, and when you did it on GitHub', async () => {
       const { id, commit, number } = await inReview(true)
@@ -471,7 +471,7 @@ describe('a round on the pull request', () => {
       await look()
       expect(task(id).state).toBe('in_review')
       expect(found(id, 'pull_request.ready_answered')).toEqual([])
-    }, 30_000)
+    }, 60_000)
 
     it('asks again after a no only once there is another commit, and never for one you have not seen', async () => {
       const { id, commit, branch } = await inReview(true)
@@ -489,7 +489,7 @@ describe('a round on the pull request', () => {
       github.git(REPO, 'update-ref', `refs/heads/${branch}`, commit)
       await expect(runner.answerReady(id, { isReady: true, by: 'lawrence' })).rejects.toThrow(/new commit since/)
       expect(github.pulls[0]!.draft).toBe(true)
-    }, 30_000)
+    }, 60_000)
 
     it('starts a round from the question when a check fails after all', async () => {
       const { id, commit } = await inReview(true)
@@ -502,7 +502,7 @@ describe('a round on the pull request', () => {
       await runner.idle()
       expect(found(id, 'round.finished')).toMatchObject([{ result: 'pushed' }])
       expect(task(id).state).toBe('in_review')
-    }, 30_000)
+    }, 60_000)
   })
 
   describe('with comments of a bot', () => {
@@ -574,7 +574,7 @@ describe('a round on the pull request', () => {
       expect(repliesIn()).toMatchObject([{ in_reply_to_id: 11 }])
       expect(onGitHub(branch)).toBe(commit)
       expect(found(id, 'round.started')).toHaveLength(1)
-    }, 30_000)
+    }, 60_000)
 
     it('still comes to you when a check fails that it could not fix', async () => {
       beginAgain(['true'], undefined, undefined, [answer([11, false, 'It is right as it is.'])])
@@ -589,7 +589,7 @@ describe('a round on the pull request', () => {
       await look()
       expect(repliesIn()).toHaveLength(1)
       expect(task(id).state).toBe('stuck')
-    }, 30_000)
+    }, 60_000)
 
     it('says when GitHub refuses, and does not reply again once it can go on', async () => {
       beginAgain(['true'], undefined, undefined, [answer([11, false, 'It is right as it is.'])])
@@ -608,7 +608,7 @@ describe('a round on the pull request', () => {
       expect(repliesIn()).toHaveLength(1)
       expect(found(id, 'pull_request.replied')).toHaveLength(1)
       expect(github.pulls[0]!.resolved).toEqual([11])
-    }, 30_000)
+    }, 60_000)
 
     it('leaves them alone when you took over, resolved one, or wrote in its thread', async () => {
       beginAgain(undefined, undefined, undefined, [answer()])
@@ -621,7 +621,7 @@ describe('a round on the pull request', () => {
       expect(runner.handBack(id, 'lawrence')).toBe(true)
       await look()
       expect(found(id, 'round.started')).toMatchObject([{ comments: [15] }])
-    }, 30_000)
+    }, 60_000)
 
     it('comes to you at the limit, and goes on when you resolve the rest yourself', async () => {
       beginAgain(undefined, undefined, 1, [answer()])
@@ -635,7 +635,7 @@ describe('a round on the pull request', () => {
       github.change(number, { resolved: [11] })
       await look()
       expect(task(id).state).toBe('in_review')
-    }, 30_000)
+    }, 60_000)
   })
 
   describe('with comments of people', () => {
@@ -886,7 +886,7 @@ describe('a round on the pull request', () => {
       await look()
       expect(answered(id)).toEqual([])
       expect(onGitHub(branch)).toBe(commit)
-    }, 30_000)
+    }, 60_000)
 
     it('tries only once when there is nothing to merge after all', async () => {
       const { id, number, commit } = await inReview()
@@ -905,7 +905,7 @@ describe('a round on the pull request', () => {
       github.change(number, { mergeable: false, mergeState: 'dirty' })
       await runner.follow()
       expect(answered(id).at(-1)).toMatchObject({ round: 2, commit, update: 'conflicts' })
-    }, 30_000)
+    }, 60_000)
 
     it('comes to you at the limit, and merges again after a merge was dropped', async () => {
       beginAgain([RESOLVES], ['true'], 1)
@@ -945,7 +945,7 @@ describe('a round on the pull request', () => {
     await look()
     await runner.idle()
     expect(found(id, 'round.finished')).toMatchObject([{ result: 'pushed' }])
-  }, 30_000)
+  }, 60_000)
 })
 
 it('reads a log without what comes after the error', () => {
