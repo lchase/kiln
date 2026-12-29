@@ -5,12 +5,12 @@ import { ROUND } from '../factory/blueprint.js'
 import { enterBy } from '../factory/automations.js'
 import { FactoryLibrary } from '../factory/library.js'
 import { formatProblem } from '../factory/problem.js'
-import type { Automation, Factory, Group } from '../factory/types.js'
+import type { Automation, Factory, Group, WorkStage } from '../factory/types.js'
 import { GitHubApi } from '../github.js'
 import { missingReleases, PlanRefusedError, reposOf, uncheckedIn, type TicketPlan } from '../plan.js'
 import { toolVersions } from '../versions.js'
 import { readEarlier } from './earlier-review.js'
-import { sumUp, testedIn } from '../update.js'
+import { judgedIn, readVerdict, sumUp, testedIn, VERDICT_LABELS, wrongVerdict, type UpdateVerdict } from '../update.js'
 import { draftOf, earlierReview, postedIn, postFor } from '../posted-review.js'
 import { newsOf, noteFor, postReview } from './post-review.js'
 import { ANSWERED, isFinal, isTakenOver, lastCommit, openRound, sinceAsked, ownFailures, pullRequestChecks, TAKEN_OVER, type Answer, type ChangedFile, type ChangeSize, needsHelp, type FactorySummary, type FileDiff, type FollowInfo, type Help, type HistoryEntry, type MainNews, type NewTests, type PlanLimits, type PostedReview, type PullNews, type ReviewComment, type ReviewedPull, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskChanges, type TaskEvent, type TaskStore, type VisitActivity } from '../store.js'
@@ -375,7 +375,7 @@ export class TaskRunner {
     const held = new Set(plans.filter((plan) => plan.approved && whyHeld(plan, this.#store) !== undefined).flatMap(({ tickets }) => tickets.map(({ key }) => key)))
     const isHeld = (task: Task) => held.has(task.dedupeKey) || this.#store.isKindPaused(task)
     for (const key of plans.flatMap((plan) => waitsForAnswer(plan, this.#store))) held.add(key)
-    const queued = this.#store.inState('queued').filter((task) => (needsNoAgent(task) ? !isHeld(task) : (!isPaused && !isHeld(task)) || (task.factoryVersion !== undefined && !this.#stepsFor(task).some(({ type }) => type === 'start'))))
+    const queued = this.#store.inState('queued').filter((task) => (this.#needsNoAgent(task) ? !isHeld(task) : (!isPaused && !isHeld(task)) || (task.factoryVersion !== undefined && !this.#stepsFor(task).some(({ type }) => type === 'start'))))
     const fresh = queued.filter((task) => this.#isNew(task))
     // What others ask of you comes after your own work.
     const isAsked = ({ pull }: Task) => pull !== undefined && !pull.byHand
@@ -385,6 +385,11 @@ export class TaskRunner {
     }
     // Reading tickets for a plan that hasn't started comes last.
     this.#tickets.wake(isPaused ? 0 : this.#limit - this.#active.size - this.#tickets.size)
+  }
+
+  /** Kiln first runs the repository's checks on an update, so no limit of your Claude plan matters yet. */
+  #needsNoAgent({ id, pull }: Task): boolean {
+    return pull?.isUpdate === true && !testedIn(this.#store.history(id))
   }
 
   /** Nothing was done for it yet, or only for an earlier review. */
@@ -532,6 +537,25 @@ export class TaskRunner {
     const task = this.#store.get(id)
     if (!task || isFinal(task.state)) return false
     this.#store.record(id, end)
+    this.wake()
+    return true
+  }
+
+  /** Ends an update that waits with its verdict, because you have seen it. False when it doesn't. New commits bring it back. */
+  putAside(id: number, by: string): boolean {
+    return this.#endJudged(id, 'Put aside', [{ type: 'update.put_aside', by }])
+  }
+
+  /** Ends a task because what it is about is over. */
+  async end(id: number, reason: string): Promise<void> {
+    if (!this.#endJudged(id, reason)) await this.cancel(id, reason)
+  }
+
+  #endJudged(id: number, outcome: string, events: TaskEvent[] = []): boolean {
+    const task = this.#store.get(id)
+    const judged = task?.state === 'waiting' ? judgedIn(this.#store.history(id)) : undefined
+    if (!judged) return false
+    this.#store.record(id, { events, state: 'done', outcome, reason: `The verdict was: ${VERDICT_LABELS[judged.verdict]}.` })
     this.wake()
     return true
   }
@@ -963,6 +987,11 @@ export class TaskRunner {
       case 'done': {
         if (openRound(history)) return this.#finishRound(task, history, signal)
         const test = task.pull?.isUpdate && testedIn(history)
+        const verdict = test && verdictOf(workflow, history)
+        if (verdict) {
+          this.#store.record(id, { events: [{ type: 'update.judged', verdict }], state: 'waiting', reason: VERDICT_LABELS[verdict.verdict] })
+          return
+        }
         if (test) {
           this.#store.record(id, { state: 'done', ...sumUp(test) })
           return
@@ -1063,6 +1092,7 @@ export class TaskRunner {
           history,
         })
         if (!aside) wrong.push(...leftConflicts(worktree, history))
+        if (stage.verdict !== undefined) wrong.push(...wrongVerdict(stage.verdict, readVerdict(result.output[stage.verdict]), testedIn(history)))
         const open = openRound(history)
         if (open && factory.comments && factory.comments.answers.output in result.output) {
           const last = lastCommit(history, task) ?? 'HEAD'
@@ -1438,8 +1468,19 @@ function asksForAnotherLook(history: HistoryEntry[]): boolean {
   return last?.type === 'approval.answered' && last.answer === 'revise'
 }
 
-/** Kiln only runs the repository's checks for it, so no limit of your Claude plan matters. */
-const needsNoAgent = ({ pull }: Task) => pull?.isUpdate === true
+/** What the stages that ran left as their verdict on the update. The last one counts. */
+function verdictOf(workflow: Group, history: HistoryEntry[]): UpdateVerdict | undefined {
+  const outputs = new Map(workStages(workflow).flatMap(({ name, verdict }) => (verdict === undefined ? [] : [[name, verdict] as const])))
+  return sinceAsked(history)
+    .flatMap((entry) => {
+      const name = entry.type === 'visit.finished' ? outputs.get(placeOf(entry.visit).split('/').at(-1)!) : undefined
+      // Checked when the visit ended.
+      return entry.type === 'visit.finished' && name !== undefined ? [readVerdict(entry.output[name]) as UpdateVerdict] : []
+    })
+    .at(-1)
+}
+
+const workStages = ({ stages }: Group): WorkStage[] => stages.flatMap((stage) => (stage.kind === 'work' ? [stage] : stage.kind === 'group' ? workStages(stage.group) : []))
 
 /** Says that a worktree is set up. Kept outside of it, where no agent can reach it. */
 const setUpFile = (taskDir: string, worktree: string) => path.join(taskDir, 'setup', path.relative(taskDir, worktree).replaceAll(path.sep, '.'))

@@ -1,6 +1,7 @@
 // How the tasks and plans stand on the board. No React in here, so tests can call it directly.
 import { START_QUESTION, type TicketPlanSummary } from '../../src/plan.js'
 import { isForYou } from '../../src/open-pull-request.js'
+import { VERDICT_LABELS, type Verdict } from '../../src/update.js'
 import { isFinal, isPaused, needsHelp, type CheckCounts, type StageSummary, type TaskSummary } from '../../src/task.js'
 import { ACTORS, asksLabel, costLabel, stateLabel, taskLabel, ticketCount, visitLabel, waitLabel, whenLabel, workerOf } from '@/lib/task-view'
 
@@ -68,6 +69,9 @@ export interface Context {
   plan?: TicketPlanSummary
 }
 
+/** The same colors as on the task's own page. */
+export const VERDICT_TONES: Record<Verdict, 'pass' | 'changes' | 'destructive'> = { safe: 'pass', fix: 'changes', hold: 'destructive' }
+
 const sinceLabel = (iso: string, now: Date) => waitLabel(now.getTime() - Date.parse(iso))
 
 export function planStatus({ asks, tickets, isApproved, createdAt, updatedAt }: TicketPlanSummary, now: Date): CardStatus {
@@ -84,6 +88,7 @@ export function taskStatus(task: TaskSummary, { now, stages, plan }: Context): C
   switch (columnOf(task)) {
     case 'needsYou':
       if (needsHelp(state)) return { ...since, tone: 'destructive', label: stateLabel(state), pullRequest, says: asksLabel(task) }
+      if (task.verdict) return { ...since, tone: VERDICT_TONES[task.verdict.verdict], label: VERDICT_LABELS[task.verdict.verdict], says: task.verdict.why.replaceAll('`', '') }
       if (turn?.canMerge) return { ...since, tone: 'pass', label: 'Ready to merge', pullRequest }
       return { ...since, tone: 'human', label: turn?.hasReturned ? 'Comment' : 'Question', pullRequest, says: asksLabel(task) }
     case 'running':

@@ -68,6 +68,13 @@ describe('the columns of the board', () => {
 })
 
 describe('the status on a card', () => {
+  it('is the verdict for a dependency update that waits for you', () => {
+    const update = (verdict: 'safe' | 'fix' | 'hold') => status(task(1, 'waiting', { verdict: { verdict, why: 'It moved `x`.' } }))
+    expect(update('safe')).toMatchObject({ tone: 'pass', label: 'Safe to merge', says: 'It moved x.' })
+    expect(update('fix')).toMatchObject({ tone: 'changes', label: 'Needs a fix' })
+    expect(update('hold')).toMatchObject({ tone: 'destructive', label: 'Hold' })
+  })
+
   it('has the color of what it means, and none when nothing stands out', () => {
     const tones = (all: TaskSummary[]) => all.map((one) => status(one).tone)
     expect(tones([task(1, 'waiting'), task(1, 'stuck'), task(1, 'failed'), task(1, 'running')])).toEqual(['human', 'destructive', 'destructive', 'live'])

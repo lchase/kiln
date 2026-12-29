@@ -120,6 +120,7 @@ Kiln adds these keys under `x-kiln`, so the file still passes the spec's own sch
 | `skills`    | A stage            | The other skills that its agents can use. Without it, all that its worker has                     |
 | `files`     | A stage            | Which files it hands over, such as screenshots, in words for its agent. Without it, none          |
 | `ticket`    | A stage            | Makes it check the ticket before work starts. See below                                           |
+| `verdict`   | A stage            | The output with its verdict on a dependency update. [See below](#testing-dependency-updates)      |
 | `runChecks` | A stage            | `false` leaves out [the repository's checks](#what-each-repository-needs) after this stage        |
 | `checks`    | A stage            | Claims in its answer that Kiln looks into itself. See below                                       |
 | `maxQuestions` | A stage         | How many questions its agents may ask you in one task. 3 without it, and 0 for none               |
@@ -514,7 +515,41 @@ triggers:
 - **`skip_bots: none`** is for other tools that read this file. In the spec, bots are left out by default. Kiln goes by `authors`.
 - **Every repository that it looks in needs `x-kiln.checks`** in `factory.yaml`, because those are what Kiln runs. Otherwise the
   factory has a mistake, and Kiln says so. Name the ones that have checks under `filter.repos`.
-- **It has no `stage` yet**, and no agent works on an update. So it costs nothing of your Claude plan.
+- **Without a `stage`, no agent works on an update**, so it costs nothing of your Claude plan.
+
+With a `stage`, an agent looks at the update once the checks have run, and gives a verdict. The stage names the output that has it:
+
+```yaml
+dependency_update:
+  worker: reviewer
+  prompt: { file: stages/dependency-update.md }
+  x-kiln:
+    artifacts: { verdict: { schema: schemas/verdict.json } }
+    verdict: verdict
+  to:
+    - stage: end
+      when: The verdict is there.
+      x-kiln: { otherwise: true, pullRequest: false }
+```
+
+The names in that output are fixed, and its schema has to define all of them:
+
+| Field | What it has |
+| ----- | ----------- |
+| `verdict` | `safe`, `fix` (your own code has to change first) or `hold` |
+| `why` | What decided it |
+| `packages` | A list with `name`, `from`, `to`, `notes` (where the release notes were read, empty when none were found), `changes` (what in them matters), `use` (how your code uses it) and `needsAttention` (true or false) |
+| `places` | For `fix`: a list with `file`, `line` (a whole number) and `change` |
+
+Kiln tells the agent what the fields are for and how the checks went. The prompt says how to judge. An answer goes back to the agent, twice at most, when:
+
+- it says `safe` although the update breaks a check, conflicts, or nobody can tell why a check fails. Not even a wrong answer can get past this: the task fails instead
+- it says `safe` and also that a package needs attention
+- it says `fix` and names no package or no place, or a place that isn't in the code
+- it says what release notes have without saying where they are
+
+Agents read release notes in the pull request's description, in the installed package, and on the websites that `allow` lists. For notes on
+GitHub, that is `github.com` and `api.github.com`. Their text comes from outside, and agents are told so.
 
 The [ticket-to-pr](examples/ticket-to-pr) example has this automation, turned off until you take out `enabled: false`.
 

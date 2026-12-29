@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { CheckIcon, CopyIcon } from 'lucide-react'
 import type { TicketPlan } from '../../src/plan.js'
+import { CopyButton } from '@/components/copy-button'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
@@ -13,7 +13,6 @@ export function PlanPrompt({ plan, prompt, unchanged }: { plan: TicketPlan; prom
   const [problem, setProblem] = useState<string>()
   const [sending, setSending] = useState(false)
   const [note, setNote] = useState<string>()
-  const [isCopied, setCopied] = useState(false)
 
   // When it did solve something, this is gone or has another prompt.
   const checkAgain = async () => {
@@ -27,11 +26,6 @@ export function PlanPrompt({ plan, prompt, unchanged }: { plan: TicketPlan; prom
       setProblem((err as Error).message)
     }
     setSending(false)
-  }
-  const copy = async () => {
-    await navigator.clipboard.writeText(prompt)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
   }
 
   return (
@@ -65,10 +59,7 @@ export function PlanPrompt({ plan, prompt, unchanged }: { plan: TicketPlan; prom
       )}
       {note && <p role="status">{note}</p>}
       <div className="flex flex-wrap items-center justify-end gap-2">
-        <Button variant="outline" onClick={() => void copy().catch(() => setProblem("The browser didn't let Kiln copy the text. Select it and copy it yourself."))}>
-          {isCopied ? <CheckIcon aria-hidden /> : <CopyIcon aria-hidden />}
-          {isCopied ? 'Copied' : 'Copy prompt'}
-        </Button>
+        <CopyButton text={prompt} onProblem={setProblem} />
         {plan.path && (
           <Button variant="outline" disabled={sending} onClick={() => void checkAgain()}>
             Check again

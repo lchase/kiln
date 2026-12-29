@@ -3,6 +3,7 @@ import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import type { NewTicketPlan, PlanLogEntry, TicketCheck, TicketPlan } from './plan.js'
 import type { Redactor } from './redact.js'
 import { turnOf } from './open-pull-request.js'
+import { judgedIn } from './update.js'
 import { isFinal, kindKey, type HistoryEntry, type HistoryEvent, type NewTask, type PlanLimits, type Progress, type ReviewedPull, type CheckCounts, type CurrentCheck, type FollowInfo, lastCommit, type Task, type TaskEvent, type TaskState, type TaskSummary, type Usage } from './task.js'
 
 export * from './task.js'
@@ -387,10 +388,11 @@ export class TaskStore {
       )
       .get(task.id)
     const { currentCheck, pullRequest } = this.live.get(task.id) ?? {}
-    const history = task.pullRequest ? this.history(task.id) : []
+    const history = task.pullRequest || task.pull?.isUpdate ? this.history(task.id) : []
     const turn = turnOf({ ...task, text }, history)
     // Until the next look, what is known can be about an older commit.
     const checkCounts = turn && pullRequest?.commit === lastCommit(history, task) ? pullRequest?.counts : undefined
+    const verdict = task.pull?.isUpdate && task.state === 'waiting' ? judgedIn(history) : undefined
     return {
       ...task,
       ...(turn ? { turn } : {}),
@@ -398,6 +400,7 @@ export class TaskStore {
       ...(currentCheck ? { currentCheck } : {}),
       ...(checkCounts ? { checkCounts } : {}),
       ...(last ? { visit: last.visit as string } : {}),
+      ...(verdict ? { verdict: { verdict: verdict.verdict, why: verdict.why } } : {}),
       usage: this.usageOf(task.id),
     }
   }

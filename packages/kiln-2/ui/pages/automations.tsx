@@ -64,7 +64,7 @@ function KindCard({ source }: { source: SourceStatus }) {
           <Status source={source} />
         </CardTitle>
         <CardDescription>
-          {ready}.{source.name === 'update' ? " Kiln runs the repository's checks on each." : automation && ` Tasks begin at ${automation.stage ? `“${nameLabel(automation.stage)}”` : 'the first stage'}.`}
+          {ready}.{source.name === 'update' ? ` Kiln runs the repository's checks on each${automation?.stage ? `, and then has an agent judge it at “${nameLabel(automation.stage)}”` : ''}.` : automation && ` Tasks begin at ${automation.stage ? `“${nameLabel(automation.stage)}”` : 'the first stage'}.`}
         </CardDescription>
         {!isOff && (
           <CardAction>

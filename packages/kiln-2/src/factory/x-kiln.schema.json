@@ -158,6 +158,11 @@
             "missing": { "description": "The field that lists what the ticket lacks.", "type": "string", "minLength": 1 }
           }
         },
+        "verdict": {
+          "description": "The output of the stage that has its verdict on a dependency update, with `verdict`, `why`, `packages` and `places`.",
+          "type": "string",
+          "minLength": 1
+        },
         "checks": {
           "description": "What Kiln finds out itself about the stage's answer. A false claim goes back to the agent.",
           "type": "array",

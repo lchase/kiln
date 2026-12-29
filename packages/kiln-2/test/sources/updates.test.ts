@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GitHubApi } from '../../src/github.js'
@@ -7,7 +7,10 @@ import type { RunnerOptions, TaskRunner } from '../../src/run/runner.js'
 import { createSources } from '../../src/sources/index.js'
 import { Intake } from '../../src/sources/intake.js'
 import { DependencyUpdates } from '../../src/sources/updates.js'
-import { compareChecks, testedIn } from '../../src/update.js'
+import { inboxCount } from '../../src/open-pull-request.js'
+import { startServer } from '../../src/server.js'
+import { compareChecks, judgedIn, testedIn } from '../../src/update.js'
+import { EXAMPLES } from '../factory/helpers.js'
 import { FAKE_YAK, REPO, setup, until } from '../run/setup.js'
 import { startFakeGitHub, type FakePullRequest } from './fake-github.js'
 
@@ -290,5 +293,170 @@ describe('dependency updates', () => {
     k.store.pauseKind('update/updates', false)
     await intake.check()
     expect(task(1)!.state).toBe('queued')
+  })
+
+  describe('with a stage that judges them', () => {
+    const lib = { name: 'lib', from: '1', to: '2', notes: 'the description', changes: 'Drops version 1.', use: 'version.txt names it.', needsAttention: true }
+    const fine = { ...lib, needsAttention: false }
+    const safe = { verdict: 'safe', why: 'Nothing here uses what changed.', packages: [fine], places: [] }
+    const fix = { verdict: 'fix', why: 'The check still wants version 1.', packages: [lib, { ...fine, name: 'other' }], places: [{ file: './README.md', line: 1, change: 'Name version 2.' }] }
+
+    /** What the mock agent answers, on the main branch and so in every update made after it. */
+    const answers = (...verdicts: object[]) =>
+      commitToMain({ 'test/fixtures/judge/work.json': JSON.stringify(verdicts.map((verdict) => ({ output: { verdict }, tokens: { input: 10, output: 5 } }))) })
+    const judge = (number: number, what: object, options?: Partial<RunnerOptions>) => {
+      start(what, options)
+      put(number)
+    }
+    const refused = (number: number) => historyOf(number).flatMap((entry) => (entry.type === 'visit.refused' ? [entry.reason] : []))
+    const promptsOf = (number: number) => {
+      const dir = path.join(k.home, 'tasks', String(task(number)!.id), 'visits')
+      return readdirSync(dir).map((name) => readFileSync(path.join(dir, name), 'utf8')).join('\n')
+    }
+
+    beforeEach(() => {
+      mkdirSync(path.join(k.repo, 'test', 'fixtures', 'judge'), { recursive: true })
+      copyFileSync(path.join(EXAMPLES, 'ticket-to-pr', 'schemas', 'verdict.json'), path.join(k.factoryDir, 'schemas', 'verdict.json'))
+      const file = path.join(k.factoryDir, 'factory.yaml')
+      const stage = '    judge:\n      worker: planner\n      prompt: Judge it.\n      x-kiln: { artifacts: { verdict: { schema: schemas/verdict.json } }, verdict: verdict }\n      to: end\n'
+      writeFileSync(file, readFileSync(file, 'utf8').replace(/( {2}stages:\n)/, `$1${stage}`))
+      automate(undefined, 'stage: judge')
+    })
+
+    it('wait for you with the verdict until they are merged', async () => {
+      answers(safe)
+      judge(1, { checks: ['true'] })
+      await intake.check()
+      await run()
+      expect(task(1)).toMatchObject({ state: 'waiting', reason: 'Safe to merge' })
+      expect(judgedIn(historyOf(1))).toEqual(safe)
+      expect(k.store.summary(task(1)!).verdict).toEqual({ verdict: 'safe', why: safe.why })
+      expect(promptsOf(1)).toContain('- `true` passes.')
+      expect(promptsOf(1)).toContain('It is a bot that updates dependencies')
+      expect(promptsOf(1)).toContain('It is empty when you found none.')
+
+      await intake.check()
+      expect(task(1)!.state).toBe('waiting')
+      github.change(1, { state: 'closed', merged: true })
+      await intake.check()
+      expect(task(1)).toMatchObject({ state: 'done', outcome: 'Pull request #1 was merged', reason: 'The verdict was: Safe to merge.' })
+      expect(k.store.summary(task(1)!).verdict).toBeUndefined()
+      expect(github.written).toEqual([])
+    })
+
+    it('are never called safe when they break a check', async () => {
+      answers(safe)
+      judge(1, { checks: [NEEDS_1] })
+      await intake.check()
+      await run()
+      expect(task(1)).toMatchObject({ state: 'failed', reason: expect.stringContaining("breaks one of the repository's checks") })
+      expect(refused(1)).toHaveLength(2)
+      expect(judgedIn(historyOf(1))).toBeUndefined()
+      expect(promptsOf(1)).toContain(`\`${NEEDS_1}\` fails with the update, and passes without it`)
+    })
+
+    it('are never called safe when nobody can tell why a check fails, or when they conflict', async () => {
+      answers(safe)
+      judge(1, { setup: [NEEDS_1], checks: ['true'] })
+      github.change(1, { state: 'closed' })
+      commitToMain({ 'version.txt': '3\n' })
+      put(2, { 'version.txt': '1\n' })
+      start({ setup: [NEEDS_1], checks: ['false'] })
+      await intake.check()
+      await run()
+      expect(refused(2)[0]).toContain('nobody can tell')
+
+      put(3)
+      commitToMain({ 'version.txt': '4\n' })
+      start({ checks: ['true'] })
+      await intake.check()
+      await run()
+      expect(test(3)!.hasConflicts).toBe(true)
+      expect(refused(3)[0]).toContain('it conflicts')
+    })
+
+    it('that need a fix name places which are there', async () => {
+      answers(fix)
+      judge(1, { checks: [NEEDS_1] })
+      await intake.check()
+      await run()
+      expect(task(1)).toMatchObject({ state: 'waiting', reason: 'Needs a fix' })
+      expect(judgedIn(historyOf(1))).toMatchObject({ places: [{ file: 'README.md', line: 1 }], packages: [{ name: 'lib', needsAttention: true }, { name: 'other', needsAttention: false }] })
+
+      answers({ ...fix, places: [{ file: 'gone.ts', line: 1, change: 'x' }] })
+      put(2)
+      await intake.check()
+      await run()
+      expect(refused(2)[0]).toContain('there is no file "gone.ts"')
+      expect(task(2)!.state).toBe('failed')
+    })
+
+    it('come back after you put them aside only with new commits, and after a close when they are open again', async () => {
+      answers(safe)
+      judge(1, { checks: ['true'] })
+      put(2)
+      await intake.check()
+      await run()
+      const server = await startServer({ port: 0, uiDir: k.home, api: { store: k.store, runner, intake, user: 'Lawrence' } })
+      const putAside = () => fetch(`${server.url}/api/tasks/${task(1)!.id}/put-aside`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+      expect((await putAside()).status).toBe(200)
+      expect((await putAside()).status).toBe(409)
+      await server.close()
+      expect(task(1)).toMatchObject({ state: 'done', outcome: 'Put aside' })
+
+      github.change(2, { state: 'closed' })
+      await intake.check()
+      expect(task(2)!.outcome).toBe('Pull request #2 was closed')
+      github.change(2, { state: 'open' })
+      await intake.check()
+      expect([task(1)!.state, task(2)!.state]).toEqual(['done', 'queued'])
+
+      push(1, { 'version.txt': '3\n' })
+      await intake.check()
+      expect(task(1)!.state).toBe('queued')
+      expect(task(1)!.outcome).toBeUndefined()
+    })
+
+    it('are judged again when commits come while they wait for you', async () => {
+      answers(safe)
+      judge(1, { checks: ['true'] })
+      await intake.check()
+      await run()
+      push(1, { 'version.txt': '3\n' })
+      await intake.check()
+      expect(task(1)!.state).toBe('queued')
+      expect(judgedIn(historyOf(1))).toBeUndefined()
+      await run()
+      expect(task(1)!.state).toBe('waiting')
+      expect(historyOf(1).filter(({ type }) => type === 'update.judged')).toHaveLength(2)
+    })
+
+    it('are tested while your Claude plan is used up, and judged once it goes on', async () => {
+      answers(safe)
+      judge(1, { checks: ['true'] })
+      k.store.savePlanLimits({ windows: [], pause: { limit: '5-hour', until: new Date(Date.now() + 3_600_000).toISOString() } })
+      await intake.check()
+      await run()
+      expect(task(1)!.state).toBe('queued')
+      expect(test(1)).toBeDefined()
+      expect(historyOf(1).some(({ type }) => type === 'visit.started')).toBe(false)
+      await run()
+      expect(historyOf(1).filter(({ type }) => type === 'state')).toHaveLength(2)
+      k.store.savePlanLimits({ windows: [] })
+      await run()
+      expect(task(1)!.state).toBe('waiting')
+    })
+
+    it('are one entry in the Inbox for as many as are safe', async () => {
+      answers(safe)
+      judge(1, { checks: ['true'] })
+      for (const number of [2, 3, 4]) put(number)
+      await intake.check()
+      await run()
+      const summaries = k.store.list().map((each) => k.store.summary(each))
+      expect(summaries.map(({ state }) => state)).toEqual(['waiting', 'waiting', 'waiting', 'waiting'])
+      expect(inboxCount(summaries)).toBe(1)
+      expect(inboxCount([...summaries, { ...summaries[0]!, verdict: { verdict: 'hold', why: 'x' } }])).toBe(2)
+    })
   })
 })

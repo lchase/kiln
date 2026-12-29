@@ -7,6 +7,7 @@ import {
 import { unreadyIn, type PlannedTicket, type PlanStep, type PlanTasks, type TicketPlan } from '../../src/plan.js'
 import type { Actor, Thread } from '../../src/open-pull-request.js'
 import { findComment, isForYou, isRoundAsked } from '../../src/open-pull-request.js'
+import { VERDICT_LABELS } from '../../src/update.js'
 
 export type Tone = 'outline' | 'live' | 'pass' | 'changes' | 'human' | 'destructive'
 
@@ -764,6 +765,13 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
     case 'update.tested':
       // The end of the task says what came of it.
       return undefined
+    case 'update.judged': {
+      const { verdict, why, packages } = entry.verdict
+      const attention = packages.filter(({ needsAttention }) => needsAttention).map(({ name }) => name)
+      return { who: 'Kiln', text: `The verdict on the update: ${VERDICT_LABELS[verdict].toLowerCase()}. ${why}${attention.length > 0 ? ` To look at: ${listLabel(attention)}.` : ''}` }
+    }
+    case 'update.put_aside':
+      return { who: entry.by, text: 'Put the update aside.' }
     case 'review.read': {
       const { comments, isRewritten } = entry.earlier
       if (comments.length === 0 && !isRewritten) return undefined

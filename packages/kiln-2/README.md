@@ -180,9 +180,10 @@ this browser. On the board, each task is a card in one of five columns:
 | In review | Tasks with an open pull request, with [who acts next](#who-acts-next). While GitHub's checks run, it counts them |
 | Finished | The five that ended last. A button shows the others |
 
-- **The colored part of a card** says where the task is. Orange waits for you, and red is stuck or failed. The color of the *Running*
+- **The colored part of a card** says where the task is. Orange waits for you, and red is stuck, failed, or an update to hold. The color of the *Running*
   heading means that an agent or Kiln is at work. Green can be merged, and yellow is a pull request that is yours to look at. Without a color, nothing
   is asked of you. These are the colors of the dark theme.
+- **A dependency update** that waits for you shows [its verdict](#the-verdict) and the reason, each on its own card, also the safe ones.
 - **A plan's name on a card** picks out its tasks and dims all others. The line above the board then says how far the plan is, and links to
   it. Press the name again, or *Clear*, to go back.
 - **Kiln moves the cards**, so you can't drag them.
@@ -663,8 +664,26 @@ update, and shows what the update itself breaks. Turn it on with an
 - **A check that sometimes fails** can be blamed on the update. The page shows what it printed both times.
 - A draft waits until it is ready.
 
-Kiln only reports. It never merges, closes or pushes to these pull requests, and writes nothing on GitHub. No agent works on them, so they go
-on while a limit of your Claude plan is reached. Testing again doesn't count towards the daily limit.
+Kiln only reports. It never merges, closes or pushes to these pull requests, and writes nothing on GitHub. The checks need no agent, so they
+go on while a limit of your Claude plan is reached. Testing again doesn't count towards the daily limit.
+
+### The verdict
+
+When the automation has a [`stage`](FACTORY.md#testing-dependency-updates), an agent then reads the release notes and looks at how your code uses each
+package. The task waits in your Inbox with one verdict for the whole pull request, however many packages it updates:
+
+| Verdict | What it means | What you get |
+| ------- | ------------- | ------------ |
+| Safe to merge | It can be merged as it is. | All of these together are one entry in the Inbox. |
+| Needs a fix | Your own code has to change first. | The places to change, and a prompt to copy for your own coding agent. |
+| Hold | It shouldn't be merged now, or nobody can tell. | The reason. |
+
+- **The checks have the last word.** An update that breaks a check is never called safe, whatever the agent says. The same goes for one that conflicts, and
+  for one with a failing check that can't be explained.
+- **Missing release notes** are shown as missing. Kiln refuses an answer that says what they have but not where they are. It can't tell whether an agent
+  read them correctly.
+- **You merge or close it on GitHub.** Kiln notices within about a minute, and the task leaves the Inbox.
+- **Put aside** takes it out of the Inbox without that. New commits bring it back with a new verdict.
 
 ## Adding a markdown file
 
