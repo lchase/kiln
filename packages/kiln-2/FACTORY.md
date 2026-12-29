@@ -481,7 +481,7 @@ The text below the settings goes to every agent that works on such a task. These
 
 - **An issue that fits two kinds** becomes one task. The first kind takes it, in the order of their names, and the label in
   `config.json` comes last. It stays with the first even when that has reached its limit, so it never goes a way that you
-  didn't mean. A task's *Run details* say which kind took it.
+  didn't mean. A task's *History* tab says which kind took it.
 - **Limits are separate.** One kind that has reached its limit doesn't hold up another.
 - **An issue with sub-issues** is a plan, and all its tasks begin at the stage of the kind that took the parent.
 - **A stage can need what an earlier one produces.** In the `ticket-to-pr` example, *proof* is checked against the

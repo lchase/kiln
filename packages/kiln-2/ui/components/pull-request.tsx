@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { GitPullRequestIcon } from 'lucide-react'
 import { isFinal, isTakenOver, lastCommit, type HistoryEntry, type Task, type TaskDetails, type TaskSummary } from '../../src/task.js'
 import { checkedNow, stepsToMerge, threadsOf, turnOf, type Thread } from '../../src/open-pull-request.js'
 import { FailedChecks } from '@/components/checks'
@@ -31,27 +32,33 @@ export function InReview({ task, history, now }: { task: Task; history: HistoryE
 }
 
 /** Everything about the pull request: what it still needs, the rounds, the comments and the checks. */
-export function PullRequestTab({ details, summary, now }: { details: TaskDetails; summary: TaskSummary; now: Date }) {
+export function OnGitHub({ details, summary, now }: { details: TaskDetails; summary: TaskSummary; now: Date }) {
   const { task, history } = details
   const rounds = history.filter(({ type }) => type === 'round.started').length
   const isOver = isFinal(task.state)
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
-      {/* On a phone it comes first. */}
-      <div className="flex min-w-0 flex-col gap-4 lg:order-last">
-        {!isOver && <Steps task={task} history={history} />}
-        <Facts history={history} rounds={rounds} until={isOver ? new Date(summary.updatedAt) : now} />
+    <section aria-labelledby="on-github" className="flex min-w-0 flex-col gap-4">
+      <h2 id="on-github" className="flex items-center gap-2 text-base font-semibold">
+        <GitPullRequestIcon aria-hidden className="size-4 shrink-0" />
+        On GitHub
+      </h2>
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        {/* On a phone it comes first. */}
+        <div className="flex min-w-0 flex-col gap-4 lg:order-last">
+          {!isOver && <Steps task={task} history={history} />}
+          <Facts history={history} rounds={rounds} until={isOver ? new Date(summary.updatedAt) : now} />
+        </div>
+        <div className="flex min-w-0 flex-col gap-4">
+          {rounds > 0 && (
+            <Section title="Rounds" about="Each fix passes the checks and a review in Kiln before it is pushed. One that answers people also waits for you.">
+              <RoundList details={details} />
+            </Section>
+          )}
+          <Threads task={task} threads={threadsOf(history)} />
+          <Checks task={task} history={history} />
+        </div>
       </div>
-      <div className="flex min-w-0 flex-col gap-4">
-        {rounds > 0 && (
-          <Section title="Rounds" about="Each fix passes the checks and a review in Kiln before it is pushed. One that answers people also waits for you.">
-            <RoundList details={details} />
-          </Section>
-        )}
-        <Threads task={task} threads={threadsOf(history)} />
-        <Checks task={task} history={history} />
-      </div>
-    </div>
+    </section>
   )
 }
 

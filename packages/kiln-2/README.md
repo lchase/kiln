@@ -133,21 +133,20 @@ gives the same to a script. With an API key there are no such limits, and nothin
 - **A task's own page** has what needs you at the top, and these tabs below it. While Kiln runs [the
   repository's checks](FACTORY.md#what-each-repository-needs), a line above the tabs shows the command, such as "Check 2 of 3",
   with a clock. It says so when the command runs on the old code, to try the new tests there:
-  - *Review*: once files were changed, what you need to judge the work: the proof for each criterion, what reviews found,
-    the checks, [how risky it looks](FACTORY.md#the-risk-label), and every changed file. It opens first when
-    [finished work](FACTORY.md#reviewing-finished-work) waits for your approval.
-  - *Pull request*: once there is one, [what it still needs](#who-acts-next), the rounds, the comments and GitHub's checks. It
-    opens first from then on.
+  - *Result*: once files were changed, what you need to judge the work: the proof for each criterion, what reviews found,
+    and the checks. Once there is a pull request, its *On GitHub* part has [what it still needs](#who-acts-next), the rounds,
+    the comments and GitHub's checks. At the bottom, folded, is the ticket that the agents work from. For a
+    [review](#reviewing-a-pull-request) it is called *Description*, and has what the author of the pull request wrote.
+    A finished task opens here, and so does one whose [finished work](FACTORY.md#reviewing-finished-work) waits for your
+    approval or whose pull request is open.
+  - *Changes*: every changed file, with what reviews found on its lines.
   - *Stages*: each stage so far and the ones to come. While one runs, you see [what its agent is
     doing](#watching-an-agent). Pick one to read what it produced, open its files and see how
     the repository's checks went, and whether [the new tests fail without the change](FACTORY.md#when-new-tests-show-nothing),
     as they should. An approval also names tests that the change
-    [removed or skipped](FACTORY.md#when-the-change-touches-the-tests).
-  - *Ticket*: the text that the agents work from. For a [review](#reviewing-a-pull-request) it is called
-    *Description*, and has what the author of the pull request wrote.
-  - *History*: everything that happened, with who did it and when.
-  - *Run details*: the models and tool versions that each stage really ran with, how many agents it started itself, the
-    branch, and the version of the factory.
+    [removed or skipped](FACTORY.md#when-the-change-touches-the-tests). A task that is at work, or asks you something, opens here.
+  - *History*: everything that happened, with who did it and when. Below it are the run's details: the models and tool
+    versions that each stage really ran with, how many agents it started itself, the branch, and the version of the factory.
 - **A plan's page** shows the tickets of a [folder](#adding-a-folder-of-tickets), what each waits for, and which files were left out.
 - **Automations** has each [kind of work that Kiln finds by itself](#taking-in-github-issues): when it last looked, how much of the daily
   limit is used, and what it skipped and why. You can pause one there.
@@ -675,7 +674,7 @@ and otherwise it is for the one you chose with `--repo`:
 - A ticket that you move to another repository while the plan runs is a new one, and the old one is taken out.
 - An agent can read the other repositories of its plan, for example to see what a new endpoint answers. It can only change its own: the others are
   read-only in its sandbox. They are as they were on their main branch when the task began, so they have everything that it waited for. The task's
-  **Run details** tab says which ones, and at which commit. A task whose plan has one repository sees no other. The check of tickets before the
+  **History** tab says which ones, and at which commit. A task whose plan has one repository sees no other. The check of tickets before the
   start doesn't see them either.
 - A merge isn't a release: if the web page needs the API to be deployed first, [say so in its ticket](#when-a-ticket-needs-a-release).
 

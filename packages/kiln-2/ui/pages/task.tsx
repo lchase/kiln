@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { CheckIcon, CircleDotIcon, CircleIcon, LoaderCircleIcon, XIcon, type LucideIcon } from 'lucide-react'
+import { CheckIcon, CircleDotIcon, CircleIcon, ClipboardCheckIcon, FileDiffIcon, HistoryIcon, ListOrderedIcon, LoaderCircleIcon, TicketIcon, XIcon, type LucideIcon } from 'lucide-react'
 import { isFinal, isTakenOver, nameLabel, needsHelp, openRound, pullRequestChecks, type HistoryEntry, type Task, type TaskDetails, type TaskSummary, type WaitsFor } from '../../src/task.js'
 import { postedIn } from '../../src/posted-review.js'
 import { allStages, sourcesFor } from '../../src/review.js'
@@ -8,13 +8,14 @@ import { LiveActivity, PastActivity } from '@/components/activity'
 import { AnswerForm } from '@/components/answer-form'
 import { CancelButton } from '@/components/cancel-button'
 import { ChangedTests, CheckInProgress, CheckList, ChecksForApproval, FailedChecks, NewTestsResult } from '@/components/checks'
+import { Fold } from '@/components/fold'
 import { HelpForm } from '@/components/help-form'
 import { Markdown } from '@/components/markdown'
 import { Loading } from '@/components/loading'
 import { asksToPost, PostReviewForm } from '@/components/post-review-form'
 import { BackLink, PageHeader } from '@/components/page-header'
-import { InReview, PullRequestTab } from '@/components/pull-request'
-import { reviewFor, ReviewGlance, ReviewTab } from '@/components/review'
+import { InReview, OnGitHub } from '@/components/pull-request'
+import { reviewFor, ReviewChanges, ReviewGlance, ReviewResult } from '@/components/review'
 import { Reason } from '@/components/reason'
 import { ReadyForm } from '@/components/ready-form'
 import { ReplyForm } from '@/components/reply-form'
@@ -31,7 +32,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useChanges, useNow, useTask } from '@/lib/api'
 import { Link } from '@/lib/router'
 import {
-  costLabel, describeEntry, durationLabel, eventsOf, filesOf, historyLines, openApproval, openQuestion, openTicket, outputsOf, pathOf, pullRequestLabel, ranWith, sourceLabel,
+  costLabel, describeEntry, durationLabel, eventsOf, filesOf, firstTab, historyLines, openApproval, openQuestion, openTicket, outputsOf, pathOf, pullRequestLabel, ranWith, sourceLabel,
   stateLabel, stateTone, stepToShow, TABS, taskLabel, tabIn, tokensLabel, visitLabel, whenLabel, type PathStep, type Tab,
 } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
@@ -157,7 +158,7 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
         <Card>
           <CardHeader>
             <CardTitle>How should it go on?</CardTitle>
-            <CardDescription>{data.help.startsRound && 'The Pull request tab below shows the checks and the rounds so far. '}Nothing runs until you decide.</CardDescription>
+            <CardDescription>{data.help.startsRound && 'The Result tab below shows the checks and the rounds so far. '}Nothing runs until you decide.</CardDescription>
           </CardHeader>
           <CardContent>
             <HelpForm key={data.task.position} details={data} hideTries />
@@ -189,7 +190,7 @@ function ReviewCard({ details, approval, picked }: { details: TaskDetails; appro
     <Card>
       <CardHeader>
         <CardTitle>{approval.question}</CardTitle>
-        <CardDescription>The Review tab below has all of it. Nothing runs until you answer.</CardDescription>
+        <CardDescription>The Result and Changes tabs below have all of it. Nothing runs until you answer.</CardDescription>
       </CardHeader>
       <CardContent className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-2">
         <ReviewGlance review={review} history={history} changes={changes} />
@@ -199,28 +200,30 @@ function ReviewCard({ details, approval, picked }: { details: TaskDetails; appro
   )
 }
 
-const TAB_NAMES: Record<Tab, string> = { 'pull-request': 'Pull request', review: 'Review', stages: 'Stages', ticket: 'Ticket', history: 'History', details: 'Run details' }
+const TAB_NAMES: Record<Tab, { name: string; icon: LucideIcon }> = {
+  result: { name: 'Result', icon: ClipboardCheckIcon },
+  changes: { name: 'Changes', icon: FileDiffIcon },
+  stages: { name: 'Stages', icon: ListOrderedIcon },
+  history: { name: 'History', icon: HistoryIcon },
+}
 
 interface TaskTabsProps {
   details: TaskDetails
   summary: TaskSummary
   now: Date
-  /** Finished work waits for you, so its review comes first. */
+  /** Finished work waits for you, so its result comes first. */
   isReview: boolean
   about?: string
   picked: ReadonlySet<string>
   onPick?: (key: string) => void
 }
 
-function TaskTabs({ details, summary, now, isReview, about, picked, onPick }: TaskTabsProps) {
-  const first: Tab = isReview ? 'review' : details.task.pullRequest ? 'pull-request' : 'stages'
+export function TaskTabs({ details, summary, now, isReview, about, picked, onPick }: TaskTabsProps) {
+  const first = firstTab(details.task.state, isReview)
   const [chosen, setTab] = useState(() => tabIn(location.search) ?? first)
-  const hasTab: Partial<Record<Tab, boolean>> = {
-    'pull-request': details.task.pullRequest !== undefined,
-    review: details.history.some((entry) => entry.type === 'visit.finished' && entry.commit !== undefined),
-  }
-  const tabs = TABS.filter((name) => hasTab[name] ?? true)
-  const tab = tabs.includes(chosen) ? chosen : 'stages'
+  const hasChanges = details.history.some((entry) => entry.type === 'visit.finished' && entry.commit !== undefined)
+  const tabs = TABS.filter((name) => name !== 'changes' || hasChanges)
+  const tab = tabs.includes(chosen) ? chosen : first
   // In the address, so that a reload or a shared link opens the same one.
   const show = (next: string) => {
     const search = next === first ? '' : `?tab=${next}`
@@ -232,33 +235,44 @@ function TaskTabs({ details, summary, now, isReview, about, picked, onPick }: Ta
       {/* On a phone the names don't fit, so they scroll. */}
       <div className="overflow-x-auto border-b pb-0.5">
         <TabsList variant="line" aria-label="About this task">
-          {tabs.map((name) => (
-            <TabsTrigger key={name} value={name}>
-              {name === 'ticket' && details.task.pull ? 'Description' : TAB_NAMES[name]}
-            </TabsTrigger>
-          ))}
+          {tabs.map((name) => {
+            const { name: title, icon: Icon } = TAB_NAMES[name]
+            return (
+              <TabsTrigger key={name} value={name}>
+                <Icon aria-hidden />
+                {title}
+              </TabsTrigger>
+            )
+          })}
         </TabsList>
       </div>
-      <TabsContent value="pull-request">
-        <PullRequestTab details={details} summary={summary} now={now} />
+      <TabsContent value="result" className="flex min-w-0 flex-col gap-6">
+        {hasChanges ? <ReviewResult details={details} about={about} picked={picked} onPick={onPick} /> : <p className="text-sm text-muted-foreground">No stage has left a result.</p>}
+        {details.task.pullRequest && <OnGitHub details={details} summary={summary} now={now} />}
+        <Fold
+          isFramed
+          title={
+            <>
+              <TicketIcon aria-hidden className="size-4 shrink-0" />
+              {details.task.pull ? 'Description' : 'Ticket'}
+            </>
+          }
+        >
+          <div className="px-3 pt-1 pb-3">{details.task.text ? <Markdown text={details.task.text} /> : <p className="text-muted-foreground">No description.</p>}</div>
+        </Fold>
       </TabsContent>
-      <TabsContent value="review">
-        <ReviewTab details={details} about={about} picked={picked} onPick={onPick} />
+      <TabsContent value="changes">
+        <ReviewChanges details={details} />
       </TabsContent>
       <TabsContent value="stages">
         <Stages details={details} now={now} />
       </TabsContent>
-      <TabsContent value="ticket">
-        <Card>
-          <CardContent>{details.task.text ? <Markdown text={details.task.text} /> : <p className="text-sm text-muted-foreground">No description.</p>}</CardContent>
-        </Card>
-      </TabsContent>
-      <TabsContent value="history">
+      <TabsContent value="history" className="flex min-w-0 flex-col gap-4">
         <History history={details.history} now={now} />
-      </TabsContent>
-      <TabsContent value="details" className="grid items-start gap-4 lg:grid-cols-2">
-        <Facts details={details} summary={summary} now={now} />
-        <RanWithCard history={details.history} />
+        <div className="grid items-start gap-4 lg:grid-cols-2">
+          <Facts details={details} summary={summary} now={now} />
+          <RanWithCard history={details.history} />
+        </div>
       </TabsContent>
     </Tabs>
   )
