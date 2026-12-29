@@ -210,6 +210,68 @@ describe('routes', () => {
   })
 })
 
+describe('routes that the foreman decides', () => {
+  const judged = (target: string, words: string, maxVisits?: number): Route => ({ to: target, when: words, maxVisits, otherwise: false })
+  const chosen = (target: string, reason = 'It fits.') => ({ next_stage: { to: target, reason } })
+  const test = (...routes: Route[]) => workflow('build', work('build', to('test')), work('test', [when('build', 'tests.failed > 0', 3), ...routes]), work('docs', to('end')))
+
+  it('come after the fixed rules, and give the reason to a stage that has to do its work again', () => {
+    const flow = test(judged('build', 'The code is hard to read.', 2), judged('docs', 'Users will notice.'), otherwise('end'))
+    const { visits, last, sentBack } = play(flow, { test: [failed(1), failed(0), failed(0)], foreman: [chosen('build', 'Split `run` in two.'), chosen('docs')] })
+    expect(visits).toEqual(['build#1', 'test#1', 'build#2', 'test#2', 'foreman#1', 'build#3', 'test#3', 'foreman#2', 'docs#1'])
+    expect(sentBack).toEqual([['build#2', 'test#1', 'When tests.failed > 0.'], ['build#3', 'test#2', 'Split `run` in two.']])
+    expect(last).toEqual({ type: 'done' })
+  })
+
+  it('give only the ways that the factory lists, with how often each was taken', () => {
+    const history: HistoryEntry[] = []
+    const add = (event: object) => history.push({ position: history.length + 1, taskId: 1, at: '', ...event } as HistoryEntry)
+    for (const [visit, output] of [['build#1', {}], ['test#1', failed(0)]] as const) {
+      add({ type: 'visit.started', visit, runId: visit })
+      add({ type: 'visit.finished', visit, output })
+    }
+    const step = nextStep(test(judged('build', 'Hard to read.', 2), judged('docs', 'Users notice.'), judged('docs', 'It has no docs.')), history)
+    if (step.type !== 'start') throw new Error(`it is ${step.type}`)
+    expect(step).toMatchObject({ visit: 'foreman#1', aside: true, stage: { worker: 'lead', decides: true, skipsChecks: true } })
+    expect(step.stage.artifacts[0]?.schema).toMatchObject({ properties: { to: { enum: ['build', 'docs', 'docs (2)', 'none'] } } })
+    expect(step.stage.prompt).toContain('It may be taken 2 times.')
+  })
+
+  it('stop at their limit, and go on for as many rounds as you add', () => {
+    const { visits, last } = play(test(judged('build', 'Hard to read.', 1), judged('docs', 'Users notice.')), {
+      test: [failed(0), failed(0)], foreman: [chosen('build'), chosen('build', 'Still hard to read.')],
+    })
+    expect(visits.at(-1)).toBe('foreman#2')
+    expect(last).toMatchObject({ type: 'stuck', visit: 'test#2', atLimit: true, reason: expect.stringContaining('Still hard to read.') })
+  })
+
+  it('fall back to the last route when none fits, or else come to you', () => {
+    const outputs = () => ({ test: [failed(0)], foreman: [chosen('none', 'The ticket says both.')] })
+    const docs = judged('docs', 'Users notice.')
+    expect(play(test(docs, otherwise('end')), outputs()).last).toEqual({ type: 'done' })
+    expect(play(test(docs, judged('end', 'They do not.')), outputs()).last).toEqual({
+      type: 'stuck', visit: 'foreman#1', atLimit: false, reason: `The foreman couldn't tell where the work goes after "test": The ticket says both.`,
+    })
+  })
+
+  it('are decided again when you ask for it, with your note', () => {
+    const flow = test(judged('docs', 'Users notice.'), judged('end', 'They do not.'))
+    const visit = (name: string, output: object) => [{ type: 'visit.started', visit: name, runId: name }, { type: 'visit.finished', visit: name, output }]
+    const next = (...events: object[]) => nextStep(flow, [...visit('build#1', {}), ...visit('test#1', failed(0)), ...events].map((event, index) => ({ position: index + 1, taskId: 1, at: '', ...event }) as HistoryEntry))
+    const stuck = [...visit('foreman#1', chosen('none')), { type: 'retried', visit: 'foreman#1', by: 'me', note: 'They do.' }]
+    expect(next(...stuck)).toMatchObject({ type: 'start', visit: 'foreman#2', note: 'They do.', retryOf: { visit: 'foreman#1' } })
+    expect(next(...stuck, ...visit('foreman#2', chosen('docs')))).toMatchObject({ type: 'start', visit: 'docs#1' })
+    expect(next({ type: 'visit.started', visit: 'foreman#1', runId: 'a' }, { type: 'visit.paused', visit: 'foreman#1' })).toMatchObject({ visit: 'foreman#2', wasPaused: true })
+    expect(next({ type: 'visit.started', visit: 'foreman#1', runId: 'a' }, { type: 'visit.failed', visit: 'foreman#1', reason: 'Oh no' })).toEqual({ type: 'failed', visit: 'foreman#1', reason: 'Oh no' })
+  })
+
+  it('can say where a group starts', () => {
+    const inner: GroupStage = { ...group('delivery', 'build', [work('build', to('end')), work('docs', to('end'))], to('end')) }
+    inner.group.start = [judged('docs', 'Only words change.'), otherwise('build')]
+    expect(play(workflow('delivery', inner), { foreman: [chosen('docs')] }).visits).toEqual(['delivery#1/foreman#1', 'delivery#1/docs#1'])
+  })
+})
+
 describe('groups', () => {
   const build = work('build', to('test'))
   const test = work('test', [when('build', 'tests.failed > 0', 1), otherwise('end')])

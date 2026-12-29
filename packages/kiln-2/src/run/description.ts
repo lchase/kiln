@@ -1,5 +1,5 @@
 import type { Group } from '../factory/types.js'
-import { checkLabel, checksOf, nameLabel, newTestsLabel, testChangesOf, type HistoryEntry, type Task, type TestLine } from '../task.js'
+import { checkLabel, checksOf, isDecision, nameLabel, newTestsLabel, testChangesOf, type HistoryEntry, type Task, type TestLine } from '../task.js'
 import { newest } from './prompt.js'
 import type { PullRequestText } from './pull-request.js'
 
@@ -12,7 +12,8 @@ const OUTPUT_LENGTH = 12_000
  * What the other stages produced, such as test results and proof, can be opened below.
  */
 export function describePullRequest(task: Task, workflow: Group, history: HistoryEntry[]): PullRequestText {
-  const outputs = newest(history).flatMap((entry) => (entry.type === 'visit.finished' ? [entry] : []))
+  // Why the work went which way is for you, in the task's history.
+  const outputs = newest(history).flatMap((entry) => (entry.type === 'visit.finished' && !isDecision(entry.visit) ? [entry] : []))
   const summary = outputs.pop()
   // First, so no text of an agent can swallow it.
   let body = [linkTo(task), summary && show(summary.output), describeChecks(history), describeTestChanges(history)].filter(Boolean).join('\n\n')

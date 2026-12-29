@@ -142,7 +142,8 @@ The bar beside a limit turns yellow once 75% of it is used, and red from 90%. Th
     [finished work](FACTORY.md#reviewing-finished-work) waits for your approval.
   - *Pull request*: once there is one, [what it still needs](#who-acts-next), the rounds, the comments and GitHub's checks. It
     opens first from then on.
-  - *Stages*: each stage so far and the ones to come. While one runs, you see [what its agent is
+  - *Stages*: each stage so far and the ones to come, and each time that
+    [the foreman chose](FACTORY.md#when-the-foreman-decides) where the work goes. While one runs, you see [what its agent is
     doing](#watching-an-agent). Pick one to read what it produced, open its files and see how
     the repository's checks went, and whether [the new tests fail without the change](FACTORY.md#when-new-tests-show-nothing),
     as they should. An approval also names tests that the change

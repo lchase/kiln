@@ -6,8 +6,8 @@ A factory folder says which workers exist and which stages a task goes through. 
 - [simple](examples/simple) has a plan that you approve, and a build.
 - [ticket-to-pr](examples/ticket-to-pr) is for real work. It [uses skills](#from-ticket-to-pull-request) to build, review and
   prove what a ticket asks for.
-- [delivery](examples/delivery) shows groups, loops and stages that run at the same time. Kiln can't run it yet, because it
-  also has a route that the foreman decides.
+- [delivery](examples/delivery) shows groups, loops, stages that run at the same time, and a route that
+  [the foreman decides](#when-the-foreman-decides).
 
 ```bash
 npm run build -w @lchase/kiln-2
@@ -111,7 +111,7 @@ Kiln adds these keys under `x-kiln`, so the file still passes the spec's own sch
 | `comments`  | The top of the file | Whose comments on the pull request [Kiln answers](#answering-comments), and where a round leaves the answers |
 | `if`        | A route in a list  | A fixed rule, such as `tests.failed > 0`. Kiln decides it, before any route the foreman decides   |
 | `maxVisits` | A route in a list  | How often the route may be taken. After that the task stops as stuck, and never takes another route |
-| `otherwise` | The last route     | Taken when no other route applies                                                                 |
+| `otherwise` | The last route     | Taken when no other route applies, and when [the foreman can't tell](#when-the-foreman-decides)   |
 | `pullRequest` | A route to `end` | `false` ends the task there without a pull request. [See below](#more-than-one-way-through)        |
 | `outcome`   | A route to `end`   | Beside `pullRequest: false`: what the task ended with, in at most 40 characters                   |
 | `parallel`  | A group            | Runs all of its stages at the same time. See below                                                |
@@ -635,10 +635,39 @@ be there for it. What you see then, and what is posted, is in the [README](READM
 Which pull requests come in, and how to hand one over yourself, is in the
 [README](README.md#reviewing-a-pull-request).
 
+## When the foreman decides
+
+Some choices don't fit a fixed rule. A route with only a `when`, and neither `if` nor `otherwise`, is one that an agent decides:
+
+```yaml
+to:
+  - stage: build
+    when: The security review asks for changes.
+    x-kiln: { if: security.verdict == 'changes', maxVisits: 3 }
+  - stage: end
+    when: Nothing changes for users, so there is nothing to show.
+  - stage: proof
+    when: Anything else.
+    x-kiln: { otherwise: true }
+```
+
+- **Rules go first.** Kiln asks the agent only when no `if` applies, so rules have to come before the other routes.
+- **Who decides** is the worker that leads the group: the foreman at the top of the blueprint, and inside a group its own lead.
+  It gets the task, what earlier stages produced and a copy of the files, and what it changes there is thrown away.
+- **It can pick only a route of this list** that has just a `when`. Kiln refuses any other answer.
+- **When none clearly applies**, or it can't tell, the `otherwise` route is taken. Without one, the task stops and comes to you.
+  You can then have it decide again, with a note that tells it what it needs to know.
+- **Limits still count.** A route that was taken `maxVisits` times stops the task, also when the agent picks it once more.
+- **Its choice and its reason** are in the task's history, and a step of their own under Stages. When it sends work back, the
+  next agent is told that reason. The pull request doesn't mention it.
+
+It also works for the `start` of a group. Every choice is a run of an agent, so it takes time and counts towards what the task
+used. Where an output can say it, a rule is faster and always decides the same way. A list with only one route is just followed.
+
 ## Going back
 
-- A stage can send the work back with a route to an earlier stage. The next agent there is told why: the route's `when`,
-  the newest output of every stage, or your note.
+- A stage can send the work back with a route to an earlier stage. The next agent there is told why: the route's `when`
+  or the foreman's reason, the newest output of every stage, or your note.
 - Every loop needs a route with `maxVisits`. The count starts from zero each time the task enters the group again.
 - When no route applies, the task stops as stuck.
 - The task also stops when the same problem comes back right after it was worked on, even if rounds are left. Kiln compares

@@ -36,10 +36,3 @@ export function copyExample(name: 'simple' | 'delivery' | 'ticket-to-pr') {
     },
   }
 }
-
-/** The delivery example without the one thing Kiln can't do yet: routes that the foreman decides. */
-export function copyRunnableDelivery() {
-  const factory = copyExample('delivery')
-  factory.replace('factory.yaml', '            - stage: end\n              when: Nothing changes for users, so there is nothing to show.\n', '')
-  return factory
-}

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { CheckIcon, CircleDotIcon, CircleIcon, LoaderCircleIcon, XIcon, type LucideIcon } from 'lucide-react'
-import { isFinal, isTakenOver, nameLabel, needsHelp, openRound, pullRequestChecks, type HistoryEntry, type Task, type TaskDetails, type TaskSummary, type WaitsFor } from '../../src/task.js'
+import { isDecision, isFinal, isTakenOver, nameLabel, needsHelp, openRound, pullRequestChecks, type HistoryEntry, type Task, type TaskDetails, type TaskSummary, type WaitsFor } from '../../src/task.js'
 import { postedIn } from '../../src/posted-review.js'
 import { testedIn } from '../../src/update.js'
 import { allStages, sourcesFor } from '../../src/review.js'
@@ -419,9 +419,9 @@ function StepCard({ step, details: { task, history }, now }: { step: PathStep; d
         {isEmpty && <p className="text-sm text-muted-foreground">{step.state === 'now' ? 'Nothing to show yet.' : 'It left nothing to show.'}</p>}
         {isAtWork && <LiveActivity taskId={task.id} visit={step.key} now={now} />}
         {events.length > 0 && <Events entries={events} now={now} />}
-        {outputs.map((output) => (
-          <StageOutput key={output.name} {...output} isAlone />
-        ))}
+        {isDecision(step.key)
+          ? outputs.length > 0 && <Markdown className="text-sm" text={describeEntry(history.findLast((entry) => entry.type === 'visit.finished' && entry.visit === step.key)!)!.text} />
+          : outputs.map((output) => <StageOutput key={output.name} {...output} isAlone />)}
         <StageFiles taskId={task.id} history={history} visit={step.key} />
         {checked?.type === 'checks.finished' && (
           <section className="flex flex-col gap-2">
