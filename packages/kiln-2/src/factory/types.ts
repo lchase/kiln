@@ -1,6 +1,7 @@
 import type { Check, Field } from './checks.js'
 import type { Problem } from './problem.js'
 import type { Rule } from './rules.js'
+import type { PostSources } from '../posted-review.js'
 import type { ReviewSources } from '../review.js'
 
 export type JsonSchema = Record<string, unknown>
@@ -146,6 +147,8 @@ export interface Gate {
   outputs: string
   /** For an approval of finished work: where the stages left what it is judged by. */
   review?: ReviewSources
+  /** For the review of somebody else's pull request: where the stage left what to post on GitHub. */
+  post?: PostSources
 }
 
 /** Something a stage must produce, with the schema it is checked against. */

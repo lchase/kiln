@@ -16,6 +16,8 @@ export type Check =
   | { kind: 'changed'; field: Field }
   /** These files exist, and have the line that `line` names beside each. */
   | { kind: 'exists'; field: Field; line?: string }
+  /** The pull request that is read changes these lines, or shows them beside a change. */
+  | { kind: 'inChange'; field: Field; line: string }
   /** These words are in the ticket. */
   | { kind: 'quoted'; field: Field }
   /** The stage handed these files over. */

@@ -5,7 +5,7 @@ import { promisify } from 'node:util'
 import { BRANCH_PREFIX } from '../settings.js'
 import { changedFiles, clearAll, commitAll, mergeInto, misplacedFiles, moveTo, readAuthor, restoreGitFile, SAFE_GIT, tryMerge, type Author } from './commit.js'
 import { stopProcessesWith } from './process-tree.js'
-import { changedFilesBetween, diffOf } from './diff.js'
+import { changedFilesBetween, diffOf, linesShown, type LineRange } from './diff.js'
 import { narrow, type Narrowed } from './narrow.js'
 import { findOldCode, putBack, type OldCode } from './new-tests.js'
 import { testChanges } from './test-changes.js'
@@ -82,14 +82,32 @@ export class Repositories {
   async createReview(repo: string, taskId: number, worktree: string, { number, into }: { number: number; into: string }, signal?: AbortSignal): Promise<Worktree & { commit: string }> {
     return this.#inTurn(repo, async () => {
       const copy = this.#copyOf(repo)
-      const git = (...args: string[]) => runGit(copy, args, signal, SAFE_GIT.env)
       const found = await this.#create(repo, taskId, worktree, signal, () => this.#fetchPull(copy, number, signal))
-      // Without its branch, which may be gone, the main one is the best guess.
-      const target = await git('rev-parse', '--verify', '--quiet', `refs/remotes/origin/${into}^{commit}`).catch(() => signal?.throwIfAborted())
-      const base = await git('merge-base', target || 'refs/remotes/origin/HEAD', found.base).catch(() => signal?.throwIfAborted())
-      if (!base) throw new Error(`pull request #${number} has no commit in common with ${into}, so Kiln can't tell what it changes`)
-      return { ...found, base, commit: found.base }
+      return { ...found, base: await this.#leftAt(copy, { number, into }, found.base, signal), commit: found.base }
     })
+  }
+
+  /** Moves a review to what the pull request has now. */
+  async updateReview(repo: string, worktree: string, { number, into }: { number: number; into: string }, signal?: AbortSignal): Promise<{ base: string; commit: string }> {
+    return this.#inTurn(repo, async () => {
+      const copy = this.#copyOf(repo)
+      await this.#newestMain(repo, signal)
+      const commit = await this.#fetchPull(copy, number, signal)
+      const base = await this.#leftAt(copy, { number, into }, commit, signal)
+      await moveTo(copy, worktree, commit)
+      await clearAll(copy, worktree)
+      return { base, commit }
+    })
+  }
+
+  /** Where a pull request left the branch that it goes into. */
+  async #leftAt(copy: string, { number, into }: { number: number; into: string }, commit: string, signal?: AbortSignal): Promise<string> {
+    const git = (...args: string[]) => runGit(copy, args, signal, SAFE_GIT.env)
+    // Without its branch, which may be gone, the main one is the best guess.
+    const target = await git('rev-parse', '--verify', '--quiet', `refs/remotes/origin/${into}^{commit}`).catch(() => signal?.throwIfAborted())
+    const base = await git('merge-base', target || 'refs/remotes/origin/HEAD', commit).catch(() => signal?.throwIfAborted())
+    if (!base) throw new Error(`pull request #${number} has no commit in common with ${into}, so Kiln can't tell what it changes`)
+    return base
   }
 
   /** The newest commit of a pull request. GitHub keeps this name even when its branch is gone, or in a fork. */
@@ -188,6 +206,11 @@ export class Repositories {
   /** The files that differ between two commits. */
   async filesBetween(repo: string, base: string, commit: string): Promise<ChangedFile[]> {
     return changedFilesBetween(this.#reader(repo), base, commit)
+  }
+
+  /** The lines that a comment on a pull request can be about, by file. */
+  async linesShown(repo: string, base: string, commit: string): Promise<Map<string, LineRange[]>> {
+    return linesShown(this.#reader(repo), base, commit)
   }
 
   async diffOf(repo: string, base: string, commit: string, file: ChangedFile): Promise<FileDiff> {

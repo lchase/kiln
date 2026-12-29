@@ -201,9 +201,21 @@
     "gate": {
       "description": "On an approval.",
       "type": "object",
-      "required": ["review"],
+      "minProperties": 1,
+      "maxProperties": 1,
       "additionalProperties": false,
       "properties": {
+        "post": {
+          "description": "Makes it an approval of a review of somebody else's pull request. Kiln posts it on GitHub once you agree. Each value says where this stage leaves a part of it.",
+          "type": "object",
+          "required": ["comments"],
+          "additionalProperties": false,
+          "properties": {
+            "comments": { "description": "The list of comments, each with `file`, `line` and `text`.", "$ref": "#/$defs/field" },
+            "opening": { "description": "The field with the words that the review begins with.", "$ref": "#/$defs/field" },
+            "summary": { "description": "The field that says what the pull request does. Only you see it.", "$ref": "#/$defs/field" }
+          }
+        },
         "review": {
           "description": "Makes it an approval of finished work. Each value says where the stages leave something that you judge it by.",
           "type": "object",

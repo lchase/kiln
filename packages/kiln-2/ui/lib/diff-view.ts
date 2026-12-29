@@ -22,3 +22,12 @@ export function linesOf(diff: string): DiffLine[] {
     return [{ kind: 'same', text, line: next++ }]
   })
 }
+
+/** One line of the new file with those of the diff before it, and one after. Empty when the diff doesn't show it. */
+export function around(lines: DiffLine[], line: number, before = 4): DiffLine[] {
+  const at = lines.findIndex((other) => other.line === line)
+  if (at === -1) return []
+  const start = Math.max(lines.findLastIndex(({ kind }, index) => kind === 'hunk' && index < at) + 1, at - before)
+  const next = lines[at + 1]
+  return lines.slice(start, next && next.kind !== 'hunk' ? at + 2 : at + 1)
+}

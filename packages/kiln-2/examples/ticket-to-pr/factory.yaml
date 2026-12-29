@@ -74,6 +74,27 @@ blueprint:
           when: You approved it.
           x-kiln: { otherwise: true, pullRequest: false, outcome: Question answered }
 
+    # Only for automations/reviews, which starts here. It reads somebody else's pull request, and builds nothing.
+    review_request:
+      displayName: Review a pull request
+      worker: reviewer
+      prompt: { file: stages/review-request.md }
+      x-kiln:
+        skill: smart-review
+        skills: []
+        artifacts: { comments: { schema: schemas/comments.json } }
+      # Kiln posts on GitHub what you leave of it.
+      gates:
+        post_ok:
+          prompt: Which comments should go on GitHub?
+          outputs: Post them, post nothing, or have it look again.
+          x-kiln:
+            post: { comments: comments.comments, opening: comments.opening, summary: comments.summary }
+      to:
+        - stage: end
+          when: You posted it, or decided not to.
+          x-kiln: { otherwise: true, pullRequest: false, outcome: Reviewed }
+
     delivery:
       worker: delivery-lead
       start: { to: build }

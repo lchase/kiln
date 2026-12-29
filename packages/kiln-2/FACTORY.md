@@ -124,6 +124,7 @@ Kiln adds these keys under `x-kiln`, so the file still passes the spec's own sch
 | `checks`    | A stage            | Claims in its answer that Kiln looks into itself. See below                                       |
 | `maxQuestions` | A stage         | How many questions its agents may ask you in one task. 3 without it, and 0 for none               |
 | `review`    | An approval        | Makes it an approval of finished work, with a page to review it on. [See below](#reviewing-finished-work) |
+| `post`      | An approval        | Makes it an approval of comments on somebody else's pull request, which Kiln then posts. [See below](#posting-the-review) |
 | `newTasksPerDay` | An `automation.md` | How many tasks this kind of work may add in 24 hours. 10 without it                         |
 
 A rule compares one required field with a number, `true`, `false`, or text in quotes. On a stage it can read that
@@ -520,12 +521,50 @@ read_change:
       x-kiln: { otherwise: true, pullRequest: false, outcome: Reviewed }
 ```
 
+The [ticket-to-pr](examples/ticket-to-pr) example has both, with `smart-review` as the reviewer. Its automation is turned off until
+you take out `enabled: false`.
+
 - **What its agents get:** the code of the pull request in the sandbox, its title and description, and the commit where it left the
   branch that it goes into, so that they can see exactly what it changes. They are told that all of it comes from outside.
 - **Nothing is ever pushed**, whatever the routes say. When a stage ends, Kiln throws away what its agent changed in the files. It
   doesn't run the repository's `checks`, doesn't merge the main branch, and opens no pull request.
 - **The repository's `setup` runs** on the code of the pull request, in the sandbox.
 - **For the author's words, `check_ticket` isn't the right start.** It asks for criteria that a pull request seldom has.
+
+#### Posting the review
+
+The stage above only reads. To have Kiln post comments on GitHub, let the stage write them as an artifact, and say on its approval
+where they are:
+
+```yaml
+read_change:
+  worker: reviewer
+  prompt: { file: stages/read-change.md }
+  x-kiln:
+    artifacts: { comments: { schema: schemas/comments.json } }
+  gates:
+    post_ok:
+      prompt: Which comments should go on GitHub?
+      outputs: Post them, post nothing, or have it look again.
+      x-kiln:
+        post: { comments: comments.comments, opening: comments.opening, summary: comments.summary }
+  to:
+    - stage: end
+      when: Always.
+      x-kiln: { otherwise: true, pullRequest: false, outcome: Reviewed }
+```
+
+| In `post` | What it names |
+| --------- | ------------- |
+| `comments` | The list of comments, each with `file`, `line` (a whole number) and `text`. They can have `kind`, such as `Bug`, which only you see |
+| `opening` | What the review begins with on GitHub. It can be left out |
+| `summary` | What the pull request does. Only you see it, and it can be left out |
+
+They must come from this stage itself, not from an earlier one. Kiln checks each `file` and `line` before you see it: GitHub takes
+comments only on lines that the diff shows. A wrong one goes back to the agent with the lines that it can use.
+
+**Look again** starts the stage again on the newest code, with your note. It doesn't take one of the stage's routes, so none has to
+be there for it. What you see then, and what is posted, is in the [README](README.md#posting-the-review).
 
 Which pull requests come in, and how to hand one over yourself, is in the
 [README](README.md#reviewing-a-pull-request).

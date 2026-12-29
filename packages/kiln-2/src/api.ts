@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Ajv2020, type JSONSchemaType } from 'ajv/dist/2020.js'
-import { ApprovalClosedError, ReasonNeededError, RetryRefusedError, WrongReplyError, type TaskRunner } from './run/runner.js'
+import { ApprovalClosedError, NewCommitsError, ReasonNeededError, RetryRefusedError, WrongReplyError, type TaskRunner } from './run/runner.js'
 import { waitsFor } from './run/blockers.js'
 import { answerLost, changesOf, leaveChanges, lostIn, releasesIn, answerRelease, takeOverChanges } from './run/plan-changes.js'
 import { approvePlan, endPlan, limitPlan, pausePlan, planEvents, planOf, resumePlan } from './run/plans.js'
@@ -161,6 +161,34 @@ interface RoundBody {
   replies?: { comment: number; reply: string }[]
 }
 
+interface ReviewBody {
+  approval: string
+  answer: 'post' | 'nothing' | 'again'
+  opening?: string
+  comments?: { index: number; text: string }[]
+  note?: string
+  seen?: string
+}
+
+const REVIEW: JSONSchemaType<ReviewBody> = {
+  type: 'object',
+  required: ['approval', 'answer'],
+  additionalProperties: false,
+  properties: {
+    approval: { type: 'string', minLength: 1 },
+    answer: { type: 'string', enum: ['post', 'nothing', 'again'] },
+    opening: { type: 'string', nullable: true },
+    comments: {
+      type: 'array',
+      nullable: true,
+      items: { type: 'object', required: ['index', 'text'], additionalProperties: false, properties: { index: { type: 'integer', minimum: 0 }, text: { type: 'string' } } },
+    },
+    note: { type: 'string', nullable: true },
+    seen: { type: 'string', nullable: true },
+  },
+}
+const isReviewAnswer = new Ajv2020().compile(REVIEW)
+
 const ROUND: JSONSchemaType<RoundBody> = {
   type: 'object',
   required: ['asked', 'answer'],
@@ -309,6 +337,28 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
     } catch (err) {
       // GitHub can refuse it, or be down.
       return error(409, err instanceof Error ? err.message : String(err))
+    }
+    return { status: 200, body: { task: store.get(task.id) } }
+  }
+  if (action === 'pull-news' && req.method === 'GET') {
+    if (!runner) return error(409, NOT_SET_UP)
+    try {
+      return { status: 200, body: { news: await runner.pullNews(task) } }
+    } catch (err) {
+      return error(502, err instanceof Error ? err.message : String(err))
+    }
+  }
+  if (action === 'review' && req.method === 'POST') {
+    const body = await readJson(req)
+    if (body instanceof BadBody) return body.answer
+    if (!isReviewAnswer(body)) return error(400, 'A review needs "approval" and "answer" ("post", "nothing" or "again"), and maybe "opening", "note", "seen" and "comments", each with "index" and "text"')
+    if (!runner) return error(409, NOT_SET_UP)
+    try {
+      await runner.answerReview(task.id, { ...body, by: user })
+    } catch (err) {
+      if (err instanceof WrongReplyError) return error(400, err.message)
+      if (err instanceof ApprovalClosedError || err instanceof NewCommitsError) return error(409, err.message)
+      return error(502, err instanceof Error ? err.message : String(err))
     }
     return { status: 200, body: { task: store.get(task.id) } }
   }

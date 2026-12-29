@@ -3,6 +3,7 @@ import path from 'node:path'
 import { valuesAt, type Check, type Field } from '../factory/checks.js'
 import type { WorkStage } from '../factory/types.js'
 import type { HistoryEntry } from '../store.js'
+import type { LineRange } from './diff.js'
 import { HANDOVER } from './files.js'
 
 /** What Kiln found out itself about a stage's work. */
@@ -12,6 +13,8 @@ export interface Facts {
   worktree: string
   /** The files that the visit changed, when a check needs them. */
   changed: () => Promise<string[]>
+  /** The lines that a comment on the pull request can be about, by file. Undefined when the task isn't about one. */
+  inChange?: () => Promise<Map<string, LineRange[]>>
   handedOver: () => string[]
   /** Files to hand over that are in the wrong folder, by their path from the top of the worktree. */
   misplaced: () => Promise<string[]>
@@ -30,7 +33,7 @@ export async function falseClaims(stage: WorkStage, output: Record<string, unkno
   return rest > 0 ? [...wrong.slice(0, MAX_NAMED), `And ${rest} more.`] : wrong
 }
 
-async function lookInto(check: Check, output: Record<string, unknown>, { ticket, worktree, changed, handedOver, misplaced, history }: Facts): Promise<string[]> {
+async function lookInto(check: Check, output: Record<string, unknown>, { ticket, worktree, changed, inChange, handedOver, misplaced, history }: Facts): Promise<string[]> {
   const { field } = check
   const claimed = [...new Set(read(field, output).map(String))]
   switch (check.kind) {
@@ -55,6 +58,19 @@ async function lookInto(check: Check, output: Record<string, unknown>, { ticket,
         return valuesAt(place, field.path.slice(-1)).flatMap((name) => whyMissing(worktree, String(name), line) ?? [])
       })
       return [...new Set(problems)].map((problem) => `${field.text}: ${problem}`)
+    }
+    case 'inChange': {
+      if (!inChange) return []
+      const lines = await inChange()
+      const places = valuesAt(output[field.output], field.path.slice(0, -1)) as Record<string, unknown>[]
+      const wrong = places.flatMap((place) => {
+        const [name, line] = [String(place[field.path.at(-1)!]).replace(/^\.\//, ''), Number(place[check.line])]
+        const ranges = lines.get(name)
+        if (!ranges) return [`the pull request doesn't change ${quote(name)}.`]
+        if (ranges.length === 0) return [`${quote(name)} has no line to comment on, because it was deleted or isn't text. Put it beside another change.`]
+        return ranges.some(([first, last]) => line >= first && line <= last) ? [] : [`line ${line} of ${quote(name)} isn't in the change. These are: ${ranges.slice(0, MAX_NAMED).map(([first, last]) => (first === last ? `${first}` : `${first} to ${last}`)).join(', ')}${ranges.length > MAX_NAMED ? ' and more' : ''}.`]
+      })
+      return [...new Set(wrong)].map((problem) => `${field.text}: ${problem}`)
     }
     case 'quoted': {
       const words = plainWords(ticket)
@@ -128,6 +144,8 @@ export function describeCheck(check: Check): string {
       return `\`${text}\` has only files that you changed, added or deleted in this stage, as paths from the top of this folder. It is empty only if you changed none.`
     case 'exists':
       return `\`${text}\` has only files that exist, as paths from the top of this folder${check.line === undefined ? '' : `, and \`${check.line}\` is a line in that file`}.`
+    case 'inChange':
+      return `\`${text}\` and \`${check.line}\` name a line that the diff of the pull request shows, with its number in the new version of the file. For something that was removed, take the closest line that is still there.`
     case 'quoted':
       return `\`${text}\` has only words copied from the ticket.`
     case 'handedOver':

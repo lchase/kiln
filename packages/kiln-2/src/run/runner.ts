@@ -9,7 +9,9 @@ import type { Automation, Factory, Group } from '../factory/types.js'
 import { GitHubApi } from '../github.js'
 import { missingReleases, PlanRefusedError, reposOf, uncheckedIn, type TicketPlan } from '../plan.js'
 import { toolVersions } from '../versions.js'
-import { ANSWERED, isFinal, isTakenOver, lastCommit, openRound, ownFailures, pullRequestChecks, TAKEN_OVER, type Answer, type ChangedFile, type ChangeSize, needsHelp, type FactorySummary, type FileDiff, type FollowInfo, type Help, type HistoryEntry, type MainNews, type NewTests, type PlanLimits, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskChanges, type TaskEvent, type TaskStore, type VisitActivity } from '../store.js'
+import { draftOf, postedIn, postFor } from '../posted-review.js'
+import { newsOf, noteFor, postReview } from './post-review.js'
+import { ANSWERED, isFinal, isTakenOver, lastCommit, openRound, ownFailures, pullRequestChecks, TAKEN_OVER, type Answer, type ChangedFile, type ChangeSize, needsHelp, type FactorySummary, type FileDiff, type FollowInfo, type Help, type HistoryEntry, type MainNews, type NewTests, type PlanLimits, type PostedReview, type PullNews, type ReviewedPull, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskChanges, type TaskEvent, type TaskStore, type VisitActivity } from '../store.js'
 import { allStages, reviewOf, sourcesFor } from '../review.js'
 import { riskOf } from '../risk.js'
 import { readActivity } from './activity.js'
@@ -60,6 +62,20 @@ export interface RunnerOptions {
   commandsHere?: boolean
   /** Starts yak. Only tests set it. */
   command?: [string, ...string[]]
+}
+
+/** What you do with a review of somebody else's pull request. */
+export interface ReviewAnswer {
+  approval: string
+  /** `nothing` ends it without a word on GitHub. `again` has the stage look once more. */
+  answer: 'post' | 'nothing' | 'again'
+  by: string
+  opening?: string
+  /** The comments that you keep, by their place in the draft. */
+  comments?: { index: number; text: string }[]
+  note?: string
+  /** The newest commit that you know of, when it isn't the one that was read. */
+  seen?: string
 }
 
 export interface ApprovalAnswer {
@@ -131,10 +147,18 @@ export class WrongReplyError extends Error {
   override name = 'WrongReplyError'
 }
 
+/** The pull request has commits that you may not have seen. */
+export class NewCommitsError extends Error {
+  override name = 'NewCommitsError'
+}
+
 /** The approval, question or ticket can't be answered, or no longer. */
 export class ApprovalClosedError extends Error {
   override name = 'ApprovalClosedError'
 }
+
+/** How long GitHub gets to say what is new on a pull request. */
+const NEWS_MS = 30_000
 
 const CANCELLED: TaskChange = { state: 'cancelled' }
 
@@ -157,6 +181,8 @@ export class TaskRunner {
   readonly #tickets: TicketChecker
   /** `end` is what to save when it is cancelled. */
   readonly #active = new Map<number, { cancel: AbortController; ended: Promise<void>; end: TaskChange }>()
+  /** The tasks whose review goes out right now. */
+  readonly #posting = new Set<number>()
   /** The session of each agent at work, to see how much of your Claude plan is left. */
   readonly #sessions = new Set<string>()
   readonly #checkSetup: () => Promise<SetupProblem[]>
@@ -588,25 +614,69 @@ export class TaskRunner {
    * Saves the answer to an open approval, then goes on with the task or ends
    * it. Only the first answer counts: later ones throw `ApprovalClosedError`.
    */
-  answer(id: number, { approval, answer, by, note }: ApprovalAnswer): void {
+  answer(id: number, { approval, answer, by, note }: ApprovalAnswer, posted?: PostedReview): void {
     // Nothing here waits, so no other answer can come in between.
-    const history = this.#store.history(id)
-    const earlier = history.find((e) => e.type === 'approval.answered' && e.visit === approval)
-    if (earlier?.type === 'approval.answered') {
-      throw new ApprovalClosedError(`${earlier.by} already ${ANSWERED[earlier.answer]} this`)
-    }
-    const task = this.#store.get(id)
-    if (task?.state !== 'waiting') throw new ApprovalClosedError(`task ${id} is ${task?.state ?? 'gone'}, so it has no open approval`)
-    if (!isOpened(history, approval)) throw new ApprovalClosedError(`task ${id} has no approval "${approval}"`)
+    const { task, history } = this.#askedFor(id, approval)
     const sources = answer === 'approve' && !note ? sourcesFor(allStages({ stages: this.stagesOf(task), round: this.roundOf(task) }), approval) : undefined
     const unproven = sources ? reviewOf(history, sources).unproven : []
     if (unproven.length > 0) throw new ReasonNeededError(`Say in the note why you approve this without proof for: ${unproven.map(({ text }) => text).join('; ')}`)
 
     this.#store.record(id, {
-      events: [{ type: 'approval.answered', visit: approval, answer, by, note }],
+      events: [{ type: 'approval.answered', visit: approval, answer, by, note, posted }],
       ...(answer === 'reject' ? { state: 'rejected', reason: note } : { state: 'queued' }),
     })
     this.wake()
+  }
+
+  /** The task and its history. Throws when this approval isn't open. */
+  #askedFor(id: number, approval: string): { task: Task; history: HistoryEntry[] } {
+    const history = this.#store.history(id)
+    const earlier = history.find((e) => e.type === 'approval.answered' && e.visit === approval)
+    if (earlier?.type === 'approval.answered') throw new ApprovalClosedError(`${earlier.by} already ${ANSWERED[earlier.answer]} this`)
+    const task = this.#store.get(id)
+    if (task?.state !== 'waiting') throw new ApprovalClosedError(`task ${id} is ${task?.state ?? 'gone'}, so it has no open approval`)
+    if (!isOpened(history, approval)) throw new ApprovalClosedError(`task ${id} has no approval "${approval}"`)
+    return { task, history }
+  }
+
+  /** What is new on the pull request that the task is about, since Kiln read it. */
+  async pullNews(task: Task): Promise<PullNews | undefined> {
+    const commit = lastCommit(this.#store.history(task.id), task)
+    return task.pull && commit !== undefined ? newsOf(this.#github, task, commit, AbortSignal.timeout(NEWS_MS)) : undefined
+  }
+
+  /**
+   * Posts the review as you left it, ends without posting, or has the stage look again. What GitHub refuses changes nothing
+   * here, so that you can try again. Throws `NewCommitsError` until you have `seen` the newest commit.
+   */
+  async answerReview(id: number, { approval, answer, by, opening = '', comments = [], note = '', seen }: ReviewAnswer): Promise<void> {
+    const { task, history } = this.#askedFor(id, approval)
+    const sources = task.pull && postFor(this.stagesOf(task), approval)
+    if (!sources) throw new ApprovalClosedError(`"${approval}" of task ${id} doesn't ask about a review to post`)
+    const { comments: drafted } = draftOf(history, aboutOf(approval), sources)
+    const kept = new Map(comments.map(({ index, text }) => [index, text.trim()]))
+    if (kept.size !== comments.length || [...kept].some(([index, text]) => !drafted[index] || text === '')) throw new WrongReplyError('each comment needs a text, and the index of one that the review has')
+    if (answer === 'again') return this.answer(id, { approval, answer: 'revise', by, note: noteFor(note.trim(), drafted, kept) || 'Look at all of it once more.' })
+    if (answer === 'nothing') return this.answer(id, { approval, answer: 'approve', by })
+    if (kept.size === 0 && opening.trim() === '') throw new WrongReplyError('there is nothing to post. Keep a comment, or write how the review begins')
+
+    if (this.#posting.has(id)) throw new ApprovalClosedError(`the review of task ${id} is being posted already`)
+    this.#posting.add(id)
+    try {
+      const commit = lastCommit(history, task)!
+      const news = await newsOf(this.#github, task, commit, AbortSignal.timeout(NEWS_MS))
+      if (news?.ended) throw new ApprovalClosedError(`pull request #${task.pull!.number} was ${news.ended}, so nothing was posted`)
+      if (news && news.commit !== seen) throw new NewCommitsError('New commits came in while you read, so nothing was posted yet. Post it anyway, or ask for another look at the newest code')
+      const review = { opening: opening.trim(), commit, comments: [...kept].sort(([a], [b]) => a - b).map(([index, text]) => ({ ...drafted[index]!, text })) }
+      const posted = this.#store.cleanAll(review)
+      const done = await postReview(this.#github, task, approval, posted, AbortSignal.timeout(NEWS_MS))
+      const answered = { approval, answer: 'approve' as const, by }
+      // It can have ended meanwhile. What went out is noted all the same.
+      if (this.#store.get(id)?.state === 'waiting') this.answer(id, answered, done)
+      else this.#store.record(id, { events: [{ type: 'approval.answered', visit: approval, answer: 'approve', by, posted: done }] })
+    } finally {
+      this.#posting.delete(id)
+    }
   }
 
   /** Saves your answer to an agent's question, then has the same stage go on. Only the first answer counts. */
@@ -779,6 +849,15 @@ export class TaskRunner {
 
     await this.#prepareReading(task, taskDir, signal)
     if (this.#closed) return
+    if (task.pull && asksForAnotherLook(this.#store.history(id))) {
+      const { base, commit } = await this.#repositories.updateReview(task.repo, worktree, task.pull, signal)
+      if (this.#closed) return
+      if (commit !== lastCommit(this.#store.history(id), task)) {
+        // It may need other packages now.
+        rmSync(setUpFile(taskDir, worktree), { force: true })
+        task = this.#store.record(id, { baseCommit: base, events: [{ type: 'pull_request.fetched', commit }] })
+      }
+    }
 
     const { workflow, round } = factory
     const hasChecks = this.#hasChecks(task, factory)
@@ -863,7 +942,7 @@ export class TaskRunner {
       case 'done': {
         if (openRound(history)) return this.#finishRound(task, history, signal)
         if (task.pull) {
-          this.#store.record(id, { state: 'done', outcome: next.outcome ?? 'Reviewed', reason: `Kiln read pull request #${task.pull.number}, and changed nothing in it.` })
+          this.#store.record(id, { state: 'done', outcome: next.outcome ?? 'Reviewed', reason: whatCameOf(task.pull, history) })
           return
         }
         if (next.pullRequest === false) {
@@ -951,6 +1030,7 @@ export class TaskRunner {
           worktree,
           // Compared with the commit before this visit, so it is the same after a stop during the commit.
           changed: () => this.#repositories.changes(repo, worktree, lastCommit(history, task) ?? 'HEAD'),
+          inChange: task.pull && task.baseCommit ? () => this.#repositories.linesShown(repo, task.baseCommit!, lastCommit(history, task)!) : undefined,
           handedOver: () => handedOver(worktree, filesDir(taskDir, runId)),
           misplaced: () => this.#repositories.misplaced(repo, worktree),
           history,
@@ -1248,6 +1328,12 @@ export class TaskRunner {
   }
 }
 
+/** You sent the review back, and no agent has started on it again. The newest code is what counts then. */
+function asksForAnotherLook(history: HistoryEntry[]): boolean {
+  const last = history.findLast((entry) => entry.type === 'approval.answered' || entry.type === 'visit.started')
+  return last?.type === 'approval.answered' && last.answer === 'revise'
+}
+
 /** Says that a worktree is set up. Kept outside of it, where no agent can reach it. */
 const setUpFile = (taskDir: string, worktree: string) => path.join(taskDir, 'setup', path.relative(taskDir, worktree).replaceAll(path.sep, '.'))
 
@@ -1265,8 +1351,18 @@ const sizeOf = (files: ChangedFile[]): ChangeSize => ({
   removed: files.reduce((sum, file) => sum + file.removed, 0),
 })
 
+/** The visit that an approval is about. */
+const aboutOf = (approval: string) => approval.slice(0, approval.lastIndexOf('/'))
+
 const isOpened = (history: HistoryEntry[], approval: string) =>
   history.some((entry) => entry.type === 'approval.opened' && entry.visit === approval)
+
+function whatCameOf({ number }: ReviewedPull, history: HistoryEntry[]): string {
+  const posted = postedIn(history)
+  if (!posted) return `Kiln read pull request #${number}, and posted nothing.`
+  const count = posted.comments.length
+  return `Kiln posted your review of pull request #${number}, with ${count === 0 ? 'no comments on lines' : count === 1 ? '1 comment' : `${count} comments`}.`
+}
 
 const repositoryIn = (factory: Factory | undefined, repo: string) => factory?.repositories.find(({ owner, name }) => `${owner}/${name}` === repo)
 
@@ -1284,7 +1380,7 @@ function summarizeGroup(group: Group): StageSummary[] {
     const { name, displayName, gates } = stage
     const onward = stage.to.map(({ to }) => to).filter((to) => to === 'end' || order.findIndex((other) => other.name === to) > index)
     const next = group.parallel ? undefined : [...new Set(onward)]
-    const approvals = gates.map((gate) => ({ name: gate.name, question: gate.prompt, review: gate.review }))
+    const approvals = gates.map((gate) => ({ name: gate.name, question: gate.prompt, review: gate.review, post: gate.post }))
     if (stage.kind === 'work') return [{ name, displayName, worker: stage.worker, approvals, next }]
     return [{ name, displayName, worker: stage.group.worker, approvals, next, stages: summarizeGroup(stage.group), parallel: stage.group.parallel || undefined }]
   })

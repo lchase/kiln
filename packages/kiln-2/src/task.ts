@@ -1,6 +1,7 @@
 // What the server and the page both know about tasks. Nothing here may need Node.js.
 
 import type { Turn } from './open-pull-request.js'
+import type { PostSources } from './posted-review.js'
 import type { ReviewSources } from './review.js'
 
 export type TaskState =
@@ -79,6 +80,33 @@ export interface Task extends NewTask {
   outcome?: string
   /** Position of its latest history entry. */
   position: number
+}
+
+/** A comment on one line of a pull request, as the file is after the change. */
+export interface ReviewComment {
+  file: string
+  line: number
+  text: string
+  /** Such as `Bug`. Only for you. */
+  kind?: string
+}
+
+/** The review that Kiln posted on GitHub, as you left it. */
+export interface PostedReview {
+  id: number
+  url: string
+  commit: string
+  opening: string
+  comments: ReviewComment[]
+}
+
+/** What happened to a pull request after Kiln read it. */
+export interface PullNews {
+  /** The newest one now. */
+  commit: string
+  /** How many are new. Missing when what was there was rewritten. */
+  commits?: number
+  ended?: 'merged' | 'closed'
 }
 
 /** What a visit cost. `usd` is missing when the agent reported none. */
@@ -354,7 +382,8 @@ export type TaskEvent =
   | { type: 'ticket.accepted'; visit: string; by: string; note?: string }
   /** `about` is the visit whose output is to be judged. */
   | { type: 'approval.opened'; visit: string; about: string; question: string }
-  | { type: 'approval.answered'; visit: string; answer: Answer; by: string; note?: string }
+  /** `posted` is the review that went out with it. */
+  | { type: 'approval.answered'; visit: string; answer: Answer; by: string; note?: string; posted?: PostedReview }
   /** Kiln runs the repository's own check commands on what the visit changed. */
   | { type: 'checks.started'; visit: string; runId: string }
   | { type: 'checks.finished'; visit: string; results: CheckResult[]; newTests?: NewTests }
@@ -437,8 +466,8 @@ export interface StageSummary {
   name: string
   displayName?: string
   worker: string
-  /** With `review`, the approval is about finished work. */
-  approvals: { name: string; question: string; review?: ReviewSources }[]
+  /** With `review`, the approval is about finished work. With `post`, it is about a review to post on GitHub. */
+  approvals: { name: string; question: string; review?: ReviewSources; post?: PostSources }[]
   /** The stages inside, when it is a group. Its worker leads them. */
   stages?: StageSummary[]
   /** The stages beside it that can come after it, or `end`. Routes that go back are left out. Missing when they run at the same time. */

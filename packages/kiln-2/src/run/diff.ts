@@ -8,7 +8,7 @@ type Git = (args: string[]) => Promise<string>
 const MAX_DIFF = 400_000
 
 // No file in the repository may hide its changes or start a program.
-const DIFF = [...SAFE_GIT.args, 'diff', '--text', '--no-ext-diff', '--no-textconv', '--no-color', '--ignore-submodules=all']
+const DIFF = [...SAFE_GIT.args, 'diff', '--text', '--no-ext-diff', '--no-textconv', '--no-color', '--unified=3', '--ignore-submodules=all']
 const STATUS: Record<string, ChangedFile['status']> = { A: 'added', D: 'deleted', R: 'renamed' }
 
 /** Every file that differs between two commits, the code first and then its tests. */
@@ -41,6 +41,20 @@ export async function changedFilesBetween(git: Git, base: string, commit: string
     files.push(file)
   }
   return files.sort((a, b) => Number(a.isTest) - Number(b.isTest) || a.name.localeCompare(b.name))
+}
+
+/** First and last. */
+export type LineRange = [number, number]
+
+/** The lines of each changed file, as it is after the change, that GitHub shows in the diff and lets anyone comment on. */
+export async function linesShown(git: Git, base: string, commit: string): Promise<Map<string, LineRange[]>> {
+  const shown = new Map<string, LineRange[]>()
+  for (const file of await changedFilesBetween(git, base, commit)) {
+    const text = file.isBinary || file.status === 'deleted' ? '' : ((await linesIn(git, base, commit, file)) ?? '')
+    const ranges = [...text.matchAll(/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/gm)].map(([, first, count = '1']): LineRange => [Number(first), Number(first) + Number(count) - 1])
+    shown.set(file.name, ranges.filter(([first, last]) => last >= first))
+  }
+  return shown
 }
 
 /** The changed lines of one of those files, with a few around them. */
