@@ -1,6 +1,6 @@
 import { useId, useMemo, useState } from 'react'
-import { draftOf, postFor } from '../../src/posted-review.js'
-import type { ReviewComment, TaskDetails } from '../../src/task.js'
+import { draftOf, earlierReview, postFor, type Verdict } from '../../src/posted-review.js'
+import type { EarlierComment, ReviewComment, TaskDetails } from '../../src/task.js'
 import { Markdown } from '@/components/markdown'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -35,6 +35,7 @@ export function PostReviewForm({ details, approval, onAnswered }: PostReviewForm
   const [note, setNote] = useState('')
   const [sending, setSending] = useState<'post' | 'nothing' | 'again'>()
   const [problem, setProblem] = useState<string>()
+  const earlier = earlierReview(history)
   const { data } = usePullNews(task.id)
   const news = data?.news
   const changes = useChanges(task.id, task.position).data
@@ -69,9 +70,19 @@ export function PostReviewForm({ details, approval, onAnswered }: PostReviewForm
           )}
         </section>
       )}
+      {earlier && earlier.comments.length > 0 && (
+        <section className="flex min-w-0 flex-col gap-3">
+          <h3 className="font-semibold">Your earlier comments</h3>
+          <ul className="flex flex-col gap-3">
+            {earlier.comments.map((comment) => (
+              <Earlier key={comment.id} comment={comment} verdict={draft.earlier.find((entry) => entry.comment === comment.id)} />
+            ))}
+          </ul>
+        </section>
+      )}
       <section className="flex min-w-0 flex-col gap-3">
-        <h3 className="font-semibold">Comments</h3>
-        {draft.comments.length === 0 && <p>Kiln found nothing to comment on.</p>}
+        <h3 className="font-semibold">{earlier?.commit ? 'New comments' : 'Comments'}</h3>
+        {draft.comments.length === 0 && <p>Kiln found nothing {earlier?.commit ? 'new ' : ''}to comment on.</p>}
         {draft.comments.length > 0 && (
           <ul className="flex flex-col gap-5">
             {draft.comments.map((comment, index) => (
@@ -127,6 +138,28 @@ export function PostReviewForm({ details, approval, onAnswered }: PostReviewForm
         )}
       </div>
     </div>
+  )
+}
+
+/** One that is on GitHub already, and what came of it. */
+function Earlier({ comment: { file, line, text, url, isResolved }, verdict }: { comment: EarlierComment; verdict?: Verdict }) {
+  return (
+    <li className="flex min-w-0 flex-col gap-2 rounded-md bg-muted/50 p-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        {verdict && <Badge variant={verdict.fixed ? 'pass' : 'changes'}>{verdict.fixed ? 'Dealt with' : 'Still open'}</Badge>}
+        <a href={url} target="_blank" rel="noreferrer" className="font-mono text-xs wrap-anywhere underline underline-offset-4">
+          {file}
+          {line !== undefined && `:${line}`}
+        </a>
+        {isResolved && <span className="text-xs text-muted-foreground">resolved on GitHub</span>}
+      </div>
+      <Markdown text={text} />
+      {verdict && (
+        <div className="text-muted-foreground">
+          <Markdown text={verdict.why} />
+        </div>
+      )}
+    </li>
   )
 }
 

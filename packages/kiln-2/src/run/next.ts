@@ -78,7 +78,8 @@ export type NextStep =
  * `round` is what a round on the open pull request goes through instead.
  */
 export function nextSteps(workflow: Group, history: HistoryEntry[], hasChecks = false, round?: Group): NextStep[] {
-  const mode = { hasChecks, aside: false, readsOnly: workflow.readsOnly }
+  const asked = history.findLastIndex(({ type }) => type === 'review.asked')
+  const mode: Mode = { hasChecks, aside: false, readsOnly: workflow.readsOnly, before: asked === -1 ? undefined : history.slice(0, asked) }
   const open = openRound(history)
   if (open && !round) throw new Error('the factory has no stages for a round on the pull request')
   const again = open ? history.flatMap((entry) => (entry.type === 'round.answered' && entry.round === open.round && entry.answer === 'revise' ? [entry.note ?? ''] : [])) : []
@@ -120,6 +121,8 @@ interface Mode {
   aside: boolean
   /** Nothing is ever pushed. */
   readsOnly?: boolean
+  /** What belongs to earlier reviews of the same pull request. This one starts afresh, and only counts its visits on. */
+  before?: HistoryEntry[]
 }
 
 /** Follows one visit to a group. Empty when it has reached the group's end. `why` is the reason for a round, for its rules.
@@ -130,7 +133,7 @@ function walk(group: Group, prefix: string, round: number, history: HistoryEntry
     // Each stage goes its own way, as if it were alone in the group.
     return group.stages.flatMap((stage) => {
       const alone: Group = { ...group, parallel: false, start: [{ to: stage.name, otherwise: false }], stages: [{ ...stage, to: [{ to: 'end', otherwise: false }] }] }
-      return walk(alone, prefix, round, history, entered, { hasChecks: false, aside: true }).map((step) => (isWork(step) ? { ...step, aside: true as const } : step))
+      return walk(alone, prefix, round, history, entered, { ...mode, hasChecks: false, aside: true }).map((step) => (isWork(step) ? { ...step, aside: true as const } : step))
     })
   }
   // Both start from zero on every visit to the group.
@@ -160,7 +163,7 @@ function walk(group: Group, prefix: string, round: number, history: HistoryEntry
     const stage = group.stages.find(({ name }) => name === to)
     if (!stage) throw new Error(`there is no stage "${to}"`)
 
-    const count = (visits.get(stage.name) ?? 0) + 1
+    const count = (visits.get(stage.name) ?? lastVisit(`${prefix}${stage.name}`, mode.before)) + 1
     visits.set(stage.name, count)
     const visit = `${prefix}${stage.name}#${count}`
 
@@ -394,6 +397,10 @@ interface Use {
   /** What it was taken for the last time, unless the stage took another route since. */
   failure?: string
 }
+
+/** The number of the last visit to this place. 0 without any. */
+const lastVisit = (place: string, history: HistoryEntry[] = []) =>
+  Math.max(0, ...history.flatMap((entry) => ('visit' in entry && entry.visit?.startsWith(`${place}#`) ? [Number.parseInt(entry.visit.slice(place.length + 1), 10)] : [])))
 
 /** How each route was used. */
 type Taken = Map<Route, Use>

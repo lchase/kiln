@@ -1,9 +1,23 @@
 {
   "type": "object",
-  "required": ["summary", "opening", "comments"],
+  "required": ["summary", "earlier", "opening", "comments"],
   "additionalProperties": false,
   "properties": {
     "summary": { "description": "What the pull request does, in two or three sentences.", "type": "string", "minLength": 1 },
+    "earlier": {
+      "description": "What came of each comment that was made on this pull request before.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["comment", "fixed", "why"],
+        "additionalProperties": false,
+        "properties": {
+          "comment": { "description": "Its number.", "type": "integer" },
+          "fixed": { "description": "Whether it was dealt with.", "type": "boolean" },
+          "why": { "description": "One sentence that says how you know.", "type": "string", "minLength": 1 }
+        }
+      }
+    },
     "opening": { "description": "What the review begins with on GitHub.", "type": "string" },
     "comments": {
       "type": "array",

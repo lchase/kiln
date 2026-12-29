@@ -21,17 +21,18 @@ const STAGE = `  stages:
         post_ok:
           prompt: Post it?
           outputs: Post or not.
-          x-kiln: { post: { comments: look.comments, opening: look.opening, summary: look.summary } }
+          x-kiln: { post: { comments: look.comments, opening: look.opening, summary: look.summary, earlier: look.earlier } }
       to:
         - { stage: end, when: Always., x-kiln: { otherwise: true, pullRequest: false, outcome: Reviewed } }
 `
 const text = { type: 'string' }
 const item = { type: 'object', required: ['file', 'line', 'text'], properties: { file: text, line: { type: 'integer' }, text, kind: text } }
-const SCHEMA = { type: 'object', required: ['summary', 'opening', 'comments'], properties: { summary: text, opening: text, comments: { type: 'array', items: item } } }
+const SCHEMA = { type: 'object', required: ['summary', 'opening', 'comments', 'earlier'], properties: { earlier: { type: 'array', items: { type: 'object', required: ['comment', 'fixed', 'why'], properties: { comment: { type: 'integer' }, fixed: { type: 'boolean' }, why: text } } }, summary: text, opening: text, comments: { type: 'array', items: item } } }
 
 const LOOK = {
   summary: 'It shouts.',
   opening: 'Thanks!',
+  earlier: [] as { comment: number; fixed: boolean; why: string }[],
   comments: [
     { kind: 'Bug', file: 'code.txt', line: 10, text: 'This is wrong, @maria.' },
     { kind: 'Small', file: './added.txt', line: 1, text: 'A name would help.' },
@@ -45,6 +46,8 @@ describe('posting a review', () => {
   let runner: TaskRunner
   let intake: Intake
   let work: string
+  /** Called once the pull request is there. */
+  let before = () => {}
 
   const git = (...args: string[]) => execFileSync('git', ['-C', work, '-c', 'user.name=Maria', '-c', 'user.email=maria@example.com', ...args], { encoding: 'utf8' }).trim()
   /** A new commit of the pull request, in which the agent answers this. */
@@ -70,6 +73,7 @@ describe('posting a review', () => {
   const start = async (looks: object[] = [LOOK]) => {
     const sha = push(looks, { 'code.txt': LINES.replace('line 10\n', 'LINE 10\n'), 'added.txt': 'new\n' })
     github.pulls.push({ number: 1, title: 'Shout', body: '', head: 'change', base: 'trunk', draft: false, sha, author: 'maria', reviewers: ['lawrence'] })
+    before()
     await intake.check()
     runner.wake()
     await runner.idle()
@@ -77,6 +81,7 @@ describe('posting a review', () => {
   }
 
   beforeEach(async () => {
+    before = () => {}
     k = setup()
     writeFileSync(path.join(k.repo, 'code.txt'), LINES)
     k.git('add', '-A')
@@ -222,6 +227,121 @@ describe('posting a review', () => {
     github.change(1, { reviewers: [] })
     await intake.check()
     expect(task().state).not.toBe('cancelled')
+  })
+
+  /** The author asks again, and Kiln looks. */
+  const askAgain = async () => {
+    github.askForReview(1)
+    await intake.check()
+    runner.wake()
+    await runner.idle()
+  }
+
+  it('reviews again only when the author asks, in the same task', async () => {
+    const first = await start()
+    await answer({ comments: [{ index: 0, text: 'This is wrong.' }] })
+    await runner.idle()
+    const looks = { ...LOOK, comments: [{ file: 'more.txt', line: 1, text: 'New.' }], earlier: [{ comment: 6000, fixed: true, why: 'It is right now.' }] }
+    const second = push([looks], { 'more.txt': 'more\n' })
+    await intake.check()
+    expect(task().state).toBe('done')
+
+    github.change(1, { title: 'Whisper', lineComments: [...github.pulls[0]!.lineComments!, { in_reply_to_id: 6000, body: 'Done, thanks.' }] })
+    await askAgain()
+    expect(k.store.list()).toHaveLength(1)
+    expect(task()).toMatchObject({ state: 'waiting', title: 'Whisper' })
+    const told = lastTold()
+    expect(told).toContain(`git diff ${first} ${second}`)
+    expect(told).toContain('### Comment 6000')
+    expect(told).toContain('This is wrong.')
+    expect(told).toContain('Done, thanks.')
+    // Dropped the first time, so it isn't to come back.
+    expect(told).toMatch(/chose not to post[^]*A name would help/)
+    expect(told).not.toContain('What earlier stages produced')
+    expect(told).not.toContain('kiln2: review')
+
+    await expect(answer()).rejects.toThrow('already approved')
+    await answer({ approval: 'look#2/post_ok', comments: [{ index: 0, text: 'New.' }] })
+    await runner.idle()
+    expect(reviews()).toMatchObject([{ commit_id: first }, { commit_id: second }])
+    expect(task()).toMatchObject({ state: 'done', reason: expect.stringContaining('with 1 comment') })
+  })
+
+  it('does not start again for a request that it already answered with nothing', async () => {
+    await start()
+    await answer({ answer: 'nothing' })
+    await runner.idle()
+    expect(github.pulls[0]!.reviewers).toEqual(['lawrence'])
+    github.change(1, { events: [{ event: 'review_requested', created_at: '2026-01-01T00:00:00Z', requested_reviewer: { login: 'lawrence' } }] })
+    await intake.check()
+    expect(task().state).toBe('done')
+    k.store.pauseKind('review/reviews', true)
+    await askAgain()
+    expect(task().state).toBe('done')
+    expect(intake.status()[0]).toMatchObject({ held: 1 })
+    k.store.pauseKind('review/reviews', false)
+    await intake.check()
+    expect(task().state).not.toBe('done')
+  })
+
+  it('reviews all of it when the history was rewritten', async () => {
+    await start()
+    await answer({ comments: [] })
+    await runner.idle()
+    const sha = push([LOOK], { 'added.txt': 'newer\n' }, '--force')
+    await askAgain()
+    expect(task()).toMatchObject({ state: 'waiting' })
+    expect(lastTold()).toContain('Its history was rewritten since')
+    await answer({ approval: 'look#2/post_ok' })
+    expect(reviews()[1]).toMatchObject({ commit_id: sha })
+  })
+
+  it('goes on after one that was cut off, and forgets its question', async () => {
+    await start()
+    github.change(1, { reviewers: [] })
+    await intake.check()
+    expect(task().state).toBe('cancelled')
+    await askAgain()
+    expect(task().state).toBe('waiting')
+    await expect(answer()).rejects.toThrow('has no approval "look#1/post_ok"')
+    await answer({ approval: 'look#2/post_ok' })
+    expect(reviews()).toHaveLength(1)
+  })
+
+  it('reads what you said on GitHub yourself, before the first review too', async () => {
+    const mine = { user: { login: 'Lawrence', type: 'User' } }
+    before = () => github.change(1, {
+      reviews: [{ ...mine, state: 'COMMENTED', body: 'Needs a test.', commit_id: 'f'.repeat(40), submitted_at: '2026-01-05T00:00:00Z' }, { ...mine, state: 'PENDING', body: 'Not sent.' }],
+      lineComments: [{ ...mine, id: 40, path: 'code.txt', line: null, original_line: 3, body: 'Why this?' }, { id: 41, path: 'code.txt', line: 1, body: 'From somebody else.' }],
+      comments: [{ ...mine, body: 'I look on Monday.' }],
+      resolved: [40],
+    })
+    await start([{ ...LOOK, earlier: [{ comment: 40, fixed: false, why: 'Still there.' }] }])
+    expect(task()).toMatchObject({ state: 'waiting' })
+    const told = lastTold()
+    for (const words of ['Needs a test.', 'I look on Monday.', 'On `code.txt`, line 3 as it was then. Somebody marked it as resolved', 'Its history was rewritten']) expect(told).toContain(words)
+    for (const words of ['Not sent.', 'From somebody else.']) expect(told).not.toContain(words)
+  })
+
+  it('sends back a review that leaves out an earlier comment', async () => {
+    await start()
+    await answer({ comments: [{ index: 0, text: 'This is wrong.' }] })
+    await runner.idle()
+    push([{ ...LOOK, earlier: [{ comment: 7, fixed: true, why: 'x' }] }], { 'more.txt': 'more\n' })
+    await askAgain()
+    const refused = k.store.history(task().id).find((entry) => entry.type === 'visit.refused')
+    expect(refused).toMatchObject({ reason: "look.earlier.comment leaves out comment 6000.\nlook.earlier.comment has comment 7, which isn't one of the earlier comments." })
+  })
+
+  it('starts again by the link', async () => {
+    await start()
+    expect(await intake.handOver(`https://github.com/${REPO}/pull/1`)).toMatchObject({ result: 'already added' })
+    await answer({ answer: 'nothing' })
+    await runner.idle()
+    expect(await intake.handOver(`https://github.com/${REPO}/pull/1`)).toMatchObject({ result: 'asked again', task: { id: task().id, pull: { byHand: true } } })
+    await runner.idle()
+    expect(task().state).toBe('waiting')
+    expect(lastTold()).toContain('There are no new commits since.')
   })
 
   it('takes answers through the API', async () => {

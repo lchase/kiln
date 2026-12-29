@@ -213,6 +213,7 @@
           "properties": {
             "comments": { "description": "The list of comments, each with `file`, `line` and `text`.", "$ref": "#/$defs/field" },
             "opening": { "description": "The field with the words that the review begins with.", "$ref": "#/$defs/field" },
+            "earlier": { "description": "The list that says which of your earlier comments were dealt with, each with `comment`, `fixed` and `why`.", "$ref": "#/$defs/field" },
             "summary": { "description": "The field that says what the pull request does. Only you see it.", "$ref": "#/$defs/field" }
           }
         },

@@ -381,7 +381,12 @@ class BlueprintReader {
       read('comments', `${post.comments}.text`, ['string'])
       read('comments', `${post.comments}.line`, ['integer'])
       const field = read('comments', `${post.comments}.file`, ['string'])
-      return field ? [{ kind: 'inChange', field, line: 'line' }] : []
+      const checks: Check[] = field ? [{ kind: 'inChange', field, line: 'line' }] : []
+      if (post.earlier === undefined) return checks
+      read('earlier', `${post.earlier}.fixed`, ['boolean'])
+      read('earlier', `${post.earlier}.why`, ['string'])
+      const comment = read('earlier', `${post.earlier}.comment`, ['integer'])
+      return comment ? [...checks, { kind: 'earlier', field: comment }] : checks
     })
   }
 

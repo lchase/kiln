@@ -1,6 +1,6 @@
 // How tasks read on the page. No React in here, so tests can call it directly.
 import {
-  ANSWERED, checkLabel, openRound, isFinal, keyLabel, kindKey, nameLabel, needsYou, isPaused, ownFailures, pullRequestChecks, TAKEN_OVER, type HistoryEntry, type MainNews, type PlanLimit, type PlanPause, type PlanWindow, type PullNews, type PullRequestCheck, type CurrentCheck, type SourceStatus, type StageFile, type StageSummary, type Task, type TestChanges, type TaskDetails, type TaskState, type TaskSummary,
+  ANSWERED, checkLabel, openRound, isFinal, keyLabel, kindKey, nameLabel, needsYou, isPaused, ownFailures, pullRequestChecks, sinceAsked, TAKEN_OVER, type HistoryEntry, type MainNews, type PlanLimit, type PlanPause, type PlanWindow, type PullNews, type PullRequestCheck, type CurrentCheck, type SourceStatus, type StageFile, type StageSummary, type Task, type TestChanges, type TaskDetails, type TaskState, type TaskSummary,
   type Usage, type VisitActivity,
   newTestsLabel,
 } from '../../src/task.js'
@@ -333,7 +333,7 @@ const CLOSED_BY = {
 /** Stages that ran at the same time can each have asked something. The task names the one that comes first. */
 function waitsOn(task: Task, history: HistoryEntry[]): Opened | Asked | Unready | undefined {
   if (task.state !== 'waiting') return undefined
-  const open = history.filter((entry): entry is Opened | Asked | Unready => {
+  const open = sinceAsked(history).filter((entry): entry is Opened | Asked | Unready => {
     if (!(entry.type in CLOSED_BY)) return false
     const { type, visit } = entry as Opened | Asked | Unready
     return !history.some((other) => 'visit' in other && other.visit === visit && (CLOSED_BY[type] as readonly string[]).includes(other.type))
@@ -505,7 +505,13 @@ export function pathOf({ stages, round, history, task }: TaskDetails, now: Date)
     'stage' in place ? stageStep(place.stage, visit, history, task, now) : approvalStep(place.approval, visit, history, task)
 
   const been = history.flatMap((entry) => (entry.type === 'visit.started' || entry.type === 'approval.opened' ? [entry.visit] : []))
-  const last = been.at(-1)
+  // What was cut off in an earlier review never goes on.
+  const reviews = history.filter(({ type }) => type === 'review.asked')
+  const reviewOf = (visit: string) => {
+    const at = history.find((entry) => (entry.type === 'visit.started' || entry.type === 'approval.opened') && entry.visit === visit)?.position ?? Infinity
+    return reviews.filter(({ position }) => position < at).length + 1
+  }
+  const last = sinceAsked(history).some((entry) => entry.type === 'visit.started') ? been.at(-1) : reviews.length > 0 ? undefined : been.at(-1)
   // In a parallel group, one that comes later in the list can be over already.
   const isOver = ({ path, beside }: Place) => {
     if (beside === undefined || last === undefined) return false
@@ -522,19 +528,22 @@ export function pathOf({ stages, round, history, task }: TaskDetails, now: Date)
   })
   const tries = new Map<string, number>()
   const inRound = (step: PathStep, number: number | string | undefined) => (number === undefined ? step : { ...step, name: `Round ${number}: ${step.name}` })
+  const inReview = (step: PathStep, number: number) => (reviews.length === 0 ? step : { ...step, name: `Review ${number}: ${step.name}` })
   return [
     ...been.flatMap((visit) => {
       const place = places[placeOf(visit)]
       if (!place) return []
       const number = IN_ROUND.exec(visit)?.[1]
-      const here = `${number ?? ''} ${place.path}`
+      const review = reviewOf(visit)
+      const here = `${number ?? ''} ${review} ${place.path}`
       const count = (tries.get(here) ?? 0) + 1
       tries.set(here, count)
-      const step = inRound(stepAt(place, visit), number)
+      const found = inReview(inRound(stepAt(place, visit), number), review)
+      const step = found.state === 'now' && review <= reviews.length ? { ...found, detail: 'stopped', state: 'failed' as const } : found
       return [count > 1 ? { ...step, name: `${step.name}, try ${count}` } : step]
     }),
     ...ahead.map(({ place, chance }) => {
-      const step = inRound(stepAt(place, `${place.path} ahead`), open?.round)
+      const step = inReview(inRound(stepAt(place, `${place.path} ahead`), open?.round), reviews.length + 1)
       // Bringing it up to date only needs an agent when something doesn't fit.
       return chance === 'maybe' || (isRoundNew && open.update) ? { ...step, detail: `${step.detail} · if needed` } : step
     }),
@@ -746,6 +755,13 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
       return entry.draft ? undefined : { who: 'GitHub', text: 'The pull request is ready for review.' }
     case 'pull_request.fetched':
       return { who: 'Kiln', text: `Got the code of the pull request, at commit ${entry.commit.slice(0, 7)}.` }
+    case 'review.asked':
+      return entry.byHand ? { who: 'You', text: 'Asked for another review, by the link.' } : { who: 'GitHub', text: 'Your review was asked for again.' }
+    case 'review.read': {
+      const { comments, isRewritten } = entry.earlier
+      if (comments.length === 0 && !isRewritten) return undefined
+      return { who: 'Kiln', text: [comments.length > 0 && `Read your ${comments.length === 1 ? 'earlier comment' : `${comments.length} earlier comments`}.`, isRewritten && 'The history was rewritten since the last review, so this one looks at everything.'].filter(Boolean).join(' ') }
+    }
     case 'pull_request.pushed': {
       const { by, commit, commits } = entry
       const did = commits === undefined ? 'Rewrote the branch' : `Pushed ${commits === 1 ? '1 commit' : `${commits} commits`}`

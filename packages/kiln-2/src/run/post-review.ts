@@ -1,6 +1,7 @@
 import { type GitHubApi, RefusedError } from '../github.js'
 import type { PostedReview, PullNews, ReviewComment, Task } from '../task.js'
 import { calm } from './description.js'
+import { FROM_KILN } from './earlier-review.js'
 
 /** The parts of GitHub's review that Kiln uses. */
 interface Review {
@@ -48,7 +49,7 @@ export async function postReview(github: GitHubApi, task: Task, approval: string
         body: {
           commit_id: commit,
           event: 'COMMENT',
-          body: `${opening ? `${calm(opening)}\n\n` : ''}_This review comes from Kiln. The person whose login it uses has read it and agreed to it._\n${mark}`,
+          body: `${opening ? `${calm(opening)}\n\n` : ''}${FROM_KILN}\n${mark}`,
           comments: comments.map(({ file, line, text }) => ({ path: file, line, side: 'RIGHT', body: calm(text) })),
         },
       }))

@@ -53,7 +53,7 @@ describe('review requests', () => {
     github.writers.push('maria')
     k = setup({ build: ['It adds a file.'], plan: [{ steps: ['Do it'] }] })
     github.host(REPO, k.repo)
-    runner = k.newRunner({ repos: { [REPO]: github.gitDir(REPO) } })
+    runner = k.newRunner({ github: new GitHubApi({ api: github.url, token: async () => github.token }), repos: { [REPO]: github.gitDir(REPO) } })
     // Nothing starts before a test says so.
     vi.spyOn(runner, 'wake').mockImplementation(() => {})
     intake = new Intake({ store: k.store, runner, ...createSources({}, new GitHubApi({ api: github.url, token: async () => github.token })) })
@@ -214,7 +214,7 @@ describe('review requests', () => {
     automate('reviews')
     writeFileSync(path.join(k.factoryDir, 'automations', 'reviews', 'automation.md'), '---\ntriggers:\n  - { provider: github, event: pull_request_review_requested }\n---\n')
     runner.close()
-    runner = k.newRunner({ repos: { [REPO]: github.gitDir(REPO) }, commandsHere: true })
+    runner = k.newRunner({ github: new GitHubApi({ api: github.url, token: async () => github.token }), repos: { [REPO]: github.gitDir(REPO) }, commandsHere: true })
     vi.spyOn(runner, 'wake').mockImplementation(() => {})
     intake.close()
     intake = new Intake({ store: k.store, runner, ...createSources({}, new GitHubApi({ api: github.url, token: async () => github.token })) })
@@ -246,7 +246,7 @@ describe('review requests', () => {
     const order: string[] = []
     k.store.onChange(() => void k.store.inState('running').forEach(({ title }) => order.includes(title) || order.push(title)))
     runner.close()
-    runner = k.newRunner({ repos: { [REPO]: github.gitDir(REPO) }, tasksAtOnce: 1 })
+    runner = k.newRunner({ github: new GitHubApi({ api: github.url, token: async () => github.token }), repos: { [REPO]: github.gitDir(REPO) }, tasksAtOnce: 1 })
     k.withoutApproval()
     runner.wake()
     await runner.idle()

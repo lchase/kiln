@@ -100,6 +100,31 @@ export interface PostedReview {
   comments: ReviewComment[]
 }
 
+/** A comment that you made on a line of somebody else's pull request before, with what others said to it. */
+export interface EarlierComment {
+  /** GitHub's own number. */
+  id: number
+  file: string
+  line?: number
+  text: string
+  url: string
+  /** Its line is gone, so `line` is where it was. */
+  isOutdated?: true
+  isResolved?: true
+  replies: { by: string; text: string }[]
+}
+
+/** What you said about a pull request before the review that is going on. */
+export interface EarlierReview {
+  /** The code that was reviewed last. Missing when it never was. */
+  commit?: string
+  /** That commit is no longer part of the pull request. */
+  isRewritten?: true
+  comments: EarlierComment[]
+  /** What you said about it as a whole. */
+  notes: string[]
+}
+
 /** What happened to a pull request after Kiln read it. */
 export interface PullNews {
   /** The newest one now. */
@@ -382,8 +407,8 @@ export type TaskEvent =
   | { type: 'ticket.accepted'; visit: string; by: string; note?: string }
   /** `about` is the visit whose output is to be judged. */
   | { type: 'approval.opened'; visit: string; about: string; question: string }
-  /** `posted` is the review that went out with it. */
-  | { type: 'approval.answered'; visit: string; answer: Answer; by: string; note?: string; posted?: PostedReview }
+  /** `posted` is the review that went out with it, and `dropped` the comments that you left out. */
+  | { type: 'approval.answered'; visit: string; answer: Answer; by: string; note?: string; posted?: PostedReview; dropped?: ReviewComment[] }
   /** Kiln runs the repository's own check commands on what the visit changed. */
   | { type: 'checks.started'; visit: string; runId: string }
   | { type: 'checks.finished'; visit: string; results: CheckResult[]; newTests?: NewTests }
@@ -405,6 +430,10 @@ export type TaskEvent =
   | { type: 'pull_request.pushed'; commit: string; commits?: number; by: string[] }
   /** Kiln got the code of the pull request that the task is about, as it was then. */
   | { type: 'pull_request.fetched'; commit: string }
+  /** The task had ended, and the author asked for your review again, or you did by its link. Its stages start from the first one. */
+  | { type: 'review.asked'; byHand?: true }
+  /** Kiln read what you said about the pull request before. */
+  | { type: 'review.read'; earlier: EarlierReview }
   /** What GitHub says about the pull request itself. `author` is who opened it there, which is you. `conflicts`: with the main
    * branch. `behind`: the repository wants the newest main branch in it before a merge, and who has to see to that. */
   | { type: 'pull_request.status'; draft: boolean; author?: string; conflicts?: true; behind?: 'kiln' | 'you' }
@@ -497,8 +526,8 @@ export const MAX_ADDED_ROUNDS = 10
 /** What came of adding a markdown file. */
 export interface AddedFile {
   task: Task
-  /** `checked again` when its ticket wasn't ready and the file has changed since. */
-  result: 'added' | 'checked again' | 'already added'
+  /** `asked again` when a finished review starts once more. `checked again` when its ticket wasn't ready and the file has changed since. */
+  result: 'added' | 'checked again' | 'asked again' | 'already added'
 }
 
 export interface TaskDetails {
@@ -637,6 +666,9 @@ export function openRound(history: HistoryEntry[]): RoundStarted | undefined {
   const last = history.findLast((entry) => entry.type === 'round.started' || entry.type === 'round.finished')
   return last?.type === 'round.started' ? last : undefined
 }
+
+/** What happened since the author last asked for your review. All of it for any other task. */
+export const sinceAsked = (history: HistoryEntry[]): HistoryEntry[] => history.slice(history.findLastIndex(({ type }) => type === 'review.asked') + 1)
 
 /** The branch's newest commit, as far as the history goes. */
 export const lastCommit = (history: HistoryEntry[], { baseCommit }: Pick<Task, 'baseCommit'>) =>

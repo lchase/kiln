@@ -114,7 +114,7 @@ async function add(file: string, port: number, repo?: string): Promise<void> {
 
   if (isLink) {
     const { task, result } = await ask<AddedFile>('tasks', { link: file })
-    console.log(`${result === 'added' ? `Added task ${task.id}` : `This pull request is already task ${task.id}, so nothing was added`}: ${task.title}\n${base}/tasks/${task.id}`)
+    console.log(`${result === 'added' ? `Added task ${task.id}` : result === 'asked again' ? `Task ${task.id} reviews this pull request again` : `This pull request is already task ${task.id}, so nothing was added`}: ${task.title}\n${base}/tasks/${task.id}`)
     return
   }
   if (repo === undefined) {
@@ -137,7 +137,7 @@ async function add(file: string, port: number, repo?: string): Promise<void> {
     console.log(`${said[result]}\nTickets: ${plan.tickets.length}. ${started}${left}${unclear}\n${base}/plans/${plan.id}`)
     return
   }
-  const { task, result } = await ask<AddedFile>('tasks', { repo, file: { name: path.basename(file), text } })
+  const { task, result } = await ask<AddedFile & { result: Exclude<AddedFile['result'], 'asked again'> }>('tasks', { repo, file: { name: path.basename(file), text } })
   const said = {
     added: `Added task ${task.id}: ${task.title}${task.blockedBy.length > 0 ? `\n${task.reason}` : ''}`,
     'checked again': `Task ${task.id} has the changed file, and Kiln checks it again: ${task.title}`,

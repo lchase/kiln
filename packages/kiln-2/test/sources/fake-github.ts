@@ -50,6 +50,8 @@ export interface FakePullRequest {
   /** Who is asked for a review, by name and by team. */
   reviewers?: string[]
   teams?: string[]
+  /** What happened to it, such as a request for a review. */
+  events?: object[]
   mergeable?: boolean | null
   mergeState?: string
   reviewDecision?: string
@@ -110,6 +112,11 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
       const pull = github.pulls.find((candidate) => candidate.number === number)!
       changes += 1
       Object.assign(pull, { updatedAt: new Date(Date.UTC(2026, 0, 3, 0, 0, changes)).toISOString() }, more)
+    },
+    /** Its author asks for a review. */
+    askForReview(number: number, login = 'lawrence', at = new Date(Date.now() + 1000)) {
+      const { events = [], reviewers = [] } = github.pulls.find((candidate) => candidate.number === number)!
+      github.change(number, { reviewers: [...reviewers, login], events: [...events, { event: 'review_requested', created_at: at.toISOString(), requested_reviewer: { login } }] })
     },
     /** Everything Kiln changed, such as `POST /repos/…`. */
     written: [] as string[],
@@ -189,6 +196,7 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
       const { checks = github.checks[id ?? ''] ?? [], statuses = [] } = github.pulls.find(({ sha }) => sha === id) ?? {}
       return more === 'status' ? { statuses } : { total_count: checks.length, check_runs: checks }
     }
+    if (kind === 'issues' && more === 'events') return github.pulls.find(({ number }) => number === Number(id))?.events ?? []
     if (kind === 'issues' && more === 'comments') return said(github.pulls.find(({ number }) => number === Number(id))?.comments)
     if (kind === 'pulls' && !url.searchParams.has('head')) return url.searchParams.get('page') === '1' ? github.pulls.filter(({ state = 'open' }) => state === url.searchParams.get('state')).map((pull) => pullToJson(repo, pull)).reverse() : []
     if (kind === 'pulls') return github.pulls.filter(({ head }) => `${owner}:${head}` === url.searchParams.get('head')).map((pull) => pullToJson(repo, pull))
@@ -268,8 +276,11 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
   /** A review with all its comments, as the account that the token belongs to. */
   const review = async (number: number, req: IncomingMessage) => {
     const pull = github.pulls.find((candidate) => candidate.number === number)!
-    const said = { ...(JSON.parse(await textOf(req)) as { body: string }), id: 7000 + (pull.reviews?.length ?? 0), html_url: `https://github.com/review/${pull.reviews?.length ?? 0}`, user: { login: github.user, type: 'User' }, state: 'COMMENTED' }
-    github.change(number, { reviews: [...(pull.reviews ?? []), said] })
+    const sent = JSON.parse(await textOf(req)) as { body: string; comments: { path: string; line: number; body: string }[] }
+    const said = { ...sent, submitted_at: new Date().toISOString(), id: 7000 + (pull.reviews?.length ?? 0), html_url: `https://github.com/review/${pull.reviews?.length ?? 0}`, user: { login: github.user, type: 'User' }, state: 'COMMENTED' }
+    const before = pull.lineComments ?? []
+    // Then it no longer waits for that person's review.
+    github.change(number, { reviews: [...(pull.reviews ?? []), said], reviewers: pull.reviewers?.filter((login) => login.toLowerCase() !== github.user), lineComments: [...before, ...sent.comments.map((comment, index) => ({ ...comment, id: 6000 + before.length + index, user: said.user }))] })
     return said
   }
 

@@ -558,10 +558,15 @@ read_change:
 | --------- | ------------- |
 | `comments` | The list of comments, each with `file`, `line` (a whole number) and `text`. They can have `kind`, such as `Bug`, which only you see |
 | `opening` | What the review begins with on GitHub. It can be left out |
+| `earlier` | The list that says what came of each comment that you made before, each with `comment` (its number), `fixed` (true or false) and `why`. It can be left out |
 | `summary` | What the pull request does. Only you see it, and it can be left out |
 
 They must come from this stage itself, not from an earlier one. Kiln checks each `file` and `line` before you see it: GitHub takes
 comments only on lines that the diff shows. A wrong one goes back to the agent with the lines that it can use.
+
+With `earlier`, Kiln checks that the list has every comment that you made on a line of the pull request before, and no others. Agents get
+those comments either way, with their numbers and what changed since, [when they review again](README.md#reviewing-again). Such a
+review starts from the automation's stage, and all limits on routes start from zero.
 
 **Look again** starts the stage again on the newest code, with your note. It doesn't take one of the stage's routes, so none has to
 be there for it. What you see then, and what is posted, is in the [README](README.md#posting-the-review).

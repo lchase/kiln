@@ -600,7 +600,18 @@ The task ends by itself when the pull request is merged or closed. One that Kiln
 more, because the request was withdrawn or you reviewed it on GitHub. Kiln never pushes to it, and never merges or closes it. Agents can't
 push at all.
 
-A pull request gets one task, ever. Asking for your review again doesn't start another one yet, and neither does its link.
+### Reviewing again
+
+When the author asks for your review again on GitHub, Kiln goes on in the same task. New commits alone start nothing. Its link starts
+another review too, once the last one has ended.
+
+The agents are told what changed since the last review, and every comment that you made on the pull request before, with the answers to
+it. That includes the ones that you wrote on GitHub yourself, also when this is Kiln's first look. They must not repeat any, and the
+page shows for each comment on a line whether it was dealt with or is still open. What you left out last time isn't suggested again either.
+
+When the history was rewritten, for example by a rebase, nothing shows what is new. Kiln then reviews all of it.
+
+Another review follows the factory as it is now. It doesn't count towards the daily limit, and a paused kind of work starts none.
 
 ## Adding a markdown file
 
