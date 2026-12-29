@@ -11,11 +11,12 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/u
 import { Progress } from '@/components/ui/progress'
 import { pauseKind, useNow, type Loaded } from '@/lib/api'
 import { Link } from '@/lib/router'
-import { hasProblem, kindHref, kindLabel, limitLabel, listLabel, whenLabel } from '@/lib/task-view'
+import { hasProblem, itemsLabel, kindHref, kindLabel, limitLabel, listLabel, whenLabel } from '@/lib/task-view'
 
 export function AutomationsPage({ data, error }: Loaded<{ sources: SourceStatus[] }>) {
   // What is sent back is the same for all kinds of work from one source.
-  const sending = data?.sources.filter(({ name }, index, all) => all.findIndex((other) => other.name === name) === index) ?? []
+  // Nothing is ever sent back about a review request but the review.
+  const sending = data?.sources.filter(({ name }, index, all) => name !== 'review' && all.findIndex((other) => other.name === name) === index) ?? []
   return (
     <>
       <PageHeader title="Automations">The work that Kiln finds by itself. It looks about once a minute.</PageHeader>
@@ -31,7 +32,7 @@ export function AutomationsPage({ data, error }: Loaded<{ sources: SourceStatus[
           <EmptyHeader>
             <EmptyTitle>Kiln doesn't look for work yet</EmptyTitle>
             <EmptyDescription>
-              To take in GitHub issues with a label of yours, add an automation to your factory, as FACTORY.md shows. Or add this to config.json in the
+              To take in GitHub issues with a label of yours, or pull requests that ask for your review, add an automation to your factory, as FACTORY.md shows. For issues you can also add this to config.json in the
               Kiln home folder, then restart Kiln:
               <code className="mt-2 block font-mono">{'"sources": { "github": { "label": "your-label" } }'}</code>
             </EmptyDescription>
@@ -76,7 +77,7 @@ function KindCard({ source }: { source: SourceStatus }) {
         {isOff && <p>Nothing new comes in, because automations/{automation.name}/automation.md says “enabled: false”.</p>}
         {pausedAt && !isOff && (
           <p>
-            You paused it {whenLabel(pausedAt, now)}. Nothing new starts, and tasks that have started go on.{held > 0 && ` ${held} ${held === 1 ? 'issue waits' : 'issues wait'} until you resume it.`}
+            You paused it {whenLabel(pausedAt, now)}. Nothing new starts, and tasks that have started go on.{held > 0 && ` ${itemsLabel(source.name, held)} ${held === 1 ? 'waits' : 'wait'} until you resume it.`}
           </p>
         )}
         {down && (

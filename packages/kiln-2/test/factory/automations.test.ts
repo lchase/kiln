@@ -27,11 +27,38 @@ describe('automations', () => {
 
     expect(factory.notYet).toEqual([])
     expect(factory.automations).toEqual([
-      { name: 'bugs', enabled: true, stage: 'build', labels: ['bug', 'crash'], repositories: [REPO], newTasksPerDay: 3, prompt: 'These are small.' },
-      { name: 'later', enabled: false, labels: ['later'], prompt: '' },
+      { name: 'bugs', enabled: true, event: 'issue_labeled', stage: 'build', labels: ['bug', 'crash'], repositories: [REPO], newTasksPerDay: 3, prompt: 'These are small.' },
+      { name: 'later', enabled: false, event: 'issue_labeled', labels: ['later'], prompt: '' },
     ])
     expect(describeFactory(factory)).toContain(`bugs: issues labeled bug or crash in ${REPO}, from the stage build`)
     expect(describeFactory(factory)).toContain('later (turned off): issues labeled later, from the start')
+  })
+
+  it('can look for review requests, by your name or also that of a team', () => {
+    const reviews = (filter = '') => text(`stage: build\ntriggers:\n  - provider: github\n    event: pull_request_review_requested\n    filter: { ${filter} }`, '')
+    const factory = factoryWith({ bugs: text(issues()), core: reviews('reviewer_teams: [core], skip_bots: all') }).load()
+    expect(factory.notYet).toEqual([])
+    expect(factory.automations[1]).toEqual({ name: 'core', enabled: true, event: 'pull_request_review_requested', stage: 'build', labels: [], teams: ['core'], prompt: '' })
+    expect(describeFactory(factory)).toContain('core: pull requests that ask for your review, or that of core, from the stage build')
+    // Labels and names of people are for later.
+    expect(factoryWith({ bugs: reviews('labels: [x], reviewers: [me]') }).load().notYet).toHaveLength(2)
+
+    // The one with a team finds more, so only the other order leaves something for the second.
+    expect(factoryWith({ a: reviews(), b: reviews('reviewer_teams: [core]') }).load().automations).toHaveLength(2)
+    expect(factoryWith({ a: reviews('reviewer_teams: [core]'), b: reviews() }).problems()).toEqual([expect.stringContaining('would never get a pull request, because "a" looks for the same and comes first')])
+  })
+
+  it('can begin at a stage that nothing else leads to', () => {
+    const factory = factoryWith({ reviews: text('stage: read_change\ntriggers:\n  - { provider: github, event: pull_request_review_requested }') })
+    factory.write('stages/read-change.md', 'Read it.')
+    factory.replace('factory.yaml', '    build:\n      worker: builder', `    read_change:
+      worker: planner
+      prompt: { file: stages/read-change.md }
+      outputs: What the change does, and what is wrong with it.
+      to:
+        - { stage: end, when: Always., x-kiln: { otherwise: true, pullRequest: false, outcome: Reviewed } }
+    build:\n      worker: builder`)
+    expect(enterBy(factory.load(), 'reviews').workflow?.start).toEqual([{ to: 'read_change', otherwise: false }])
   })
 
   it('start the blueprint at their stage, and only for their tasks', () => {

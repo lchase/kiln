@@ -27,6 +27,19 @@ export const needsHelp = (state: TaskState): boolean => state === 'stuck' || sta
 /** It waits for you, with a question or because it needs help. */
 export const needsYou = (state: TaskState): boolean => state === 'waiting' || needsHelp(state)
 
+/** A pull request that Kiln didn't open. It only reads it. */
+export interface ReviewedPull {
+  number: number
+  /** Who opened it, by the name on GitHub. */
+  author: string
+  /** The branch that it is to be merged into. */
+  into: string
+  /** The team that was asked, when nobody asked you by name. */
+  team?: string
+  /** You handed it over by its link. */
+  byHand?: true
+}
+
 export interface NewTask {
   /** Where it came from: `manual`, or the name of a source such as `github`. */
   source: string
@@ -41,6 +54,8 @@ export interface NewTask {
   workflow: string
   /** The automation that found it. It says where in the blueprint the task begins. */
   automation?: string
+  /** The pull request that it is about, when Kiln reads somebody's change and makes none itself. */
+  pull?: ReviewedPull
   /** The keys of what this one waits for, written like `dedupeKey`. Kiln may have no task for some. */
   blockedBy?: string[]
 }
@@ -359,6 +374,8 @@ export type TaskEvent =
   /** Someone else changed the pull request's branch, and Kiln goes on from there. `commits` is missing when they rewrote
    * what was there. */
   | { type: 'pull_request.pushed'; commit: string; commits?: number; by: string[] }
+  /** Kiln got the code of the pull request that the task is about, as it was then. */
+  | { type: 'pull_request.fetched'; commit: string }
   /** What GitHub says about the pull request itself. `author` is who opened it there, which is you. `conflicts`: with the main
    * branch. `behind`: the repository wants the newest main branch in it before a merge, and who has to see to that. */
   | { type: 'pull_request.status'; draft: boolean; author?: string; conflicts?: true; behind?: 'kiln' | 'you' }
@@ -594,7 +611,7 @@ export function openRound(history: HistoryEntry[]): RoundStarted | undefined {
 
 /** The branch's newest commit, as far as the history goes. */
 export const lastCommit = (history: HistoryEntry[], { baseCommit }: Pick<Task, 'baseCommit'>) =>
-  history.reduce((last, entry) => ((entry.type === 'visit.finished' || entry.type === 'main.merged' || entry.type === 'pull_request.pushed' || entry.type === 'round.finished') && entry.commit ? entry.commit : last), baseCommit)
+  history.reduce((last, entry) => ((entry.type === 'visit.finished' || entry.type === 'main.merged' || entry.type === 'pull_request.pushed' || entry.type === 'pull_request.fetched' || entry.type === 'round.finished') && entry.commit ? entry.commit : last), baseCommit)
 
 /** The task's reason while you have its pull request. */
 export const TAKEN_OVER = 'You took over the pull request. Kiln leaves its branch and comments alone until you hand it back.'

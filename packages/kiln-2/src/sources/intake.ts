@@ -1,12 +1,12 @@
 import type { Automation } from '../factory/types.js'
 import type { TaskRunner } from '../run/runner.js'
 import type { SkippedItem, SourceStatus, TaskStore } from '../store.js'
-import { kindKey } from '../task.js'
+import { isFinal, kindKey, type AddedFile, type Task } from '../task.js'
 import { planOf } from '../run/plans.js'
 import { takeInPlans } from './plan-intake.js'
 import { StatusUpdates } from './status-updates.js'
 import { findLoop, loopLabel, lookAtBlockers } from '../run/blockers.js'
-import { SourceDownError, type Blocker, type ReadyItem, type Source } from './source.js'
+import { SourceDownError, type Blocker, type ReadyItem, type Source, type SourceItem } from './source.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 /** Looking at a skipped item takes a few questions, and sources limit how many Kiln may ask. */
@@ -31,11 +31,20 @@ export interface AutomatedSource {
   setupsFor(automations: Automation[]): SourceSetup[]
   /** Sends the status of tasks back, whichever kind of work they are. */
   reporter?: Source
+  /** Why an unfinished task from here is of no use any more. Undefined when it still is. */
+  whyOver?(task: Task, signal: AbortSignal): Promise<string | undefined>
+  /** For items that you can hand over by their link, also those that Kiln wouldn't take in by itself. */
+  byLink?: {
+    /** Undefined when the link leads elsewhere. */
+    keyIn(link: string): string | undefined
+    /** Throws when there is no use in taking it in. */
+    read(key: string, signal: AbortSignal): Promise<SourceItem>
+  }
 }
 
 export interface IntakeOptions {
   store: TaskStore
-  runner: Pick<TaskRunner, 'factory' | 'factoryFor' | 'automations' | 'wake' | 'waitingForTicket' | 'changeTicket' | 'waitingForOthers' | 'changeBlockers'>
+  runner: Pick<TaskRunner, 'factory' | 'factoryFor' | 'automations' | 'wake' | 'waitingForTicket' | 'changeTicket' | 'waitingForOthers' | 'changeBlockers' | 'cancel'>
   sources: SourceSetup[]
   automated?: AutomatedSource[]
   checkEveryMs?: number
@@ -157,6 +166,51 @@ export class Intake {
       status.checkedAt = new Date().toISOString()
     }
     if (place.automated && !failed) this.#lookForOrphans(place)
+    await this.#endWhatIsOver(place)
+  }
+
+  /** Ends tasks that nobody needs any more, whether their kind of work still takes in new ones or not. */
+  async #endWhatIsOver({ name, kinds, automated }: Place): Promise<void> {
+    const { runner, store } = this.#opts
+    const { signal } = this.#closed
+    if (!automated?.whyOver) return
+    for (const task of store.list().filter(({ source, state }) => source === name && !isFinal(state))) {
+      try {
+        const reason = await automated.whyOver(task, signal)
+        if (signal.aborted) return
+        if (reason) await runner.cancel(task.id, reason)
+      } catch (err) {
+        if (signal.aborted) return
+        // The next check tries again. When the whole source is down, its kinds say so already.
+        if (err instanceof SourceDownError) return
+        kinds[0]?.status.problems.push(`${task.dedupeKey.slice(name.length + 1)}: ${messageOf(err)}`)
+      }
+    }
+  }
+
+  /** Makes a task of what is behind this link, or gives the one that is there. Throws when Kiln can't. */
+  async handOver(link: string): Promise<AddedFile> {
+    const { runner, store } = this.#opts
+    const found = this.#places.flatMap(({ name, automated }) => {
+      const key = automated?.byLink?.keyIn(link)
+      return automated?.byLink && key !== undefined ? [{ name, automated, byLink: automated.byLink, key }] : []
+    })[0]
+    if (!found) throw new Error('Give the link of a pull request on GitHub, such as https://github.com/owner/name/pull/12')
+    const { name, automated, byLink } = found
+    const [named, number] = found.key.split('#') as [string, string]
+    const repo = runner.factory().repositories.find((other) => other.toLowerCase() === named.toLowerCase())
+    if (!repo) throw new Error(`The factory doesn't list the repository ${named}. Add it to factory.yaml`)
+    const key = `${name}:${repo}#${number}`
+    const existing = store.byKey(key)
+    if (existing) return { task: existing, result: 'already added' }
+    const kinds = automated.setupsFor(runner.automations()).flatMap(({ automation }) => (automation && (automation.repositories?.includes(repo) ?? true) ? [automation] : []))
+    // One that is turned off still says how to do it.
+    const automation = kinds.find(({ enabled }) => enabled) ?? kinds[0]
+    if (!automation) throw new Error(`The factory doesn't say how to review a pull request in ${repo}. Add an automation for "pull_request_review_requested", as FACTORY.md shows`)
+    const { title, text, url, pull } = await byLink.read(`${repo}#${number}`, this.#closed.signal)
+    const { task, created } = store.add({ source: name, dedupeKey: key, repo, title, text, url, pull, workflow: runner.factoryFor(repo, automation.name).name, automation: automation.name })
+    runner.wake()
+    return { task: store.get(task.id) ?? task, result: created ? 'added' : 'already added' }
   }
 
   /** Tells you about waiting tasks that nothing looks at any more. */
@@ -257,7 +311,7 @@ export class Intake {
       if (this.#closed.signal.aborted) return undefined
       if (parent && !store.byKey(keyOf(source, parent))) return `It is part of ${parent}, which is handed over as a whole. To build it alone, take the label off that one`
     }
-    const { repo, title, text, url } = item
+    const { repo, title, text, url, pull } = item
     if (!repositories.includes(repo)) return `The factory doesn't list its repository, ${repo}. Add it to factory.yaml, or take the label off`
 
     const blockers = item.blockedBy.map((blocker) => ({ ...blocker, key: keyOf(source, blocker.key) }))
@@ -270,7 +324,7 @@ export class Intake {
 
     const workflow = runner.factoryFor(repo, automation).name
     const { blockedBy = [], ...change } = lookAtBlockers(blockers, (other) => store.byKey(other))
-    const { task, created } = store.add({ source: source.name, dedupeKey: keyOf(source, key), repo, title, text, url, workflow, automation, blockedBy })
+    const { task, created } = store.add({ source: source.name, dedupeKey: keyOf(source, key), repo, title, text, url, pull, workflow, automation, blockedBy })
     if (created && blockedBy.length > 0) store.record(task.id, change)
     runner.wake()
     return undefined

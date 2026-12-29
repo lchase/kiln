@@ -1,4 +1,4 @@
-import type { Progress } from '../task.js'
+import type { Progress, ReviewedPull } from '../task.js'
 
 /** One thing in a source that you marked as ready. */
 export interface ReadyItem {
@@ -27,6 +27,8 @@ export interface SourceItem extends ReadyItem {
   text: string
   /** However the source keeps them: as links, or in the text. Kiln decides what to do about them. */
   blockedBy: Blocker[]
+  /** Set when the item is a pull request to read. */
+  pull?: ReviewedPull
   /** Why Kiln must not work on it, for a reason only this source knows. Kiln shows it, and looks again later. */
   skip?: string
 }

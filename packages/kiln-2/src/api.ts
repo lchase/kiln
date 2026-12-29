@@ -10,6 +10,7 @@ import { addTicketFolder } from './sources/folder.js'
 import { checkOrder } from './sources/order.js'
 import { readFolder } from './sources/read-folder.js'
 import { addIssueFile, blockersInFile, namesBlockers } from './sources/markdown.js'
+import { SourceDownError } from './sources/source.js'
 import type { Intake } from './sources/intake.js'
 import { kindKey, MAX_ADDED_ROUNDS, type Answer, type CurrentCheck, type TaskDetails, type TaskStore } from './store.js'
 
@@ -55,6 +56,18 @@ const NEW_FILE: JSONSchemaType<NewFileBody> = {
   },
 }
 const isNewFile = new Ajv2020().compile(NEW_FILE)
+
+interface NewLinkBody {
+  link: string
+}
+
+const NEW_LINK: JSONSchemaType<NewLinkBody> = {
+  type: 'object',
+  required: ['link'],
+  additionalProperties: false,
+  properties: { link: { type: 'string', minLength: 1, maxLength: 2000 } },
+}
+const isNewLink = new Ajv2020().compile(NEW_LINK)
 
 interface NewFolderBody {
   repo: string
@@ -239,7 +252,7 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
   } else if (req.method !== 'GET') return error(405, 'Method not allowed')
 
   if (idText === undefined) {
-    return req.method === 'GET' ? { status: 200, body: { tasks: store.list().map((task) => store.summary(task)) } } : addTask(await readJson(req), store, runner)
+    return req.method === 'GET' ? { status: 200, body: { tasks: store.list().map((task) => store.summary(task)) } } : addTask(await readJson(req), { store, runner, intake, user })
   }
 
   const task = /^\d{1,15}$/.test(idText) ? store.get(Number(idText)) : undefined
@@ -537,10 +550,19 @@ function addPlan(body: unknown, store: TaskStore, runner: TaskRunner | undefined
   }
 }
 
-function addTask(body: unknown, store: TaskStore, runner: TaskRunner | undefined): ApiAnswer {
+async function addTask(body: unknown, { store, runner, intake }: TaskApi): Promise<ApiAnswer> {
   if (body instanceof BadBody) return body.answer
+  if (isNewLink(body)) {
+    if (!runner || !intake) return error(409, NOT_SET_UP)
+    try {
+      const added = await intake.handOver(body.link)
+      return { status: added.result === 'added' ? 201 : 200, body: added }
+    } catch (err) {
+      return error(err instanceof SourceDownError ? 503 : 422, err instanceof Error ? err.message : String(err))
+    }
+  }
   const isFile = isNewFile(body)
-  if (!isFile && !isNewTask(body)) return error(400, 'A task needs "repo", "title" and "text", or "repo" and a "file" with its "name" and "text"')
+  if (!isFile && !isNewTask(body)) return error(400, 'A task needs "repo", "title" and "text", or "repo" and a "file" with its "name" and "text", or the "link" of a pull request')
   if (!runner) return error(409, NOT_SET_UP)
 
   let workflow: string

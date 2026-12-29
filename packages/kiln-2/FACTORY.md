@@ -469,8 +469,9 @@ This is a small chore. Change nothing that a user could notice.
 | Key | What it does | Without it |
 | --- | ------------ | ---------- |
 | `stage` | The stage where its tasks begin. It must be at the top of the blueprint, not inside a group | They begin where all others do |
-| `triggers` | What to look for. For now that is one `issue_labeled` from `github` | Needed |
-| `filter.labels` | An open issue with any of these is taken in | Needed |
+| `triggers` | What to look for. For now that is one `issue_labeled` or [`pull_request_review_requested`](#reviewing-somebody-elses-pull-request) from `github` | Needed |
+| `filter.labels` | An open issue with any of these is taken in. Only for issues | Needed for issues |
+| `filter.reviewer_teams` | Review requests to these teams count too. Only for review requests | Only those that name you |
 | `filter.repos` | Only looks in these repositories of the factory | It looks in all of them |
 | `enabled` | `false` takes in nothing new. Tasks that are there go on | `true` |
 
@@ -489,6 +490,45 @@ The text below the settings goes to every agent that works on such a task. These
   hasn't started fails, or needs you if it waits for another issue, when you remove its automation.
 
 [Status labels](README.md#taking-in-github-issues) in `config.json` work for all kinds. None of them can also be a label here.
+
+### Reviewing somebody else's pull request
+
+This automation takes in open pull requests that ask for your review. It is `automations/reviews/automation.md`:
+
+```markdown
+---
+stage: read_change
+triggers:
+  - provider: github
+    event: pull_request_review_requested
+    filter:
+      repos: [your-name/your-repo]
+---
+Look for bugs first. Leave matters of taste alone.
+```
+
+Nothing is built for a review request, so give it a stage of its own at the top of the blueprint. No other stage has to lead there:
+
+```yaml
+read_change:
+  worker: reviewer
+  prompt: { file: stages/read-change.md }
+  outputs: What the change does, and what is wrong with it. Give the file and line for each point.
+  to:
+    - stage: end
+      when: Always.
+      x-kiln: { otherwise: true, pullRequest: false, outcome: Reviewed }
+```
+
+- **What its agents get:** the code of the pull request in the sandbox, its title and description, and the commit where it left the
+  branch that it goes into, so that they can see exactly what it changes. They are told that all of it comes from outside.
+- **Nothing is ever pushed**, whatever the routes say. When a stage ends, Kiln throws away what its agent changed in the files. It
+  doesn't run the repository's `checks`, doesn't merge the main branch, and opens no pull request.
+- **The repository's `setup` runs** on the code of the pull request, in the sandbox.
+- **For the author's words, `check_ticket` isn't the right start.** It asks for criteria that a pull request seldom has.
+
+Which pull requests come in, and how to hand one over yourself, is in the
+[README](README.md#reviewing-a-pull-request).
 
 ## Going back
 

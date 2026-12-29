@@ -31,10 +31,14 @@ export interface Automation {
   name: string
   /** When false, nothing new starts. What started goes on. */
   enabled: boolean
+  /** What it looks for, in the spec's words: open issues with a label, or pull requests that ask for your review. */
+  event: 'issue_labeled' | 'pull_request_review_requested'
   /** The stage at the top of the blueprint where its tasks begin. Without it, where all others do. */
   stage?: string
   /** An open issue with any of these is ready. */
   labels: string[]
+  /** For review requests: the teams whose requests count too, besides those that name you. */
+  teams?: string[]
   /** By `owner/name`. Without it, every one in the factory. */
   repositories?: string[]
   /** The most tasks it may add in any 24 hours. */
@@ -88,6 +92,8 @@ export interface Group {
   stages: Stage[]
   /** All stages run at the same time. Each has its own copy of the task's files, and only its answer is kept. */
   parallel: boolean
+  /** For the whole blueprint of a task that only reads somebody's change. Nothing is ever pushed or brought up to date. */
+  readsOnly?: boolean
 }
 
 interface StageBase {

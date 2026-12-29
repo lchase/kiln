@@ -9,7 +9,7 @@ import { acceptTicket } from '@/lib/api'
 import { sourceLabel } from '@/lib/task-view'
 
 interface TicketFormProps {
-  task: Pick<Task, 'id' | 'source' | 'dedupeKey' | 'url'>
+  task: Pick<Task, 'id' | 'source' | 'dedupeKey' | 'url' | 'pull'>
   unready: Extract<HistoryEntry, { type: 'ticket.unready' }>
   /** Whether the page has no other way to end the task. */
   canEnd?: boolean

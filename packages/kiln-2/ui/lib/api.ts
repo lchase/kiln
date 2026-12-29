@@ -21,6 +21,7 @@ const post = <T>(target: string, body: object) =>
 
 export const addTask = (task: { repo: string; title: string; text: string }) => post<{ task: Task }>('tasks', task)
 export const addFile = (repo: string, file: { name: string; text: string }) => post<AddedFile>('tasks', { repo, file })
+export const addLink = (link: string) => post<AddedFile>('tasks', { link })
 export const addFolder = (repo: string, folder: string, files: FolderFile[]) => post<AddedPlan>('plans', { repo, folder, files })
 /** After one of these, every part of the page that shows a plan asks for it again. */
 async function changePlan<T>(id: number, action: string, body = {}): Promise<T> {

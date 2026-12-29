@@ -78,7 +78,7 @@ export type NextStep =
  * `round` is what a round on the open pull request goes through instead.
  */
 export function nextSteps(workflow: Group, history: HistoryEntry[], hasChecks = false, round?: Group): NextStep[] {
-  const mode = { hasChecks, aside: false }
+  const mode = { hasChecks, aside: false, readsOnly: workflow.readsOnly }
   const open = openRound(history)
   if (open && !round) throw new Error('the factory has no stages for a round on the pull request')
   const again = open ? history.flatMap((entry) => (entry.type === 'round.answered' && entry.round === open.round && entry.answer === 'revise' ? [entry.note ?? ''] : [])) : []
@@ -118,6 +118,8 @@ type Outputs = Record<string, unknown>
 interface Mode {
   hasChecks: boolean
   aside: boolean
+  /** Nothing is ever pushed. */
+  readsOnly?: boolean
 }
 
 /** Follows one visit to a group. Empty when it has reached the group's end. `why` is the reason for a round, for its rules.
@@ -236,7 +238,7 @@ function walk(group: Group, prefix: string, round: number, history: HistoryEntry
     let note: string | undefined
     let sentBackBy: string | undefined
     // What is never pushed doesn't have to fit the main branch.
-    const skipsMain = aside || stage.to.every(({ pullRequest }) => pullRequest === false)
+    const skipsMain = aside || mode.readsOnly || stage.to.every(({ pullRequest }) => pullRequest === false)
     for (const gate of stage.gates) {
       const approval = { visit: `${visit}/${gate.name}`, about: visit, question: gate.prompt }
       const answered = history.find((entry) => entry.type === 'approval.answered' && entry.visit === approval.visit)
