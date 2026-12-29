@@ -383,14 +383,14 @@ Each one can be left out, but `proof` needs `criteria`, and `noProof` needs `pro
 | In `review` | What it names |
 | ----------- | ------------- |
 | `criteria` | The list of acceptance criteria, each with `id` and `text` |
-| `proof` | The list of what shows that they are met, each with `criterion` (the id) and `shows`. It can have `files`, and `status`: `proven`, `failed` or anything else for not proven. Without `status`, it counts as proven |
+| `proof` | The list of what shows that they are met, each with `criterion` (the id) and `shows`. It can have `files`, `how` it was shown (such as `test` or `browser`), a `caveat` to check before merging, and `status`: `proven`, `failed` or anything else for not proven. Without `status`, it counts as proven |
 | `noProof` | A field that says why there is no proof, for when your workflow leaves the proof out |
 | `findings` | The lists of what reviews found, each with `file` and `problem`. They can have `line`, `severity`, `lens` and `fix` |
 | `reading` | The output that says how the ticket was read, and what the agent filled in itself |
 
 The task's page then opens on a **Review** tab, which has a tab for each part:
 
-- **Result**: each criterion with its proof, what the last stage wrote, and how the ticket was read.
+- **Result**: one sentence on how many criteria are proven and how many things need checking before merging, a list of those things, then a row for each criterion that opens to its proof. Rows that aren't proven start open. Then what the last stage wrote, and how the ticket was read.
 - **Findings**: what the reviews found. Tick the ones you want fixed, and Send back puts them in your note.
 - **Checks**: how the work was checked, and whether the change touches its own tests.
 - **Changes**: every changed file. Findings are also shown beside the line they are about.

@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from 'react'
-import { TriangleAlertIcon } from 'lucide-react'
+import { CheckIcon, CircleHelpIcon, TriangleAlertIcon, XIcon, type LucideIcon } from 'lucide-react'
 import { nameLabel, type HistoryEntry, type TaskChanges, type TaskDetails } from '../../src/task.js'
 import { allStages, reviewOf, sourcesFor, type Criterion, type Finding, type Review } from '../../src/review.js'
 import { Changes } from '@/components/changes'
+import { Fold } from '@/components/fold'
 import { ChecksForApproval } from '@/components/checks'
 import { Markdown } from '@/components/markdown'
 import { OutputValue } from '@/components/output-value'
@@ -15,7 +16,8 @@ import { Label } from '@/components/ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { fileUrl, useChanges, type Loaded } from '@/lib/api'
 import { isPicture, outputsOf, visitLabel, type Tone } from '@/lib/task-view'
-import { criteriaLabel, findingPlace, findingsLabel, glanceOf } from '@/lib/review-view'
+import { cn } from '@/lib/utils'
+import { findingPlace, findingsLabel, glanceOf, verdictOf } from '@/lib/review-view'
 
 /** What the stages left for a review. Empty for a factory that names no place for it. */
 export const reviewFor = (details: TaskDetails, approval?: string): Review => reviewOf(details.history, sourcesFor(allStages(details), approval) ?? {})
@@ -62,9 +64,8 @@ export function ReviewTab({ details, about, picked, onPick }: ReviewTabProps) {
   const glance = glanceOf(review, history, changes.data)
   const toneOf = (...names: string[]) => glance.filter(({ name }) => names.includes(name)).map(({ tone }) => tone)
 
-  const parts: Part[] = []
-  if (review.criteria.length > 0 || review.reading || outputs.length > 0) {
-    parts.push({
+  const parts: Part[] = [
+    {
       name: 'result',
       title: 'Result',
       // The numbers are read out in full inside the part.
@@ -72,15 +73,7 @@ export function ReviewTab({ details, about, picked, onPick }: ReviewTabProps) {
       tones: toneOf('Criteria'),
       content: (
         <>
-          {review.criteria.length > 0 && (
-            <Section title="Does it do what the ticket asked?" about={criteriaLabel(review)}>
-              <ul className="flex flex-col">
-                {review.criteria.map((criterion) => (
-                  <CriterionRow key={criterion.id} taskId={task.id} criterion={criterion} visit={review.proofVisit} />
-                ))}
-              </ul>
-            </Section>
-          )}
+          <ReviewResult taskId={task.id} review={review} />
           {about !== undefined && outputs.length > 0 && (
             <Section title="What you approve with it" about={`From ${visitLabel(about)}`}>
               {outputs.map((output) => (
@@ -95,8 +88,8 @@ export function ReviewTab({ details, about, picked, onPick }: ReviewTabProps) {
           )}
         </>
       ),
-    })
-  }
+    },
+  ]
   if (review.findings.length > 0 || review.isReviewOld) {
     parts.push({
       name: 'findings',
@@ -213,35 +206,82 @@ function Section({ title, about, children }: { title: string; about?: string; ch
   )
 }
 
-const RESULTS: Record<Criterion['status'], { label: string; tone: Tone }> = {
-  proven: { label: 'Proven', tone: 'pass' },
-  failed: { label: 'Not met', tone: 'destructive' },
-  unproven: { label: 'Not proven', tone: 'changes' },
+const RESULTS: Record<Criterion['status'], { label: string; icon: LucideIcon; color: string }> = {
+  proven: { label: 'Proven', icon: CheckIcon, color: 'text-pass' },
+  failed: { label: 'Not met', icon: XIcon, color: 'text-destructive' },
+  unproven: { label: 'Not proven', icon: CircleHelpIcon, color: 'text-changes' },
 }
 
-function CriterionRow({ taskId, criterion: { text, status, shows, files }, visit }: { taskId: number; criterion: Criterion; visit?: string }) {
-  const { label, tone } = RESULTS[status]
+/** The verdict first, then what needs checking, then a row for each criterion. */
+export function ReviewResult({ taskId, review }: { taskId: number; review: Review }) {
+  const { sentence, toCheck } = verdictOf(review)
   return (
-    <li className="grid gap-x-6 gap-y-2 border-t py-3 first:border-t-0 first:pt-0 last:pb-0 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-      <div className="flex min-w-0 flex-col items-start gap-2">
-        <span className="font-semibold wrap-anywhere">{text}</span>
-        <Badge variant={tone}>{label}</Badge>
-      </div>
-      <div className="flex min-w-0 flex-col gap-2">
-        <Markdown text={shows} />
-        {visit && files.length > 0 && (
-          <ul className="flex flex-wrap gap-3">
-            {files.map((name) => (
-              <li key={name} className="min-w-0">
-                <a href={fileUrl(taskId, visit, name)} target="_blank" rel="noreferrer" className="flex flex-col gap-1 underline underline-offset-4">
-                  {isPicture(name) && <img src={fileUrl(taskId, visit, name)} alt="" loading="lazy" className="max-h-56 max-w-full rounded-md border bg-muted object-contain" />}
-                  <span className="wrap-anywhere">{name}</span>
+    <section className="flex min-w-0 flex-col gap-4">
+      <p className="max-w-[70ch] text-[15px] leading-6 font-semibold">{sentence}</p>
+      {toCheck.length > 0 && (
+        <ul aria-label="To check" className="flex max-w-[70ch] list-disc flex-col gap-1 pl-5 text-sm">
+          {toCheck.map(({ text, place, criterion }) => (
+            <li key={`${place} ${text}`} className="wrap-anywhere">
+              {text}{' '}
+              {criterion ? (
+                <a href={`#criterion-${criterion}`} className="font-mono text-xs text-muted-foreground underline underline-offset-4">
+                  {place}
                 </a>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+              ) : (
+                <span className="font-mono text-xs text-muted-foreground">{place}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {review.criteria.length > 0 && (
+        <ul aria-label="Criteria" className="flex flex-col divide-y rounded-md bg-muted/50">
+          {review.criteria.map((criterion) => (
+            <CriterionRow key={criterion.id} taskId={taskId} criterion={criterion} visit={review.proofVisit} />
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+function CriterionRow({ taskId, criterion: { id, text, status, how, caveat, shows, files }, visit }: { taskId: number; criterion: Criterion; visit?: string }) {
+  const { label, icon: Icon, color } = RESULTS[status]
+  return (
+    <li id={`criterion-${id}`} className="scroll-mt-4 px-3 py-2">
+      <Fold
+        startsOpen={status !== 'proven'}
+        title={
+          <>
+            <span className="font-mono text-xs text-muted-foreground">{id}</span>
+            <span className="min-w-0 flex-1 basis-60 wrap-anywhere">{text}</span>
+            {how && <span className="text-xs text-muted-foreground">{how}</span>}
+            <span className={cn('flex items-center gap-1', status !== 'proven' && color)}>
+              <Icon aria-hidden className={cn('size-4', color)} />
+              {label}
+            </span>
+          </>
+        }
+      >
+        <div className="flex min-w-0 flex-col gap-2 pt-2 pl-6">
+          <div className="max-w-[70ch] text-[15px] leading-6">
+            <Markdown text={shows} />
+          </div>
+          {caveat && <p className="max-w-[70ch] text-[15px] leading-6">Caveat: {caveat}</p>}
+          {visit && files.length > 0 && (
+            <ul className="flex flex-wrap gap-3">
+              {files.map((name) => (
+                <li key={name} className="min-w-0">
+                  <a href={fileUrl(taskId, visit, name)} target="_blank" rel="noreferrer" className="flex flex-col gap-1 underline underline-offset-4">
+                    {isPicture(name) && <img src={fileUrl(taskId, visit, name)} alt="" loading="lazy" className="max-h-56 max-w-full rounded-md border bg-muted object-contain" />}
+                    <span className="wrap-anywhere">{name}</span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </Fold>
     </li>
   )
 }

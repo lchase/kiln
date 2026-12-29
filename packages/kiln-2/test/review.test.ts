@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { reviewOf, sourcesFor, type ReviewSources } from '../src/review.js'
 import { riskOf } from '../src/risk.js'
 import type { ChangedFile, HistoryEntry, StageSummary } from '../src/task.js'
-import { glanceOf, noteWith } from '../ui/lib/review-view.js'
+import { glanceOf, noteWith, verdictOf } from '../ui/lib/review-view.js'
 
 const SOURCES: ReviewSources = { criteria: 'ticket.criteria', proof: 'proof.entries', noProof: 'review.why', findings: ['review.findings'], reading: 'reading' }
 const visits = (...all: [visit: string, output: object, commit?: string][]) =>
@@ -28,6 +28,13 @@ describe('a review of finished work', () => {
   it('takes a status that the proof gives, and only `proven` as proof', () => {
     const { criteria } = reviewOf(visits(TICKET, BUILD, proof(entry('saves', { status: 'failed' }), entry('opens', { status: 'not_evidenced' }))), SOURCES)
     expect(criteria.map(({ status }) => status)).toEqual(['failed', 'unproven'])
+  })
+
+  it('takes how a criterion was shown and a caveat from the proof, and nothing else', () => {
+    const { criteria } = reviewOf(visits(TICKET, BUILD, proof(entry('saves', { how: 'browser', caveat: 'Only in Chromium' }), entry('opens', { how: 3 }))), SOURCES)
+    expect(criteria[0]).toMatchObject({ how: 'browser', caveat: 'Only in Chromium' })
+    expect(criteria[1]).not.toHaveProperty('how')
+    expect(criteria[1]).not.toHaveProperty('caveat')
   })
 
   it("doesn't count proof of older code", () => {
@@ -81,6 +88,39 @@ describe('the review in short', () => {
     expect(noteWith(' Nearly. ', findings)).toBe('Nearly.\n\nFix these findings:\n- src/a.ts:2: Wrong\n- src/a.ts: Slow')
     expect(noteWith('', findings.slice(0, 1))).toBe('Fix this finding:\n- src/a.ts:2: Wrong')
     expect(noteWith('Nearly.', [])).toBe('Nearly.')
+  })
+})
+
+describe('the verdict', () => {
+  it('says in one sentence that all is proven and nothing needs checking', () => {
+    const review = reviewOf(visits(TICKET, BUILD, ['review#1', { review: { findings: [] } }], proof(entry('saves'), entry('opens'))), SOURCES)
+    expect(verdictOf(review)).toEqual({ sentence: '2 of 2 criteria proven, and nothing needs checking before merging.', toCheck: [] })
+  })
+
+  it('lists what is not proven, caveats and open findings, each with where it is', () => {
+    const review = reviewOf(
+      visits(TICKET, ['review#1', { review: { findings: [found('Old')] } }], BUILD, ['review#2', { review: { findings: [found('Wrong')] } }], proof(entry('saves', { caveat: 'Only on Linux' }), entry('opens', { status: 'failed' }))),
+      SOURCES,
+    )
+    expect(verdictOf(review)).toEqual({
+      sentence: '1 of 2 criteria proven, and 3 things need checking before merging.',
+      toCheck: [
+        { text: 'Not met: It opens', place: 'opens', criterion: 'opens' },
+        { text: 'Caveat: Only on Linux', place: 'saves', criterion: 'saves' },
+        { text: 'Wrong', place: 'src/a.ts:2' },
+      ],
+    })
+  })
+
+  it('has a sentence without criteria too', () => {
+    expect(verdictOf(reviewOf(visits(BUILD), {})).sentence).toBe('The ticket names no criteria to prove, and nothing needs checking before merging.')
+    const found1 = reviewOf(visits(BUILD, ['review#1', { review: { findings: [found('Wrong')] } }]), SOURCES)
+    expect(verdictOf(found1).sentence).toBe('The ticket names no criteria to prove, and 1 thing needs checking before merging.')
+  })
+
+  it('says when no proof was needed, without listing the criteria', () => {
+    const review = reviewOf(visits(TICKET, BUILD, ['review#1', { review: { why: 'Nobody can notice it.', findings: [] } }]), SOURCES)
+    expect(verdictOf(review)).toEqual({ sentence: 'No proof was needed, and nothing needs checking before merging.', toCheck: [] })
   })
 })
 

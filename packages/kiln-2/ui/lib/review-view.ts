@@ -22,6 +22,30 @@ export function findingsLabel({ findings }: Review): string {
   return `${open} open${gone > 0 ? `, ${gone} not found again` : ''}`
 }
 
+/** Something to look at before merging, and the criterion or the file it is about. */
+export interface ToCheck {
+  text: string
+  place: string
+  /** The id of the criterion, whose row it points to. */
+  criterion?: string
+}
+
+/** The result in one sentence, and what needs checking before merging. */
+export function verdictOf(review: Review): { sentence: string; toCheck: ToCheck[] } {
+  const { criteria, unproven, findings } = review
+  const proven = criteria.filter(({ status }) => status === 'proven')
+  // The same reason stands with every criterion when a rule left the proof out.
+  const skipped = criteria.length > proven.length && unproven.length === 0
+  const toCheck: ToCheck[] = [
+    ...unproven.map(({ id, status, text }) => ({ text: `${status === 'failed' ? 'Not met' : 'Not proven'}: ${text}`, place: id, criterion: id })),
+    ...proven.flatMap(({ id, caveat }) => (caveat === undefined ? [] : [{ text: `Caveat: ${caveat}`, place: id, criterion: id }])),
+    ...findings.filter(({ isOpen }) => isOpen).map((finding) => ({ text: finding.problem, place: findingPlace(finding) })),
+  ]
+  const shown = criteria.length === 0 ? 'The ticket names no criteria to prove' : skipped ? 'No proof was needed' : `${proven.length} of ${count(criteria.length, 'criterion', 'criteria')} proven`
+  const left = toCheck.length === 0 ? 'nothing needs' : `${count(toCheck.length, 'thing')} ${toCheck.length === 1 ? 'needs' : 'need'}`
+  return { sentence: `${shown}, and ${left} checking before merging.`, toCheck }
+}
+
 const NEW_TESTS: Record<NewTests['result'], { text: string; tone: Tone }> = {
   proven: { text: 'fail without this change, as they should', tone: 'pass' },
   unproven: { text: 'also pass without this change', tone: 'changes' },
