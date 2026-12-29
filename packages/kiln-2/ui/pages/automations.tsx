@@ -130,7 +130,7 @@ function Skipped({ items }: { items: SkippedItem[] }) {
     <section className="flex flex-col gap-2">
       <h3 className="font-semibold">Skipped</h3>
       <ul className="flex flex-col gap-3">
-        {items.map(({ key, title, url, reason }) => (
+        {items.map(({ key, title, url, reason, taskId }) => (
           <li key={key} className="flex flex-col wrap-anywhere">
             <span>
               {url ? (
@@ -142,7 +142,17 @@ function Skipped({ items }: { items: SkippedItem[] }) {
               )}{' '}
               <span className="text-xs text-muted-foreground">{key}</span>
             </span>
-            <span className="text-muted-foreground">{reason}.</span>
+            <span className="text-muted-foreground">
+              {reason}.
+              {taskId !== undefined && (
+                <>
+                  {' '}
+                  <Link href={`/tasks/${taskId}`} className="underline underline-offset-4">
+                    See that task
+                  </Link>
+                </>
+              )}
+            </span>
           </li>
         ))}
       </ul>

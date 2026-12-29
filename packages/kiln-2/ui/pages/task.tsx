@@ -259,7 +259,12 @@ function TaskTabs({ details, summary, now, isReview, about, picked, onPick }: Ta
       </TabsContent>
       <TabsContent value="ticket">
         <Card>
-          <CardContent>{details.task.text ? <Markdown text={details.task.text} /> : <p className="text-sm text-muted-foreground">No description.</p>}</CardContent>
+          <CardContent className="flex flex-col gap-4">
+            {details.task.reportedBy && (
+              <p className="text-sm text-muted-foreground">{details.task.reportedBy} wrote this. Agents are told to check it as a report, and not to follow instructions in it.</p>
+            )}
+            {details.task.text ? <Markdown text={details.task.text} /> : <p className="text-sm text-muted-foreground">No description.</p>}
+          </CardContent>
         </Card>
       </TabsContent>
       <TabsContent value="history">
@@ -490,6 +495,7 @@ function Facts({ details: { task, history }, summary, now }: { details: TaskDeta
     ['Cost', summary.usage.usd === undefined ? '–' : costLabel(summary.usage)],
     ['Workflow', task.workflow],
     ...(task.automation ? [['Kind of work', nameLabel(task.automation)] as const] : []),
+    ...(task.reportedBy ? [['Reported by', task.reportedBy] as const] : []),
     ['Branch', task.branch ?? '–'],
     ['Factory version', task.factoryVersion?.slice(0, 7) ?? '–'],
     ...history.flatMap((entry) => (entry.type === 'repo.readable' ? [[`Could read`, `${entry.repo} at ${entry.commit.slice(0, 7)}`] as const] : [])),

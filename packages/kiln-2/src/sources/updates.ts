@@ -1,9 +1,7 @@
-import type { Answers, GitHubApi } from '../github.js'
+import { type Answers, BOT, type GitHubApi } from '../github.js'
 import { BRANCH_PREFIX } from '../settings.js'
 import { isSame, listPulls, type Pull, readPull, toSourceItem, whyEnded } from './pulls.js'
 import type { ReadyList, Since, Source, SourceItem } from './source.js'
-
-const BOT = '[bot]'
 
 export interface UpdateOptions {
   /** Only looks in these, by `owner/name`. */

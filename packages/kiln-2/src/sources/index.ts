@@ -2,7 +2,7 @@ import type { Progress } from '../task.js'
 import type { SourcesConfig } from '../config.js'
 import type { Automation } from '../factory/types.js'
 import { GitHubApi } from '../github.js'
-import { GitHubIssues } from './github.js'
+import { type BotIssues, GitHubIssues } from './github.js'
 import { pullKeyIn, ReviewRequests } from './reviews.js'
 import { DependencyUpdates } from './updates.js'
 import type { AutomatedSource, IntakeOptions, SourceSetup } from './intake.js'
@@ -15,11 +15,12 @@ export function createSources({ github: settings = {} }: SourcesConfig = {}, git
   const named: [Progress, string | undefined][] = [['started', started], ['needs you', needsYou], ['in review', inReview], ['done', done]]
   const statusLabels = Object.fromEntries(named.filter(([, name]) => name)) as Partial<Record<Progress, string>>
 
-  const setupFor = (automation: Automation): SourceSetup => {
-    const { labels, repositories: only, newTasksPerDay = NEW_TASKS_PER_DAY } = automation
+  const setupFor = (automation: Automation, all: Automation[]): SourceSetup => {
+    const { labels, trustedBots, repositories: only, newTasksPerDay = NEW_TASKS_PER_DAY } = automation
     const clash = labels.find((name) => Object.values(statusLabels).some((other) => other.toLowerCase() === name.toLowerCase()))
     const mistake = clash && `The label "${clash}" is also in statusLabels in config.json, so Kiln would set off its own work. Use another one.`
-    return { source: new GitHubIssues({ label: labels, only, github }), newTasksPerDay, automation, mistake }
+    const leftTo = all.filter((other) => other !== automation && other.enabled && other.trustedBots).map(({ trustedBots, labels, repositories }): BotIssues => ({ trustedBots, labels, repositories }))
+    return { source: new GitHubIssues({ label: labels, only, trustedBots, leftTo, github }), newTasksPerDay, automation, leftTo, mistake }
   }
   const reviewsFor = (automation: Automation): SourceSetup => {
     const { teams, repositories: only, newTasksPerDay = NEW_TASKS_PER_DAY } = automation
@@ -35,7 +36,7 @@ export function createSources({ github: settings = {} }: SourcesConfig = {}, git
     sources: label === undefined ? [] : [{ source: new GitHubIssues({ label, statusLabels, github }), newTasksPerDay }],
     automated: [{
       name: 'github',
-      setupsFor: (automations) => automations.filter(({ event }) => event === 'issue_labeled').map(setupFor),
+      setupsFor: (automations) => automations.filter(({ event }) => event === 'issue_labeled').map((automation, _, all) => setupFor(automation, all)),
       reporter: new GitHubIssues({ label: [], statusLabels, github }),
     }, {
       name: reviews.name,

@@ -16,6 +16,7 @@ export interface FakeIssue {
   stateReason?: string
   author?: string | null
   isPullRequest?: boolean
+  createdAt?: string
   updatedAt?: string
   /** GitHub's own links, as `owner/repo#12`. */
   blockedBy?: string[]
@@ -123,7 +124,7 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
     url: '',
     close: () => new Promise<void>((resolve) => void server.close(() => resolve())),
   }
-  const toJson = (repo: string, { number, title, body, labels = ['ready'], state = 'open', author = 'lawrence', isPullRequest, updatedAt, stateReason, parts = [] }: FakeIssue) => ({
+  const toJson = (repo: string, { number, title, body, labels = ['ready'], state = 'open', author = 'lawrence', isPullRequest, createdAt, updatedAt, stateReason, parts = [] }: FakeIssue) => ({
     sub_issues_summary: { total: parts.length },
     number,
     title: title ?? `Issue ${number}`,
@@ -131,9 +132,9 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
     html_url: `https://github.com/${repo}/${isPullRequest ? 'pull' : 'issues'}/${number}`,
     state,
     state_reason: stateReason ?? (state === 'closed' ? 'completed' : null),
-    created_at: new Date(Date.UTC(2026, 0, 1, 0, number)).toISOString(),
+    created_at: createdAt ?? new Date(Date.UTC(2026, 0, 1, 0, number)).toISOString(),
     updated_at: updatedAt ?? new Date(Date.UTC(2026, 0, 2, 0, number)).toISOString(),
-    user: author === null ? null : { login: author },
+    user: author === null ? null : { login: author, type: author.endsWith('[bot]') ? 'Bot' : 'User' },
     labels: labels.map((name) => ({ name })),
     ...(isPullRequest ? { pull_request: {} } : {}),
   })

@@ -41,6 +41,8 @@ export interface Automation {
   labels: string[]
   /** For review requests: the teams whose requests count too, besides those that name you. */
   teams?: string[]
+  /** For issues: the bots whose issues are taken in too. */
+  trustedBots?: string[]
   /** For dependency updates: the bots that open them. */
   authors?: string[]
   /** By `owner/name`. Without it, every one in the factory. */
