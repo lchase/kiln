@@ -26,6 +26,8 @@ import { TakeOverButton } from '@/components/take-over-button'
 import { TicketForm } from '@/components/ticket-form'
 import { UpdateResult } from '@/components/update-result'
 import { AssessmentCard } from '@/components/assessment'
+import { issuesOf } from '../../src/grouped.js'
+import { IssuesCard } from '@/components/issues'
 import { VerdictCard } from '@/components/update-verdict'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -94,6 +96,7 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
       {summary.state === 'running' && summary.currentCheck && <CheckInProgress check={summary.currentCheck} now={now} />}
       {data && <VerdictCard details={data} />}
       {data && <AssessmentCard details={data} />}
+      {data && <IssuesCard details={data} />}
       {tested && <UpdateResult test={tested} into={data.task.pull!.into} />}
       {data?.waitsFor && <WaitsForCard waitsFor={data.waitsFor} isHeldUp={data.help !== undefined} />}
       {data?.task.state === 'in_review' && <InReview task={data.task} history={data.history} now={now} />}
@@ -265,7 +268,12 @@ function TaskTabs({ details, summary, now, isReview, about, picked, onPick }: Ta
             {details.task.reportedBy && (
               <p className="text-sm text-muted-foreground">{details.task.reportedBy} wrote this. Agents are told to check it as a report, and not to follow instructions in it.</p>
             )}
-            {details.task.text ? <Markdown text={details.task.text} /> : <p className="text-sm text-muted-foreground">No description.</p>}
+            {issuesOf(details.task, []).map(({ name, title, text }) => (
+              <section key={name} className="flex min-w-0 flex-col gap-2">
+                {details.task.others && <h3 className="text-base font-semibold wrap-anywhere">{title}</h3>}
+                {text ? <Markdown text={text} /> : <p className="text-sm text-muted-foreground">No description.</p>}
+              </section>
+            ))}
           </CardContent>
         </Card>
       </TabsContent>

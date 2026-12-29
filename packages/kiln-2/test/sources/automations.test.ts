@@ -101,6 +101,22 @@ describe('kinds of work', () => {
     })
   })
 
+  it('put issues of the same Sonar rule in one task, up to the size that you choose', async () => {
+    const BOT = 'scanner[bot]'
+    automate('sonar', issues('sonar', `x-kiln: { sameRule: 3, newTasksPerDay: 3, trustedBots: ["${BOT}"] }`))
+    const found = (number: number, rule: string, more: Partial<FakeIssue> = {}): FakeIssue => ({ number, title: `Finding ${number}`, body: `${rule} in file-${number}.ts`, labels: ['sonar'], author: BOT, ...more })
+    put(found(1, 'java:S1128'), found(2, 'java:S1172'), found(3, 'java:S1128'), found(4, 'java:S1128', { author: 'lawrence' }), found(5, 'java:S1128'), found(6, 'java:S1128'), found(7, 'No rule'))
+    start({ github: { label: 'mine' } })
+    await intake.check()
+    const groups = () => k.store.list().map(({ id }) => k.store.get(id)!).sort((a, b) => a.id - b.id).map(({ dedupeKey, title, others = [] }) => [title, ...[dedupeKey, ...others.map(({ key }) => key)].map((key) => Number(key.split('#')[1]))])
+    // The person's own one stays apart, and the limit counts tasks.
+    expect(groups()).toEqual([['Fix 3 issues of java:S1128', 1, 3, 5], ['Finding 2', 2], ['Finding 4', 4]])
+    expect(intake.status()[0]).toMatchObject({ addedToday: 3, held: 2, skipped: [] })
+    expect(task(5)).toMatchObject({ firstTitle: 'Finding 1', automation: 'sonar', reportedBy: BOT })
+    await intake.check()
+    expect(groups()).toHaveLength(3)
+  })
+
   it('start at their own stages, with their own words for the agents', async () => {
     automate('chores', issues('chore', 'stage: build'), 'This is a chore.')
     put({ number: 1, labels: ['chore'] }, { number: 2, labels: ['feature'] })

@@ -211,6 +211,11 @@ export class Repositories {
     return changedFiles(this.#copyOf(repo), worktree, since)
   }
 
+  /** A file as it is in a commit. */
+  async fileAt(repo: string, commit: string, name: string): Promise<string> {
+    return this.#reader(repo)(['cat-file', 'blob', `${commit}:${name}`])
+  }
+
   /** The files to hand over that aren't at the top of a worktree. */
   async misplaced(repo: string, worktree: string): Promise<string[]> {
     return misplacedFiles(this.#copyOf(repo), worktree)

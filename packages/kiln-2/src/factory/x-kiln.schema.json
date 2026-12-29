@@ -81,6 +81,7 @@
       "minProperties": 1,
       "properties": {
         "newTasksPerDay": { "description": "The most tasks that this kind of work may add in any 24 hours. 10 without it.", "type": "integer", "minimum": 1 },
+        "sameRule": { "description": "Up to this many open issues that name the same Sonar rule, in the same repository, become one task. Without it, each has its own.", "type": "integer", "minimum": 2, "maximum": 50 },
         "trustedBots": {
           "description": "The bots whose issues this kind of work takes in too, by their names on GitHub, such as `github-actions[bot]`.",
           "type": "array",
@@ -173,6 +174,15 @@
           "description": "The output of the stage that finds out whether a reported vulnerability affects the repository, with `affected`, `why`, `packages`, `places` and `fixedBy`.",
           "type": "string",
           "minLength": 1
+        },
+        "perIssue": {
+          "description": "The output of a stage that decides about each issue of the task, with `any` and `issues`. The pull request closes only the issues that are worth a change.",
+          "type": "string",
+          "minLength": 1
+        },
+        "keepsBehavior": {
+          "description": "For a stage that changes code and no behavior. The repository's checks have to pass before it too, and it may change no test and silence no tool.",
+          "const": true
         },
         "publishes": {
           "description": "The output of the stage that writes what everyone may read, with `title` and `text`. The pull request then shows it, and nothing else that agents or the ticket say.",

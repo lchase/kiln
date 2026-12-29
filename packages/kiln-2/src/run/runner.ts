@@ -11,6 +11,8 @@ import { missingReleases, PlanRefusedError, reposOf, uncheckedIn, type TicketPla
 import { toolVersions } from '../versions.js'
 import { readEarlier } from './earlier-review.js'
 import { wrongAssessment, type Assessment } from '../vulnerability.js'
+import { issuesOf, wrongDecisions, type Decisions } from '../grouped.js'
+import { unfairChanges } from './same-behavior.js'
 import { findBotPulls } from './bot-pulls.js'
 import { judgedIn, readVerdict, sumUp, testedIn, VERDICT_LABELS, wrongVerdict, type UpdateVerdict } from '../update.js'
 import { draftOf, earlierReview, postedIn, postFor } from '../posted-review.js'
@@ -1045,6 +1047,16 @@ export class TaskRunner {
     if (aside) await this.#repositories.createCopy(repo, worktree, lastCommit(history, task) ?? 'HEAD', signal)
     if (this.#closed) return undefined
 
+    if (stage.keepsBehavior && !history.some(({ type }) => type === 'behavior.checked')) {
+      const failed = await this.#checkBefore(task, factory, visit, taskDir, signal)
+      if (this.#closed) return undefined
+      if (failed === 'cancelled') return failed
+      if (failed) {
+        this.#store.record(id, { events: [{ type: 'visit.failed', visit, reason: failed }] })
+        return undefined
+      }
+    }
+
     let looked = lookedAt(history, visit)
     if (stage.vulnerability !== undefined && !looked) {
       const found = await findBotPulls(this.#github, repo, signal)
@@ -1107,6 +1119,11 @@ export class TaskRunner {
         if (!aside) wrong.push(...leftConflicts(worktree, history))
         if (stage.verdict !== undefined) wrong.push(...wrongVerdict(stage.verdict, readVerdict(result.output[stage.verdict]), testedIn(history)))
         if (stage.vulnerability !== undefined) wrong.push(...wrongAssessment(stage.vulnerability, result.output[stage.vulnerability] as Assessment, looked?.pulls ?? []))
+        if (stage.perIssue !== undefined) wrong.push(...wrongDecisions(stage.perIssue, result.output[stage.perIssue] as Decisions, issuesOf(task, history).map(({ name }) => name)))
+        if (stage.keepsBehavior) {
+          const base = task.baseCommit ?? 'HEAD'
+          wrong.push(...(await unfairChanges(await this.#repositories.changes(repo, worktree, base), worktree, (name) => this.#repositories.fileAt(repo, base, name))))
+        }
         const open = openRound(history)
         if (open && factory.comments && factory.comments.answers.output in result.output) {
           const last = lastCommit(history, task) ?? 'HEAD'
@@ -1151,7 +1168,7 @@ export class TaskRunner {
       const changed = commit !== lastCommit(history, task) ? commit : undefined
       const testChanges = changed && task.baseCommit ? await this.#repositories.testChanges(repo, task.baseCommit, changed, this.#commandsFor(task)) : undefined
       if (this.#closed) return undefined
-      this.#store.record(id, { events: [{ type: 'visit.finished', visit, output, usage, agent, commit: changed, files: files.length > 0 ? files : undefined, testChanges }] })
+      this.#store.record(id, { events: [{ type: 'visit.finished', visit, output, usage, agent, commit: changed, files: files.length > 0 ? files : undefined, testChanges, decides: stage.perIssue }] })
       if (aside) rmSync(worktree, { recursive: true, force: true })
     }
     return undefined
@@ -1247,6 +1264,41 @@ export class TaskRunner {
     this.#store.record(id, { events: [end] })
     clear()
     return undefined
+  }
+
+  /** Whether the checks pass on the code that the task started from. Gives the reason when they don't, because then nobody could tell what a change broke. */
+  async #checkBefore(task: Task, factory: Factory, visit: string, taskDir: string, signal: AbortSignal): Promise<string | undefined> {
+    const { id, repo, baseCommit = 'HEAD' } = task
+    const { setup, checks, ...repository } = repositoryIn(factory, repo) ?? { owner: '', name: '' }
+    if (!checks?.length) return `${repo} has no checks in factory.yaml, so nothing can show that the change keeps the behavior. Add them under x-kiln.checks`
+    if (this.#opts.adapter === 'mock' && !this.#opts.commandsHere) return undefined
+    const runId = createRunId()
+    const folder = path.join(taskDir, 'copies', `before.${runId}`)
+    try {
+      await this.#repositories.createCopy(repo, folder, baseCommit, signal)
+      if (this.#closed) return undefined
+      const results = await runChecks({
+        runId, visit, setup, checks, folder, taskDir, signal,
+        adapter: this.#opts.adapter ?? 'claude-code',
+        sandbox: this.#opts.adapter === 'mock' ? undefined : sandboxFor(repository, this.#opts.sandbox),
+        command: this.#opts.command,
+        onCheck: (check) => { if (!this.#closed) this.#store.setCurrentCheck(id, { visit, ...check }) },
+      })
+      if (this.#closed) return undefined
+      if (results === 'cancelled') return 'cancelled'
+      const failed = results.filter(({ exitCode }) => exitCode !== 0)
+      if (failed.length > 0) return `The checks already fail without any change, so nothing could show that a change keeps the behavior: ${failed.map(({ command }) => command).join(', ')}. Get them to pass on the main branch first`
+      this.#store.record(id, { events: [{ type: 'behavior.checked', results }] })
+      return undefined
+    } catch (err) {
+      if (signal.aborted) return 'cancelled'
+      return `The checks couldn't be run before the change: ${err instanceof Error ? err.message : String(err)}`
+    } finally {
+      if (!this.#closed) {
+        this.#store.setCurrentCheck(id, undefined)
+        rmSync(folder, { recursive: true, force: true })
+      }
+    }
   }
 
   /** Runs the repository's checks on a dependency update and, when some fail, on the code without it. All of it in the sandbox,

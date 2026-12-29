@@ -233,6 +233,117 @@ blueprint:
           when: You approved it.
           x-kiln: { otherwise: true }
 
+    # Only for automations/sonar, which starts here with one issue, or with several that name the same rule.
+    code_smells:
+      displayName: Worth a change
+      worker: investigator
+      prompt: { file: stages/code-smells.md }
+      x-kiln:
+        skills: []
+        runChecks: false
+        artifacts: { decisions: { schema: schemas/decisions.json } }
+        perIssue: decisions
+      to:
+        - stage: leave
+          when: None of them is worth a change.
+          x-kiln: { if: decisions.any == false }
+        - stage: fix_code_smells
+          when: Anything else.
+          x-kiln: { otherwise: true }
+
+    # Another agent checks the reasons. Then you do.
+    leave:
+      displayName: Leave it as it is
+      worker: reviewer
+      prompt: { file: stages/leave-code-smells.md }
+      x-kiln:
+        skills: []
+        runChecks: false
+        artifacts: { decisions: { schema: schemas/decisions.json } }
+        perIssue: decisions
+      gates:
+        left:
+          prompt: Do you agree with these decisions?
+          outputs: Approve, or say what is worth a change after all.
+      to:
+        - stage: code_smells
+          when: You want it to look again.
+          x-kiln: { if: left.answer == 'revise', maxVisits: 5 }
+        - stage: end
+          when: You agree that nothing here is worth a change.
+          x-kiln: { if: decisions.any == false, pullRequest: false, outcome: Not worth a change }
+        - stage: fix_code_smells
+          when: The second look found something that is worth a change after all.
+          x-kiln: { otherwise: true }
+
+    fix_code_smells:
+      displayName: Small fixes
+      worker: delivery-lead
+      start: { to: tidy }
+      stages:
+        # Kiln runs the repository's checks before and after it, and refuses a change to a test or to what is checked.
+        tidy:
+          displayName: Tidy up
+          worker: builder
+          prompt: { file: stages/tidy.md }
+          x-kiln:
+            skills: []
+            keepsBehavior: true
+            perIssue: decisions
+            artifacts:
+              decisions: { schema: schemas/decisions.json }
+              tidied: { schema: schemas/tidied.json }
+            checks:
+              - { changed: tidied.files }
+          to:
+            - stage: end
+              when: In the end nothing was worth a change.
+              x-kiln: { if: decisions.any == false }
+            - stage: same_behavior
+              when: Anything else.
+              x-kiln: { otherwise: true }
+        same_behavior:
+          displayName: Same behavior
+          worker: reviewer
+          prompt: { file: stages/same-behavior.md }
+          x-kiln:
+            skills: []
+            artifacts: { behavior: { schema: schemas/recheck.json } }
+            checks:
+              - { exists: behavior.findings.file, line: behavior.findings.line }
+          to:
+            - stage: tidy
+              when: Something behaves differently now, or an issue isn't fixed.
+              x-kiln: { if: behavior.verdict == 'changes', maxVisits: 3 }
+            - stage: end
+              when: Anything else.
+              x-kiln: { otherwise: true }
+      to:
+        - stage: leave
+          when: In the end nothing was worth a change.
+          x-kiln: { if: decisions.any == false, maxVisits: 5 }
+        - stage: describe_fixes
+          when: Anything else.
+          x-kiln: { otherwise: true }
+
+    describe_fixes:
+      displayName: Pull request
+      worker: lead
+      prompt: { file: stages/describe-fixes.md }
+      x-kiln: { skills: [] }
+      gates:
+        merge_ready:
+          prompt: Should this become a pull request?
+          outputs: Approve, or say what to change.
+          x-kiln: { review: { findings: [behavior.findings] } }
+      to:
+        - stage: fix_code_smells
+          when: You asked for changes.
+          x-kiln: { if: merge_ready.answer == 'revise', maxVisits: 5 }
+        - stage: end
+          when: You approved it.
+          x-kiln: { otherwise: true }
+
     delivery:
       worker: delivery-lead
       # The delivery lead reads the ticket, or your note, and says where to begin. Work that has both parts begins at the backend, which hands it on.

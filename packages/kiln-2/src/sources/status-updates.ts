@@ -76,7 +76,11 @@ export class StatusUpdates {
   /** What the source doesn't know yet about its tasks, and about its plans as a whole. */
   #unsent(): { key: string; progress?: Progress; sent: () => void }[] {
     const { store, source } = this.#opts
-    const tasks = store.unsentProgress(source.name).map(({ id, dedupeKey, progress }) => ({ key: dedupeKey.slice(source.name.length + 1), progress, sent: () => store.progressSent(id, progress) }))
+    const tasks = store.unsentProgress(source.name).flatMap(({ id, keys, progress }) => {
+      // Until all of its issues show it, each is told again. That does no harm.
+      const left = new Set(keys)
+      return keys.map((key) => ({ key: key.slice(source.name.length + 1), progress, sent: () => void (left.delete(key) && left.size === 0 && store.progressSent(id, progress)) }))
+    })
     const plans = store.plans().flatMap((plan) => {
       if (plan.source?.name !== source.name) return []
       const progress = planProgress(plan, store)

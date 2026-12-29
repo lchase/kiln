@@ -49,6 +49,8 @@ export interface Automation {
   repositories?: string[]
   /** The most tasks it may add in any 24 hours. */
   newTasksPerDay?: number
+  /** For issues: up to this many that name the same Sonar rule, in the same repository, become one task. */
+  sameRule?: number
   /** What its agents are told about this kind of work. */
   prompt: string
 }
@@ -124,6 +126,10 @@ export interface WorkStage extends StageBase {
   verdict?: string
   /** For a stage that finds out whether a vulnerability affects the repository: the output with its answer. */
   vulnerability?: string
+  /** The output with a decision about each issue of the task. */
+  perIssue?: string
+  /** The checks have to pass before it as well, and it may change no test and silence no tool. */
+  keepsBehavior?: true
   /** The output with the title and text of the pull request, which then shows nothing else that agents wrote. */
   publishes?: string
   /** Which files it hands over besides that, in words. Without this, none. */

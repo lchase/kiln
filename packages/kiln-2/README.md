@@ -703,6 +703,17 @@ Kiln can take in the issues that your scanner files, and find out first whether 
 - **Installed versions are checked twice.** Kiln compares what an agent says with your lock files, before the fix and after it.
 - **The pull request doesn't say how to attack the old version.** It has a title and a text of its own, which you approve first. What the agents found out stays in Kiln.
 
+## Sonar issues
+
+Kiln can fix the small issues that Sonar finds, once they are GitHub issues. The [ticket-to-pr](examples/ticket-to-pr) example has
+[the stages for it](FACTORY.md#sonar-issues).
+
+- **One draft pull request can fix several issues,** when they are about the same rule in the same repository. You choose how many. The task's page shows for
+  each issue whether it was fixed and in which pull request.
+- **Your checks have to pass before and after.** When they fail already, Kiln changes nothing and says so. It refuses a fix that changes a test.
+- **Hiding a finding isn't a fix.** Kiln refuses a change to Sonar's settings, a disabled rule and a `NOSONAR` comment.
+- **Not every finding is worth a change.** An agent says why, and the task ends as "Not worth a change" only when you agree.
+
 ## Adding a markdown file
 
 A ticket in a markdown file, such as those Matt Pocock's `to-tickets` skill writes, becomes a task from the New task page

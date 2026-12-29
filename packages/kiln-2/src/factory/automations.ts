@@ -17,7 +17,7 @@ interface RawAutomation {
   enabled?: boolean
   stage?: string
   triggers?: { provider: string; event: string; filter?: Record<string, unknown> & { repos?: Filter; labels?: Filter; reviewer_teams?: Filter; authors?: Filter } }[]
-  'x-kiln'?: { newTasksPerDay?: number; trustedBots?: string[] }
+  'x-kiln'?: { newTasksPerDay?: number; trustedBots?: string[]; sameRule?: number }
 }
 
 const EVENTS: readonly string[] = ['issue_labeled', 'pull_request_review_requested', 'pull_request_opened'] satisfies Automation['event'][]
@@ -62,7 +62,7 @@ export function readAutomations(files: FactoryFiles, repositories: Pick<Reposito
     problems.push(...mistakes)
     if (mistakes.length > 0) continue
 
-    const { enabled = true, stage, triggers = [], 'x-kiln': { newTasksPerDay, trustedBots } = {} } = source.value as RawAutomation
+    const { enabled = true, stage, triggers = [], 'x-kiln': { newTasksPerDay, trustedBots, sameRule } = {} } = source.value as RawAutomation
     const [trigger, second] = triggers
     if (second) notYet.push(source.problem(['triggers', 1], "Kiln can't use more than one trigger in an automation yet"))
     if (!trigger) continue
@@ -95,6 +95,7 @@ export function readAutomations(files: FactoryFiles, repositories: Pick<Reposito
     if (event === 'issue_labeled' && wanted.length === 0) problems.push(source.problem([...at, 'filter'], 'needs "labels", or every issue would become a task'))
     if (isUpdate && wanted.length === 0) problems.push(source.problem([...at, 'filter'], 'needs "authors", the bots that update your dependencies, such as "dependabot[bot]"'))
     if (trustedBots && event !== 'issue_labeled') problems.push(source.problem(['x-kiln', 'trustedBots'], 'only works for issues, so with the event "issue_labeled"'))
+    if (sameRule && event !== 'issue_labeled') problems.push(source.problem(['x-kiln', 'sameRule'], 'only works for issues, so with the event "issue_labeled"'))
     // Anyone can take a name without the ending, which GitHub keeps for bots.
     const noBots = (trustedBots ?? []).filter((bot) => !bot.toLowerCase().endsWith(BOT))
     if (noBots.length > 0) problems.push(source.problem(['x-kiln', 'trustedBots'], `${noBots.map((bot) => `"${bot}"`).join(' and ')} must end with "${BOT}", as every bot's name on GitHub does. A tool with an ordinary account needs to be allowed to write to the repository instead`))
@@ -103,7 +104,7 @@ export function readAutomations(files: FactoryFiles, repositories: Pick<Reposito
     }
     const inRepos = valuesOf(repos)
     const automation: Automation = {
-      name, enabled, event, stage, labels: event === 'issue_labeled' ? wanted : [], teams: isReview && wanted.length > 0 ? wanted : undefined, authors: isUpdate ? wanted : undefined, trustedBots, newTasksPerDay, prompt: parts.body,
+      name, enabled, event, stage, labels: event === 'issue_labeled' ? wanted : [], teams: isReview && wanted.length > 0 ? wanted : undefined, authors: isUpdate ? wanted : undefined, trustedBots, newTasksPerDay, sameRule, prompt: parts.body,
       repositories: inRepos?.length ? known.filter((repo) => inRepos.some((other) => isSame(other, repo))) : undefined,
     }
     if (isUpdate && enabled) {

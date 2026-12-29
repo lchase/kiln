@@ -181,6 +181,17 @@ describe('a stage for a vulnerability', () => {
   })
 })
 
+describe('a stage for small fixes', () => {
+  it.each([
+    ['schemas/decisions.json', '"why": {', '"reason": {', /x-kiln\.perIssue: decisions\.issues doesn't define "why"/],
+    ['factory.yaml', 'keepsBehavior: true', 'keepsBehavior: true\n            runChecks: false', /x-kiln\.keepsBehavior: needs the repository's checks after this stage/],
+  ])('refuses %s with another %s', (file, from, to, expected) => {
+    const factory = copyExample('ticket-to-pr')
+    factory.replace(file, from, to)
+    expect(factory.problems().join('\n')).toMatch(expected)
+  })
+})
+
 describe('mistakes in groups and routes', () => {
   it.each([
     ['a misspelled Kiln key', 'maxVisits: 3', 'maxVisit: 3', /^factory\.yaml:46: .*maxVisit: isn't a known key/],

@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "required": ["summary", "files"],
+  "additionalProperties": false,
+  "properties": {
+    "summary": { "description": "What you changed, and why everything still behaves the same.", "type": "string", "minLength": 1 },
+    "files": { "description": "Every file that you changed.", "type": "array", "items": { "type": "string" } }
+  }
+}
