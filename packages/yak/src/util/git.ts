@@ -36,15 +36,30 @@ const WORKTREE_ADD_RETRY_DELAY_MS = 50
 
 function isLockContention(err: unknown): boolean {
   const message = err instanceof Error ? err.message : String(err)
-  return message.includes('index.lock') || message.includes('.git/worktrees') && message.includes('lock')
+  // The last one is git reading the entry of a worktree that another `add` has only half written.
+  return message.includes('index.lock') || /failed to read .*worktrees.*commondir/.test(message) || message.includes('.git/worktrees') && message.includes('lock')
+}
+
+/** The last `git worktree add` in each repository. */
+const adding = new Map<string, Promise<unknown>>()
+
+/** Runs one `git worktree add` at a time in each repository. While one writes
+ * its entry in `.git/worktrees`, another that reads all entries can fail. */
+async function inTurn<T>(repoRoot: string, add: () => Promise<T>): Promise<T> {
+  const mine = (adding.get(repoRoot) ?? Promise.resolve()).then(add, add)
+  adding.set(repoRoot, mine)
+  try {
+    return await mine
+  } finally {
+    if (adding.get(repoRoot) === mine) adding.delete(repoRoot)
+  }
 }
 
 /** Creates a git worktree at `worktreePath` on a new branch `branchName`,
  * forked from `baseRef`. `map` steps with `concurrency > 1` call this from
- * several items at once (same `repoRoot`, different branches/paths) — git
- * takes its own short-lived lock on `.git/worktrees` per `add`, so a
- * transient "already locked" failure between concurrent calls is expected,
- * not a real conflict. Retried with a small delay; anything else fails
+ * several items at once (same `repoRoot`, different branches/paths), so they
+ * take turns. Another yak process can still get in between, and a failure
+ * from that is transient, not a real conflict. Retried with a small delay; anything else fails
  * immediately. */
 export async function createWorktree(
   repoRoot: string,
@@ -54,7 +69,7 @@ export async function createWorktree(
 ): Promise<void> {
   for (let attempt = 1; attempt <= WORKTREE_ADD_RETRIES; attempt++) {
     try {
-      await execFileAsync('git', ['worktree', 'add', '-b', branchName, worktreePath, baseRef], { cwd: repoRoot })
+      await inTurn(repoRoot, () => execFileAsync('git', ['worktree', 'add', '-b', branchName, worktreePath, baseRef], { cwd: repoRoot }))
       return
     } catch (err) {
       if (attempt < WORKTREE_ADD_RETRIES && isLockContention(err)) {
@@ -104,7 +119,7 @@ export async function localBranchExists(repoRoot: string, branchName: string): P
  * `yak/<run-id>` so commits the run already made stay put. */
 export async function attachWorktree(repoRoot: string, branchName: string, worktreePath: string): Promise<void> {
   try {
-    await execFileAsync('git', ['worktree', 'add', worktreePath, branchName], { cwd: repoRoot })
+    await inTurn(repoRoot, () => execFileAsync('git', ['worktree', 'add', worktreePath, branchName], { cwd: repoRoot }))
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     throw new WorktreeCreationError(
