@@ -14,15 +14,17 @@ interface Setting {
 
 /**
  * Saves every ready item that has parts as a plan, and keeps the plans that
- * are saved up to date. Gives what went wrong, and which items are no plan now.
+ * are saved up to date. Only those of one kind of work. Gives what went wrong, and which items are no plan now.
  */
-export async function takeInPlans(source: Source, items: ReadyItem[], setting: Setting): Promise<{ problems: string[]; skipped: SkippedItem[] }> {
+export async function takeInPlans(source: Source, items: ReadyItem[], setting: Setting, automation?: string): Promise<{ problems: string[]; skipped: SkippedItem[] }> {
   const { store, runner, signal } = setting
   const problems: string[] = []
   const skipped: SkippedItem[] = []
-  const saved = new Map(store.plans().flatMap((plan) => (plan.source?.name === source.name ? [[plan.source.key, plan] as const] : [])))
+  const all = store.plans().filter((plan) => plan.source?.name === source.name)
+  const saved = new Map(all.flatMap((plan) => (plan.source && plan.source.automation === automation ? [[plan.source.key, plan] as const] : [])))
+  const taken = new Set(all.map((plan) => plan.source?.key))
   // One that was a task before it had parts goes on as that.
-  const fresh = items.filter(({ key, isPlan }) => isPlan && !saved.has(key) && !store.byKey(`${source.name}:${key}`))
+  const fresh = items.filter(({ key, isPlan }) => isPlan && !taken.has(key) && !store.byKey(`${source.name}:${key}`))
   for (const key of source.readPlan ? [...saved.keys(), ...fresh.map((item) => item.key)] : []) {
     const before = saved.get(key)
     if (before?.ended && before.source?.isGone) continue
@@ -37,7 +39,7 @@ export async function takeInPlans(source: Source, items: ReadyItem[], setting: S
         const now = before && store.plan(before.id)
         // You can have removed it meanwhile.
         if (before && !now) continue
-        const { result } = savePlan(store.cleanAll(toPlan(source, read, now, setting)), now, store)
+        const { result } = savePlan(store.cleanAll(toPlan(source, read, now, setting, automation)), now, store)
         // Stops agents that read what a ticket said before.
         if (result === 'changed') runner.wake()
       } else if (before && !before.approved) {
@@ -57,7 +59,7 @@ export async function takeInPlans(source: Source, items: ReadyItem[], setting: S
 }
 
 /** The plan as the source has it now. In one that runs, tickets that work has begun on stay as they are. */
-function toPlan(source: Source, read: SourcePlan, before: TicketPlan | undefined, { store, runner, repositories }: Setting): NewTicketPlan {
+function toPlan(source: Source, read: SourcePlan, before: TicketPlan | undefined, { store, runner, repositories }: Setting, automation?: string): NewTicketPlan {
   // Repository names can be written in more than one way. The factory's is the one that tasks have.
   const repoOf = (repo: string) => repositories.find((other) => other.toLowerCase() === repo.toLowerCase()) ?? repo
   const nameOf = (key: string) => {
@@ -109,5 +111,5 @@ function toPlan(source: Source, read: SourcePlan, before: TicketPlan | undefined
     return ticket && hasBegun(ticket) ? ticket : toTicket(key, parts.get(key)!)
   })
   const leftOut = [...parts].filter(([key]) => !inPlan.has(key)).map(([key, { title }]) => `${labelOf(key)} ${title}`)
-  return { repo: read.repo, title: read.title, tickets, leftOut, source: { name: source.name, key: read.key, url: read.url } }
+  return { repo: read.repo, title: read.title, tickets, leftOut, source: { name: source.name, ...(automation === undefined ? {} : { automation }), key: read.key, url: read.url } }
 }

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { CheckIcon, CircleDotIcon, CircleIcon, LoaderCircleIcon, XIcon, type LucideIcon } from 'lucide-react'
-import { isFinal, isTakenOver, needsHelp, openRound, pullRequestChecks, type HistoryEntry, type Task, type TaskDetails, type TaskSummary, type WaitsFor } from '../../src/task.js'
+import { isFinal, isTakenOver, nameLabel, needsHelp, openRound, pullRequestChecks, type HistoryEntry, type Task, type TaskDetails, type TaskSummary, type WaitsFor } from '../../src/task.js'
 import { allStages, sourcesFor } from '../../src/review.js'
 import { isReadyAsked, isRoundAsked, READY_QUESTION, ROUND_QUESTION } from '../../src/open-pull-request.js'
 import { LiveActivity, PastActivity } from '@/components/activity'
@@ -467,6 +467,7 @@ function Facts({ details: { task, history }, summary, now }: { details: TaskDeta
     ['Tokens', tokensLabel(summary.usage.tokens)],
     ['Cost', summary.usage.usd === undefined ? '–' : costLabel(summary.usage)],
     ['Workflow', task.workflow],
+    ...(task.automation ? [['Kind of work', nameLabel(task.automation)] as const] : []),
     ['Branch', task.branch ?? '–'],
     ['Factory version', task.factoryVersion?.slice(0, 7) ?? '–'],
     ...history.flatMap((entry) => (entry.type === 'repo.readable' ? [[`Could read`, `${entry.repo} at ${entry.commit.slice(0, 7)}`] as const] : [])),

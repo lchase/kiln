@@ -2,9 +2,10 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import path from 'node:path'
 import { createRunId, runDirFor, type AdapterId } from '@lchase/yak'
 import { ROUND } from '../factory/blueprint.js'
+import { enterBy } from '../factory/automations.js'
 import { FactoryLibrary } from '../factory/library.js'
 import { formatProblem } from '../factory/problem.js'
-import type { Factory, Group } from '../factory/types.js'
+import type { Automation, Factory, Group } from '../factory/types.js'
 import { GitHubApi } from '../github.js'
 import { missingReleases, PlanRefusedError, reposOf, uncheckedIn, type TicketPlan } from '../plan.js'
 import { toolVersions } from '../versions.js'
@@ -192,7 +193,7 @@ export class TaskRunner {
       store: opts.store,
       repositories: this.#repositories,
       dir: path.join(opts.home, 'ticket-checks'),
-      factoryFor: (repo) => this.factoryFor(repo),
+      factoryFor: (repo, automation) => this.factoryFor(repo, automation),
       folderOf: ({ version }) => this.#library.folder(version),
       sessions: this.#sessions,
       onLimits: (limits, status) => this.#learnLimits(limits, status),
@@ -221,6 +222,11 @@ export class TaskRunner {
   factory(): FactorySummary {
     const { factory, problems } = this.#newest()
     return { name: factory.name, repositories: repositoryNames(factory), stages: summarizeStages(factory), problems }
+  }
+
+  /** The kinds of work that Kiln finds by itself. Throws when Kiln can't run the factory. */
+  automations(): Automation[] {
+    return this.#newest().factory.automations
   }
 
   /** The stages of the version that a task runs on. */
@@ -292,12 +298,12 @@ export class TaskRunner {
     return task.baseCommit && newest ? this.#repositories.mainNews(task.repo, task.baseCommit, newest) : undefined
   }
 
-  /** The newest valid factory. Throws when it can't run a task for this repository. */
-  factoryFor(repo: string): Factory {
+  /** The newest valid factory, as a task of this kind goes through it. Throws when it can't run one for this repository. */
+  factoryFor(repo: string, automation?: string): Factory {
     const { factory } = this.#newest()
     const names = repositoryNames(factory)
     if (!names.includes(repo)) throw new Error(`the factory doesn't list the repository "${repo}". It has: ${names.join(', ')}`)
-    return factory
+    return enterBy(factory, automation)
   }
 
   /** Picks up everything that Kiln left when it stopped, then checks again now and then in case a change was missed. */
@@ -363,10 +369,10 @@ export class TaskRunner {
     }
   }
 
-  /** Whether an agent can check a ticket of this repository before its task starts. */
-  canCheckTickets(repo: string): boolean {
+  /** Whether an agent can check the tickets of this plan before their tasks start. */
+  canCheckTickets({ repo, source }: TicketPlan): boolean {
     try {
-      return ticketStage(this.factoryFor(repo)) !== undefined
+      return ticketStage(this.factoryFor(repo, source?.automation)) !== undefined
     } catch {
       return false
     }
@@ -375,7 +381,7 @@ export class TaskRunner {
   /** Has an agent read every ticket of the plan that none has read as it is now. */
   checkTickets(plan: TicketPlan): void {
     if (plan.approved) throw new PlanRefusedError(`${plan.approved.by} already approved this plan`)
-    if (!ticketStage(this.factoryFor(plan.repo))) throw new PlanRefusedError("The factory's workflow doesn't start with a stage that checks the ticket")
+    if (!ticketStage(this.factoryFor(plan.repo, plan.source?.automation))) throw new PlanRefusedError("The factory's workflow doesn't start with a stage that checks the ticket")
     const tasks = Object.fromEntries(plan.tickets.flatMap(({ key }) => this.#store.byKey(key) ?? []).map((task) => [task.dedupeKey, task]))
     for (const { key } of uncheckedIn(plan, tasks)) this.#store.savePlanCheck(plan.id, key, { state: 'waiting' })
     this.wake()
@@ -709,8 +715,9 @@ export class TaskRunner {
   }
 
   /** The version that the task runs on. */
-  #factoryOf({ factoryVersion }: Task): Factory | undefined {
-    return factoryVersion ? this.#library.get(factoryVersion) : undefined
+  #factoryOf({ factoryVersion, automation }: Task): Factory | undefined {
+    const factory = factoryVersion ? this.#library.get(factoryVersion) : undefined
+    return factory && enterBy(factory, automation)
   }
 
   /** Starts nothing more. Runs in progress keep going, and the next start of Kiln picks them up. */
@@ -759,7 +766,7 @@ export class TaskRunner {
     if (started.state === 'queued') this.#store.record(id, { state: 'running' })
 
     let task = started.factoryVersion ? started : await this.#prepare(started, worktree, signal)
-    const factory = this.#library.get(task.factoryVersion ?? '')
+    const factory = this.#factoryOf(task)
     if (!factory?.workflow) throw new Error(`the saved copy of factory version ${task.factoryVersion} is gone or was changed`)
 
     await this.#prepareReading(task, taskDir, signal)
@@ -902,7 +909,7 @@ export class TaskRunner {
       round: roundOf(stage.name, visit, history),
       mayAsk,
       runId,
-      prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, corrects, recheckOf, answered, wasPaused, note }, mayAsk, aside, repository, factory.comments, releasesFor(planOf(task, this.#store.plans()), task.dedupeKey, this.#store), readable),
+      prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, corrects, recheckOf, answered, wasPaused, note }, mayAsk, aside, repository, factory.comments, releasesFor(planOf(task, this.#store.plans()), task.dedupeKey, this.#store), readable, factory.automations.find(({ name }) => name === task.automation)?.prompt),
       model: worker.model,
       worktree,
       readDirs: readable.map(({ dir }) => dir),
@@ -1217,7 +1224,7 @@ export class TaskRunner {
     // The first look starts to fetch what is new.
     this.#library.refresh(this.#opts.factoryDir)
     await this.#imports.settled()
-    const factory = this.factoryFor(task.repo)
+    const factory = this.factoryFor(task.repo, task.automation)
     const { branch, base } = await this.#repositories.createWorktree(task.repo, task.id, worktree, signal)
     return this.#store.record(task.id, { factoryVersion: factory.version, branch, baseCommit: base })
   }

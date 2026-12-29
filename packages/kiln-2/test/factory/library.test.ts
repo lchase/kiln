@@ -58,10 +58,10 @@ describe('FactoryLibrary', () => {
 
   it('keeps everything it could not run in the saved copy', () => {
     const source = copyExample('delivery')
-    source.write('automations/nightly/automation.md', '---\n---\nRun.')
+    source.write('automations/nightly/automation.md', '---\nextends: "@me/nightly"\n---\nRun.')
     const factory = library.refresh(source.root).factory!
     expect(library.current()).toEqual(factory)
-    expect(factory.notYet.some(({ file }) => file === 'automations/')).toBe(true)
+    expect(factory.notYet.some(({ file }) => file === 'automations/nightly/automation.md')).toBe(true)
   })
 
   it('does not use a saved copy that was changed, and repairs it', () => {

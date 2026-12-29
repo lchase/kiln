@@ -1,4 +1,4 @@
-import { PROGRESS, type SourceStatus, type StatusUpdatesInfo } from '../../src/task.js'
+import { nameLabel, PROGRESS, type SourceStatus, type StatusUpdatesInfo } from '../../src/task.js'
 import { Loading } from '@/components/loading'
 import { PageHeader } from '@/components/page-header'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui/badge'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { useNow, type Loaded } from '@/lib/api'
-import { hasProblem, heldLabel, listLabel, soonLabel, whenLabel } from '@/lib/task-view'
+import { hasProblem, heldLabel, kindLabel, listLabel, soonLabel, whenLabel } from '@/lib/task-view'
 
 export function SourcesPage({ data, error }: Loaded<{ sources: SourceStatus[] }>) {
   return (
@@ -24,26 +24,29 @@ export function SourcesPage({ data, error }: Loaded<{ sources: SourceStatus[] }>
           <EmptyHeader>
             <EmptyTitle>No source is turned on</EmptyTitle>
             <EmptyDescription>
-              To take in GitHub issues with a label of yours, add this to config.json in the Kiln home folder, then restart Kiln:
+              To take in GitHub issues with a label of yours, add an automation to your factory, or add this to config.json in the Kiln home folder, then restart Kiln:
               <code className="mt-2 block font-mono">{'"sources": { "github": { "label": "your-label" } }'}</code>
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
       )}
-      {data?.sources.map((source) => <SourceCard key={source.name} source={source} />)}
+      {data?.sources.map((source, index, all) => (
+        <SourceCard key={`${source.name}/${source.automation?.name ?? ''}`} source={source} isFirst={all.findIndex(({ name }) => name === source.name) === index} />
+      ))}
     </>
   )
 }
 
-function SourceCard({ source }: { source: SourceStatus }) {
+/** `isFirst` is false for another kind of work from the same source, where the status sent back is the same. */
+function SourceCard({ source, isFirst }: { source: SourceStatus; isFirst: boolean }) {
   const now = useNow(60_000)
-  const { title, ready, checkedAt, down, retryAt, problems, held, skipped, addedToday, newTasksPerDay, nextAt, updates } = source
+  const { automation, ready, checkedAt, down, retryAt, problems, held, skipped, addedToday, newTasksPerDay, nextAt, updates } = source
   return (
     <Card>
       <CardHeader>
-        <CardTitle>{title}</CardTitle>
+        <CardTitle>{kindLabel(source)}</CardTitle>
         <CardDescription>
-          {ready}. Added {addedToday} of at most {newTasksPerDay} in the last 24 hours.
+          {ready}.{automation && ` Tasks begin at ${automation.stage ? `the stage “${nameLabel(automation.stage)}”` : 'the first stage'}.`} Added {addedToday} of at most {newTasksPerDay} in the last 24 hours.
           {checkedAt && ` Last looked at ${whenLabel(checkedAt, now)}.`}
         </CardDescription>
         <CardAction>
@@ -73,7 +76,7 @@ function SourceCard({ source }: { source: SourceStatus }) {
           <Alert variant="changes">
             <AlertTitle>{heldLabel(held)}</AlertTitle>
             <AlertDescription>
-              Kiln adds at most {newTasksPerDay} from here in any 24 hours, and takes the oldest first.{nextAt && ` The next one can come in ${soonLabel(nextAt, now)}.`} Change newTasksPerDay in config.json to allow more.
+              Kiln adds at most {newTasksPerDay} from here in any 24 hours, and takes the oldest first.{nextAt && ` The next one can come in ${soonLabel(nextAt, now)}.`} Change newTasksPerDay in {automation ? `automations/${automation.name}/automation.md` : 'config.json'} to allow more.
             </AlertDescription>
           </Alert>
         )}
@@ -98,7 +101,7 @@ function SourceCard({ source }: { source: SourceStatus }) {
             ))}
           </ul>
         </section>
-        <Updates updates={updates} />
+        {isFirst && <Updates updates={updates} />}
       </CardContent>
     </Card>
   )
@@ -134,7 +137,8 @@ function Updates({ updates }: { updates?: StatusUpdatesInfo }) {
 }
 
 function Status({ source }: { source: SourceStatus }) {
-  const { checkedAt, down } = source
+  const { automation, checkedAt, down } = source
+  if (automation?.enabled === false) return <Badge variant="outline">Turned off</Badge>
   if (!checkedAt) return <Badge variant="outline">Looking for the first time</Badge>
   if (down) return <Badge variant="destructive">Not working</Badge>
   if (hasProblem(source)) return <Badge variant="destructive">Partly working</Badge>

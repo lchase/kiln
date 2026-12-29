@@ -79,13 +79,13 @@ describe('checking the tickets of a plan', () => {
 
   it('needs a workflow that starts with a check of the ticket', () => {
     const plan = start({}, {}, path.resolve('examples/simple'))
-    expect(k.runner.canCheckTickets(REPO)).toBe(false)
+    expect(k.runner.canCheckTickets(plan)).toBe(false)
     expect(() => k.runner.checkTickets(plan)).toThrow("doesn't start with a stage that checks the ticket")
   })
 
   it('refuses once the plan has started, and forgets what was not finished', () => {
     const plan = start({}, { checkSetup: async () => [], adapter: 'claude-code' })
-    expect(k.runner.canCheckTickets(REPO)).toBe(true)
+    expect(k.runner.canCheckTickets(plan)).toBe(true)
     k.runner.checkTickets(plan)
     const runner = { factoryFor: () => ({ name: 'w' }), wake: () => {} } as never
     approvePlan(1, { seen: plan.updatedAt, by: 'lawrence' }, { store: k.store, runner })

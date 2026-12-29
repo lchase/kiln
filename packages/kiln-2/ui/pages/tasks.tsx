@@ -10,7 +10,7 @@ import { Progress } from '@/components/ui/progress'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useFactory, useNow } from '@/lib/api'
 import { Link } from '@/lib/router'
-import { ACTORS, asksLabel, costLabel, groupTasks, progressLabel, issueLabel, limitLabel, pullRequestLabel, currentCheckLabel, stateTone, taskLabel, ticketCount, totals, visitLabel, waitLabel, whenLabel, windowLabel, workerOf } from '@/lib/task-view'
+import { ACTORS, asksLabel, costLabel, groupTasks, progressLabel, issueLabel, kindLabel, limitLabel, pullRequestLabel, currentCheckLabel, stateTone, taskLabel, ticketCount, totals, visitLabel, waitLabel, whenLabel, windowLabel, workerOf } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
 
 const newTask = (
@@ -71,10 +71,11 @@ export function Counts({ tasks }: { tasks: TaskSummary[] }) {
 /** How much of each source's daily limit is used, because work stops coming in once it is. */
 function DailyLimits({ sources }: { sources: SourceStatus[] }) {
   const now = useNow(60_000)
-  return sources.map((source) => {
-    const { name, title, addedToday, newTasksPerDay, nextAt } = source
+  return sources.filter(({ automation }) => automation?.enabled !== false).map((source) => {
+    const title = kindLabel(source)
+    const { name, automation, addedToday, newTasksPerDay, nextAt } = source
     return (
-      <Link key={name} href="/sources" title={limitLabel(source, now)} className={cn('inline-flex flex-wrap items-center gap-x-2 gap-y-1 hover:underline', nextAt && 'text-changes')}>
+      <Link key={`${name}/${automation?.name ?? ''}`} href="/sources" title={limitLabel(source, now)} className={cn('inline-flex flex-wrap items-center gap-x-2 gap-y-1 hover:underline', nextAt && 'text-changes')}>
         <span className="tabular-nums">
           {addedToday} of {newTasksPerDay} new from {title} in 24h
         </span>

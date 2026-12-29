@@ -1,3 +1,4 @@
+import type { Automation } from '../factory/types.js'
 import type { TaskRunner } from '../run/runner.js'
 import type { SkippedItem, SourceStatus, TaskStore } from '../store.js'
 import { planOf } from '../run/plans.js'
@@ -16,21 +17,46 @@ export interface SourceSetup {
   source: Source
   /** The most tasks it may add in any 24 hours. */
   newTasksPerDay: number
+  /** Set when an automation of the factory asks for this. */
+  automation?: Automation
+  /** Why nothing can come in, when that is known before asking the source. */
+  mistake?: string
+}
+
+/** A source that the factory's automations can use. */
+export interface AutomatedSource {
+  name: string
+  /** One for each automation that looks here, in order. */
+  setupsFor(automations: Automation[]): SourceSetup[]
+  /** Sends the status of tasks back, whichever kind of work they are. */
+  reporter?: Source
 }
 
 export interface IntakeOptions {
   store: TaskStore
-  runner: Pick<TaskRunner, 'factory' | 'factoryFor' | 'wake' | 'waitingForTicket' | 'changeTicket' | 'waitingForOthers' | 'changeBlockers'>
+  runner: Pick<TaskRunner, 'factory' | 'factoryFor' | 'automations' | 'wake' | 'waitingForTicket' | 'changeTicket' | 'waitingForOthers' | 'changeBlockers'>
   sources: SourceSetup[]
+  automated?: AutomatedSource[]
   checkEveryMs?: number
 }
 
+/** One kind of work from one source. */
 interface Watched extends SourceSetup {
   status: SourceStatus
   /** By key, with when Kiln looked at it. */
   skipped: Map<string, SkippedItem & { at: number }>
   /** Tickets that weren't ready, by key, with when they had last changed as Kiln read them. */
   read: Map<string, string>
+}
+
+/** One source with all kinds of work that come from it. */
+interface Place {
+  name: string
+  /** The first one that an item fits takes it. */
+  kinds: Watched[]
+  /** The last ones of `kinds`, from `config.json`. */
+  fixed: Watched[]
+  automated?: AutomatedSource
   timer?: NodeJS.Timeout
   updates?: StatusUpdates
 }
@@ -39,91 +65,138 @@ interface Watched extends SourceSetup {
  * holds up no other. */
 export class Intake {
   readonly #opts: IntakeOptions
-  readonly #watched: Watched[]
+  readonly #places: Place[]
   readonly #closed = new AbortController()
 
   constructor(opts: IntakeOptions) {
     this.#opts = opts
-    this.#watched = opts.sources.map((setup) => {
-      const { name, title, ready } = setup.source
-      const status = { name, title, ready, newTasksPerDay: setup.newTasksPerDay, addedToday: 0, problems: [], held: 0, skipped: [] }
-      const { report } = setup.source
-      const updates = report && new StatusUpdates({ store: opts.store, source: setup.source, report, checkEveryMs: opts.checkEveryMs })
-      return { ...setup, status, skipped: new Map(), read: new Map(), updates }
+    const names = [...opts.sources.map(({ source }) => source.name), ...(opts.automated ?? []).map(({ name }) => name)]
+    this.#places = [...new Set(names)].map((name) => {
+      const fixed = opts.sources.filter(({ source }) => source.name === name).map(watch)
+      const automated = opts.automated?.find((other) => other.name === name)
+      const source = fixed.map((kind) => kind.source).find(({ report }) => report) ?? automated?.reporter
+      const updates = source?.report && new StatusUpdates({ store: opts.store, source, report: source.report, checkEveryMs: opts.checkEveryMs })
+      const place: Place = { name, kinds: fixed, fixed, automated, updates }
+      this.#findKinds(place)
+      return place
     })
   }
 
   /** Checks every source now, then again about once a minute. */
   start(): void {
-    for (const watched of this.#watched) {
-      watched.updates?.start()
-      void this.#keepChecking(watched)
+    for (const place of this.#places) {
+      place.updates?.start()
+      void this.#keepChecking(place)
     }
   }
 
   close(): void {
     this.#closed.abort()
-    for (const { timer, updates } of this.#watched) {
+    for (const { timer, updates } of this.#places) {
       clearTimeout(timer)
       updates?.close()
     }
   }
 
   status(): SourceStatus[] {
-    return this.#watched.map(({ source, status, updates }) => ({ ...status, ...this.#today(source, status.newTasksPerDay), updates: updates?.status() }))
+    // What is sent back is the same for all kinds, so it is said once.
+    return this.#places.flatMap(({ kinds, updates }) => kinds.map((kind, index) => ({ ...kind.status, ...this.#today(kind), ...(index === 0 ? { updates: updates?.status() } : {}) })))
   }
 
   /** Checks every source once. */
   async check(): Promise<void> {
-    await Promise.all(this.#watched.map((watched) => this.#check(watched)))
+    await Promise.all(this.#places.map((place) => this.#check(place)))
   }
 
-  async #keepChecking(watched: Watched): Promise<void> {
-    await this.#check(watched)
+  /** Reads the automations again, because the factory can change while Kiln runs. Those that are the same keep what is known. */
+  #findKinds(place: Place): void {
+    const { automated, fixed, kinds } = place
+    if (!automated) return
+    let automations: Automation[]
+    try {
+      automations = this.#opts.runner.automations()
+    } catch {
+      // With mistakes in the factory nothing comes in, and each check says so.
+      return
+    }
+    const known = new Map(kinds.map((kind) => [JSON.stringify(kind.automation), kind]))
+    place.kinds = [...automated.setupsFor(automations).map((setup) => known.get(JSON.stringify(setup.automation)) ?? watch(setup)), ...fixed]
+  }
+
+  async #keepChecking(place: Place): Promise<void> {
+    await this.#check(place)
     if (this.#closed.signal.aborted) return
-    const wait = Math.max(this.#opts.checkEveryMs ?? 60_000, Date.parse(watched.status.retryAt ?? '') - Date.now() || 0)
+    const retryAt = Math.max(0, ...place.kinds.map(({ status }) => Date.parse(status.retryAt ?? '') || 0))
+    const wait = Math.max(this.#opts.checkEveryMs ?? 60_000, retryAt - Date.now())
     // A longer wait would overflow the timer and run at once.
-    watched.timer = setTimeout(() => void this.#keepChecking(watched), Math.min(wait, DAY_MS))
+    place.timer = setTimeout(() => void this.#keepChecking(place), Math.min(wait, DAY_MS))
   }
 
   /** Never throws. What went wrong is in the status, and the next check tries again. */
-  async #check(watched: Watched): Promise<void> {
-    const { status } = watched
-    try {
-      const found = await this.#takeIn(watched)
-      if (this.#closed.signal.aborted) return
-      Object.assign(status, { ...found, down: undefined, retryAt: undefined })
-    } catch (err) {
-      if (this.#closed.signal.aborted) return
-      status.down = messageOf(err)
-      status.retryAt = err instanceof SourceDownError ? err.retryAt?.toISOString() : undefined
+  async #check(place: Place): Promise<void> {
+    this.#findKinds(place)
+    const { kinds } = place
+    const taken = new Set<string>()
+    let failed: Pick<SourceStatus, 'down' | 'retryAt'> | undefined
+    for (const kind of kinds) {
+      const { status } = kind
+      // A later kind could take what belongs to one that couldn't look.
+      if (!failed) {
+        try {
+          const found = await this.#takeIn(kind, kinds, taken)
+          if (this.#closed.signal.aborted) return
+          Object.assign(status, { ...found, down: undefined, retryAt: undefined })
+        } catch (err) {
+          if (this.#closed.signal.aborted) return
+          failed = { down: messageOf(err), retryAt: err instanceof SourceDownError ? err.retryAt?.toISOString() : undefined }
+        }
+      }
+      if (failed) Object.assign(status, failed)
+      status.checkedAt = new Date().toISOString()
     }
-    status.checkedAt = new Date().toISOString()
+    if (place.automated && !failed) this.#lookForOrphans(place)
   }
 
-  async #takeIn(watched: Watched): Promise<Pick<SourceStatus, 'problems' | 'held' | 'skipped'>> {
-    const { source, newTasksPerDay, skipped } = watched
+  /** Tells you about waiting tasks that nothing looks at any more. */
+  #lookForOrphans({ name, kinds }: Place): void {
+    const { runner, store } = this.#opts
+    const plans = store.plans()
+    for (const task of runner.waitingForOthers(name)) {
+      const { id, automation, blockedBy } = task
+      if (kinds.some((kind) => kind.automation?.name === automation)) continue
+      if (planOf(task, plans) && blockedBy.every((other) => store.byKey(other))) continue
+      runner.changeBlockers(id, { trouble: automation === undefined ? 'config.json no longer has the label that it came with' : `The factory no longer has the automation "${automation}" that found it` })
+    }
+  }
+
+  async #takeIn(watched: Watched, kinds: Watched[], taken: Set<string>): Promise<Pick<SourceStatus, 'problems' | 'held' | 'skipped'>> {
+    const { source, automation, mistake, skipped } = watched
     const { store, runner } = this.#opts
     const { signal } = this.#closed
     const { repositories } = runner.factory()
     const { items, problems: listProblems } = await source.list(repositories, signal)
-    const plans = await takeInPlans(source, items, { store, runner, repositories, signal })
-    const problems = [...listProblems, ...plans.problems, ...(await this.#lookForChanges(watched, items)), ...(await this.#lookAtWaiting(source))]
+    const isOn = automation?.enabled !== false
+    // Only what no earlier kind has. It stays theirs when their limit is reached, too.
+    const own = isOn ? items.filter(({ key }) => !taken.has(key)) : []
+    for (const { key } of own) taken.add(key)
+    const ready = mistake ? [] : own
+    const plans = await takeInPlans(source, ready, { store, runner, repositories, signal }, automation?.name)
+    const problems = [...(mistake ? [mistake] : []), ...listProblems, ...plans.problems, ...(await this.#lookForChanges(watched, items)), ...(await this.#lookAtWaiting(watched))]
     const planned = new Set(store.plans().flatMap(({ tickets, next }) => [...tickets, ...(next?.tickets ?? [])]).map(({ key }) => key.toLowerCase()))
-    const fresh = signal.aborted ? [] : items.filter(({ key, isPlan }) => !store.byKey(keyOf(source, key)) && !planned.has(keyOf(source, key).toLowerCase()) && !(isPlan && source.readPlan))
+    const fresh = signal.aborted ? [] : ready.filter(({ key, isPlan }) => !store.byKey(keyOf(source, key)) && !planned.has(keyOf(source, key).toLowerCase()) && !(isPlan && source.readPlan))
     for (const key of skipped.keys()) if (!fresh.some((item) => item.key === key)) skipped.delete(key)
 
     let held = 0
     for (const listed of fresh) {
       const { key } = listed
       if (Date.now() - (skipped.get(key)?.at ?? 0) < LOOK_AGAIN_MS) continue
-      if (this.#today(source, newTasksPerDay).nextAt !== undefined) {
+      if (this.#today(watched).nextAt !== undefined) {
         // Not looked at now, so it still counts as skipped if it was.
         if (!skipped.has(key)) held += 1
         continue
       }
       try {
-        const reason = await this.#add(source, listed, repositories)
+        const reason = await this.#add(watched, kinds, listed, repositories)
         if (signal.aborted) break
         if (reason) skipped.set(key, { key, title: listed.title, url: listed.url, reason, at: Date.now() })
         else skipped.delete(key)
@@ -136,13 +209,13 @@ export class Intake {
   }
 
   /** Has tickets checked again that weren't ready and were changed since. Gives what went wrong. */
-  async #lookForChanges({ source, read }: Watched, items: ReadyItem[]): Promise<string[]> {
+  async #lookForChanges({ source, automation, read }: Watched, items: ReadyItem[]): Promise<string[]> {
     const { runner, store } = this.#opts
     const { signal } = this.#closed
     const problems: string[] = []
     const plans = store.plans()
     // You are asked about any change in a plan.
-    const waiting = new Map(runner.waitingForTicket(source.name).filter((task) => !planOf(task, plans)).map((task) => [task.dedupeKey.toLowerCase(), task]))
+    const waiting = new Map(runner.waitingForTicket(source.name).filter((task) => task.automation === automation?.name && !planOf(task, plans)).map((task) => [task.dedupeKey.toLowerCase(), task]))
     for (const { key, changedAt } of items) {
       const task = waiting.get(keyOf(source, key).toLowerCase())
       if (!task || (changedAt !== undefined && read.get(key) === changedAt)) continue
@@ -162,16 +235,21 @@ export class Intake {
   }
 
   /** Adds the item as a task, or gives the reason why not. */
-  async #add(source: Source, { key }: ReadyItem, repositories: string[]): Promise<string | undefined> {
+  async #add({ source, automation: kindOfWork }: Watched, kinds: Watched[], { key }: ReadyItem, repositories: string[]): Promise<string | undefined> {
     const { store, runner } = this.#opts
+    const automation = kindOfWork?.name
     const item = await source.read(key, this.#closed.signal)
     if (!item || this.#closed.signal.aborted) return undefined
     if (item.skip) return item.skip
     // It got parts just now, so the next check reads it as a plan.
     if (item.isPlan && source.readPlan) return undefined
-    const parent = await source.parentOf?.(key, this.#closed.signal)
-    if (this.#closed.signal.aborted) return undefined
-    if (parent && !store.byKey(keyOf(source, parent))) return `It is part of ${parent}, which is handed over as a whole`
+    // The whole can be another kind of work than this part of it.
+    for (const kind of kinds) {
+      if (kind.automation?.enabled === false) continue
+      const parent = await kind.source.parentOf?.(key, this.#closed.signal)
+      if (this.#closed.signal.aborted) return undefined
+      if (parent && !store.byKey(keyOf(source, parent))) return `It is part of ${parent}, which is handed over as a whole`
+    }
     const { repo, title, text, url } = item
     if (!repositories.includes(repo)) return `The factory doesn't list its repository, ${repo}`
 
@@ -183,21 +261,21 @@ export class Intake {
     if (this.#closed.signal.aborted) return undefined
     if (loop) return loop
 
-    const workflow = runner.factoryFor(repo).name
+    const workflow = runner.factoryFor(repo, automation).name
     const { blockedBy = [], ...change } = lookAtBlockers(blockers, (other) => store.byKey(other))
-    const { task, created } = store.add({ source: source.name, dedupeKey: keyOf(source, key), repo, title, text, url, workflow, blockedBy })
+    const { task, created } = store.add({ source: source.name, dedupeKey: keyOf(source, key), repo, title, text, url, workflow, automation, blockedBy })
     if (created && blockedBy.length > 0) store.record(task.id, change)
     runner.wake()
     return undefined
   }
 
-  /** Looks again at what tasks from this source wait for. Gives what went wrong. */
-  async #lookAtWaiting(source: Source): Promise<string[]> {
+  /** Looks again at what tasks of this kind wait for. Gives what went wrong. */
+  async #lookAtWaiting({ source, automation }: Watched): Promise<string[]> {
     const { runner, store } = this.#opts
     const { signal } = this.#closed
     const problems: string[] = []
     const plans = store.plans()
-    for (const task of runner.waitingForOthers(source.name)) {
+    for (const task of runner.waitingForOthers(source.name).filter((other) => other.automation === automation?.name)) {
       if (signal.aborted) break
       const { id, dedupeKey, title, text, blockedBy } = task
       const key = dedupeKey.slice(source.name.length + 1)
@@ -246,12 +324,18 @@ export class Intake {
   }
 
   /** How much of the limit is used. A task no longer counts 24 hours after it was added. */
-  #today({ name }: Source, limit: number): Pick<SourceStatus, 'addedToday' | 'nextAt'> {
-    const added = this.#opts.store.whenAdded(name, new Date(Date.now() - DAY_MS))
+  #today({ source, automation, newTasksPerDay: limit }: Watched): Pick<SourceStatus, 'addedToday' | 'nextAt'> {
+    const added = this.#opts.store.whenAdded(source.name, new Date(Date.now() - DAY_MS), automation?.name)
     // With a limit that was lowered since, more than one has to fall out first.
     const last = added.at(-limit)
     return { addedToday: added.length, nextAt: last && new Date(Date.parse(last) + DAY_MS).toISOString() }
   }
+}
+
+function watch(setup: SourceSetup): Watched {
+  const { source: { name, title, ready }, newTasksPerDay, automation } = setup
+  const kind = automation && { name: automation.name, enabled: automation.enabled, stage: automation.stage }
+  return { ...setup, status: { name, ...(kind ? { automation: kind } : {}), title, ready, newTasksPerDay, addedToday: 0, problems: [], held: 0, skipped: [] }, skipped: new Map(), read: new Map() }
 }
 
 const keyOf = (source: Source, key: string) => `${source.name}:${key}`

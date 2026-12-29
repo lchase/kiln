@@ -33,7 +33,7 @@ export interface TicketCheckerOptions extends Pick<VisitOptions, 'adapter' | 'sa
   /** Where the runs are kept. */
   dir: string
   /** The newest factory that has this repository. Throws when Kiln can't run it. */
-  factoryFor: (repo: string) => Factory
+  factoryFor: (repo: string, automation?: string) => Factory
   folderOf: (factory: Factory) => string
   sessions: Set<string>
   onLimits: (limits: SessionLimits, status: string) => void
@@ -113,7 +113,7 @@ export class TicketChecker {
   async #read(plan: TicketPlan, ticket: PlannedTicket, run: TicketCheck & { state: 'running' }, taskDir: string, signal: AbortSignal): Promise<TicketCheck | undefined> {
     const { repositories, sessions, factoryFor, folderOf, onLimits, adapter, sandbox, commandsHere, command } = this.#opts
     const { repo = plan.repo } = ticket
-    const factory = factoryFor(repo)
+    const factory = factoryFor(repo, plan.source?.automation)
     const stage = ticketStage(factory)
     const worker = factory.workers.find(({ name }) => name === stage?.worker)
     if (!stage || !worker) throw new Error('The factory no longer starts with a stage that checks the ticket')
@@ -134,7 +134,7 @@ export class TicketChecker {
       mayAsk: false,
       runId,
       // Its folder is new, so nothing was set up there.
-      prompt: stagePrompt(task, worker, stage, [], arrival, false, true, repository && { ...repository, setup: undefined }),
+      prompt: stagePrompt(task, worker, stage, [], arrival, false, true, repository && { ...repository, setup: undefined }, undefined, [], [], factory.automations.find(({ name }) => name === plan.source?.automation)?.prompt),
       model: worker.model,
       worktree,
       taskDir,

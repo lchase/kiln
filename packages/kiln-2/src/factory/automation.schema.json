@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "automation.schema.json",
+  "title": "The settings of an automation.md, as far as Kiln reads them. Written after docs.warp.dev/factories/automation-triggers",
+  "type": "object",
+  "required": [
+    "triggers"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "enabled": {
+      "type": "boolean"
+    },
+    "stage": {
+      "type": "string",
+      "minLength": 1
+    },
+    "triggers": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "provider",
+          "event"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "event": {
+            "type": "string"
+          },
+          "schedule": {
+            "type": "object"
+          },
+          "filter": {
+            "type": "object",
+            "properties": {
+              "repos": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/names"
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "in"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "in": {
+                        "$ref": "#/$defs/names"
+                      }
+                    }
+                  }
+                ]
+              },
+              "labels": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/names"
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "in"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "in": {
+                        "$ref": "#/$defs/names"
+                      }
+                    }
+                  }
+                ]
+              },
+              "skip_bots": {
+                "enum": [
+                  "all",
+                  "self",
+                  "none"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "x-kiln": {
+      "$ref": "x-kiln.schema.json#/$defs/automation"
+    }
+  },
+  "$defs": {
+    "names": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[^,]*[^,\\s][^,]*$"
+      }
+    }
+  }
+}

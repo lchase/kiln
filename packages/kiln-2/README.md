@@ -148,7 +148,7 @@ gives the same to a script. With an API key there are no such limits, and nothin
   - *Run details*: the models and tool versions that each stage really ran with, how many agents it started itself, the
     branch, and the version of the factory.
 - **A plan's page** shows the tickets of a [folder](#adding-a-folder-of-tickets), what each waits for, and which files were left out.
-- **Sources** shows whether Kiln can read your GitHub issues, and which ones it left out and why.
+- **Sources** shows each kind of work that Kiln finds by itself, whether Kiln can read it, and which issues it left out and why.
 
 ### Watching an agent
 
@@ -173,7 +173,7 @@ know is an error, so a typing mistake can't go unnoticed.
 | `repos` | Where to fetch a repository from, by `owner/name`: a URL or a folder | GitHub |
 | `sandbox.checkpoint` | The system that agents [start from](#the-sandbox) | `kiln-agent` |
 | `sandbox.allow` | The websites that agents may reach besides Claude | None |
-| `sources.github.label` | The label that marks an [issue](#taking-in-github-issues) as ready | Issues are left alone |
+| `sources.github.label` | The label that marks an [issue](#taking-in-github-issues) as ready | Only the factory's [automations](FACTORY.md#each-kind-of-work-with-its-own-start) take in issues |
 | `sources.github.newTasksPerDay` | The most issues to take in within 24 hours | 10 |
 | `sources.github.statusLabels` | The labels that show a task's status on its issue | Kiln writes nothing to issues |
 | `adapter` | `mock` replays prepared answers, at no cost | `claude-code` |
@@ -509,6 +509,10 @@ About once a minute it looks in every repository of the factory, and adds each i
 the issues and who may write to the repository. For that it uses `GH_TOKEN` or `GITHUB_TOKEN`, or else the login of the
 GitHub CLI (`gh auth login`).
 
+That is one kind of work, and it goes through the whole blueprint. To give bugs, chores or anything else a label, a stage to start at
+and a daily limit of their own, add [automations](FACTORY.md#each-kind-of-work-with-its-own-start) to the factory. You can use them with
+this label or without it, and leave `label` out if you only want them.
+
 It writes nothing to GitHub unless you also name labels that show how a task is going:
 
 ```json
@@ -525,9 +529,10 @@ want. `needsYou` also covers a task that failed or is stuck, and a cancelled or 
 `inReview` is for a task with an open pull request. `done` is for one whose pull request was merged, or that ended without one. This needs write access to issues. When GitHub is down, tasks carry on and
 the newest status is sent later.
 
-The Tasks page shows how much of `newTasksPerDay` is used, such as *3 of 10*, and once it is reached, when the next issue can
+The Tasks page shows how much of `newTasksPerDay` is used by each kind of work, such as *3 of 10*, and once it is reached, when the next issue can
 come in. Each one counts for 24 hours from when it was added, so there is no fixed time of day when the count starts again. Only
-issues that Kiln took in itself count, not tasks that you add. To change the limit, edit `config.json` and restart Kiln.
+issues that Kiln took in itself count, not tasks that you add. To change the limit, edit `config.json` and restart Kiln. An
+automation has its limit in its own file, which needs no restart.
 
 The Sources page shows whether that works, how many issues wait because `newTasksPerDay` is reached, and which ones were
 skipped and why:

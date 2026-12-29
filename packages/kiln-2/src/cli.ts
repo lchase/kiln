@@ -60,7 +60,7 @@ async function serve(port: number): Promise<void> {
   const config = readConfig(home)
   const store = new TaskStore(path.join(home, 'kiln.db'), createRedactor())
   const runner = config && new TaskRunner({ ...config, store, home, factoryDir: config.factory })
-  const intake = runner && new Intake({ store, runner, sources: createSources(config.sources) })
+  const intake = runner && new Intake({ store, runner, ...createSources(config.sources) })
 
   const server = await startServer({
     port,

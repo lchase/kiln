@@ -67,6 +67,7 @@ stages/                    Prompts of stages that are too long for factory.yaml
 schemas/                   JSON Schema files for what stages produce
 skills/                    Skills for every worker
 imports/                   Skills from other repositories
+automations/<name>/        An automation.md each. Work that Kiln finds by itself, and the stage where it starts
 ```
 
 `factory.yaml` and a `worker.md` for each worker are needed. The rest depends on your stages. `stages/` and `schemas/` are
@@ -84,7 +85,7 @@ A **stage** is one step for one worker, with a prompt for just that step. A **gr
 Each stage starts a new agent that remembers nothing of earlier ones. Kiln gives it:
 
 - The worker's prompt, the stage's prompt and what the stage has to produce.
-- The ticket.
+- The ticket, and what its [automation](#each-kind-of-work-with-its-own-start) says about that kind of work.
 - The newest output of every earlier stage, your notes, and your answers to questions.
 - Why the work came back, when it did.
 - The repository's checks, and which setup commands ran already.
@@ -122,6 +123,7 @@ Kiln adds these keys under `x-kiln`, so the file still passes the spec's own sch
 | `checks`    | A stage            | Claims in its answer that Kiln looks into itself. See below                                       |
 | `maxQuestions` | A stage         | How many questions its agents may ask you in one task. 3 without it, and 0 for none               |
 | `review`    | An approval        | Makes it an approval of finished work, with a page to review it on. [See below](#reviewing-finished-work) |
+| `newTasksPerDay` | An `automation.md` | How many tasks this kind of work may add in 24 hours. 10 without it                         |
 
 A rule compares one required field with a number, `true`, `false`, or text in quotes. On a stage it can read that
 stage's outputs, and on a group the outputs of the stages inside it. For an approval it reads `<approval>.answer`: `approve`,
@@ -440,6 +442,50 @@ to:
 Then nothing is ever pushed, also when an agent changed files on the way, and Kiln doesn't merge what is new on the main branch when
 you approve. This only works for a stage at the top of the blueprint, not inside a group or a round. The task's page shows the
 stages that can still come. One that some ways leave out says "if needed".
+
+## Each kind of work with its own start
+
+An automation is a kind of work that Kiln finds by itself. Each has a folder, and its name is what the pages call it. This is
+`automations/chores/automation.md`:
+
+```markdown
+---
+stage: build
+triggers:
+  - provider: github
+    event: issue_labeled
+    filter:
+      labels: [chore]
+      repos: [your-name/your-repo]
+x-kiln:
+  newTasksPerDay: 3
+---
+This is a small chore. Change nothing that a user could notice.
+```
+
+| Key | What it does | Without it |
+| --- | ------------ | ---------- |
+| `stage` | The stage where its tasks begin. It must be at the top of the blueprint, not inside a group | They begin where all others do |
+| `triggers` | What to look for. For now that is one `issue_labeled` from `github` | Needed |
+| `filter.labels` | An open issue with any of these is taken in | Needed |
+| `filter.repos` | Only looks in these repositories of the factory | It looks in all of them |
+| `enabled` | `false` takes in nothing new. Tasks that are there go on | `true` |
+
+The text below the settings goes to every agent that works on such a task. These are ordinary keys of the Open Factory Spec, except for
+`x-kiln`. For parts that Kiln can't use yet, such as schedules, it says so with the line and runs nothing.
+
+- **An issue that fits two kinds** becomes one task. The first kind takes it, in the order of their names, and the label in
+  `config.json` comes last. It stays with the first even when that has reached its limit, so it never goes a way that you
+  didn't mean. A task's *Run details* say which kind took it.
+- **Limits are separate.** One kind that has reached its limit doesn't hold up another.
+- **An issue with sub-issues** is a plan, and all its tasks begin at the stage of the kind that took the parent.
+- **A stage can need what an earlier one produces.** In the `ticket-to-pr` example, *proof* is checked against the
+  criteria that *check_ticket* wrote (`every: ticket.criteria.id`). Starting at *reproduce* would skip those, so Kiln refuses it. Start
+  at *check_ticket* there, or give that kind of work stages of its own.
+- **Changes count from the next look**, about a minute later, without a restart. Tasks that have started keep the way they are on. One that
+  hasn't started fails, or needs you if it waits for another issue, when you remove its automation.
+
+[Status labels](README.md#taking-in-github-issues) in `config.json` work for all kinds. None of them can also be a label here.
 
 ## Going back
 

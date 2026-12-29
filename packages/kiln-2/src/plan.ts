@@ -39,7 +39,7 @@ export interface NewTicketPlan {
   title: string
   tickets: PlannedTicket[]
   /** Where it was handed over, when Kiln follows it there by itself. `isGone` when it was closed or taken back since. */
-  source?: { name: string; key: string; url?: string; isGone?: boolean }
+  source?: { name: string; /** The kind of work that it is. */ automation?: string; key: string; url?: string; isGone?: boolean }
   /** What the source shows for the plan as a whole. */
   shown?: Progress
   /** Files that aren't tickets, such as the spec, or sub-issues that are closed. */
