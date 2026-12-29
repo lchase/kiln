@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { PauseIcon, PlayIcon } from 'lucide-react'
 import { kindKey, nameLabel, PROGRESS, type SkippedItem, type SourceStatus, type StatusUpdatesInfo } from '../../src/task.js'
+import { LimitBar } from '@/components/limit-bar'
 import { Loading } from '@/components/loading'
 import { PageHeader } from '@/components/page-header'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -8,7 +9,6 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
-import { Progress } from '@/components/ui/progress'
 import { pauseKind, useNow, type Loaded } from '@/lib/api'
 import { Link } from '@/lib/router'
 import { hasProblem, itemsLabel, kindHref, kindLabel, limitLabel, listLabel, readsPulls, whenLabel } from '@/lib/task-view'
@@ -103,14 +103,10 @@ function KindCard({ source }: { source: SourceStatus }) {
               <span className="tabular-nums">
                 {addedToday} of {newTasksPerDay} in 24 hours
               </span>
-              <Progress
-                value={Math.min(100, (addedToday / newTasksPerDay) * 100)}
-                aria-label={`Daily limit of ${kindLabel(source)}`}
-                className="h-1 max-w-40 flex-1 bg-muted [&>[data-slot=progress-indicator]]:bg-muted-foreground"
-              />
+              <LimitBar used={addedToday / newTasksPerDay} label={`Daily limit of ${kindLabel(source)}`} className="max-w-40 flex-1" />
             </div>
             {nextAt && !pausedAt && (
-              <p className="text-changes">
+              <p className="text-destructive">
                 {limitLabel(source, now)} To allow more, change newTasksPerDay in {automation ? `automations/${automation.name}/automation.md` : 'config.json'}.
               </p>
             )}

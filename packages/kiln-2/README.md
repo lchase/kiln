@@ -119,6 +119,9 @@ The Tasks page shows how full each limit is and when it resets, once an agent ha
 last answer an agent got, looked up once a minute, so your own use of Claude in between can be missing. `/api/limits`
 gives the same to a script. With an API key there are no such limits, and nothing of this is shown.
 
+The bar beside a limit turns yellow once 75% of it is used, and red from 90%. The bars of the
+[daily limits](#taking-in-github-issues) do the same.
+
 ## The pages
 
 - **Inbox** has everything that waits for you: approvals, questions from agents, tickets that lack something, drafts that
