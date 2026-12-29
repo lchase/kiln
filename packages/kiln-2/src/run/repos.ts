@@ -87,6 +87,11 @@ export class Repositories {
     })
   }
 
+  /** Whether `commit` is still part of what `later` is made of. */
+  async leadsTo(repo: string, commit: string, later: string): Promise<boolean> {
+    return (await this.#reader(repo)(['merge-base', '--is-ancestor', commit, later]).catch(() => undefined)) !== undefined
+  }
+
   /** Moves a review to what the pull request has now. */
   async updateReview(repo: string, worktree: string, { number, into }: { number: number; into: string }, signal?: AbortSignal): Promise<{ base: string; commit: string }> {
     return this.#inTurn(repo, async () => {

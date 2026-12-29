@@ -205,7 +205,15 @@ export class Intake {
     if (!repo) throw new Error(`The factory doesn't list the repository ${named}. Add it to factory.yaml`)
     const key = `${name}:${repo}#${number}`
     const existing = store.byKey(key)
-    if (existing) return { task: existing, result: 'already added' }
+    if (existing && (!isFinal(existing.state) || !existing.pull)) return { task: existing, result: 'already added' }
+    if (existing) {
+      const item = await byLink.read(`${repo}#${number}`, this.#closed.signal)
+      // It can have started meanwhile.
+      if (!isFinal(store.get(existing.id)!.state)) return { task: store.get(existing.id)!, result: 'already added' }
+      store.askAgain(existing.id, item)
+      runner.wake()
+      return { task: store.get(existing.id)!, result: 'asked again' }
+    }
     const kinds = automated.setupsFor(runner.automations()).flatMap(({ automation }) => (automation && (automation.repositories?.includes(repo) ?? true) ? [automation] : []))
     // One that is turned off still says how to do it.
     const automation = kinds.find(({ enabled }) => enabled) ?? kinds[0]
@@ -244,9 +252,32 @@ export class Intake {
     const problems = [...(mistake ? [mistake] : []), ...listProblems, ...plans.problems, ...(await this.#lookForChanges(watched, items)), ...(await this.#lookAtWaiting(watched))]
     const planned = new Set(store.plans().flatMap(({ tickets, next }) => [...tickets, ...(next?.tickets ?? [])]).map(({ key }) => key.toLowerCase()))
     const fresh = signal.aborted ? [] : ready.filter(({ key, isPlan }) => !store.byKey(keyOf(source, key)) && !planned.has(keyOf(source, key).toLowerCase()) && !(isPlan && source.readPlan))
-    for (const key of skipped.keys()) if (!fresh.some((item) => item.key === key)) skipped.delete(key)
+    const again = signal.aborted ? [] : await this.#askedAgain(source, ready, problems)
+    for (const key of skipped.keys()) if (![...fresh, ...again].some((item) => item.key === key)) skipped.delete(key)
 
     let held = 0
+    for (const { key, title, url, id } of again) {
+      if (signal.aborted) break
+      if (isPaused) {
+        held += 1
+        continue
+      }
+      try {
+        const item = await source.read(key, signal)
+        if (signal.aborted) break
+        if (!item || !isFinal(store.get(id)!.state)) continue
+        if (item.skip) {
+          skipped.set(key, { key, title, url, reason: item.skip, at: Date.now() })
+          continue
+        }
+        skipped.delete(key)
+        store.askAgain(id, item)
+        runner.wake()
+      } catch (err) {
+        if (err instanceof SourceDownError) throw err
+        problems.push(`${key}: ${messageOf(err)}`)
+      }
+    }
     for (const listed of fresh) {
       if (isPaused) {
         if (!skipped.has(listed.key)) held += 1
@@ -270,6 +301,25 @@ export class Intake {
       }
     }
     return { problems, held, skipped: [...plans.skipped, ...[...skipped.values()].map(({ at: _, ...item }) => item)] }
+  }
+
+  /** The items whose task has ended, and that somebody asked for since. */
+  async #askedAgain(source: Source, items: ReadyItem[], problems: string[]): Promise<(ReadyItem & { id: number })[]> {
+    const { store } = this.#opts
+    const again: (ReadyItem & { id: number })[] = []
+    if (!source.isAskedAgain) return again
+    for (const item of items) {
+      const task = store.byKey(keyOf(source, item.key))
+      if (!task || !isFinal(task.state)) continue
+      const ended = store.history(task.id).findLast(({ type }) => type === 'state')
+      try {
+        if (ended && (await source.isAskedAgain(item.key, ended.at, this.#closed.signal))) again.push({ ...item, id: task.id })
+      } catch (err) {
+        if (err instanceof SourceDownError) throw err
+        problems.push(`${item.key}: ${messageOf(err)}`)
+      }
+    }
+    return again
   }
 
   /** Has tickets checked again that weren't ready and were changed since. Gives what went wrong. */

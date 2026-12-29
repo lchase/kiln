@@ -280,6 +280,22 @@ export class TaskStore {
   }
 
   /** Records what happened to a task and its new state, all or nothing. */
+  /** Has a finished review start again, with the pull request as it is now. */
+  askAgain(id: number, input: Pick<NewTask, 'title' | 'text' | 'pull'>): Task {
+    const { title, text, pull } = this.redactor.json(input)
+    const task = this.transaction(() => {
+      const { state } = this.require(id)
+      if (!isFinal(state)) throw new Error(`task ${id} is still ${state}`)
+      const at = new Date().toISOString()
+      this.db.prepare(`UPDATE tasks SET state = 'queued', reason = NULL, title = ?, text = ?, pull = ? WHERE id = ?`).run(title, text, JSON.stringify(pull), id)
+      this.append(id, at, { type: 'review.asked', ...(pull?.byHand ? { byHand: true } : {}) })
+      this.append(id, at, { type: 'state', from: state, to: 'queued' })
+      return this.require(id)
+    })
+    this.changed()
+    return task
+  }
+
   record(id: number, change: TaskChange): Task {
     const { events = [], state, reason, factoryVersion, branch, baseCommit, pullRequest, outcome, title, text, blockedBy } = this.redactor.json(change)
     const task = this.transaction(() => {
@@ -343,6 +359,7 @@ export class TaskStore {
       .prepare(
         // One that hasn't ended comes first. Next to each other, the last to start isn't always the last to end.
         `SELECT visit FROM history AS started WHERE task_id = ? AND type = 'visit.started'
+           AND position > COALESCE((SELECT MAX(position) FROM history WHERE task_id = started.task_id AND type = 'review.asked'), 0)
          ORDER BY EXISTS (SELECT 1 FROM history WHERE task_id = started.task_id AND visit = started.visit AND type <> 'visit.started'), position DESC LIMIT 1`,
       )
       .get(task.id)

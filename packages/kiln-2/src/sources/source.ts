@@ -91,6 +91,8 @@ export interface Source {
   readPlan?(key: string, repositories: string[], signal: AbortSignal): Promise<SourcePlan | undefined>
   /** The ready item that this one is a part of. */
   parentOf?(key: string, signal: AbortSignal): Promise<string | undefined>
+  /** Whether somebody asked for this after `since`, although its task has ended. Missing when a source's items are done only once. */
+  isAskedAgain?(key: string, since: string, signal: AbortSignal): Promise<boolean>
   /** Missing when it is turned off, or the source has no way to show it. */
   readonly report?: StatusReport
 }

@@ -9,9 +9,10 @@ import type { Automation, Factory, Group } from '../factory/types.js'
 import { GitHubApi } from '../github.js'
 import { missingReleases, PlanRefusedError, reposOf, uncheckedIn, type TicketPlan } from '../plan.js'
 import { toolVersions } from '../versions.js'
-import { draftOf, postedIn, postFor } from '../posted-review.js'
+import { readEarlier } from './earlier-review.js'
+import { draftOf, earlierReview, postedIn, postFor } from '../posted-review.js'
 import { newsOf, noteFor, postReview } from './post-review.js'
-import { ANSWERED, isFinal, isTakenOver, lastCommit, openRound, ownFailures, pullRequestChecks, TAKEN_OVER, type Answer, type ChangedFile, type ChangeSize, needsHelp, type FactorySummary, type FileDiff, type FollowInfo, type Help, type HistoryEntry, type MainNews, type NewTests, type PlanLimits, type PostedReview, type PullNews, type ReviewedPull, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskChanges, type TaskEvent, type TaskStore, type VisitActivity } from '../store.js'
+import { ANSWERED, isFinal, isTakenOver, lastCommit, openRound, sinceAsked, ownFailures, pullRequestChecks, TAKEN_OVER, type Answer, type ChangedFile, type ChangeSize, needsHelp, type FactorySummary, type FileDiff, type FollowInfo, type Help, type HistoryEntry, type MainNews, type NewTests, type PlanLimits, type PostedReview, type PullNews, type ReviewComment, type ReviewedPull, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskChanges, type TaskEvent, type TaskStore, type VisitActivity } from '../store.js'
 import { allStages, reviewOf, sourcesFor } from '../review.js'
 import { riskOf } from '../risk.js'
 import { readActivity } from './activity.js'
@@ -374,15 +375,21 @@ export class TaskRunner {
     const isHeld = (task: Task) => held.has(task.dedupeKey) || this.#store.isKindPaused(task)
     for (const key of plans.flatMap((plan) => waitsForAnswer(plan, this.#store))) held.add(key)
     const queued = this.#store.inState('queued').filter((task) => (!isPaused && !isHeld(task)) || (task.factoryVersion !== undefined && !this.#stepsFor(task).some(({ type }) => type === 'start')))
-    const fresh = queued.filter((task) => !task.factoryVersion)
+    const fresh = queued.filter((task) => this.#isNew(task))
     // What others ask of you comes after your own work.
     const isAsked = ({ pull }: Task) => pull !== undefined && !pull.byHand
-    for (const task of [...queued.filter((t) => t.factoryVersion), ...fresh.filter((t) => !isAsked(t)), ...fresh.filter(isAsked)]) {
+    for (const task of [...queued.filter((t) => !fresh.includes(t)), ...fresh.filter((t) => !isAsked(t)), ...fresh.filter(isAsked)]) {
       if (this.#active.size + this.#tickets.size >= this.#limit) break
       if (!this.#active.has(task.id)) this.#begin(task)
     }
     // Reading tickets for a plan that hasn't started comes last.
     this.#tickets.wake(isPaused ? 0 : this.#limit - this.#active.size - this.#tickets.size)
+  }
+
+  /** Nothing was done for it yet, or only for an earlier review. */
+  #isNew({ id, factoryVersion, pull }: Task): boolean {
+    if (!factoryVersion) return true
+    return pull !== undefined && this.#store.history(id).findLast(({ type }) => type === 'review.asked' || type === 'pull_request.fetched')?.type === 'review.asked'
   }
 
   /** Cancels what is left of the plans that you ended. Done here, so that a stop halfway leaves nothing behind. */
@@ -614,7 +621,7 @@ export class TaskRunner {
    * Saves the answer to an open approval, then goes on with the task or ends
    * it. Only the first answer counts: later ones throw `ApprovalClosedError`.
    */
-  answer(id: number, { approval, answer, by, note }: ApprovalAnswer, posted?: PostedReview): void {
+  answer(id: number, { approval, answer, by, note }: ApprovalAnswer, review: { posted?: PostedReview; dropped?: ReviewComment[] } = {}): void {
     // Nothing here waits, so no other answer can come in between.
     const { task, history } = this.#askedFor(id, approval)
     const sources = answer === 'approve' && !note ? sourcesFor(allStages({ stages: this.stagesOf(task), round: this.roundOf(task) }), approval) : undefined
@@ -622,7 +629,7 @@ export class TaskRunner {
     if (unproven.length > 0) throw new ReasonNeededError(`Say in the note why you approve this without proof for: ${unproven.map(({ text }) => text).join('; ')}`)
 
     this.#store.record(id, {
-      events: [{ type: 'approval.answered', visit: approval, answer, by, note, posted }],
+      events: [{ type: 'approval.answered', visit: approval, answer, by, note, ...review }],
       ...(answer === 'reject' ? { state: 'rejected', reason: note } : { state: 'queued' }),
     })
     this.wake()
@@ -657,7 +664,7 @@ export class TaskRunner {
     const kept = new Map(comments.map(({ index, text }) => [index, text.trim()]))
     if (kept.size !== comments.length || [...kept].some(([index, text]) => !drafted[index] || text === '')) throw new WrongReplyError('each comment needs a text, and the index of one that the review has')
     if (answer === 'again') return this.answer(id, { approval, answer: 'revise', by, note: noteFor(note.trim(), drafted, kept) || 'Look at all of it once more.' })
-    if (answer === 'nothing') return this.answer(id, { approval, answer: 'approve', by })
+    if (answer === 'nothing') return this.answer(id, { approval, answer: 'approve', by }, { dropped: drafted })
     if (kept.size === 0 && opening.trim() === '') throw new WrongReplyError('there is nothing to post. Keep a comment, or write how the review begins')
 
     if (this.#posting.has(id)) throw new ApprovalClosedError(`the review of task ${id} is being posted already`)
@@ -671,9 +678,10 @@ export class TaskRunner {
       const posted = this.#store.cleanAll(review)
       const done = await postReview(this.#github, task, approval, posted, AbortSignal.timeout(NEWS_MS))
       const answered = { approval, answer: 'approve' as const, by }
+      const dropped = drafted.filter((_, index) => !kept.has(index))
       // It can have ended meanwhile. What went out is noted all the same.
-      if (this.#store.get(id)?.state === 'waiting') this.answer(id, answered, done)
-      else this.#store.record(id, { events: [{ type: 'approval.answered', visit: approval, answer: 'approve', by, posted: done }] })
+      if (this.#store.get(id)?.state === 'waiting') this.answer(id, answered, { posted: done, dropped })
+      else this.#store.record(id, { events: [{ type: 'approval.answered', visit: approval, answer: 'approve', by, posted: done, dropped }] })
     } finally {
       this.#posting.delete(id)
     }
@@ -686,7 +694,7 @@ export class TaskRunner {
     const earlier = history.find((e) => e.type === 'question.answered' && e.visit === question)
     if (earlier?.type === 'question.answered') throw new ApprovalClosedError(`${earlier.by} already answered this: ${earlier.answer}`)
     const task = this.#store.get(id)
-    const isAsked = history.some((e) => e.type === 'question.asked' && e.visit === question)
+    const isAsked = sinceAsked(history).some((e) => e.type === 'question.asked' && e.visit === question)
     if (task?.state !== 'waiting' || !isAsked) throw new ApprovalClosedError(`task ${id} has no open question from "${question}"`)
 
     this.#store.record(id, { events: [{ type: 'question.answered', visit: question, answer, by }], state: 'queued' })
@@ -843,13 +851,14 @@ export class TaskRunner {
     const worktree = path.join(taskDir, 'worktree')
     if (started.state === 'queued') this.#store.record(id, { state: 'running' })
 
-    let task = started.factoryVersion ? started : await this.#prepare(started, worktree, signal)
+    let task = !this.#isNew(started) ? started : await this.#prepare(started, worktree, signal)
     const factory = this.#factoryOf(task)
     if (!factory?.workflow) throw new Error(`the saved copy of factory version ${task.factoryVersion} is gone or was changed`)
 
     await this.#prepareReading(task, taskDir, signal)
     if (this.#closed) return
-    if (task.pull && asksForAnotherLook(this.#store.history(id))) {
+    const looksAgain = task.pull !== undefined && asksForAnotherLook(this.#store.history(id))
+    if (task.pull && looksAgain) {
       const { base, commit } = await this.#repositories.updateReview(task.repo, worktree, task.pull, signal)
       if (this.#closed) return
       if (commit !== lastCommit(this.#store.history(id), task)) {
@@ -858,6 +867,9 @@ export class TaskRunner {
         task = this.#store.record(id, { baseCommit: base, events: [{ type: 'pull_request.fetched', commit }] })
       }
     }
+    const lastRead = this.#store.history(id).findLast(({ type }) => type === 'pull_request.fetched' || type === 'review.read')
+    if (task.pull && (looksAgain || lastRead?.type !== 'review.read')) await this.#readEarlier(task, signal)
+    if (this.#closed) return
 
     const { workflow, round } = factory
     const hasChecks = this.#hasChecks(task, factory)
@@ -1031,6 +1043,7 @@ export class TaskRunner {
           // Compared with the commit before this visit, so it is the same after a stop during the commit.
           changed: () => this.#repositories.changes(repo, worktree, lastCommit(history, task) ?? 'HEAD'),
           inChange: task.pull && task.baseCommit ? () => this.#repositories.linesShown(repo, task.baseCommit!, lastCommit(history, task)!) : undefined,
+          earlier: earlierReview(history)?.comments.map(({ id: comment }) => comment),
           handedOver: () => handedOver(worktree, filesDir(taskDir, runId)),
           misplaced: () => this.#repositories.misplaced(repo, worktree),
           history,
@@ -1313,6 +1326,14 @@ export class TaskRunner {
     }
   }
 
+  /** Each time that Kiln gets the code, because others can have answered since. */
+  async #readEarlier(task: Task, signal: AbortSignal): Promise<void> {
+    const history = this.#store.history(task.id)
+    const now = lastCommit(history, task)!
+    const earlier = await readEarlier(this.#github, task, history, (commit) => this.#repositories.leadsTo(task.repo, commit, now), signal)
+    if (!this.#closed) this.#store.record(task.id, { events: [{ type: 'review.read', earlier }] })
+  }
+
   async #prepare(task: Task, worktree: string, signal: AbortSignal): Promise<Task> {
     // The first look starts to fetch what is new.
     this.#library.refresh(this.#opts.factoryDir)
@@ -1320,7 +1341,9 @@ export class TaskRunner {
     const factory = this.factoryFor(task.repo, task.automation)
     if (task.pull) {
       // Without a branch of its own on the task, nothing could ever be pushed for it.
-      const { base, commit } = await this.#repositories.createReview(task.repo, task.id, worktree, task.pull, signal)
+      const isThere = task.factoryVersion !== undefined && existsSync(worktree)
+      const { base, commit } = isThere ? await this.#repositories.updateReview(task.repo, worktree, task.pull, signal) : await this.#repositories.createReview(task.repo, task.id, worktree, task.pull, signal)
+      if (isThere) rmSync(setUpFile(path.dirname(worktree), worktree), { force: true })
       return this.#store.record(task.id, { factoryVersion: factory.version, baseCommit: base, events: [{ type: 'pull_request.fetched', commit }] })
     }
     const { branch, base } = await this.#repositories.createWorktree(task.repo, task.id, worktree, signal)
@@ -1330,7 +1353,7 @@ export class TaskRunner {
 
 /** You sent the review back, and no agent has started on it again. The newest code is what counts then. */
 function asksForAnotherLook(history: HistoryEntry[]): boolean {
-  const last = history.findLast((entry) => entry.type === 'approval.answered' || entry.type === 'visit.started')
+  const last = history.findLast((entry) => entry.type === 'approval.answered' || entry.type === 'visit.started' || entry.type === 'review.asked')
   return last?.type === 'approval.answered' && last.answer === 'revise'
 }
 
@@ -1355,7 +1378,7 @@ const sizeOf = (files: ChangedFile[]): ChangeSize => ({
 const aboutOf = (approval: string) => approval.slice(0, approval.lastIndexOf('/'))
 
 const isOpened = (history: HistoryEntry[], approval: string) =>
-  history.some((entry) => entry.type === 'approval.opened' && entry.visit === approval)
+  sinceAsked(history).some((entry) => entry.type === 'approval.opened' && entry.visit === approval)
 
 function whatCameOf({ number }: ReviewedPull, history: HistoryEntry[]): string {
   const posted = postedIn(history)

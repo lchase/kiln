@@ -15,6 +15,8 @@ export interface Facts {
   changed: () => Promise<string[]>
   /** The lines that a comment on the pull request can be about, by file. Undefined when the task isn't about one. */
   inChange?: () => Promise<Map<string, LineRange[]>>
+  /** The numbers of the comments that you made on the pull request before. */
+  earlier?: number[]
   handedOver: () => string[]
   /** Files to hand over that are in the wrong folder, by their path from the top of the worktree. */
   misplaced: () => Promise<string[]>
@@ -33,7 +35,7 @@ export async function falseClaims(stage: WorkStage, output: Record<string, unkno
   return rest > 0 ? [...wrong.slice(0, MAX_NAMED), `And ${rest} more.`] : wrong
 }
 
-async function lookInto(check: Check, output: Record<string, unknown>, { ticket, worktree, changed, inChange, handedOver, misplaced, history }: Facts): Promise<string[]> {
+async function lookInto(check: Check, output: Record<string, unknown>, { ticket, worktree, changed, inChange, earlier = [], handedOver, misplaced, history }: Facts): Promise<string[]> {
   const { field } = check
   const claimed = [...new Set(read(field, output).map(String))]
   switch (check.kind) {
@@ -72,6 +74,12 @@ async function lookInto(check: Check, output: Record<string, unknown>, { ticket,
       })
       return [...new Set(wrong)].map((problem) => `${field.text}: ${problem}`)
     }
+    case 'earlier':
+      return [
+        ...earlier.filter((id) => !claimed.includes(String(id))).map((id) => `${field.text} leaves out comment ${id}.`),
+        ...[...new Set(claimed)].filter((id) => !earlier.includes(Number(id))).map((id) => `${field.text} has comment ${id}, which isn't one of the earlier comments.`),
+        ...[...new Set(claimed.filter((id, index) => claimed.indexOf(id) !== index))].map((id) => `${field.text} has more than one entry for comment ${id}.`),
+      ]
     case 'quoted': {
       const words = plainWords(ticket)
       return claimed
@@ -146,6 +154,8 @@ export function describeCheck(check: Check): string {
       return `\`${text}\` has only files that exist, as paths from the top of this folder${check.line === undefined ? '' : `, and \`${check.line}\` is a line in that file`}.`
     case 'inChange':
       return `\`${text}\` and \`${check.line}\` name a line that the diff of the pull request shows, with its number in the new version of the file. For something that was removed, take the closest line that is still there.`
+    case 'earlier':
+      return `\`${text}\` has the number of each comment that the person this work is for made on this pull request before, once, and no others. It is empty when none is shown above.`
     case 'quoted':
       return `\`${text}\` has only words copied from the ticket.`
     case 'handedOver':

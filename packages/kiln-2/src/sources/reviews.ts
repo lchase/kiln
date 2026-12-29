@@ -22,6 +22,14 @@ interface Pull {
   requested_teams?: { slug: string }[] | null
 }
 
+/** Something that happened on GitHub. Most kinds have neither a reviewer nor a team. */
+interface RequestEvent {
+  event: string
+  created_at: string
+  requested_reviewer?: { login: string } | null
+  requested_team?: { slug: string } | null
+}
+
 export interface ReviewOptions {
   /** Only looks in these, by `owner/name`. */
   only?: string[]
@@ -75,6 +83,19 @@ export class ReviewRequests implements Source {
     const item = toSourceItem(repo, pull, asked)
     const skip = await this.#whyNotTrusted(repo, pull, signal)
     return skip ? { ...item, skip } : item
+  }
+
+  /** GitHub takes the request away once you reviewed, but not when Kiln posted nothing. So only one that was made later counts. */
+  async isAskedAgain(key: string, since: string, signal: AbortSignal): Promise<boolean> {
+    const [repo, number] = key.split('#') as [string, string]
+    const me = await this.#me(signal)
+    const [owner] = repo.split('/')
+    const events = await this.#github.askAll<RequestEvent>(`/repos/${repo}/issues/${number}/events?`, signal, this.#known)
+    return events.some(
+      ({ event, created_at: at, requested_reviewer: person, requested_team: team }) =>
+        event === 'review_requested' && Date.parse(at) > Date.parse(since) &&
+        (isSame(person?.login ?? '', me) || (team != null && this.#teams.some((name) => isSame(name, team.slug) || isSame(name, `${owner}/${team.slug}`)))),
+    )
   }
 
   async blockersOf(): Promise<[]> {

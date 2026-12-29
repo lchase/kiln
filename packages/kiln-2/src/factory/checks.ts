@@ -18,6 +18,8 @@ export type Check =
   | { kind: 'exists'; field: Field; line?: string }
   /** The pull request that is read changes these lines, or shows them beside a change. */
   | { kind: 'inChange'; field: Field; line: string }
+  /** One entry for each comment that you made on the pull request before, and no others. */
+  | { kind: 'earlier'; field: Field }
   /** These words are in the ticket. */
   | { kind: 'quoted'; field: Field }
   /** The stage handed these files over. */

@@ -89,7 +89,7 @@ blueprint:
           prompt: Which comments should go on GitHub?
           outputs: Post them, post nothing, or have it look again.
           x-kiln:
-            post: { comments: comments.comments, opening: comments.opening, summary: comments.summary }
+            post: { comments: comments.comments, opening: comments.opening, summary: comments.summary, earlier: comments.earlier }
       to:
         - stage: end
           when: You posted it, or decided not to.
