@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { AddedPlan, FolderFile, TicketPlanDetails, TicketPlanSummary } from '../../src/plan.js'
-import type { AddedFile, Answer, FactorySummary, FileDiff, FollowInfo, MainNews, PlanLimits, SetupProblem, SourceStatus, Task, TaskChanges, TaskDetails, TaskSummary, VisitActivity } from '../../src/task.js'
+import type { AddedFile, Answer, FactorySummary, FileDiff, FollowInfo, MainNews, PlanLimits, PullNews, SetupProblem, SourceStatus, Task, TaskChanges, TaskDetails, TaskSummary, VisitActivity } from '../../src/task.js'
 
 /** Asks Kiln, and throws with its own explanation when it refuses. */
 async function call<T>(target: string, init?: RequestInit): Promise<T> {
@@ -147,6 +147,10 @@ export const useActivity = (id: number, visit: string) => useLoaded<VisitActivit
 
 /** What is new on the main branch, for a task that waits. */
 export const useMainNews = (id: number) => usePolled<{ news?: MainNews }>(`tasks/${id}/main`)
+/** What is new on somebody else's pull request since Kiln read it. Seldom, because each time is a question to GitHub. */
+export const usePullNews = (id: number) => usePolled<{ news?: PullNews }>(`tasks/${id}/pull-news`, 60_000)
+export const answerReview = (id: number, answer: { approval: string; answer: 'post' | 'nothing' | 'again'; opening?: string; comments?: { index: number; text: string }[]; note?: string; seen?: string }) =>
+  post<{ task: Task }>(`tasks/${id}/review`, answer)
 /** How following the task's pull request is going. */
 export const useFollowInfo = (id: number) => usePolled<FollowInfo>(`tasks/${id}/pull-request`)
 export const useSources = () => usePolled<{ sources: SourceStatus[] }>('sources', undefined, KINDS_CHANGED)

@@ -193,7 +193,7 @@ describe('review requests', () => {
     await run()
 
     const done = task(1)!
-    expect(done).toMatchObject({ state: 'done', outcome: 'Reviewed', reason: 'Kiln read pull request #1, and changed nothing in it.', baseCommit: github.git(REPO, 'merge-base', 'trunk', 'change-1') })
+    expect(done).toMatchObject({ state: 'done', outcome: 'Reviewed', reason: 'Kiln read pull request #1, and posted nothing.', baseCommit: github.git(REPO, 'merge-base', 'trunk', 'change-1') })
     expect(done).not.toHaveProperty('branch')
     expect(done).not.toHaveProperty('pullRequest')
     expect(readdirSync(k.worktree(done.id))).toContain('new-1.txt')

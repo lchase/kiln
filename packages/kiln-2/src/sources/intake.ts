@@ -1,4 +1,5 @@
 import type { Automation } from '../factory/types.js'
+import { postedIn } from '../posted-review.js'
 import type { TaskRunner } from '../run/runner.js'
 import type { SkippedItem, SourceStatus, TaskStore } from '../store.js'
 import { isFinal, kindKey, type AddedFile, type Task } from '../task.js'
@@ -176,7 +177,9 @@ export class Intake {
     if (!automated?.whyOver) return
     for (const task of store.list().filter(({ source, state }) => source === name && !isFinal(state))) {
       try {
-        const reason = await automated.whyOver(task, signal)
+        // Once the review is posted, GitHub counts the request as answered.
+        const isPosted = postedIn(store.history(task.id)) !== undefined
+        const reason = await automated.whyOver(isPosted && task.pull ? { ...task, pull: { ...task.pull, byHand: true } } : task, signal)
         if (signal.aborted) return
         if (reason) await runner.cancel(task.id, reason)
       } catch (err) {

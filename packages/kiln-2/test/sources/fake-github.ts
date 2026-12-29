@@ -73,6 +73,10 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
     pulls: [] as FakePullRequest[],
     hasDrafts: true,
     refusesPull: false,
+    /** Refuses every review, with these words. */
+    refusesReview: undefined as string | undefined,
+    /** Takes the next review, then loses the connection before the answer. */
+    losesReview: false,
     /** Opens the pull request, then loses the connection before the answer. */
     losesAnswer: false,
     /** Called once a pull request is there, before the answer. */
@@ -171,6 +175,11 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
       const pull = github.pulls.find(({ number }) => number === Number(id))
       return pull && onePull(repo, pull, more)
     }
+    if (kind === 'compare') {
+      const [from, to] = id!.split('...') as [string, string]
+      const ahead = Number(github.git(repo, 'rev-list', '--count', `${from}..${to}`))
+      return { status: github.git(repo, 'merge-base', from, to) === from ? 'ahead' : 'diverged', ahead_by: ahead }
+    }
     if (kind === 'commits' && id === undefined) {
       const count = url.searchParams.get('per_page') ?? '30'
       return github.git(repo, 'log', '--format=%H', `-${count}`, url.searchParams.get('sha') ?? 'HEAD').split('\n').map((sha) => ({ sha }))
@@ -256,6 +265,14 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
     return said
   }
 
+  /** A review with all its comments, as the account that the token belongs to. */
+  const review = async (number: number, req: IncomingMessage) => {
+    const pull = github.pulls.find((candidate) => candidate.number === number)!
+    const said = { ...(JSON.parse(await textOf(req)) as { body: string }), id: 7000 + (pull.reviews?.length ?? 0), html_url: `https://github.com/review/${pull.reviews?.length ?? 0}`, user: { login: github.user, type: 'User' }, state: 'COMMENTED' }
+    github.change(number, { reviews: [...(pull.reviews ?? []), said] })
+    return said
+  }
+
   /** The few things that Kiln asks GraphQL. */
   const graph = async (req: IncomingMessage) => {
     const { query, variables } = JSON.parse(await textOf(req)) as { query: string; variables: { id?: string; pull?: number } }
@@ -328,6 +345,14 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
       return void send(status, body)
     }
     if (github.hidesWriters && url.pathname.endsWith('/permission')) return void send(403, { message: 'Must have push access to view collaborator permission.' })
+    const [, reviewed] = /\/pulls\/(\d+)\/reviews$/.exec(url.pathname) ?? []
+    if (reviewed !== undefined && req.method === 'POST') {
+      if (github.refusesReview) return void send(422, { message: github.refusesReview })
+      const said = await review(Number(reviewed), req)
+      if (!github.losesReview) return void send(200, said)
+      github.losesReview = false
+      return void res.destroy()
+    }
     const [, onPull] = /\/issues\/(\d+)\/comments$/.exec(url.pathname) ?? []
     const [, pull, answered] = /\/pulls\/(\d+)\/comments\/(\d+)\/replies$/.exec(url.pathname) ?? []
     const body = answered !== undefined ? await reply(Number(pull), Number(answered), req) : onPull !== undefined && req.method === 'POST' ? await comment(Number(onPull), req) : req.method === 'GET' ? await answer(url) : await write(req, url)

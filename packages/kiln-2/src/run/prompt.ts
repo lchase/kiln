@@ -39,7 +39,7 @@ export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, histor
     open?.comments && talk(open.comments, history, open.needsApproval),
     sentBack &&
       `## Why this comes back to you\n\nThis work was done before, and ${sentBack.from} sent it back: ${sentBack.reason}\n\n` +
-        `The earlier changes are still in this folder. Fix what was wrong, and keep the rest.`,
+        (task.pull ? `Look again with that in mind, at the code as it is now, and give the whole answer again.` : `The earlier changes are still in this folder. Fix what was wrong, and keep the rest.`),
     retryOf &&
       `## This stage is done again\n\n${retryOf.visit} ${retryOf.reason === undefined ? "ended, but the task couldn't go on from there" : `failed: ${retryOf.reason}`}\n\n` +
         `It may have left unfinished changes in this folder. Look at them first, then do the whole stage.`,

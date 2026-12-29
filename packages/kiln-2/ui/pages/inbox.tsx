@@ -8,6 +8,7 @@ import { AnswerForm } from '@/components/answer-form'
 import { ChecksForApproval, FailedChecks } from '@/components/checks'
 import { HelpForm } from '@/components/help-form'
 import { Loading } from '@/components/loading'
+import { asksToPost, PostReviewForm } from '@/components/post-review-form'
 import { PlanToAnswer } from '@/components/plan-question'
 import { PageHeader } from '@/components/page-header'
 import { reviewFor, ReviewGlance } from '@/components/review'
@@ -218,11 +219,11 @@ function Question({ task, now, onAnswered }: { task: TaskSummary; now: Date; onA
       <CardContent className="flex flex-col gap-5">
         {approval ? (
           <>
-            {outputsOf(data.history, approval.about).map((output) => (
-              <StageOutput key={output.name} {...output} />
-            ))}
+            {!asksToPost(data, approval.visit) && outputsOf(data.history, approval.about).map((output) => <StageOutput key={output.name} {...output} />)}
             <StageFiles taskId={task.id} history={data.history} visit={approval.about} />
-            {sourcesFor(allStages(data), approval.visit) ? (
+            {asksToPost(data, approval.visit) ? (
+              <PostReviewForm key={approval.visit} details={data} approval={approval} onAnswered={onAnswered} />
+            ) : sourcesFor(allStages(data), approval.visit) ? (
               <ReviewToAnswer details={data} approval={approval.visit} onAnswered={onAnswered} />
             ) : (
               <>

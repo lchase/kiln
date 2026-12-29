@@ -559,8 +559,8 @@ To add a source, implement `Source` in [`src/sources/source.ts`](src/sources/sou
 
 ## Reviewing a pull request
 
-Kiln can also read a pull request that somebody else wrote. For now it ends with what your review stage says, on the task's page.
-Nothing is posted on GitHub.
+Kiln can also read a pull request that somebody else wrote. Its agents write the comments, you decide which
+of them go on GitHub, and Kiln posts those as one review. Nothing is there before you agree.
 
 First tell the factory how to review, with an [automation and a stage for it](FACTORY.md#reviewing-somebody-elses-pull-request).
 Then about once a minute Kiln takes in the open pull requests of the factory's repositories that ask for your review **by name**. "You" is whoever
@@ -577,6 +577,24 @@ the factory: your own, a draft, or one from somebody who can't write there. It d
 ```sh
 kiln2 add https://github.com/your-name/your-repo/pull/12
 ```
+
+### Posting the review
+
+The task's page and the Inbox show what the pull request does, and each comment under the code that it is about. You can rewrite a
+comment, untick it, and change the words that the review begins with. Then there are three ways on:
+
+- **Post as you** puts it all on GitHub at once, under your login. Below your words it says that the review comes from Kiln. Kiln only comments:
+  it never approves a pull request, and never asks for changes.
+- **Post nothing** ends the task. That is also how a review without findings ends, when you don't want to say so.
+- **Look again** has Kiln review the newest code with your note. It is told which comments you dropped or rewrote.
+
+When new commits came in while you read, the page says so, and Kiln posts only after you have seen that. The comments then stay on
+the code that was read. When GitHub refuses the review, nothing was posted, and you can change it and try again.
+
+Your GitHub token needs write access to pull requests for this, as it does for opening them. A review stage without
+an [approval to post](FACTORY.md#posting-the-review) never posts anything, and its task ends with what it says.
+
+### When it ends by itself
 
 The task ends by itself when the pull request is merged or closed. One that Kiln took in also ends when it doesn't ask for your review any
 more, because the request was withdrawn or you reviewed it on GitHub. Kiln never pushes to it, and never merges or closes it. Agents can't

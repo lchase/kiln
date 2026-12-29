@@ -1,6 +1,7 @@
 import { Ajv2020 } from 'ajv/dist/2020.js'
 import { NEW_TESTS, NEW_TESTS_RESULTS } from '../task.js'
 import { fieldMismatch, parseCheck, parseField, type Check, type Field, type RawCheck } from './checks.js'
+import type { PostSources } from '../posted-review.js'
 import type { ReviewSources } from '../review.js'
 import { UnusablePathError, type FactoryFiles } from './files.js'
 import type { Problem } from './problem.js'
@@ -208,8 +209,11 @@ class BlueprintReader {
 
     const gates = Object.entries(raw.gates ?? {}).map(([gate, value]): Gate => {
       if (value.when) this.#later([...at, 'gates', gate, 'when'], "Kiln can't ask for an approval only sometimes yet")
-      return { name: gate, when: value.when, prompt: value.prompt, outputs: value.outputs, review: this.#review(value['x-kiln'], [...at, 'gates', gate]) }
+      return { name: gate, when: value.when, prompt: value.prompt, outputs: value.outputs, ...this.#gate(value['x-kiln'], [...at, 'gates', gate]) }
     })
+    if (raw.stages) {
+      for (const { name: gate, post } of gates) if (post) this.#problem([...at, 'gates', gate, 'x-kiln', 'post'], 'only works on the stage that writes the review, not on a group')
+    }
     const base = { name, displayName: raw.displayName ?? undefined, inputs: raw.inputs, outputs: raw.outputs, gates }
     const outputs = new Map(gates.map((gate) => [gate.name, [GATE_ANSWER]]))
     const routes = () => this.#routes(raw.to, [...at, 'to'], siblings, true, outputs, isTop && at[0] === 'blueprint')
@@ -243,6 +247,7 @@ class BlueprintReader {
     const ticket = this.#ticket(kiln, artifacts, at)
     const checks = this.#checks(kiln, artifacts, at)
     const { lead, skills } = this.#skills(kiln, worker, at)
+    checks.push(...this.#posts(gates, artifacts, at))
     if (ticket) checks.push({ kind: 'quoted', field: ticket.criteria })
     // What a ticket lacks comes to you as a list, not as one question after the other.
     const maxQuestions = kiln?.maxQuestions ?? (ticket ? 0 : MAX_QUESTIONS)
@@ -333,9 +338,9 @@ class BlueprintReader {
   }
 
   /** The stages that leave all this can come later in the file, so its fields are checked at the end. */
-  #review(raw: unknown, at: Path): ReviewSources | undefined {
-    const review = this.#kilnKey<{ review: ReviewSources }>('gate', raw, at)?.review
-    if (!review) return undefined
+  #gate(raw: unknown, at: Path): Pick<Gate, 'review' | 'post'> {
+    const { review, post } = this.#kilnKey<{ review?: ReviewSources; post?: PostSources }>('gate', raw, at) ?? {}
+    if (!review) return { post }
     const need = (key: string, list: string, names: string[]) => {
       for (const text of names.length > 0 ? names.map((name) => `${list}.${name}`) : [list]) {
         const path = [...at, 'x-kiln', 'review', key]
@@ -352,7 +357,32 @@ class BlueprintReader {
     if (noProof) need('noProof', noProof, [])
     for (const list of findings) need('findings', list, ['file', 'problem'])
     if (reading) this.#read.push({ name: reading, at: [...at, 'x-kiln', 'review', 'reading'] })
-    return review
+    return { review }
+  }
+
+  /** What its approvals post has to come from the stage itself, so that its agent can correct what isn't true. */
+  #posts(gates: Gate[], artifacts: Artifact[], at: Path): Check[] {
+    const own = new Map(artifacts.map(({ name, schema }) => [name, [schema]]))
+    return gates.flatMap(({ name: gate, post }): Check[] => {
+      if (!post) return []
+      const read = (key: keyof PostSources, text: string | undefined, types: string[]): Field | undefined => {
+        if (text === undefined) return undefined
+        const path = [...at, 'gates', gate, 'x-kiln', 'post', key]
+        try {
+          const field = parseField(text)
+          return this.#checkField(field, types, own, path) ? field : undefined
+        } catch (err) {
+          this.#problem(path, (err as Error).message)
+          return undefined
+        }
+      }
+      read('opening', post.opening, ['string'])
+      read('summary', post.summary, ['string'])
+      read('comments', `${post.comments}.text`, ['string'])
+      read('comments', `${post.comments}.line`, ['integer'])
+      const field = read('comments', `${post.comments}.file`, ['string'])
+      return field ? [{ kind: 'inChange', field, line: 'line' }] : []
+    })
   }
 
   #ticket(kiln: StageKeys | undefined, artifacts: Artifact[], at: Path): WorkStage['ticket'] {

@@ -5,7 +5,7 @@ import path from 'node:path'
 import { expect, it } from 'vitest'
 import { changedFilesBetween, diffOf } from '../../src/run/diff.js'
 import { runGit } from '../../src/run/repos.js'
-import { linesOf } from '../../ui/lib/diff-view.js'
+import { around, linesOf } from '../../ui/lib/diff-view.js'
 
 it('lists what changed and gives one file at a time, whatever the names and the repository say', async () => {
   const repo = mkdtempSync(path.join(tmpdir(), 'kiln2-diff-'))
@@ -60,4 +60,12 @@ it('lists what changed and gives one file at a time, whatever the names and the 
   const big = await diffOf(run, base, newest, of('big.txt'))
   expect(big.isCut).toBe(true)
   expect(big.text.length).toBeLessThanOrEqual(400_000)
+})
+
+it('shows a line with what the diff has around it, from its own part of the file', () => {
+  const lines = linesOf(['@@ -1,2 +1,2 @@', ' a', '-b', '+c', '@@ -20,3 +20,4 @@', ' d', '+e', ' f', ' g'].join('\n'))
+  expect(around(lines, 2).map(({ text }) => text.trim().slice(-1))).toEqual(['a', 'b', 'c'])
+  expect(around(lines, 21).map(({ line }) => line)).toEqual([20, 21, 22])
+  expect(around(lines, 22, 1).map(({ line }) => line)).toEqual([21, 22, 23])
+  expect(around(lines, 10)).toEqual([])
 })

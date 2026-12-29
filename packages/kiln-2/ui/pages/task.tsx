@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { CheckIcon, CircleDotIcon, CircleIcon, LoaderCircleIcon, XIcon, type LucideIcon } from 'lucide-react'
 import { isFinal, isTakenOver, nameLabel, needsHelp, openRound, pullRequestChecks, type HistoryEntry, type Task, type TaskDetails, type TaskSummary, type WaitsFor } from '../../src/task.js'
+import { postedIn } from '../../src/posted-review.js'
 import { allStages, sourcesFor } from '../../src/review.js'
 import { isReadyAsked, isRoundAsked, READY_QUESTION, ROUND_QUESTION } from '../../src/open-pull-request.js'
 import { LiveActivity, PastActivity } from '@/components/activity'
@@ -10,6 +11,7 @@ import { ChangedTests, CheckInProgress, CheckList, ChecksForApproval, FailedChec
 import { HelpForm } from '@/components/help-form'
 import { Markdown } from '@/components/markdown'
 import { Loading } from '@/components/loading'
+import { asksToPost, PostReviewForm } from '@/components/post-review-form'
 import { BackLink, PageHeader } from '@/components/page-header'
 import { InReview, PullRequestTab } from '@/components/pull-request'
 import { reviewFor, ReviewGlance, ReviewTab } from '@/components/review'
@@ -83,7 +85,7 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
         )}
         <span>added {whenLabel(summary.createdAt, now)}</span>
       </PageHeader>
-      <Outcome task={summary} />
+      <Outcome task={summary} posted={data && postedIn(data.history)?.url} />
       {summary.state === 'running' && summary.currentCheck && <CheckInProgress check={summary.currentCheck} now={now} />}
       {data?.waitsFor && <WaitsForCard waitsFor={data.waitsFor} isHeldUp={data.help !== undefined} />}
       {data?.task.state === 'in_review' && <InReview task={data.task} history={data.history} now={now} />}
@@ -93,11 +95,17 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
         <Card>
           <CardHeader>
             <CardTitle>{approval.question}</CardTitle>
-            <CardDescription>Waiting for your answer. Nothing runs until you give it.</CardDescription>
+            <CardDescription>{asksToPost(data, approval.visit) ? 'Nothing is on GitHub yet.' : 'Waiting for your answer. Nothing runs until you give it.'}</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-5">
-            <ChecksForApproval history={data.history} />
-            <AnswerForm key={approval.visit} taskId={summary.id} approval={approval.visit} />
+            {asksToPost(data, approval.visit) ? (
+              <PostReviewForm key={approval.visit} details={data} approval={approval} />
+            ) : (
+              <>
+                <ChecksForApproval history={data.history} />
+                <AnswerForm key={approval.visit} taskId={summary.id} approval={approval.visit} />
+              </>
+            )}
           </CardContent>
         </Card>
       )}
@@ -256,7 +264,7 @@ function TaskTabs({ details, summary, now, isReview, about, picked, onPick }: Ta
   )
 }
 
-function Outcome({ task: { state, reason, outcome } }: { task: Pick<Task, 'state' | 'reason' | 'outcome'> }) {
+function Outcome({ task: { state, reason, outcome }, posted }: { task: Pick<Task, 'state' | 'reason' | 'outcome'>; posted?: string }) {
   // An open question has its own form, and an open pull request its own box.
   // What it waits for has a box of its own, and a limit of your Claude plan is at the top of every page.
   if (!reason || state === 'waiting' || state === 'in_review' || state === 'blocked' || state === 'queued') return null
@@ -270,6 +278,11 @@ function Outcome({ task: { state, reason, outcome } }: { task: Pick<Task, 'state
       <AlertTitle>{outcome ?? titles[state] ?? stateLabel(state)}</AlertTitle>
       <AlertDescription>
         <Reason text={reason} />
+        {posted && (
+          <a href={posted} target="_blank" rel="noreferrer" className="underline underline-offset-4">
+            Open the review on GitHub
+          </a>
+        )}
       </AlertDescription>
     </Alert>
   )

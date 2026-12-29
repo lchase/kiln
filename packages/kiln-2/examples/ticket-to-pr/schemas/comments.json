@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "required": ["summary", "opening", "comments"],
+  "additionalProperties": false,
+  "properties": {
+    "summary": { "description": "What the pull request does, in two or three sentences.", "type": "string", "minLength": 1 },
+    "opening": { "description": "What the review begins with on GitHub.", "type": "string" },
+    "comments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["kind", "file", "line", "text"],
+        "additionalProperties": false,
+        "properties": {
+          "kind": { "description": "\"Small\" is for what could stay as it is.", "enum": ["Bug", "Question", "Small"] },
+          "file": { "description": "A file that the pull request changes, from the top of the repository.", "type": "string" },
+          "line": { "description": "A line that the diff shows, with its number in the new version of the file.", "type": "integer" },
+          "text": { "description": "The comment, in Markdown.", "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

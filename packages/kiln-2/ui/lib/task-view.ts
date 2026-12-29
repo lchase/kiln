@@ -1,6 +1,6 @@
 // How tasks read on the page. No React in here, so tests can call it directly.
 import {
-  ANSWERED, checkLabel, openRound, isFinal, keyLabel, kindKey, nameLabel, needsYou, isPaused, ownFailures, pullRequestChecks, TAKEN_OVER, type HistoryEntry, type MainNews, type PlanLimit, type PlanPause, type PlanWindow, type PullRequestCheck, type CurrentCheck, type SourceStatus, type StageFile, type StageSummary, type Task, type TestChanges, type TaskDetails, type TaskState, type TaskSummary,
+  ANSWERED, checkLabel, openRound, isFinal, keyLabel, kindKey, nameLabel, needsYou, isPaused, ownFailures, pullRequestChecks, TAKEN_OVER, type HistoryEntry, type MainNews, type PlanLimit, type PlanPause, type PlanWindow, type PullNews, type PullRequestCheck, type CurrentCheck, type SourceStatus, type StageFile, type StageSummary, type Task, type TestChanges, type TaskDetails, type TaskState, type TaskSummary,
   type Usage, type VisitActivity,
   newTestsLabel,
 } from '../../src/task.js'
@@ -719,6 +719,7 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
     case 'approval.opened':
       return { who: visitLabel(entry.visit), text: `Asked: ${entry.question}` }
     case 'approval.answered':
+      if (entry.posted) return { who: entry.by, text: `Posted the review on GitHub, with ${commentsLabel(entry.posted.comments.length)}.` }
       return { who: entry.by, text: `${capitalize(ANSWERED[entry.answer])}.${entry.note ? ` ${entry.note}` : ''}` }
     case 'checks.started':
       return { who: 'Kiln', text: `Runs the repository's checks on what ${visitLabel(entry.visit)} changed.` }
@@ -826,6 +827,15 @@ export const kindLabel = ({ automation, title }: SourceStatus) => (automation ? 
 
 /** Work that no automation found, by where it came from. */
 const SOURCES: Record<string, string> = { manual: 'Added by you', markdown: 'Markdown files', github: 'GitHub issues', review: 'Review requests' }
+
+export const commentsLabel = (count: number) => (count === 0 ? 'no comments on lines' : count === 1 ? '1 comment' : `${count} comments`)
+
+/** What is new on the pull request that you are about to answer. */
+export function pullNewsLabel({ commits, ended }: PullNews): { title: string; text: string } {
+  if (ended) return { title: `The pull request was ${ended}`, text: 'Nothing can be posted any more. The task ends by itself in a moment.' }
+  const title = commits === undefined ? 'The pull request was rewritten while you read' : commits === 1 ? '1 new commit came in while you read' : `${commits} new commits came in while you read`
+  return { title, text: 'These comments are about the code before that. Look again has Kiln read the newest code. You can also post them as they are.' }
+}
 
 /** What one item of a source is called. */
 export const itemsLabel = (source: string, count: number) => `${count} ${source === 'review' ? 'pull request' : 'issue'}${count === 1 ? '' : 's'}`
