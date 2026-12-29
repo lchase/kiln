@@ -1,0 +1,56 @@
+{
+  "type": "object",
+  "required": [
+    "any",
+    "items"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "any": {
+      "description": "Whether the list has something.",
+      "type": "boolean"
+    },
+    "items": {
+      "description": "The most useful ones first, at most 10.",
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "text",
+          "file",
+          "line"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Names it the same way in every run, such as `src/export.ts#oldFormat`.",
+            "type": "string",
+            "minLength": 1
+          },
+          "title": {
+            "description": "What to do, in a few plain words.",
+            "type": "string",
+            "minLength": 1
+          },
+          "text": {
+            "description": "The ticket, as markdown: what was found and what shows it, then what to do, then acceptance criteria as a list.",
+            "type": "string",
+            "minLength": 1
+          },
+          "file": {
+            "description": "Where it is, from the top of the repository.",
+            "type": "string",
+            "minLength": 1
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    }
+  }
+}

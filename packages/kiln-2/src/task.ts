@@ -1,5 +1,6 @@
 // What the server and the page both know about tasks. Nothing here may need Node.js.
 
+import type { PickedSuggestions } from './suggested.js'
 import type { Turn } from './open-pull-request.js'
 import type { PostSources } from './posted-review.js'
 import type { ReviewSources } from './review.js'
@@ -422,7 +423,9 @@ export type TaskEvent =
   | { type: 'repo.readable'; repo: string; commit: string }
   | { type: 'visit.finished'; visit: string; output: Record<string, unknown>; usage?: Usage; agent?: AgentInfo; commit?: string; files?: StageFile[]; testChanges?: TestChanges
       /** The name of the output that has a decision about each issue. */
-      decides?: string }
+      decides?: string
+      /** The name of the output with a list for you to tick. */
+      suggests?: string }
   /** It ended with an answer that isn't true. The stage goes on from there, with the reason. */
   | { type: 'visit.refused'; visit: string; reason: string; output: Record<string, unknown>; usage?: Usage; agent?: AgentInfo }
   | { type: 'visit.failed'; visit: string; reason: string; usage?: Usage; agent?: AgentInfo }
@@ -440,7 +443,7 @@ export type TaskEvent =
   /** `about` is the visit whose output is to be judged. */
   | { type: 'approval.opened'; visit: string; about: string; question: string }
   /** `posted` is the review that went out with it, and `dropped` the comments that you left out. */
-  | { type: 'approval.answered'; visit: string; answer: Answer; by: string; note?: string; posted?: PostedReview; dropped?: ReviewComment[] }
+  | { type: 'approval.answered'; visit: string; answer: Answer; by: string; note?: string; posted?: PostedReview; dropped?: ReviewComment[]; suggested?: PickedSuggestions }
   /** Kiln runs the repository's own check commands on what the visit changed. */
   | { type: 'checks.started'; visit: string; runId: string }
   | { type: 'checks.finished'; visit: string; results: CheckResult[]; newTests?: NewTests }
@@ -474,6 +477,8 @@ export type TaskEvent =
   | { type: 'update.put_aside'; by: string }
   /** The repository's checks passed on the code as it was, before a stage that has to keep its behavior. */
   | { type: 'behavior.checked'; results: CheckResult[] }
+  /** The repository's checks ran several times on the same code, for a stage that looks for flaky tests. */
+  | { type: 'checks.repeated'; visit: string; results: CheckResult[] }
   /** Before an agent finds out whether a vulnerability affects the repository, Kiln looked for pull requests of bots that may
    * fix it. `output` has the agent's answer once the visit is over. `problem` says why Kiln couldn't look. */
   | { type: 'vulnerability.looked'; visit: string; output: string; pulls: BotPull[]; problem?: string }
@@ -590,6 +595,8 @@ export interface TaskDetails {
   help?: Help
   /** Only until it starts. */
   waitsFor?: WaitsFor[]
+  /** The tasks that its suggestions became, by their keys. */
+  taskIds?: Record<string, number>
 }
 
 /** Something on this computer that keeps agents from starting. */
@@ -670,6 +677,9 @@ export interface SourceStatus {
 
 /** The source of work that starts at set times. */
 export const SCHEDULE = 'schedule'
+
+/** A visit without its counts, such as `delivery/build`. */
+export const placeOf = (visit: string) => visit.replaceAll(/#\d+/g, '')
 
 /** Names one kind of work: an automation, or without one all other work from a source. */
 export const kindKey = (source: string, automation?: string) => `${source}/${automation ?? ''}`

@@ -192,6 +192,20 @@ describe('a stage for small fixes', () => {
   })
 })
 
+describe('a stage that makes a list', () => {
+  it.each([
+    ['schemas/suggestions.json', '"text": {', '"about": {', /x-kiln\.suggests: suggestions\.items doesn't define "text"/],
+    ['factory.yaml', 'schemas/flaky-tests.json', 'schemas/suggestions.json', /x-kiln\.suggests: suggestions\.items doesn't define "check"/],
+    ['factory.yaml', 'repeatChecks: 5', 'repeatChecks: 1', /repeatChecks/],
+    ['factory.yaml', '        suggests: suggestions\n        # Kiln runs', '        # Kiln runs', /x-kiln\.repeatChecks: only works on a stage with "suggests"/],
+    ['factory.yaml', "        picked:\n          prompt: Which of this code should go?", "        other: { prompt: Sure?, outputs: Yes. }\n        picked:\n          prompt: Which of this code should go?", /x-kiln\.suggests: needs exactly one approval/],
+  ])('refuses %s with %s as %s', (file, from, to, expected) => {
+    const factory = copyExample('ticket-to-pr')
+    factory.replace(file, from, to)
+    expect(factory.problems().join('\n')).toMatch(expected)
+  })
+})
+
 describe('mistakes in groups and routes', () => {
   it.each([
     ['a misspelled Kiln key', 'maxVisits: 3', 'maxVisit: 3', /^factory\.yaml:46: .*maxVisit: isn't a known key/],

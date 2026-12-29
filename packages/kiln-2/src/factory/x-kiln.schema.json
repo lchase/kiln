@@ -181,6 +181,17 @@
           "type": "string",
           "minLength": 1
         },
+        "suggests": {
+          "description": "The output of a stage that makes a list for you to tick, with `any` and `items`, each with `id`, `title` and `text`. Each ticked one becomes a task. An empty list asks you nothing.",
+          "type": "string",
+          "minLength": 1
+        },
+        "repeatChecks": {
+          "description": "For a stage with `suggests`: Kiln first runs the repository's checks this many times on the same code. Only a check that ended differently can show a flaky test, which each item names with `check` and `test`.",
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 50
+        },
         "keepsBehavior": {
           "description": "For a stage that changes code and no behavior. The repository's checks have to pass before it too, and it may change no test and silence no tool.",
           "const": true

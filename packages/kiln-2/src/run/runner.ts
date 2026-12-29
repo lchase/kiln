@@ -13,11 +13,12 @@ import { readEarlier } from './earlier-review.js'
 import { wrongAssessment, type Assessment } from '../vulnerability.js'
 import { issuesOf, wrongDecisions, type Decisions } from '../grouped.js'
 import { unfairChanges } from './same-behavior.js'
+import { endedDifferently, repeatedChecks, suggestedIn, SUGGESTION, wrongSuggestions, type PickedSuggestions, type RepeatedCheck, type Suggestions } from '../suggested.js'
 import { findBotPulls } from './bot-pulls.js'
 import { judgedIn, readVerdict, sumUp, testedIn, VERDICT_LABELS, wrongVerdict, type UpdateVerdict } from '../update.js'
 import { draftOf, earlierReview, postedIn, postFor } from '../posted-review.js'
 import { newsOf, noteFor, postReview } from './post-review.js'
-import { ANSWERED, isFinal, isTakenOver, lastCommit, openRound, sinceAsked, ownFailures, pullRequestChecks, TAKEN_OVER, type Answer, type ChangedFile, type ChangeSize, needsHelp, type FactorySummary, type FileDiff, type FollowInfo, type Help, type HistoryEntry, type MainNews, type NewTests, type PlanLimits, type PostedReview, type PullNews, type ReviewComment, type ReviewedPull, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskChanges, type TaskEvent, type TaskStore, type VisitActivity } from '../store.js'
+import { ANSWERED, isFinal, isTakenOver, lastCommit, openRound, sinceAsked, ownFailures, pullRequestChecks, TAKEN_OVER, type Answer, type ChangedFile, type ChangeSize, needsHelp, type FactorySummary, type FileDiff, type FollowInfo, type Help, type HistoryEntry, type MainNews, type NewTests, type PlanLimits, type PostedReview, type PullNews, type ReviewComment, type ReviewedPull, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskChanges, type TaskEvent, type TaskStore, type VisitActivity, placeOf, type CheckResult, type NewTask } from '../store.js'
 import { allStages, reviewOf, sourcesFor } from '../review.js'
 import { riskOf } from '../risk.js'
 import { readActivity } from './activity.js'
@@ -91,6 +92,8 @@ export interface ApprovalAnswer {
   /** Who gave it. */
   by: string
   note?: string
+  /** For a list of suggestions: the ids of those that become tasks. */
+  picked?: string[]
 }
 
 export interface RoundAnswer {
@@ -650,18 +653,34 @@ export class TaskRunner {
    * Saves the answer to an open approval, then goes on with the task or ends
    * it. Only the first answer counts: later ones throw `ApprovalClosedError`.
    */
-  answer(id: number, { approval, answer, by, note }: ApprovalAnswer, review: { posted?: PostedReview; dropped?: ReviewComment[] } = {}): void {
+  answer(id: number, { approval, answer, by, note, picked }: ApprovalAnswer, review: { posted?: PostedReview; dropped?: ReviewComment[] } = {}): void {
     // Nothing here waits, so no other answer can come in between.
     const { task, history } = this.#askedFor(id, approval)
     const sources = answer === 'approve' && !note ? sourcesFor(allStages({ stages: this.stagesOf(task), round: this.roundOf(task) }), approval) : undefined
     const unproven = sources ? reviewOf(history, sources).unproven : []
     if (unproven.length > 0) throw new ReasonNeededError(`Say in the note why you approve this without proof for: ${unproven.map(({ text }) => text).join('; ')}`)
 
+    const made = suggestedIn(history, aboutOf(approval))
+    const { suggested, adds } = made && answer === 'approve' ? this.#pick(task, approval, made.list, picked) : {}
     this.#store.record(id, {
-      events: [{ type: 'approval.answered', visit: approval, answer, by, note, ...review }],
+      adds,
+      events: [{ type: 'approval.answered', visit: approval, answer, by, note, ...review, suggested }],
       ...(answer === 'reject' ? { state: 'rejected', reason: note } : { state: 'queued' }),
     })
     this.wake()
+  }
+
+  /** Makes a task of each suggestion that you ticked. */
+  #pick({ id, repo }: Task, approval: string, { items }: Suggestions, picked: string[] | undefined): { suggested: PickedSuggestions; adds: NewTask[] } {
+    if (!picked) throw new ReasonNeededError('Say in "picked" which ones become tasks, by their ids. An empty list turns all of them down')
+    const unknown = picked.filter((other) => !items.some((item) => item.id === other))
+    if (unknown.length > 0) throw new ReasonNeededError(`The list has no ${unknown.join(', ')}`)
+    const workflow = this.factoryFor(repo).name
+    const chosen = items.filter((item) => picked.includes(item.id)).map((item) => ({ ...item, key: `${SUGGESTION}:${id}/${approval}/${items.indexOf(item) + 1}` }))
+    return {
+      suggested: { picked: chosen.map(({ id: name, title, key }) => ({ id: name, title, key })), turnedDown: items.filter((item) => !picked.includes(item.id)).map(({ id: name, title }) => ({ id: name, title })) },
+      adds: chosen.map(({ title, text, check, test, key }) => ({ source: SUGGESTION, dedupeKey: key, repo, title, text: check && test ? `${text}\n\nThe test: ${test}\n\nIt ended differently on the same code when Kiln ran this several times: ${check}` : text, workflow })),
+    }
   }
 
   /** The task and its history. Throws when this approval isn't open. */
@@ -1057,6 +1076,20 @@ export class TaskRunner {
       }
     }
 
+    let repeated: RepeatedCheck[] | undefined
+    if (stage.repeatChecks !== undefined) {
+      const ran = await this.#repeatChecks(task, factory, visit, stage.repeatChecks, taskDir, signal)
+      if (this.#closed || ran === undefined) return undefined
+      if (ran === 'cancelled') return ran
+      repeated = ran
+      // Then there is nothing for an agent to find out.
+      if (!ran.some(endedDifferently) && stage.artifacts.every(({ name }) => name === stage.suggests)) {
+        this.#store.record(id, { events: [{ type: 'visit.finished', visit, output: { [stage.suggests!]: { any: false, items: [] } }, suggests: stage.suggests }] })
+        return undefined
+      }
+    }
+    const known = stage.suggests === undefined ? [] : this.#store.knownSuggestions(repo, placeOf(visit))
+
     let looked = lookedAt(history, visit)
     if (stage.vulnerability !== undefined && !looked) {
       const found = await findBotPulls(this.#github, repo, signal)
@@ -1080,7 +1113,7 @@ export class TaskRunner {
       round: roundOf(stage.name, visit, history),
       mayAsk,
       runId,
-      prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, corrects, recheckOf, answered, wasPaused, note }, mayAsk, aside, told, factory.comments, releasesFor(planOf(task, this.#store.plans()), task.dedupeKey, this.#store), readable, factory.automations.find(({ name, schedule }) => name === task.automation && !schedule)?.prompt, looked),
+      prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, corrects, recheckOf, answered, wasPaused, note }, mayAsk, aside, told, factory.comments, releasesFor(planOf(task, this.#store.plans()), task.dedupeKey, this.#store), readable, factory.automations.find(({ name, schedule }) => name === task.automation && !schedule)?.prompt, looked, { known, repeated }),
       model: worker.model,
       worktree,
       readDirs: readable.map(({ dir }) => dir),
@@ -1120,6 +1153,7 @@ export class TaskRunner {
         if (stage.verdict !== undefined) wrong.push(...wrongVerdict(stage.verdict, readVerdict(result.output[stage.verdict]), testedIn(history)))
         if (stage.vulnerability !== undefined) wrong.push(...wrongAssessment(stage.vulnerability, result.output[stage.vulnerability] as Assessment, looked?.pulls ?? []))
         if (stage.perIssue !== undefined) wrong.push(...wrongDecisions(stage.perIssue, result.output[stage.perIssue] as Decisions, issuesOf(task, history).map(({ name }) => name)))
+        if (stage.suggests !== undefined) wrong.push(...wrongSuggestions(stage.suggests, result.output[stage.suggests] as Suggestions, known, repeated))
         if (stage.keepsBehavior) {
           const base = task.baseCommit ?? 'HEAD'
           wrong.push(...(await unfairChanges(await this.#repositories.changes(repo, worktree, base), worktree, (name) => this.#repositories.fileAt(repo, base, name))))
@@ -1168,7 +1202,7 @@ export class TaskRunner {
       const changed = commit !== lastCommit(history, task) ? commit : undefined
       const testChanges = changed && task.baseCommit ? await this.#repositories.testChanges(repo, task.baseCommit, changed, this.#commandsFor(task)) : undefined
       if (this.#closed) return undefined
-      this.#store.record(id, { events: [{ type: 'visit.finished', visit, output, usage, agent, commit: changed, files: files.length > 0 ? files : undefined, testChanges, decides: stage.perIssue }] })
+      this.#store.record(id, { events: [{ type: 'visit.finished', visit, output, usage, agent, commit: changed, files: files.length > 0 ? files : undefined, testChanges, decides: stage.perIssue, suggests: stage.suggests }] })
       if (aside) rmSync(worktree, { recursive: true, force: true })
     }
     return undefined
@@ -1268,9 +1302,36 @@ export class TaskRunner {
 
   /** Whether the checks pass on the code that the task started from. Gives the reason when they don't, because then nobody could tell what a change broke. */
   async #checkBefore(task: Task, factory: Factory, visit: string, taskDir: string, signal: AbortSignal): Promise<string | undefined> {
+    const results = await this.#checksOnBase(task, factory, visit, taskDir, signal, 1, 'so nothing can show that the change keeps the behavior')
+    if (!Array.isArray(results)) return results
+    const failed = results.filter(({ exitCode }) => exitCode !== 0)
+    if (failed.length > 0) return `The checks already fail without any change, so nothing could show that a change keeps the behavior: ${failed.map(({ command }) => command).join(', ')}. Get them to pass on the main branch first`
+    this.#store.record(task.id, { events: [{ type: 'behavior.checked', results }] })
+    return undefined
+  }
+
+  /** Runs the checks several times on the same code, once for each time that the task is at this stage. Undefined when that failed or Kiln stops. */
+  async #repeatChecks(task: Task, factory: Factory, visit: string, times: number, taskDir: string, signal: AbortSignal): Promise<RepeatedCheck[] | 'cancelled' | undefined> {
+    const before = this.#store.history(task.id).findLast((entry) => entry.type === 'checks.repeated' && placeOf(entry.visit) === placeOf(visit))
+    if (before?.type === 'checks.repeated') return repeatedChecks(before.results)
+    const results = await this.#checksOnBase(task, factory, visit, taskDir, signal, times, 'so there is nothing to run several times')
+    if (this.#closed) return undefined
+    if (results === undefined) return []
+    if (results === 'cancelled') return results
+    const setup = Array.isArray(results) && results.find(({ isSetup }) => isSetup)
+    if (typeof results === 'string' || setup) {
+      this.#store.record(task.id, { events: [{ type: 'visit.failed', visit, reason: typeof results === 'string' ? results : `The repository's setup failed, so no check was run: ${results[0]!.command}` }] })
+      return undefined
+    }
+    this.#store.record(task.id, { events: [{ type: 'checks.repeated', visit, results }] })
+    return repeatedChecks(results)
+  }
+
+  /** What the checks say about the code that the task started from. A text says why they couldn't be run. Undefined when Kiln stops, or none are run with the mock agent. */
+  async #checksOnBase(task: Task, factory: Factory, visit: string, taskDir: string, signal: AbortSignal, times: number, without: string): Promise<CheckResult[] | string | undefined> {
     const { id, repo, baseCommit = 'HEAD' } = task
     const { setup, checks, ...repository } = repositoryIn(factory, repo) ?? { owner: '', name: '' }
-    if (!checks?.length) return `${repo} has no checks in factory.yaml, so nothing can show that the change keeps the behavior. Add them under x-kiln.checks`
+    if (!checks?.length) return `${repo} has no checks in factory.yaml, ${without}. Add them under x-kiln.checks`
     if (this.#opts.adapter === 'mock' && !this.#opts.commandsHere) return undefined
     const runId = createRunId()
     const folder = path.join(taskDir, 'copies', `before.${runId}`)
@@ -1278,21 +1339,16 @@ export class TaskRunner {
       await this.#repositories.createCopy(repo, folder, baseCommit, signal)
       if (this.#closed) return undefined
       const results = await runChecks({
-        runId, visit, setup, checks, folder, taskDir, signal,
+        runId, visit, setup, checks: Array.from({ length: times }, () => checks).flat(), folder, taskDir, signal,
         adapter: this.#opts.adapter ?? 'claude-code',
         sandbox: this.#opts.adapter === 'mock' ? undefined : sandboxFor(repository, this.#opts.sandbox),
         command: this.#opts.command,
         onCheck: (check) => { if (!this.#closed) this.#store.setCurrentCheck(id, { visit, ...check }) },
       })
-      if (this.#closed) return undefined
-      if (results === 'cancelled') return 'cancelled'
-      const failed = results.filter(({ exitCode }) => exitCode !== 0)
-      if (failed.length > 0) return `The checks already fail without any change, so nothing could show that a change keeps the behavior: ${failed.map(({ command }) => command).join(', ')}. Get them to pass on the main branch first`
-      this.#store.record(id, { events: [{ type: 'behavior.checked', results }] })
-      return undefined
+      return this.#closed ? undefined : results
     } catch (err) {
       if (signal.aborted) return 'cancelled'
-      return `The checks couldn't be run before the change: ${err instanceof Error ? err.message : String(err)}`
+      return `The checks couldn't be run on the code as it is: ${err instanceof Error ? err.message : String(err)}`
     } finally {
       if (!this.#closed) {
         this.#store.setCurrentCheck(id, undefined)
@@ -1610,9 +1666,6 @@ function summarizeGroup(group: Group): StageSummary[] {
     return [{ name, displayName, worker: stage.group.worker, approvals, next, stages: summarizeGroup(stage.group), parallel: stage.group.parallel || undefined }]
   })
 }
-
-/** A visit without its counts, such as `delivery/build`. */
-const placeOf = (visit: string) => visit.replaceAll(/#\d+/g, '')
 
 /** How often the task has been at this stage, with this visit, over all visits to the groups around it. */
 function roundOf(stage: string, visit: string, history: HistoryEntry[]): number {

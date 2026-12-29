@@ -149,6 +149,8 @@ Kiln adds these keys under `x-kiln`, so the file still passes the spec's own sch
 | `publishes` | A stage            | The output with the `title` and `text` of the pull request, which then shows nothing else that agents wrote. [See below](#what-everyone-can-read) |
 | `perIssue`  | A stage            | The output that says for each issue of the task whether it is worth a change. [See below](#sonar-issues) |
 | `keepsBehavior` | A stage        | `true` runs the checks before its change too, and refuses changes to tests. [See below](#sonar-issues) |
+| `suggests`  | A stage            | The output with a list for you to tick. Each ticked item becomes a task. [See below](#upkeep-jobs) |
+| `repeatChecks` | A stage         | Beside `suggests`: how often Kiln runs the checks on the same code first, from 2 to 50. [See below](#upkeep-jobs) |
 | `runChecks` | A stage            | `false` leaves out [the repository's checks](#what-each-repository-needs) after this stage        |
 | `checks`    | A stage            | Claims in its answer that Kiln looks into itself. See below                                       |
 | `maxQuestions` | A stage         | How many questions its agents may ask you in one task. 3 without it, and 0 for none               |
@@ -705,6 +707,55 @@ were worth a change. The task's page shows the decision and the pull request for
   `NOSONAR` or a disabled rule. So a finding in a test file can't be fixed this way.
 
 The checks only show what they test. That is why another agent looks at the change too, and you approve it.
+
+### Upkeep jobs
+
+The [ticket-to-pr](examples/ticket-to-pr) example has three jobs that look for work in a repository. Each [runs at set times](#work-at-set-times), and is turned
+off until you take out `enabled: false` in its `automation.md`.
+
+| Job | What it lists | When |
+| --- | ------------- | ---- |
+| `automations/flaky-tests` | Tests that end differently on the same code | Each Saturday at 3:00 |
+| `automations/dead-code` | Code that nothing uses any more | On the 1st of each month at 7:00 |
+| `automations/old-docs` | Docs that the code shows to be wrong | On the 15th of each month at 7:00 |
+
+Each ends in a list in your Inbox. You tick what is worth doing, and each ticked item becomes a task that begins where all others do. *Look again* makes a new list
+with your note. When a job finds nothing, it ends without asking you.
+
+To leave a job out, keep it turned off, or delete its automation and its stage. To change what it looks for, edit its prompt in `stages/`. To make one of your own,
+write a stage like these:
+
+```yaml
+dead_code:
+  worker: investigator
+  prompt: { file: stages/dead-code.md }
+  x-kiln:
+    runChecks: false
+    artifacts: { suggestions: { schema: schemas/suggestions.json } }
+    suggests: suggestions
+  gates:
+    picked:
+      prompt: Which of this code should go?
+      outputs: Tick what becomes a task, or say what to look at again.
+  to:
+    - stage: end
+      when: It found nothing.
+      x-kiln: { if: suggestions.any == false, pullRequest: false, outcome: Nothing found }
+    - stage: end
+      when: You went through the list.
+      x-kiln: { otherwise: true, pullRequest: false, outcome: List gone through }
+```
+
+- **`suggests`** names the output with the list. Its schema has to define `any`, and `items` with `id`, `title` and `text`. The stage needs exactly one approval.
+- **What you turned down** isn't suggested again by the same stage for the same repository. That is every item that you left unticked, and one whose task you
+  rejected or cancelled later. Kiln knows it by its `id` or its title, and tells the agent what to leave out. An agent that gives the same thing another id and another title
+  can still bring it back.
+- **What has a task already** isn't suggested while that task is open. Once it is done, it can come up again.
+
+**Flaky tests:** with `repeatChecks: 5`, Kiln runs the repository's checks five times on the same code before the agent starts. Only a command that passed in one run and
+failed in another counts. When there is none, the list is empty and no agent is started. Each item then also has `check`, the command, and `test`, the name of the
+test. Kiln sends the list back when no failed run printed that name. A test that seldom fails can pass all five runs, so an empty list doesn't prove that no test is
+flaky. All runs share one copy of the code, so a check that leaves files behind can fail for that reason too.
 
 ### Testing dependency updates
 

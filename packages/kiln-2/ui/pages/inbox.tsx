@@ -11,6 +11,7 @@ import { AnswerForm } from '@/components/answer-form'
 import { ChecksForApproval, FailedChecks } from '@/components/checks'
 import { HelpForm } from '@/components/help-form'
 import { Loading } from '@/components/loading'
+import { asksToPick, SuggestionsForm } from '@/components/suggestions'
 import { asksToPost, PostReviewForm } from '@/components/post-review-form'
 import { PlanToAnswer } from '@/components/plan-question'
 import { PageHeader } from '@/components/page-header'
@@ -251,9 +252,11 @@ function Question({ task, now, onAnswered }: { task: TaskSummary; now: Date; onA
                 <AssessmentDetails found={assessed} />
               </>
             )}
-            {!asksToPost(data, approval.visit) && outputsOf(data.history, approval.about).filter(({ visit, name }) => name !== assessed?.output && !(visit === decided?.visit && name === decided.output)).map((output) => <StageOutput key={output.name} {...output} />)}
+            {!asksToPost(data, approval.visit) && !asksToPick(data, approval.about) && outputsOf(data.history, approval.about).filter(({ visit, name }) => name !== assessed?.output && !(visit === decided?.visit && name === decided.output)).map((output) => <StageOutput key={output.name} {...output} />)}
             <StageFiles taskId={task.id} history={data.history} visit={approval.about} />
-            {asksToPost(data, approval.visit) ? (
+            {asksToPick(data, approval.about) ? (
+              <SuggestionsForm key={approval.visit} details={data} approval={approval} onAnswered={onAnswered} />
+            ) : asksToPost(data, approval.visit) ? (
               <PostReviewForm key={approval.visit} details={data} approval={approval} onAnswered={onAnswered} />
             ) : sourcesFor(allStages(data), approval.visit) ? (
               <ReviewToAnswer details={data} approval={approval.visit} onAnswered={onAnswered} />
