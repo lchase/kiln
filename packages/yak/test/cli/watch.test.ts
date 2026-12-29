@@ -71,4 +71,21 @@ describe('yak watch (CLI)', () => {
 
     expect(exitCode).toBe(1)
   })
+
+  it('loads the terminal UI only when it shows a run, so every other yak command starts fast', async () => {
+    vi.resetModules()
+    let loaded = false
+    vi.doMock('ink', async () => {
+      loaded = true
+      return vi.importActual('ink')
+    })
+    const { watchCommand } = await import('../../src/cli/commands/watch.js')
+    const dir = await mkdtemp(path.join(tmpdir(), 'yak-watch-'))
+
+    expect(await watchCommand(undefined, { runsDir: path.join(dir, '.runs') })).toBe(1)
+    expect(loaded).toBe(false)
+
+    vi.doUnmock('ink')
+    vi.resetModules()
+  })
 })
