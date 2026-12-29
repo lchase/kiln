@@ -1,4 +1,4 @@
-# From a ticket to a draft pull request, with skills: is the ticket ready, build, review, proof, and your approval.
+# From a ticket to a draft pull request, with skills: is the ticket ready, build the backend and the frontend, review, proof, and your approval.
 # A bug is reproduced first. An investigation ends with a report instead.
 schemaVersion: "0.2.0"
 name: Ticket to pull request
@@ -113,15 +113,44 @@ blueprint:
 
     delivery:
       worker: delivery-lead
-      start: { to: build }
+      # The delivery lead reads the ticket, or your note, and says where to begin. Work that has both parts begins at the backend, which hands it on.
+      start:
+        to:
+          - stage: build_backend
+            when: The main branch was merged into it, and the two have to fit together again.
+            x-kiln: { if: entry.reason == 'main_moved' }
+          - stage: build_frontend
+            when: All that is left to build or fix is what people see on a screen, such as a page, its layout, its text or how it reacts. Nothing behind it has to change first.
+          - stage: build_backend
+            when: Anything else, also when there is something to do on both sides.
+            x-kiln: { otherwise: true }
       stages:
-        # Kiln runs the repository's checks after this one, and sends the work back when they fail.
-        build:
+        # Kiln runs the repository's checks after each of these two, and sends the work back when they fail.
+        build_backend:
+          displayName: Build backend
           worker: builder
-          prompt: { file: stages/build.md }
+          prompt: { file: stages/build-backend.md }
           outputs: The change, with its tests. Say what you changed, how you read the ticket, and every gap you filled yourself.
           x-kiln:
             skill: implement
+            skills: [tdd, codebase-design]
+            artifacts:
+              change: { schema: schemas/backend-change.json }
+              reading: { schema: schemas/reading.json }
+          to:
+            - stage: build_frontend
+              when: Something that people see is still to be built or fixed.
+              x-kiln: { if: change.frontend_left == true }
+            - stage: review
+              when: Anything else.
+              x-kiln: { otherwise: true }
+        build_frontend:
+          displayName: Build frontend
+          worker: frontend-builder
+          prompt: { file: stages/build-frontend.md }
+          outputs: The change, with its tests. Say what you changed, how you read the ticket, and every gap you filled yourself.
+          x-kiln:
+            skill: frontend-design
             skills: [tdd]
             artifacts:
               change: { schema: schemas/change.json }
@@ -137,9 +166,12 @@ blueprint:
             checks:
               - { exists: review.findings.file, line: review.findings.line }
           to:
-            - stage: build
-              when: The review found P0 or P1 problems.
-              x-kiln: { if: review.verdict == 'changes', maxVisits: 3 }
+            - stage: build_backend
+              when: The review found P0 or P1 problems, and not all of them are in the frontend.
+              x-kiln: { if: review.verdict == 'backend', maxVisits: 3 }
+            - stage: build_frontend
+              when: The review found P0 or P1 problems, all in the frontend.
+              x-kiln: { if: review.verdict == 'frontend', maxVisits: 3 }
             - stage: end
               when: Nobody who uses the software could notice the change, so there is nothing to show.
               x-kiln: { if: review.users_notice == false }
@@ -158,9 +190,12 @@ blueprint:
               - { every: ticket.criteria.id, in: proof.entries.criterion }
               - { handedOver: proof.entries.files }
           to:
-            - stage: build
-              when: A criterion isn't met when the software runs.
-              x-kiln: { if: proof.verdict == 'failed', maxVisits: 2 }
+            - stage: build_backend
+              when: A criterion isn't met when the software runs, and the cause isn't only in the frontend.
+              x-kiln: { if: proof.verdict == 'backend', maxVisits: 2 }
+            - stage: build_frontend
+              when: A criterion isn't met when the software runs, because of the frontend.
+              x-kiln: { if: proof.verdict == 'frontend', maxVisits: 2 }
             - stage: end
               when: Anything else.
               x-kiln: { otherwise: true }
@@ -201,13 +236,13 @@ x-kiln:
     worker: lead
     start: { to: fix }
     stages:
-      # Kiln runs the repository's checks after this one too.
+      # Kiln runs the repository's checks after this one too. It is one stage for both sides, because one stage has to answer all comments.
       fix:
         worker: builder
         prompt: { file: stages/fix.md }
         outputs: The fix. Say why each check failed, what you changed, and what you answer to each comment.
         x-kiln:
-          skills: [tdd]
+          skills: [tdd, frontend-design]
           artifacts: { fix: { schema: schemas/fix.json } }
         to:
           - stage: end
@@ -228,7 +263,7 @@ x-kiln:
         to:
           - stage: fix
             when: The review found P0 or P1 problems.
-            x-kiln: { if: review.verdict == 'changes', maxVisits: 3 }
+            x-kiln: { if: review.verdict != 'pass', maxVisits: 3 }
           - stage: end
             when: Anything else.
             x-kiln: { otherwise: true }

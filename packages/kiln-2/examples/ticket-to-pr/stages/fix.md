@@ -15,6 +15,9 @@ Fix what is a real problem in this change. Decline a comment that is wrong, that
 only a matter of taste where the code already follows the repository's own style. When a person asks a question, answer it and change
 nothing.
 
+When a fix changes what people see on a screen, use `frontend-design` for it, within the look that is there. Keep the software's own
+colors, fonts and components.
+
 Fix everything at once, because your change is pushed only once. Change nothing else. When a review sent the work back, fix
 every P0 and P1 finding, or say in your summary why it is wrong.
 

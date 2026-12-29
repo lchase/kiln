@@ -23,7 +23,7 @@ The [ticket-to-pr](examples/ticket-to-pr) example first decides what kind of wor
 
 | Kind | When | Its way |
 | ---- | ---- | ------- |
-| Feature | Anything that isn't one of the other two | Build, Review, Proof, Pull request |
+| Feature | Anything that isn't one of the other two | Build backend, Build frontend or both, Review, Proof, Pull request |
 | Bug | Something doesn't do what it should | Reproduce first, then the same as a feature |
 | Investigation | The ticket wants to know something, and no change | Investigate, then your approval. There is no pull request |
 
@@ -32,15 +32,17 @@ An agent picks the kind, and it counts when the ticket says so itself. These are
 | Stage | What happens | Where it goes next |
 | ----- | ------------ | ------------------ |
 | Check ticket | An agent lists the acceptance criteria, each quoted from the ticket, and where to test it | To the first stage of its kind, or to your Inbox when something is missing |
-| Reproduce | Makes the bug happen and leaves a test that fails because of it. It can ask you what it needs to know | To Build, or to Investigate when the bug can't be reproduced |
+| Reproduce | Makes the bug happen and leaves a test that fails because of it. It can ask you what it needs to know | To the build stages, or to Investigate when the bug can't be reproduced |
 | Investigate | Answers each question in the ticket, with how sure it is and the places in the code. It tries things out as needed | You approve the report, or send it back with a question |
-| Build | Starts with the `implement` skill, and can use `tdd`. Then Kiln runs the repository's checks | To Review once the checks pass |
-| Review | Starts with `smart-review`, which looks at the change from six sides. Its whole report is kept beside the list of findings | Back to Build for P0 and P1 findings, at most 3 times |
-| Proof | Starts with `show-evidence`, runs the software and hands over what shows that each criterion is met | Back to Build when one isn't met, at most 2 times |
+| Build backend | Builds all that nobody sees on a screen. Starts with the `implement` skill, and can use `tdd` and `codebase-design`. Then Kiln runs the repository's checks | To Build frontend when something there is left to do, or else to Review |
+| Build frontend | Builds what people see. Starts with the `frontend-design` skill, can use `tdd`, and looks at its own work in a browser. Then Kiln runs the checks | To Review once the checks pass |
+| Review | Starts with `smart-review`, which looks at the change from six sides. Its whole report is kept beside the list of findings | Back to the build stage that a P0 or P1 finding is about, at most 3 times each |
+| Proof | Starts with `show-evidence`, runs the software and hands over what shows that each criterion is met | Back to the build stage where the cause is, at most 2 times each |
 | Pull request | An agent writes the description, with what is still open | You approve it, send it back or reject it |
 
 Then Kiln opens the pull request and [follows it until it is merged](README.md#until-it-is-merged). When GitHub's checks fail
-there, it goes through [a round](#rounds-on-the-pull-request) of two stages: Fix, by the builder, and a review of the fix.
+there, it goes through [a round](#rounds-on-the-pull-request) of two stages: Fix, by the builder, and a review of the fix. Fix is one stage for
+both sides, because one stage has to answer all comments. It can use `frontend-design` too.
 
 Proof is left out when the review says that nobody who uses the software could notice the change. Its reason is kept, and is in
 the description that you approve.
@@ -52,11 +54,33 @@ The approval of a change has [its own review page](#reviewing-finished-work), wi
 To use it, copy the folder and change `repositories` in its `factory.yaml` to
 [what your repository needs](#what-each-repository-needs). Two things to know:
 
-- `implement` and `tdd` are from [mattpocock/skills](https://github.com/mattpocock/skills), and `smart-review` and
-  `show-evidence` from [lchase/kiln](https://github.com/lchase/kiln). `imports/` has the commit of each.
+- `implement`, `tdd` and `codebase-design` are from [mattpocock/skills](https://github.com/mattpocock/skills), `frontend-design` is from
+  [anthropics/skills](https://github.com/anthropics/skills), and `smart-review` and `show-evidence` are from
+  [lchase/kiln](https://github.com/lchase/kiln). `imports/` has the commit of each.
 - Screenshots need a browser in the image that agents start from. [Languages and tools](README.md#languages-and-tools) has the
   command. Agents get `playwright-core` from npm to drive it, so `registry.npmjs.org` has to be under `allow`, also when your
   project doesn't use npm. Without a browser, Proof marks those criteria as not evidenced, and the work goes on to you.
+
+### Frontend and backend
+
+The two build stages have their own skills, prompt and worker, so each can also have its own model.
+
+- **Where it begins** is for [the delivery lead to decide](#when-the-foreman-decides), from the ticket, or from your note when you sent the
+  work back. That is one short run of an agent. When it can't tell, the work begins at the backend.
+- **A ticket with both parts** begins at the backend. That stage says in `change.frontend_left` that something is left for the frontend,
+  and a rule then takes it there. The review looks at both together.
+- **Work that is sent back** goes to the stage that `verdict` of the review or the proof names. When both have something to fix, it is the
+  backend, which hands the rest on in the same way.
+- **After the main branch moved**, the backend stage makes everything fit again, because no stage can finish while a conflict is left.
+- **A bug that needs both** is fixed whole in the backend stage. Its test has to pass before the work can go on.
+
+To use other skills, import them and name them in the stage. `skill` is the one that an agent always starts with. Those under `skills`
+are there when it wants them. Choose skills that can work alone: a stage can stop to ask you something, but can't show you a page to pick from, and it reaches only the websites under
+`allow`. [Impeccable](https://github.com/pbakaus/impeccable), for example, downloads a program from GitHub and has you pick a design in a browser,
+so it needs more setup than `frontend-design`, which is only text.
+
+For a project without screens, take out `build_frontend` with the routes that lead there, and use `start: { to: build_backend }`. Then also take
+`frontend` out of `verdict` in `schemas/review.json` and `schemas/proof.json`, and out of the prompts.
 
 ## What is in the folder
 
