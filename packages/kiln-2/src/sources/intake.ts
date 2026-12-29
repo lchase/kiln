@@ -2,7 +2,7 @@ import type { Automation } from '../factory/types.js'
 import { postedIn } from '../posted-review.js'
 import type { TaskRunner } from '../run/runner.js'
 import type { SkippedItem, SourceStatus, TaskStore } from '../store.js'
-import { isFinal, kindKey, type AddedFile, type Task } from '../task.js'
+import { isFinal, kindKey, lastCommit, sinceAsked, type AddedFile, type Task } from '../task.js'
 import { planOf } from '../run/plans.js'
 import { takeInPlans } from './plan-intake.js'
 import { StatusUpdates } from './status-updates.js'
@@ -14,6 +14,7 @@ const DAY_MS = 24 * 60 * 60 * 1000
 const LOOK_AGAIN_MS = 5 * 60_000
 /** Following a longer trail than this isn't worth the requests. */
 const MOST_BLOCKERS = 50
+const NEW_COMMITS = 'It has new commits, so Kiln starts again with those'
 
 export interface SourceSetup {
   source: Source
@@ -252,7 +253,7 @@ export class Intake {
     const problems = [...(mistake ? [mistake] : []), ...listProblems, ...plans.problems, ...(await this.#lookForChanges(watched, items)), ...(await this.#lookAtWaiting(watched))]
     const planned = new Set(store.plans().flatMap(({ tickets, next }) => [...tickets, ...(next?.tickets ?? [])]).map(({ key }) => key.toLowerCase()))
     const fresh = signal.aborted ? [] : ready.filter(({ key, isPlan }) => !store.byKey(keyOf(source, key)) && !planned.has(keyOf(source, key).toLowerCase()) && !(isPlan && source.readPlan))
-    const again = signal.aborted ? [] : await this.#askedAgain(source, ready, problems)
+    const again = signal.aborted ? [] : await this.#askedAgain(source, ready, problems, isPaused)
     for (const key of skipped.keys()) if (![...fresh, ...again].some((item) => item.key === key)) skipped.delete(key)
 
     let held = 0
@@ -303,17 +304,28 @@ export class Intake {
     return { problems, held, skipped: [...plans.skipped, ...[...skipped.values()].map(({ at: _, ...item }) => item)] }
   }
 
-  /** The items whose task has ended, and that somebody asked for since. */
-  async #askedAgain(source: Source, items: ReadyItem[], problems: string[]): Promise<(ReadyItem & { id: number })[]> {
-    const { store } = this.#opts
+  /** The items whose task has to start again. One that is still at work on what is gone ends first, but not while its kind is paused. */
+  async #askedAgain(source: Source, items: ReadyItem[], problems: string[], isPaused: boolean): Promise<(ReadyItem & { id: number })[]> {
+    const { runner, store } = this.#opts
     const again: (ReadyItem & { id: number })[] = []
     if (!source.isAskedAgain) return again
     for (const item of items) {
       const task = store.byKey(keyOf(source, item.key))
-      if (!task || !isFinal(task.state)) continue
-      const ended = store.history(task.id).findLast(({ type }) => type === 'state')
+      if (!task || (!isFinal(task.state) && (!source.replaces || isPaused))) continue
+      const history = store.history(task.id)
+      const at = history.findLast(({ type }) => type === 'state')?.at
+      const known = { ...item, id: task.id }
       try {
-        if (ended && (await source.isAskedAgain(item.key, ended.at, this.#closed.signal))) again.push({ ...item, id: task.id })
+        if (source.replaces && task.state === 'cancelled') {
+          // Kiln gives a reason when it ends one, and you don't. Yours stay ended.
+          if (task.reason !== undefined) again.push(known)
+          continue
+        }
+        const commit = lastCommit(sinceAsked(history), {})
+        if (!at || !(await source.isAskedAgain(item.key, { at, commit }, this.#closed.signal))) continue
+        if (this.#closed.signal.aborted) break
+        await runner.cancel(task.id, NEW_COMMITS)
+        if (isFinal(store.get(task.id)!.state)) again.push(known)
       } catch (err) {
         if (err instanceof SourceDownError) throw err
         problems.push(`${item.key}: ${messageOf(err)}`)

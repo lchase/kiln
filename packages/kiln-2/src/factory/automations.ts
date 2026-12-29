@@ -15,17 +15,20 @@ type Filter = string[] | { in: string[] }
 interface RawAutomation {
   enabled?: boolean
   stage?: string
-  triggers?: { provider: string; event: string; filter?: Record<string, unknown> & { repos?: Filter; labels?: Filter; reviewer_teams?: Filter } }[]
+  triggers?: { provider: string; event: string; filter?: Record<string, unknown> & { repos?: Filter; labels?: Filter; reviewer_teams?: Filter; authors?: Filter } }[]
   'x-kiln'?: { newTasksPerDay?: number }
 }
 
-const EVENTS: readonly string[] = ['issue_labeled', 'pull_request_review_requested'] satisfies Automation['event'][]
+const EVENTS: readonly string[] = ['issue_labeled', 'pull_request_review_requested', 'pull_request_opened'] satisfies Automation['event'][]
+
+/** The filter that says which ones. */
+const NAMES = { issue_labeled: 'labels', pull_request_review_requested: 'reviewer_teams', pull_request_opened: 'authors' } as const
 
 const valuesOf = (filter: Filter | undefined) => (Array.isArray(filter) || filter === undefined ? filter : filter.in)
 const isSame = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 
 /** Reads `automations/<name>/automation.md`: one for each kind of work that Kiln finds by itself. */
-export function readAutomations(files: FactoryFiles, repositories: Pick<Repository, 'owner' | 'name'>[], workflow: Group | undefined, problems: Problem[], notYet: Problem[]): Automation[] {
+export function readAutomations(files: FactoryFiles, repositories: Pick<Repository, 'owner' | 'name' | 'checks'>[], workflow: Group | undefined, problems: Problem[], notYet: Problem[]): Automation[] {
   const automations: Automation[] = []
   const known = repositories.map(({ owner, name }) => `${owner}/${name}`)
   for (const { name, isDir } of files.list('automations')) {
@@ -64,29 +67,41 @@ export function readAutomations(files: FactoryFiles, repositories: Pick<Reposito
     if (!trigger) continue
     const at = ['triggers', 0]
     if (trigger.provider !== 'github' || !EVENTS.includes(trigger.event)) {
-      notYet.push(source.problem([...at, 'event'], 'Kiln can only use "issue_labeled" and "pull_request_review_requested" from "github" yet'))
+      notYet.push(source.problem([...at, 'event'], 'Kiln can only use "issue_labeled", "pull_request_review_requested" and "pull_request_opened" from "github" yet'))
       continue
     }
     const event = trigger.event as Automation['event']
     const isReview = event === 'pull_request_review_requested'
-    const { repos, [isReview ? 'reviewer_teams' : 'labels']: names, ...others } = trigger.filter ?? {}
+    const isUpdate = event === 'pull_request_opened'
+    const { repos, [NAMES[event]]: names, ...others } = trigger.filter ?? {}
     for (const [key, value] of Object.entries(others)) {
-      // This is how Kiln treats everything that it finds.
+      if (key === 'skip_bots' && isUpdate) {
+        if (value === 'all') problems.push(source.problem([...at, 'filter', key], 'would leave out the bots that "authors" names. Use "none"'))
+        continue
+      }
+      // This is how Kiln treats everything else that it finds.
       if (key === 'skip_bots' && value === 'all') continue
       notYet.push(source.problem([...at, 'filter', key], "Kiln can't use this filter yet"))
     }
     const wanted = valuesOf(names as Filter | undefined) ?? []
-    if (!isReview && wanted.length === 0) problems.push(source.problem([...at, 'filter'], 'needs "labels", or every issue would become a task'))
+    if (event === 'issue_labeled' && wanted.length === 0) problems.push(source.problem([...at, 'filter'], 'needs "labels", or every issue would become a task'))
+    if (isUpdate && wanted.length === 0) problems.push(source.problem([...at, 'filter'], 'needs "authors", the bots that update your dependencies, such as "dependabot[bot]"'))
+    if (isUpdate && stage !== undefined) notYet.push(source.problem(['stage'], 'Kiln only runs the checks on a dependency update yet, so no stage can follow'))
     for (const repo of valuesOf(repos) ?? []) {
       if (!known.some((other) => isSame(other, repo))) problems.push(source.problem([...at, 'filter', 'repos'], `${repo} isn't in factory.yaml`))
     }
     const inRepos = valuesOf(repos)
     const automation: Automation = {
-      name, enabled, event, stage, labels: isReview ? [] : wanted, teams: isReview && wanted.length > 0 ? wanted : undefined, newTasksPerDay, prompt: parts.body,
+      name, enabled, event, stage, labels: event === 'issue_labeled' ? wanted : [], teams: isReview && wanted.length > 0 ? wanted : undefined, authors: isUpdate ? wanted : undefined, newTasksPerDay, prompt: parts.body,
       repositories: inRepos?.length ? known.filter((repo) => inRepos.some((other) => isSame(other, repo))) : undefined,
     }
+    if (isUpdate && enabled) {
+      const looksIn = automation.repositories ?? known
+      const unchecked = known.filter((repo, index) => looksIn.includes(repo) && !repositories[index]!.checks?.length)
+      if (unchecked.length > 0) problems.push(source.problem([...at], `${unchecked.join(' and ')} ${unchecked.length === 1 ? 'has' : 'have'} no x-kiln.checks in factory.yaml, so there is nothing to test an update with. Add them, or name the other repositories under filter.repos`))
+    }
     const first = automations.find((other) => enabled && other.enabled && takesAllOf(other, automation))
-    if (first) problems.push(source.problem([...at, 'filter'], isReview ? `would never get a pull request, because "${first.name}" looks for the same and comes first` : `would never get an issue, because "${first.name}" has the same labels and comes first`))
+    if (first) problems.push(source.problem([...at, 'filter'], event !== 'issue_labeled' ? `would never get a pull request, because "${first.name}" looks for the same and comes first` : `would never get an issue, because "${first.name}" has the same labels and comes first`))
     if (stage !== undefined && workflow) {
       const mistake = whyNotFrom(workflow, stage)
       if (mistake) problems.push(source.problem(['stage'], mistake))
@@ -101,7 +116,9 @@ export function enterBy(factory: Factory, name: string | undefined): Factory {
   if (name === undefined) return factory
   const automation = factory.automations.find((other) => other.name === name)
   if (!automation) throw new Error(`the factory has no automation "${name}" any more`)
-  const { stage } = automation
+  const { event, stage } = automation
+  // Running the checks is all that Kiln does for one, and needs no agent.
+  if (event === 'pull_request_opened') return { ...factory, workflow: factory.workflow && { ...factory.workflow, stages: [], start: [{ to: 'end', otherwise: false }] } }
   return stage !== undefined && factory.workflow ? { ...factory, workflow: startingAt(factory.workflow, stage) } : factory
 }
 
@@ -110,7 +127,7 @@ const startingAt = (workflow: Group, stage: string): Group => ({ ...workflow, st
 /** Whether nothing that the later one asks for is left to it. */
 function takesAllOf(first: Automation, later: Automation): boolean {
   const has = (names: string[] = [], wanted: string[] = []) => wanted.every((name) => names.some((other) => isSame(other, name)))
-  return first.event === later.event && has(first.labels, later.labels) && has(first.teams, later.teams) && (first.repositories === undefined || (later.repositories?.every((repo) => first.repositories!.includes(repo)) ?? false))
+  return first.event === later.event && has(first.labels, later.labels) && has(first.teams, later.teams) && has(first.authors, later.authors) && (first.repositories === undefined || (later.repositories?.every((repo) => first.repositories!.includes(repo)) ?? false))
 }
 
 /** Why the blueprint can't start at this stage. */

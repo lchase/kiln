@@ -32,14 +32,17 @@ export interface Automation {
   name: string
   /** When false, nothing new starts. What started goes on. */
   enabled: boolean
-  /** What it looks for, in the spec's words: open issues with a label, or pull requests that ask for your review. */
-  event: 'issue_labeled' | 'pull_request_review_requested'
+  /** What it looks for, in the spec's words: open issues with a label, pull requests that ask for your review, or those that
+   * a bot opened to update a dependency. */
+  event: 'issue_labeled' | 'pull_request_review_requested' | 'pull_request_opened'
   /** The stage at the top of the blueprint where its tasks begin. Without it, where all others do. */
   stage?: string
   /** An open issue with any of these is ready. */
   labels: string[]
   /** For review requests: the teams whose requests count too, besides those that name you. */
   teams?: string[]
+  /** For dependency updates: the bots that open them. */
+  authors?: string[]
   /** By `owner/name`. Without it, every one in the factory. */
   repositories?: string[]
   /** The most tasks it may add in any 24 hours. */

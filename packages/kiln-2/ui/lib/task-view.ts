@@ -208,8 +208,9 @@ export function durationLabel(ms: number): string {
 export const waitLabel = (ms: number) => (ms < 60_000 ? 'under a minute' : durationLabel(ms).replace(/ \d+s$/, ''))
 
 /** What Kiln checks at the moment, such as `Check 2 of 3`. The command and its time come after it. */
-export function currentCheckLabel({ place, onOldCode }: CurrentCheck): string {
+export function currentCheckLabel({ place, onOldCode, update }: CurrentCheck): string {
   const what = place ? `Check ${place.number} of ${place.of}` : 'Setup for the checks'
+  if (update) return `${what} ${update} the update`
   return onOldCode ? `${what} on the old code` : what
 }
 
@@ -756,7 +757,13 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
     case 'pull_request.fetched':
       return { who: 'Kiln', text: `Got the code of the pull request, at commit ${entry.commit.slice(0, 7)}.` }
     case 'review.asked':
+      if (entry.isUpdate) return { who: 'Kiln', text: 'The update changed or is open again, so Kiln tests it again.' }
       return entry.byHand ? { who: 'You', text: 'Asked for another review, by the link.' } : { who: 'GitHub', text: 'Your review was asked for again.' }
+    case 'update.testing':
+      return { who: 'Kiln', text: `Runs the repository's checks on the update, at commit ${entry.commit.slice(0, 7)}.${entry.hasConflicts ? ' It conflicts with the branch that it goes into.' : ''}` }
+    case 'update.tested':
+      // The end of the task says what came of it.
+      return undefined
     case 'review.read': {
       const { comments, isRewritten } = entry.earlier
       if (comments.length === 0 && !isRewritten) return undefined
@@ -842,7 +849,7 @@ export const roundsLabel = (rounds: number) => (rounds === 1 ? '1 more round' : 
 export const kindLabel = ({ automation, title }: SourceStatus) => (automation ? nameLabel(automation.name) : title)
 
 /** Work that no automation found, by where it came from. */
-const SOURCES: Record<string, string> = { manual: 'Added by you', markdown: 'Markdown files', github: 'GitHub issues', review: 'Review requests' }
+const SOURCES: Record<string, string> = { manual: 'Added by you', markdown: 'Markdown files', github: 'GitHub issues', review: 'Review requests', update: 'Dependency updates' }
 
 export const commentsLabel = (count: number) => (count === 0 ? 'no comments on lines' : count === 1 ? '1 comment' : `${count} comments`)
 
@@ -853,8 +860,11 @@ export function pullNewsLabel({ commits, ended }: PullNews): { title: string; te
   return { title, text: 'These comments are about the code before that. Look again has Kiln read the newest code. You can also post them as they are.' }
 }
 
+/** Its items are pull requests of others, so Kiln never sends a status back. */
+export const readsPulls = (source: string) => source === 'review' || source === 'update'
+
 /** What one item of a source is called. */
-export const itemsLabel = (source: string, count: number) => `${count} ${source === 'review' ? 'pull request' : 'issue'}${count === 1 ? '' : 's'}`
+export const itemsLabel = (source: string, count: number) => `${count} ${readsPulls(source) ? 'pull request' : 'issue'}${count === 1 ? '' : 's'}`
 
 export const kindOf = ({ source, automation }: Pick<Task, 'source' | 'automation'>) => ({ key: kindKey(source, automation), label: automation ? nameLabel(automation) : (SOURCES[source] ?? nameLabel(source)) })
 

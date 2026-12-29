@@ -59,6 +59,14 @@ export interface ReadyList {
   problems: string[]
 }
 
+/** What the last task for an item was about. */
+export interface Since {
+  /** When it got into the state that it is in. */
+  at: string
+  /** The commit that it had of a pull request. */
+  commit?: string
+}
+
 /** Shows in the source how a task is going. */
 export interface StatusReport {
   /** The ones this source can show. For any other, it only takes the last one away. */
@@ -91,8 +99,10 @@ export interface Source {
   readPlan?(key: string, repositories: string[], signal: AbortSignal): Promise<SourcePlan | undefined>
   /** The ready item that this one is a part of. */
   parentOf?(key: string, signal: AbortSignal): Promise<string | undefined>
-  /** Whether somebody asked for this after `since`, although its task has ended. Missing when a source's items are done only once. */
-  isAskedAgain?(key: string, since: string, signal: AbortSignal): Promise<boolean>
+  /** Whether its task has to start again since then. Missing when a source's items are done only once. */
+  isAskedAgain?(key: string, since: Since, signal: AbortSignal): Promise<boolean>
+  /** What it asks again for makes the work that is still going on useless, so that ends first. */
+  readonly replaces?: boolean
   /** Missing when it is turned off, or the source has no way to show it. */
   readonly report?: StatusReport
 }

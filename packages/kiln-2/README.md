@@ -613,6 +613,34 @@ When the history was rewritten, for example by a rebase, nothing shows what is n
 
 Another review follows the factory as it is now. It doesn't count towards the daily limit, and a paused kind of work starts none.
 
+## Testing dependency updates
+
+Kiln can test the pull requests that a bot such as Dependabot or Renovate opens. It runs the repository's own checks with the
+update, and shows what the update itself breaks. Turn it on with an
+[automation that names the bot](FACTORY.md#testing-dependency-updates).
+
+1. Kiln merges the update with the newest code of the branch that it goes into, in its own copy. It then runs the repository's `setup` and `checks`.
+2. When something fails, Kiln runs the same without the update.
+
+| The task's page says | What it means |
+| -------------------- | ------------- |
+| Passes | It passes with the update. |
+| Broken by the update | It fails with the update, and passes without it. |
+| Fails without it too | It was broken already, so the update isn't blamed. |
+| Can't tell why it fails | It fails with the update. Without it, the repository's setup fails, so there is nothing to compare with. |
+
+- **Everything runs in the sandbox**, with only the websites that you allowed for the repository. That includes the install scripts
+  of the new version.
+- **New commits** start the checks again in the same task. When they come while the checks run, those stop first. An update that you ended
+  yourself stays ended.
+- **When the bot replaces an update** with a newer one, it closes the old pull request. That ends the old task, and the new pull request gets its own.
+- **An update that conflicts** is compared with the older code that it was made for, and the page says so.
+- **A check that sometimes fails** can be blamed on the update. The page shows what it printed both times.
+- A draft waits until it is ready.
+
+Kiln only reports. It never merges, closes or pushes to these pull requests, and writes nothing on GitHub. No agent works on them, so they go
+on while a limit of your Claude plan is reached. Testing again doesn't count towards the daily limit.
+
 ## Adding a markdown file
 
 A ticket in a markdown file, such as those Matt Pocock's `to-tickets` skill writes, becomes a task from the New task page
