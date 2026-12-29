@@ -34,6 +34,22 @@ describe('automations', () => {
     expect(describeFactory(factory)).toContain('later (turned off): issues labeled later, from the start')
   })
 
+  it('can start at set times, in a time zone of their own', () => {
+    const at = (cron: string, more = '') => `triggers:\n  - { provider: schedule, event: cron_fired, schedule: { cron: "${cron}" } }\n${more}`
+    const factory = factoryWith({ bugs: text(at('0 7 * * 1', 'x-kiln: { timeZone: America/Denver }')), other: text(at('@daily')) }).load()
+    expect(factory.notYet).toEqual([])
+    expect(factory.automations.map(({ event, schedule }) => ({ event, schedule }))).toEqual([
+      { event: 'cron_fired', schedule: { cron: '0 7 * * 1', timeZone: 'America/Denver' } }, { event: 'cron_fired', schedule: { cron: '@daily', timeZone: 'UTC' } },
+    ])
+    expect(describeFactory(factory)).toContain('bugs: at set times, 0 7 * * 1 (America/Denver), from the start')
+
+    expect(problemsOf(at('0 25 * * *'))).toEqual([expect.stringMatching(/:3: .*"25" isn't right for the hour/)])
+    expect(problemsOf(at('@daily', 'x-kiln: { timeZone: Mountain }'))).toEqual([expect.stringMatching(/"Mountain" isn't a time zone/)])
+    expect(problemsOf('triggers:\n  - { provider: schedule, event: cron_fired }')).toEqual([expect.stringMatching(/needs "schedule" with "cron"/)])
+    expect(problemsOf(`${issues()}\nx-kiln: { timeZone: local }`)).toEqual([expect.stringMatching(/only works for a schedule/)])
+    expect(factoryWith({ bugs: text(at('@daily'), '') }).problems()).toEqual([expect.stringMatching(/needs a text below the settings/)])
+  })
+
   it('can name the bots whose issues count, by names that only bots can have', () => {
     const trust = (bots: string, filter = '') => `${issues('[scan]', filter)}\nx-kiln: { trustedBots: ${bots} }`
     const factory = factoryWith({ bugs: text(trust('["scanner[bot]"]')) }).load()
@@ -146,7 +162,7 @@ describe('automations', () => {
   })
 
   it.each([
-    ['a schedule', 'triggers:\n  - provider: schedule\n    event: cron_fired\n    schedule: { cron: "0 9 * * 1" }', ':4: '],
+    ['another event', 'triggers:\n  - provider: linear\n    event: cron_fired\n    schedule: { cron: "0 9 * * 1" }', ':4: '],
     ['another worker', `worker: builder\n${issues()}`, ':2: '],
     ['another filter', issues('[bug]', ', authors: [maria]'), ':5: '],
     ['a second trigger', `${issues()}\n  - provider: linear\n    event: issue_created`, ':6: '],

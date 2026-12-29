@@ -4,7 +4,7 @@ import type { NewTicketPlan, PlanLogEntry, TicketCheck, TicketPlan } from './pla
 import type { Redactor } from './redact.js'
 import { turnOf } from './open-pull-request.js'
 import { judgedIn } from './update.js'
-import { isFinal, kindKey, type HistoryEntry, type HistoryEvent, type NewTask, type PlanLimits, type Progress, type OtherIssue, type ReviewedPull, type CheckCounts, type CurrentCheck, type FollowInfo, lastCommit, type Task, type TaskEvent, type TaskState, type TaskSummary, type Usage } from './task.js'
+import { isFinal, kindKey, type HistoryEntry, type HistoryEvent, type NewTask, type PlanLimits, type Progress, type OtherIssue, type SkippedItem, type ReviewedPull, type CheckCounts, type CurrentCheck, type FollowInfo, lastCommit, type Task, type TaskEvent, type TaskState, type TaskSummary, type Usage } from './task.js'
 
 export * from './task.js'
 
@@ -130,6 +130,10 @@ const MIGRATIONS = [
   ALTER TABLE tasks ADD COLUMN others TEXT;
   ALTER TABLE tasks ADD COLUMN first_title TEXT;
   `,
+  // Up to when each schedule was looked at, by its kind of work, as JSON.
+  `
+  CREATE TABLE schedules (kind TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
+  `,
 ]
 
 /** What a task's source should be told. A task that ended without a result takes its last status back. */
@@ -142,6 +146,17 @@ const PROGRESS_NOW = `
     WHEN state = 'done' THEN 'done'
     ELSE ''
   END`
+
+/** What Kiln knows about one schedule. */
+export interface ScheduleState {
+  /** As in the factory then. With other times it begins anew. */
+  cron: string
+  timeZone: string
+  /** Every time up to here was seen to. */
+  lookedAt: string
+  /** What the last time didn't start, and why. */
+  skipped: SkippedItem[]
+}
 
 type Row = Record<string, SQLOutputValue>
 
@@ -257,11 +272,11 @@ export class TaskStore {
     return row && toTask(row)
   }
 
-  /** When a source added its tasks of one kind since then, without those that you started: tasks of plans, and pull requests
-   * that you handed over. */
+  /** When a source added its tasks of one kind since then, without those that you started: tasks of plans, pull requests
+   * that you handed over, and runs of a schedule with "Run now". */
   whenAdded(source: string, since: Date, automation?: string): string[] {
     const planned = new Set(this.plans().flatMap(({ approved, tickets }) => (approved ? tickets.map(({ key }) => key) : [])))
-    const rows = this.db.prepare("SELECT created_at, dedupe_key FROM tasks WHERE source = ? AND automation IS ? AND created_at > ? AND pull ->> '$.byHand' IS NULL ORDER BY created_at").all(source, automation ?? null, since.toISOString())
+    const rows = this.db.prepare("SELECT created_at, dedupe_key FROM tasks WHERE source = ? AND automation IS ? AND created_at > ? AND pull ->> '$.byHand' IS NULL AND dedupe_key NOT LIKE 'schedule:%:now:%' ORDER BY created_at").all(source, automation ?? null, since.toISOString())
     return rows.filter(({ dedupe_key: key }) => !planned.has(String(key))).map(({ created_at: at }) => String(at))
   }
 
@@ -430,6 +445,20 @@ export class TaskStore {
     if (isPaused) this.db.prepare('INSERT INTO paused_kinds (kind, paused_at) VALUES (?, ?) ON CONFLICT (kind) DO NOTHING').run(kind, new Date().toISOString())
     else this.db.prepare('DELETE FROM paused_kinds WHERE kind = ?').run(kind)
     this.changed()
+  }
+
+  /** What is known about each schedule, by `kindKey`. */
+  schedules(): Map<string, ScheduleState> {
+    return new Map(this.db.prepare('SELECT kind, data FROM schedules').all().map((row) => [row.kind as string, JSON.parse(row.data as string) as ScheduleState]))
+  }
+
+  /** Saves up to when it was looked at together with the tasks that were due, so neither can be there without the other. */
+  saveSchedule(kind: string, state: ScheduleState, due: NewTask[] = []): void {
+    this.transaction(() => {
+      for (const task of due) this.insert(task)
+      this.db.prepare('INSERT INTO schedules (kind, data) VALUES (?, ?) ON CONFLICT (kind) DO UPDATE SET data = excluded.data').run(kind, JSON.stringify(this.redactor.json(state)))
+    })
+    if (due.length > 0) this.changed()
   }
 
   /** Whether this task doesn't start because of that. One of a plan does, as you approved it, and can pause it on its own. */

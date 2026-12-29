@@ -32,9 +32,11 @@ export interface Automation {
   name: string
   /** When false, nothing new starts. What started goes on. */
   enabled: boolean
-  /** What it looks for, in the spec's words: open issues with a label, pull requests that ask for your review, or those that
-   * a bot opened to update a dependency. */
-  event: 'issue_labeled' | 'pull_request_review_requested' | 'pull_request_opened'
+  /** What it looks for, in the spec's words: open issues with a label, pull requests that ask for your review, those that
+   * a bot opened to update a dependency, or a set time. */
+  event: 'issue_labeled' | 'pull_request_review_requested' | 'pull_request_opened' | 'cron_fired'
+  /** For a schedule: its times, and the time zone they are in, which can be `local`. */
+  schedule?: { cron: string; timeZone: string }
   /** The stage at the top of the blueprint where its tasks begin. Without it, where all others do. */
   stage?: string
   /** An open issue with any of these is ready. */
@@ -51,7 +53,7 @@ export interface Automation {
   newTasksPerDay?: number
   /** For issues: up to this many that name the same Sonar rule, in the same repository, become one task. */
   sameRule?: number
-  /** What its agents are told about this kind of work. */
+  /** What its agents are told about this kind of work. For a schedule, all that they are told. */
   prompt: string
 }
 

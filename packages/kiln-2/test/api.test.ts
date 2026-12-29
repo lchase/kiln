@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { startServer, type RunningServer } from '../src/server.js'
 import { Intake } from '../src/sources/intake.js'
 import { FAKE_YAK, REPO, setup, until } from './run/setup.js'
@@ -368,6 +368,16 @@ describe('/api/tasks', () => {
     expect((await pause({ source: 'made-up', automation: 'gone', paused: true })).status).toBe(404)
     expect((await pause({ source: 'made-up' })).status).toBe(400)
     expect((await pause({ source: 'made-up', paused: true }, 'text/plain')).status).toBe(415)
+
+    const run = async (body: object) => {
+      const res = await fetch(`${withSource.url}/api/automations/run`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      return { status: res.status, body: await res.json() }
+    }
+    expect(await run({ automation: 'gone' })).toEqual({ status: 409, body: { error: 'There is no such schedule any more' } })
+    expect((await run({})).status).toBe(400)
+    const runNow = vi.spyOn(intake, 'runNow').mockImplementation(() => {})
+    expect(await run({ automation: 'weekly' })).toMatchObject({ status: 200, body: { sources: [{ name: 'made-up' }] } })
+    expect(runNow).toHaveBeenCalledWith('weekly')
     await withSource.close()
   })
 

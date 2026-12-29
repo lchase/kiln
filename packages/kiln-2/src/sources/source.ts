@@ -1,5 +1,8 @@
 import type { Progress, ReviewedPull } from '../task.js'
 
+/** The limit of a kind of work that names none. */
+export const NEW_TASKS_PER_DAY = 10
+
 /** One thing in a source that you marked as ready. */
 export interface ReadyItem {
   /** Names it within its source, always the same way, such as `owner/repo#12`. Kiln adds each key once. */

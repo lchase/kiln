@@ -630,7 +630,9 @@ export interface SkippedItem {
   title: string
   url?: string
   reason: string
-  /** The task that is about the same finding. */
+  /** For a schedule: the time that it missed. */
+  dueAt?: string
+  /** The task that is about the same finding, or the last run of a schedule. */
   taskId?: number
 }
 
@@ -660,9 +662,14 @@ export interface SourceStatus {
   /** How many ready ones wait because the limit is reached, or it is paused. */
   held: number
   skipped: SkippedItem[]
+  /** Set for a schedule, with when it starts next. */
+  schedule?: { next?: string }
   /** Missing when Kiln sends no status back. */
   updates?: StatusUpdatesInfo
 }
+
+/** The source of work that starts at set times. */
+export const SCHEDULE = 'schedule'
 
 /** Names one kind of work: an automation, or without one all other work from a source. */
 export const kindKey = (source: string, automation?: string) => `${source}/${automation ?? ''}`

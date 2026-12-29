@@ -160,6 +160,11 @@ export async function pauseKind(source: string, automation: string | undefined, 
   await post('automations/pause', { source, automation, paused })
   window.dispatchEvent(new Event(KINDS_CHANGED))
 }
+/** Starts a schedule now, whatever its times. */
+export async function runNow(automation: string): Promise<void> {
+  await post('automations/run', { automation })
+  window.dispatchEvent(new Event(KINDS_CHANGED))
+}
 /** The limits of your Claude plan. Nothing with an API key. */
 export const useLimits = () => usePolled<PlanLimits>('limits')
 /** Tickets that were handed over together, oldest first. */
