@@ -11,12 +11,10 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
 import { Textarea } from '@/components/ui/textarea'
 import { putAside } from '@/lib/api'
+import { VERDICT_TONES } from '@/lib/board-view'
 import { Link } from '@/lib/router'
-import type { Tone } from '@/lib/task-view'
 
-const TONES: Record<Verdict, Tone> = { safe: 'pass', fix: 'changes', hold: 'destructive' }
-
-export const VerdictBadge = ({ verdict }: { verdict: Verdict }) => <Badge variant={TONES[verdict]}>{VERDICT_LABELS[verdict]}</Badge>
+export const VerdictBadge = ({ verdict }: { verdict: Verdict }) => <Badge variant={VERDICT_TONES[verdict]}>{VERDICT_LABELS[verdict]}</Badge>
 
 /** What an agent made of a dependency update, and what you can do about it. */
 export function VerdictDetails({ details: { task, history }, verdict, onAnswered }: { details: TaskDetails; verdict: UpdateVerdict; onAnswered?: () => void }) {

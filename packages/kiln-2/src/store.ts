@@ -1,11 +1,19 @@
+import { isDeepStrictEqual } from 'node:util'
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import type { NewTicketPlan, PlanLogEntry, TicketCheck, TicketPlan } from './plan.js'
 import type { Redactor } from './redact.js'
 import { turnOf } from './open-pull-request.js'
 import { judgedIn } from './update.js'
-import { isFinal, kindKey, type HistoryEntry, type HistoryEvent, type NewTask, type PlanLimits, type Progress, type ReviewedPull, type CurrentCheck, type Task, type TaskEvent, type TaskState, type TaskSummary, type Usage } from './task.js'
+import { isFinal, kindKey, type HistoryEntry, type HistoryEvent, type NewTask, type PlanLimits, type Progress, type ReviewedPull, type CheckCounts, type CurrentCheck, type FollowInfo, lastCommit, type Task, type TaskEvent, type TaskState, type TaskSummary, type Usage } from './task.js'
 
 export * from './task.js'
+
+interface Live {
+  currentCheck?: CurrentCheck
+  pullRequest?: { commit: string; counts: CheckCounts }
+}
+
+const definedIn = (live: Live) => Object.fromEntries(Object.entries(live).filter(([, value]) => value !== undefined))
 
 export interface TaskChange {
   events?: TaskEvent[]
@@ -178,7 +186,8 @@ const isUniqueViolation = (err: unknown) => (err as { errcode?: number }).errcod
 export class TaskStore {
   private readonly db: DatabaseSync
   private readonly listeners = new Set<() => void>()
-  private readonly checking = new Map<number, CurrentCheck>()
+  /** By task. Only kept in memory, and no part of the history. Every change makes a new object. */
+  private readonly live = new Map<number, Live>()
 
   constructor(
     file: string,
@@ -323,16 +332,30 @@ export class TaskStore {
     return task
   }
 
-  /** Shows which command checks the task now, or that none does. Only kept in memory, and no part of the history. */
+  /** Shows which command checks the task now, or that none does. */
   setCurrentCheck(id: number, check: CurrentCheck | undefined): void {
-    if (check) this.checking.set(id, this.redactor.json(check))
-    else if (!this.checking.delete(id)) return
+    this.setLive(id, { currentCheck: check && this.redactor.json(check) })
+  }
+
+  /** Shows how far GitHub's checks on the task's pull request are, as of the last look. */
+  setPullRequestChecks(id: number, checks: FollowInfo['checks']): void {
+    const count = (result: 'passed' | 'failed' | undefined) => checks!.all.filter((check) => check.result === result).length
+    this.setLive(id, { pullRequest: checks && { commit: checks.commit, counts: { passed: count('passed'), failed: count('failed'), running: count(undefined) } } })
+  }
+
+  private setLive(id: number, change: Live): void {
+    const before = this.live.get(id) ?? {}
+    const after = { ...before, ...change }
+    // Most looks at GitHub find nothing new.
+    if (isDeepStrictEqual(definedIn(before), definedIn(after))) return
+    if (Object.keys(definedIn(after)).length > 0) this.live.set(id, after)
+    else this.live.delete(id)
     this.changed()
   }
 
-  /** By task. A new command is a new object. */
-  currentChecks(): ReadonlyMap<number, CurrentCheck> {
-    return this.checking
+  /** What a page shows of a task and no history has, by task. */
+  liveTasks(): ReadonlyMap<number, unknown> {
+    return this.live
   }
 
   get(id: number): Task | undefined {
@@ -364,14 +387,18 @@ export class TaskStore {
          ORDER BY EXISTS (SELECT 1 FROM history WHERE task_id = started.task_id AND visit = started.visit AND type <> 'visit.started'), position DESC LIMIT 1`,
       )
       .get(task.id)
-    const currentCheck = this.checking.get(task.id)
-    const turn = turnOf({ ...task, text }, task.pullRequest ? this.history(task.id) : [])
-    const verdict = task.pull?.isUpdate && task.state === 'waiting' ? judgedIn(this.history(task.id)) : undefined
+    const { currentCheck, pullRequest } = this.live.get(task.id) ?? {}
+    const history = task.pullRequest || task.pull?.isUpdate ? this.history(task.id) : []
+    const turn = turnOf({ ...task, text }, history)
+    // Until the next look, what is known can be about an older commit.
+    const checkCounts = turn && pullRequest?.commit === lastCommit(history, task) ? pullRequest?.counts : undefined
+    const verdict = task.pull?.isUpdate && task.state === 'waiting' ? judgedIn(history) : undefined
     return {
       ...task,
       ...(turn ? { turn } : {}),
       ...(this.isKindPaused(task) ? { isHeld: true as const } : {}),
       ...(currentCheck ? { currentCheck } : {}),
+      ...(checkCounts ? { checkCounts } : {}),
       ...(last ? { visit: last.visit as string } : {}),
       ...(verdict ? { verdict: { verdict: verdict.verdict, why: verdict.why } } : {}),
       usage: this.usageOf(task.id),

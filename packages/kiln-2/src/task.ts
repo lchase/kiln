@@ -381,6 +381,13 @@ export interface FollowInfo {
   checks?: { commit: string; all: RunningCheck[] }
 }
 
+/** How far GitHub's checks on a pull request are. Skipped ones don't count. */
+export interface CheckCounts {
+  passed: number
+  failed: number
+  running: number
+}
+
 /** Without `result`, it is still running. */
 export type RunningCheck = Pick<PullRequestCheck, 'name' | 'url'> & Partial<Pick<PullRequestCheck, 'result'>>
 
@@ -505,6 +512,8 @@ export interface TaskSummary extends Omit<Task, 'text'> {
   currentCheck?: CurrentCheck
   /** For a dependency update that waits for you to merge or close it. */
   verdict?: Pick<UpdateVerdict, 'verdict' | 'why'>
+  /** Only while its pull request is open and GitHub's checks on the newest commit are known. */
+  checkCounts?: CheckCounts
 }
 
 /** A stage of the task's workflow, whether it has run or not. */

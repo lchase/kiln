@@ -289,6 +289,10 @@ describe('/api/tasks', () => {
     const all = await tasksUntil(() => text.trimEnd().split('\n\n').length >= messages.length + 2)
     expect(all.at(-1)).toMatchObject([{ id: 1 }])
     expect(all.at(-1)[0]).not.toHaveProperty('currentCheck')
+
+    // So do GitHub's checks.
+    kiln.store.setPullRequestChecks(1, { commit: 'c', all: [{ name: 'lint' }] })
+    await tasksUntil(() => text.trimEnd().split('\n\n').length >= all.length + 1)
     await reader.cancel()
   })
 

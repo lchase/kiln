@@ -543,19 +543,19 @@ export class TaskRunner {
 
   /** Ends an update that waits with its verdict, because you have seen it. False when it doesn't. New commits bring it back. */
   putAside(id: number, by: string): boolean {
-    return this.#endJudged(id, 'You put it aside.', [{ type: 'update.put_aside', by }])
+    return this.#endJudged(id, 'Put aside', [{ type: 'update.put_aside', by }])
   }
 
   /** Ends a task because what it is about is over. */
   async end(id: number, reason: string): Promise<void> {
-    if (!this.#endJudged(id, `${reason}.`)) await this.cancel(id, reason)
+    if (!this.#endJudged(id, reason)) await this.cancel(id, reason)
   }
 
-  #endJudged(id: number, reason: string, events: TaskEvent[] = []): boolean {
+  #endJudged(id: number, outcome: string, events: TaskEvent[] = []): boolean {
     const task = this.#store.get(id)
     const judged = task?.state === 'waiting' ? judgedIn(this.#store.history(id)) : undefined
     if (!judged) return false
-    this.#store.record(id, { events, state: 'done', outcome: VERDICT_LABELS[judged.verdict], reason })
+    this.#store.record(id, { events, state: 'done', outcome, reason: `The verdict was: ${VERDICT_LABELS[judged.verdict]}.` })
     this.wake()
     return true
   }

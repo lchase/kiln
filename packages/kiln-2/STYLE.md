@@ -27,6 +27,8 @@ One color per meaning:
 
 - In the dark theme, `primary` becomes ember, the orange family that `human` already uses, in place of violet.
   Pick the value against the contrast test.
+- A bar that shows how full a limit is (`LimitBar`) is gray, `changes` from 75% and `destructive` from 90%. Its text turns
+  `destructive` with it, but stays gray at 75%.
 - A normal outcome has no color. A list of finished tasks does not show a green "Done" on every row.
 
 ## Type
@@ -56,7 +58,9 @@ Source Sans 3 for text. JetBrains Mono for code, paths, ids, costs and durations
 - A list or table sits on one soft surface, without a border. Otherwise a card is only for a thing you act on (an
   approval, a form) or a thing that floats.
 - Never a card inside a card. An empty section is one sentence, with no box.
-- Radius: `rounded-md` for everything, `rounded-full` only for counts. Status badges are rectangles.
+- On the board, each task is a card. Its status is a block inside it, with a margin all around, or it would look like a second
+  card. The block has a tint of the one color that fits (`bg-tint-human` and so on), and no tint when nothing stands out.
+- Radius: `rounded-md` for everything, `rounded-sm` for a block inside a card, `rounded-full` only for counts and thin bars. Status badges are rectangles.
 
 ## Layout
 
