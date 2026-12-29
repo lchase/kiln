@@ -355,6 +355,15 @@ describe('/api/tasks', () => {
     await intake.check()
     const withSource = await startServer({ port: 0, uiDir: kiln.home, api: { store: kiln.store, runner: kiln.runner, intake, user: 'lawrence' } })
     expect(await ask(withSource.url)).toMatchObject({ sources: [{ name: 'made-up', newTasksPerDay: 3, held: 0, problems: ['One part is broken'] }] })
+    const pause = async (body: object, type = 'application/json') => {
+      const res = await fetch(`${withSource.url}/api/automations/pause`, { method: 'POST', headers: { 'content-type': type }, body: JSON.stringify(body) })
+      return { status: res.status, body: await res.json() }
+    }
+    expect(await pause({ source: 'made-up', paused: true })).toMatchObject({ status: 200, body: { sources: [{ pausedAt: expect.any(String) }] } })
+    expect(await pause({ source: 'made-up', paused: false })).toMatchObject({ status: 200, body: { sources: [expect.not.objectContaining({ pausedAt: expect.anything() })] } })
+    expect((await pause({ source: 'made-up', automation: 'gone', paused: true })).status).toBe(404)
+    expect((await pause({ source: 'made-up' })).status).toBe(400)
+    expect((await pause({ source: 'made-up', paused: true }, 'text/plain')).status).toBe(415)
     await withSource.close()
   })
 

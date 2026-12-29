@@ -1,16 +1,18 @@
-import { useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { CheckIcon, GitPullRequestIcon, InboxIcon, ListTreeIcon, LoaderCircleIcon, PlusIcon, TicketIcon, type LucideIcon } from 'lucide-react'
 import type { TicketPlanSummary } from '../../src/plan.js'
-import { isFinal, type PlanWindow, type SourceStatus, type StageSummary, type TaskState, type TaskSummary } from '../../src/task.js'
+import { isFinal, kindKey, type PlanWindow, type SourceStatus, type StageSummary, type TaskState, type TaskSummary } from '../../src/task.js'
 import { PageHeader } from '@/components/page-header'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
+import { Field, FieldLabel } from '@/components/ui/field'
 import { Progress } from '@/components/ui/progress'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useFactory, useNow } from '@/lib/api'
-import { Link } from '@/lib/router'
-import { ACTORS, asksLabel, costLabel, groupTasks, progressLabel, issueLabel, kindLabel, limitLabel, pullRequestLabel, currentCheckLabel, stateTone, taskLabel, ticketCount, totals, visitLabel, waitLabel, whenLabel, windowLabel, workerOf } from '@/lib/task-view'
+import { Link, useQuery } from '@/lib/router'
+import { ACTORS, asksLabel, costLabel, groupTasks, progressLabel, issueLabel, kindLabel, kindOf, limitLabel, pullRequestLabel, currentCheckLabel, stateTone, taskLabel, ticketCount, totals, visitLabel, waitLabel, whenLabel, windowLabel, workerOf } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
 
 const newTask = (
@@ -21,7 +23,14 @@ const newTask = (
   </Button>
 )
 
-export function TasksPage({ tasks, sources, plans = [], windows = [] }: { tasks: TaskSummary[]; sources: SourceStatus[]; plans?: TicketPlanSummary[]; windows?: PlanWindow[] }) {
+/** No kind has a name without a slash. */
+const ALL = 'all'
+
+export function TasksPage({ tasks: all, sources, plans: allPlans = [], windows = [] }: { tasks: TaskSummary[]; sources: SourceStatus[]; plans?: TicketPlanSummary[]; windows?: PlanWindow[] }) {
+  const [wanted, setWanted] = useQuery('kind')
+  const kinds = [...new Map(all.map((task) => [kindOf(task).key, kindOf(task).label]))].sort(([, a], [, b]) => a.localeCompare(b))
+  const tasks = wanted === undefined ? all : all.filter((task) => kindOf(task).key === wanted)
+  const plans = wanted === undefined ? allPlans : allPlans.filter(({ taskIds }) => tasks.some(({ id }) => taskIds.includes(id)))
   const active = plans.filter(({ isApproved, isEnded, taskIds }) => isApproved && !isEnded && tasks.some(({ id, state }) => taskIds.includes(id) && !isFinal(state)))
   // They show with their plan. What needs you is in that group too, as it may not wait until you look there.
   const inPlans = new Set(active.flatMap(({ taskIds }) => taskIds))
@@ -37,19 +46,45 @@ export function TasksPage({ tasks, sources, plans = [], windows = [] }: { tasks:
         <PlanUse windows={windows} />
       </PageHeader>
       {plans.length > 0 && <Plans plans={plans} tasks={tasks} />}
-      {tasks.length === 0 && plans.length === 0 ? (
+      {(kinds.length > 1 || wanted !== undefined) && <KindFilter kinds={kinds} wanted={wanted} onChange={setWanted} />}
+      {wanted !== undefined && tasks.length === 0 && <p className="text-sm text-muted-foreground">There are no tasks of this kind.</p>}
+      {all.length === 0 && allPlans.length === 0 ? (
         <Empty className="border">
           <EmptyHeader>
             <EmptyTitle>No tasks yet</EmptyTitle>
-            <EmptyDescription>Add the first one, or let Kiln take them from one of your sources, and watch it go through your workflow here.</EmptyDescription>
+            <EmptyDescription>Add the first one, or let Kiln take them from your issues, and watch it go through your workflow here.</EmptyDescription>
           </EmptyHeader>
         </Empty>
       ) : (
         <>
-          {GROUP_ORDER.map((group) => groups[group].length > 0 && <TaskGroup key={group} group={group} tasks={groups[group]} stages={stages} />)}
+          {GROUP_ORDER.map((group) => groups[group].length > 0 && <TaskGroup key={group} group={group} tasks={groups[group]} stages={stages} showsKind={kinds.length > 1 && wanted === undefined} />)}
         </>
       )}
     </>
+  )
+}
+
+function KindFilter({ kinds, wanted, onChange }: { kinds: [string, string][]; wanted?: string; onChange: (kind: string | undefined) => void }) {
+  const id = useId()
+  return (
+    <Field orientation="horizontal" className="w-auto items-center">
+      <FieldLabel htmlFor={id} className="flex-none self-center">Kind of work</FieldLabel>
+      <Select value={wanted ?? ALL} onValueChange={(kind) => onChange(kind === ALL ? undefined : kind)}>
+        <SelectTrigger id={id} className="w-52">
+          <SelectValue placeholder="Another kind" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            <SelectItem value={ALL}>All</SelectItem>
+            {kinds.map(([key, label]) => (
+              <SelectItem key={key} value={key}>
+                {label}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+    </Field>
   )
 }
 
@@ -73,9 +108,17 @@ function DailyLimits({ sources }: { sources: SourceStatus[] }) {
   const now = useNow(60_000)
   return sources.filter(({ automation }) => automation?.enabled !== false).map((source) => {
     const title = kindLabel(source)
-    const { name, automation, addedToday, newTasksPerDay, nextAt } = source
+    const { name, automation, pausedAt, addedToday, newTasksPerDay, nextAt } = source
+    const key = kindKey(name, automation?.name)
+    if (pausedAt) {
+      return (
+        <Link key={key} href="/automations" className="hover:underline">
+          {title}: paused
+        </Link>
+      )
+    }
     return (
-      <Link key={`${name}/${automation?.name ?? ''}`} href="/sources" title={limitLabel(source, now)} className={cn('inline-flex flex-wrap items-center gap-x-2 gap-y-1 hover:underline', nextAt && 'text-changes')}>
+      <Link key={key} href="/automations" title={limitLabel(source, now)} className={cn('inline-flex flex-wrap items-center gap-x-2 gap-y-1 hover:underline', nextAt && 'text-changes')}>
         <span className="tabular-nums">
           {addedToday} of {newTasksPerDay} new from {title} in 24h
         </span>
@@ -163,7 +206,7 @@ const GROUPS: Record<Group, { title: string; icon: LucideIcon; quiet: TaskState;
     icon: CheckIcon,
     quiet: 'done',
     columns: [
-      { head: 'Pull request', className: 'w-[22%]', cell: (task) => task.pullRequest && <PullRequestLink url={task.pullRequest} /> },
+      { head: 'Result', className: 'w-[22%]', cell: (task) => (task.pullRequest ? <PullRequestLink url={task.pullRequest} /> : (task.outcome ?? (task.state === 'done' ? 'No pull request' : undefined))) },
       { head: 'Added', className: 'w-24', cell: (task, { now }) => <Added task={task} now={now} /> },
       { head: 'Cost', className: 'w-24', isNumber: true, cell: (task) => (task.usage.tokens > 0 ? costLabel(task.usage) : undefined) },
     ],
@@ -228,7 +271,7 @@ function PlanTasks({ tasks, now }: { tasks: TaskSummary[]; now: Date }) {
 }
 
 /** A table, or on a phone a list, on one soft surface. Finished tasks show the newest first, and more on request. */
-function TaskGroup({ group, tasks, stages }: { group: Group; tasks: TaskSummary[]; stages: StageSummary[] }) {
+function TaskGroup({ group, tasks, stages, showsKind }: { group: Group; tasks: TaskSummary[]; stages: StageSummary[]; showsKind: boolean }) {
   const { title, icon: Icon, quiet, columns } = GROUPS[group]
   // Only to turn "14:05" into "Yesterday" at midnight, and to count the minutes.
   const now = useNow(60_000)
@@ -244,7 +287,7 @@ function TaskGroup({ group, tasks, stages }: { group: Group; tasks: TaskSummary[
       <ul className="flex flex-col divide-y rounded-md bg-muted/50 md:hidden">
         {shown.map((task) => (
           <li key={task.id} className="flex flex-col gap-2 p-4 text-sm">
-            <TaskName task={task} quiet={quiet} />
+            <TaskName task={task} quiet={quiet} showsKind={showsKind} />
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
               {columns.map(({ head, cell }) => {
                 const value = cell(task, context)
@@ -276,7 +319,7 @@ function TaskGroup({ group, tasks, stages }: { group: Group; tasks: TaskSummary[
             {shown.map((task) => (
               <TableRow key={task.id}>
                 <TableCell className="whitespace-normal">
-                  <TaskName task={task} quiet={quiet} />
+                  <TaskName task={task} quiet={quiet} showsKind={showsKind} />
                 </TableCell>
                 {columns.map(({ head, isNumber, cell }) => (
                   <TableCell key={head} className={isNumber ? 'text-right font-mono whitespace-nowrap tabular-nums' : 'whitespace-normal'}>
@@ -297,8 +340,8 @@ function TaskGroup({ group, tasks, stages }: { group: Group; tasks: TaskSummary[
   )
 }
 
-/** The title, and under it the repository, the issue and a state that the group's heading doesn't already say. */
-function TaskName({ task, quiet }: { task: TaskSummary; quiet: TaskState }) {
+/** The title, and under it the repository, the kind of work, the issue and a state that the group's heading doesn't already say. */
+function TaskName({ task, quiet, showsKind }: { task: TaskSummary; quiet: TaskState; showsKind: boolean }) {
   const issue = issueLabel(task)
   return (
     <div className="flex min-w-0 flex-col gap-1">
@@ -308,6 +351,7 @@ function TaskName({ task, quiet }: { task: TaskSummary; quiet: TaskState }) {
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
         {task.state !== quiet && <Badge variant={stateTone(task.state)}>{taskLabel(task)}</Badge>}
         <span className="wrap-anywhere">{task.repo}</span>
+        {showsKind && <span className="wrap-anywhere">{kindOf(task).label}</span>}
         {issue &&
           (task.url ? (
             <a href={task.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 wrap-anywhere hover:underline">
@@ -348,6 +392,7 @@ function stageOf(task: TaskSummary, now: Date): ReactNode | undefined {
       </span>
     )
   }
+  if (task.isHeld) return 'You paused this kind of work'
   if (task.state === 'blocked') return task.reason && <span className="line-clamp-2 wrap-anywhere">{task.reason}</span>
   if (task.state !== 'running' || !task.visit) return undefined
   const { currentCheck } = task

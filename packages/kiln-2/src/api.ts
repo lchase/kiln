@@ -11,7 +11,7 @@ import { checkOrder } from './sources/order.js'
 import { readFolder } from './sources/read-folder.js'
 import { addIssueFile, blockersInFile, namesBlockers } from './sources/markdown.js'
 import type { Intake } from './sources/intake.js'
-import { MAX_ADDED_ROUNDS, type Answer, type CurrentCheck, type TaskDetails, type TaskStore } from './store.js'
+import { kindKey, MAX_ADDED_ROUNDS, type Answer, type CurrentCheck, type TaskDetails, type TaskStore } from './store.js'
 
 const MAX_BODY_BYTES = 1024 * 1024
 /** For a whole folder of tickets. */
@@ -129,6 +129,12 @@ const ACCEPT: JSONSchemaType<AcceptBody> = {
 }
 const isAccept = new Ajv2020().compile(ACCEPT)
 
+interface PauseBody {
+  source: string
+  automation?: string
+  paused: boolean
+}
+
 interface RetryBody {
   position: number
   note?: string
@@ -171,6 +177,18 @@ const RETRY: JSONSchemaType<RetryBody> = {
 }
 const isRetry = new Ajv2020().compile(RETRY)
 
+const PAUSE: JSONSchemaType<PauseBody> = {
+  type: 'object',
+  required: ['source', 'paused'],
+  additionalProperties: false,
+  properties: {
+    source: { type: 'string' },
+    automation: { type: 'string', nullable: true },
+    paused: { type: 'boolean' },
+  },
+}
+const isPause = new Ajv2020().compile(PAUSE)
+
 export interface ApiAnswer {
   status: number
   body: unknown
@@ -196,6 +214,16 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
   const [, , collection, idText, action, ...rest] = pathname.split('/')
   if (collection === 'factory' && idText === undefined && req.method === 'GET') return readFactory(runner)
   if (collection === 'sources' && idText === undefined && req.method === 'GET') return { status: 200, body: { sources: intake?.status() ?? [] } }
+  if (collection === 'automations' && idText === 'pause' && action === undefined && req.method === 'POST') {
+    if (!isJson(req)) return error(415, 'Send JSON')
+    const body = await readJson(req)
+    if (!isPause(body)) return error(400, 'A pause needs "source" and "paused", and maybe "automation"')
+    const { source, automation, paused } = body
+    if (!intake?.status().some((kind) => kind.name === source && kind.automation?.name === automation)) return error(404, 'There is no such kind of work any more')
+    store.pauseKind(kindKey(source, automation), paused)
+    runner?.wake()
+    return { status: 200, body: { sources: intake.status() } }
+  }
   if (collection === 'setup' && idText === undefined && req.method === 'GET') return { status: 200, body: { problems: runner?.setupProblems ?? [] } }
   if (collection === 'limits' && idText === undefined && req.method === 'GET') return { status: 200, body: runner?.planLimits() ?? { windows: [] } }
   if (collection === 'limits' && idText === 'go-on' && action === undefined && req.method === 'POST') {

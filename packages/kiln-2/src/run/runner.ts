@@ -345,8 +345,9 @@ export class TaskRunner {
     const isPaused = this.planLimits().pause !== undefined
     // While a limit is used up or its plan is paused, only what needs no agent goes on, such as opening the pull request that you approved.
     const held = new Set(plans.filter((plan) => plan.approved && whyHeld(plan, this.#store) !== undefined).flatMap(({ tickets }) => tickets.map(({ key }) => key)))
+    const isHeld = (task: Task) => held.has(task.dedupeKey) || this.#store.isKindPaused(task)
     for (const key of plans.flatMap((plan) => waitsForAnswer(plan, this.#store))) held.add(key)
-    const queued = this.#store.inState('queued').filter((task) => (!isPaused && !held.has(task.dedupeKey)) || (task.factoryVersion !== undefined && !this.#stepsFor(task).some(({ type }) => type === 'start')))
+    const queued = this.#store.inState('queued').filter((task) => (!isPaused && !isHeld(task)) || (task.factoryVersion !== undefined && !this.#stepsFor(task).some(({ type }) => type === 'start')))
     for (const task of [...queued.filter((t) => t.factoryVersion), ...queued.filter((t) => !t.factoryVersion)]) {
       if (this.#active.size + this.#tickets.size >= this.#limit) break
       if (!this.#active.has(task.id)) this.#begin(task)
@@ -855,7 +856,7 @@ export class TaskRunner {
       case 'done': {
         if (openRound(history)) return this.#finishRound(task, history, signal)
         if (next.pullRequest === false) {
-          this.#store.record(id, { state: 'done', reason: 'It ends without a pull request, as the factory says for this kind of work.' })
+          this.#store.record(id, { state: 'done', outcome: next.outcome, reason: 'It ends without a pull request, as the factory says for this kind of work.' })
           return
         }
         const change = await this.#publish(task, workflow, history, signal)

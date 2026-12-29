@@ -256,7 +256,7 @@ function TaskTabs({ details, summary, now, isReview, about, picked, onPick }: Ta
   )
 }
 
-function Outcome({ task: { state, reason } }: { task: Pick<Task, 'state' | 'reason'> }) {
+function Outcome({ task: { state, reason, outcome } }: { task: Pick<Task, 'state' | 'reason' | 'outcome'> }) {
   // An open question has its own form, and an open pull request its own box.
   // What it waits for has a box of its own, and a limit of your Claude plan is at the top of every page.
   if (!reason || state === 'waiting' || state === 'in_review' || state === 'blocked' || state === 'queued') return null
@@ -267,7 +267,7 @@ function Outcome({ task: { state, reason } }: { task: Pick<Task, 'state' | 'reas
   }
   return (
     <Alert variant={needsHelp(state) ? 'destructive' : 'default'}>
-      <AlertTitle>{titles[state] ?? stateLabel(state)}</AlertTitle>
+      <AlertTitle>{outcome ?? titles[state] ?? stateLabel(state)}</AlertTitle>
       <AlertDescription>
         <Reason text={reason} />
       </AlertDescription>

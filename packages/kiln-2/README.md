@@ -126,7 +126,7 @@ gives the same to a script. With an API key there are no such limits, and nothin
   [order isn't clear](#when-the-order-of-a-plan-isnt-clear). The number beside it says how many there are.
 - **Tasks** lists the tasks that aren't finished, those that need you first and those in review last. For a pull
   request it says [who acts next](#who-acts-next). Below them are the
-  finished ones. It also shows what each has cost so far, and how many of the issues that Kiln may take in
+  finished ones, each with its pull request or how else it ended. With more than one kind of work, you can look at just one. It also shows what each has cost so far, and how many of the issues that Kiln may take in
   within 24 hours it has [already taken](#taking-in-github-issues), and how full the
   [limits of your Claude plan](#when-a-limit-of-your-claude-plan-is-reached) are. While Kiln runs a repository's checks, the
   task's row names the command, its place in the list and how long it has run. You add a task here.
@@ -148,7 +148,8 @@ gives the same to a script. With an API key there are no such limits, and nothin
   - *Run details*: the models and tool versions that each stage really ran with, how many agents it started itself, the
     branch, and the version of the factory.
 - **A plan's page** shows the tickets of a [folder](#adding-a-folder-of-tickets), what each waits for, and which files were left out.
-- **Sources** shows each kind of work that Kiln finds by itself, whether Kiln can read it, and which issues it left out and why.
+- **Automations** has each [kind of work that Kiln finds by itself](#taking-in-github-issues): when it last looked, how much of the daily
+  limit is used, and what it skipped and why. You can pause one there.
 
 ### Watching an agent
 
@@ -534,8 +535,8 @@ come in. Each one counts for 24 hours from when it was added, so there is no fix
 issues that Kiln took in itself count, not tasks that you add. To change the limit, edit `config.json` and restart Kiln. An
 automation has its limit in its own file, which needs no restart.
 
-The Sources page shows whether that works, how many issues wait because `newTasksPerDay` is reached, and which ones were
-skipped and why:
+The Automations page shows whether that works, how many issues wait because `newTasksPerDay` is reached, and which ones were
+skipped, why, and what you can do about it:
 
 - The author can't write to the repository. An issue tells an agent what to do, so it must come from someone who could
   change the code anyway. This also skips issues that a bot wrote.
@@ -544,6 +545,10 @@ skipped and why:
 
 Kiln looks at these again every few minutes. An issue that is blocked by another one is not skipped. It
 [waits in Kiln](#when-a-task-waits-for-another-one).
+
+**Pause** on that page stops one kind of work until you resume it, also when Kiln restarts. No new issue becomes a task, and tasks that
+haven't started wait. Those that have started go on, and so do the tickets of a plan that you approved, which has a pause of its own.
+The issues stay with their kind, so none of them goes to another one meanwhile.
 
 An issue gets one task, ever. Closing it, or taking the label off and putting it back, doesn't start another.
 

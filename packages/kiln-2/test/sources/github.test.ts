@@ -51,7 +51,7 @@ describe('GitHubIssues', () => {
 
   it("skips an issue whose author can't write to the repository", async () => {
     github.repos[REPO] = [{ number: 1, author: 'stranger' }, { number: 2, author: null }]
-    expect((await source.read(`${REPO}#1`, signal))?.skip).toBe(`stranger wrote it, and can't write to ${REPO}`)
+    expect((await source.read(`${REPO}#1`, signal))?.skip).toContain(`stranger wrote it, and can't write to ${REPO}. If you want it built`)
     expect((await source.read(`${REPO}#2`, signal))?.skip).toContain('account is gone')
   })
 

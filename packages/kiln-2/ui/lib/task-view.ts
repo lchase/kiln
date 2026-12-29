@@ -1,6 +1,6 @@
 // How tasks read on the page. No React in here, so tests can call it directly.
 import {
-  ANSWERED, checkLabel, openRound, isFinal, keyLabel, nameLabel, needsYou, isPaused, ownFailures, pullRequestChecks, TAKEN_OVER, type HistoryEntry, type MainNews, type PlanLimit, type PlanPause, type PlanWindow, type PullRequestCheck, type CurrentCheck, type SourceStatus, type StageFile, type StageSummary, type Task, type TestChanges, type TaskDetails, type TaskState, type TaskSummary,
+  ANSWERED, checkLabel, openRound, isFinal, keyLabel, kindKey, nameLabel, needsYou, isPaused, ownFailures, pullRequestChecks, TAKEN_OVER, type HistoryEntry, type MainNews, type PlanLimit, type PlanPause, type PlanWindow, type PullRequestCheck, type CurrentCheck, type SourceStatus, type StageFile, type StageSummary, type Task, type TestChanges, type TaskDetails, type TaskState, type TaskSummary,
   type Usage, type VisitActivity,
   newTestsLabel,
 } from '../../src/task.js'
@@ -24,7 +24,7 @@ const STATES: Record<TaskState, { label: string; tone: Tone }> = {
 }
 export const stateLabel = (state: TaskState) => STATES[state].label
 /** The same, but it tells a task that waits for a limit of your Claude plan from one that hasn't started. */
-export const taskLabel = (task: Pick<Task, 'state' | 'reason'>) => (isPaused(task) ? 'Paused' : stateLabel(task.state))
+export const taskLabel = (task: Pick<TaskSummary, 'state' | 'reason' | 'isHeld'>) => (isPaused(task) || task.isHeld ? 'Paused' : stateLabel(task.state))
 export const stateTone = (state: TaskState) => STATES[state].tone
 
 /** Who acts next on a pull request, as a name and as a title. */
@@ -818,10 +818,16 @@ export function pullRequestChecksLabel(checks: PullRequestCheck[]): string {
 
 export const roundsLabel = (rounds: number) => (rounds === 1 ? '1 more round' : `${rounds} more rounds`)
 
-export const heldLabel = (held: number) => (held === 1 ? '1 more is ready, and waits for its turn' : `${held} more are ready, and wait for their turn`)
-
 /** What the page calls one kind of work from a source. */
 export const kindLabel = ({ automation, title }: SourceStatus) => (automation ? nameLabel(automation.name) : title)
+
+/** Work that no automation found, by where it came from. */
+const SOURCES: Record<string, string> = { manual: 'Added by you', markdown: 'Markdown files', github: 'GitHub issues' }
+
+export const kindOf = ({ source, automation }: Pick<Task, 'source' | 'automation'>) => ({ key: kindKey(source, automation), label: automation ? nameLabel(automation) : (SOURCES[source] ?? nameLabel(source)) })
+
+/** The Tasks page with only this kind of work. */
+export const kindHref = (source: string, automation?: string) => `/?${new URLSearchParams({ kind: kindKey(source, automation) })}`
 
 /** What a source's daily limit means right now. */
 export function limitLabel({ addedToday, newTasksPerDay, held, nextAt }: SourceStatus, now: Date): string {

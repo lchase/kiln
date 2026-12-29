@@ -12,10 +12,10 @@ import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/s
 import { useLimits, useLiveTasks, usePlans, useSetup, useSources } from '@/lib/api'
 import { Link, usePath } from '@/lib/router'
 import { hasProblem } from '@/lib/task-view'
+import { AutomationsPage } from '@/pages/automations'
 import { InboxPage } from '@/pages/inbox'
 import { NewTaskPage } from '@/pages/new-task'
 import { PlanPage } from '@/pages/plan'
-import { SourcesPage } from '@/pages/sources'
 import { TaskPage } from '@/pages/task'
 import { TasksPage } from '@/pages/tasks'
 
@@ -74,7 +74,8 @@ interface PageProps {
 function Page({ path, tasks, sources, plans, windows }: PageProps) {
   if (path === '/') return tasks ? <TasksPage tasks={tasks} plans={plans} sources={sources.data?.sources ?? []} windows={windows} /> : <Loading />
   if (path === '/inbox') return tasks ? <InboxPage tasks={tasks} plans={plans} /> : <Loading />
-  if (path === '/sources') return <SourcesPage {...sources} />
+  // It was called Sources before.
+  if (path === '/automations' || path === '/sources') return <AutomationsPage {...sources} />
   if (path === '/tasks/new') return <NewTaskPage />
 
   const plan = Number(/^\/plans\/(\d+)$/.exec(path)?.[1])

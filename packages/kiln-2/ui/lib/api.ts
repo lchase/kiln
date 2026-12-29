@@ -29,6 +29,7 @@ async function changePlan<T>(id: number, action: string, body = {}): Promise<T> 
   return answer
 }
 const PLANS_CHANGED = 'kiln:plans'
+const KINDS_CHANGED = 'kiln:kinds'
 export const removePlan = (id: number) => changePlan(id, 'remove')
 export const checkPlan = (id: number) => changePlan<TicketPlanDetails>(id, 'check')
 export const waitsForNothing = (id: number, ticket: string, is: boolean) => changePlan(id, 'waits-for-nothing', { ticket, is })
@@ -147,7 +148,12 @@ export const useActivity = (id: number, visit: string) => useLoaded<VisitActivit
 export const useMainNews = (id: number) => usePolled<{ news?: MainNews }>(`tasks/${id}/main`)
 /** How following the task's pull request is going. */
 export const useFollowInfo = (id: number) => usePolled<FollowInfo>(`tasks/${id}/pull-request`)
-export const useSources = () => usePolled<{ sources: SourceStatus[] }>('sources')
+export const useSources = () => usePolled<{ sources: SourceStatus[] }>('sources', undefined, KINDS_CHANGED)
+/** Stops one kind of work from starting anything new, or has it go on. */
+export async function pauseKind(source: string, automation: string | undefined, paused: boolean): Promise<void> {
+  await post('automations/pause', { source, automation, paused })
+  window.dispatchEvent(new Event(KINDS_CHANGED))
+}
 /** The limits of your Claude plan. Nothing with an API key. */
 export const useLimits = () => usePolled<PlanLimits>('limits')
 /** Tickets that were handed over together, oldest first. */

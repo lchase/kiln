@@ -85,7 +85,7 @@ describe('an issue with sub-issues', () => {
     await intake.check()
     expect(why()).toEqual([
       "#5: It doesn't say what it waits for",
-      `#6: stranger wrote it, and can't write to ${REPO}`,
+      `#6: stranger wrote it, and can't write to ${REPO}. If you want it built, open an issue of your own with that text`,
       '#7: It has sub-issues of its own, and Kiln reads only one level',
       '#8: It says it is blocked by "#1". That is the issue of the whole plan, which is never built It says it is blocked by "#10". That was closed without being done It says it is blocked by "#11". That can\'t be found',
       '#12: It says it is blocked by "01". That names no issue. Write its number, such as #12',
@@ -186,8 +186,8 @@ describe('an issue with sub-issues', () => {
     await intake.check()
     expect(k.store.plans()).toEqual([])
     expect(intake.status()[0]?.skipped).toMatchObject([
-      { key: `${REPO}#1`, reason: `stranger wrote it, and can't write to ${REPO}` },
-      { key: `${REPO}#2`, reason: `It is part of ${REPO}#1, which is handed over as a whole` },
+      { key: `${REPO}#1`, reason: expect.stringContaining(`stranger wrote it, and can't write to ${REPO}`) },
+      { key: `${REPO}#2`, reason: expect.stringContaining(`It is part of ${REPO}#1, which is handed over as a whole`) },
     ])
     issue(1).author = 'lawrence'
     await intake.check()

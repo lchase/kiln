@@ -171,8 +171,8 @@ export class GitHubIssues implements Source {
 
   /** The text tells an agent what to do, so it must come from someone who could change the code anyway. */
   async #whyNotTrusted(repo: string, { user }: Issue, signal: AbortSignal): Promise<string | undefined> {
-    if (!user) return "Its author's GitHub account is gone, so Kiln can't tell if they may write to the repository"
-    return (await mayWrite(this.#github, repo, user.login, signal, this.#known)) ? undefined : `${user.login} wrote it, and can't write to ${repo}`
+    if (!user) return "Its author's GitHub account is gone, so Kiln can't tell if they may write to the repository. Open a new issue with the same text"
+    return (await mayWrite(this.#github, repo, user.login, signal, this.#known)) ? undefined : `${user.login} wrote it, and can't write to ${repo}. If you want it built, open an issue of your own with that text`
   }
 
   /** GitHub's own links, and the ones that are only in the text. */

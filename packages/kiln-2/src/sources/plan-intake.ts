@@ -31,7 +31,7 @@ export async function takeInPlans(source: Source, items: ReadyItem[], setting: S
     try {
       const read = await source.readPlan!(key, setting.repositories, signal)
       if (signal.aborted) break
-      const reason = read && !read.skip && !before?.approved && !read.parts.some(({ state }) => state === 'open') ? 'All its sub-issues are closed, so nothing is left to build' : read?.skip
+      const reason = read && !read.skip && !before?.approved && !read.parts.some(({ state }) => state === 'open') ? 'All its sub-issues are closed, so nothing is left to build. Close it, or add what is missing' : read?.skip
       if (read && reason) skipped.push({ key, title: read.title, url: read.url, reason })
       if (read && !reason) {
         if (before?.source?.isGone) store.notePlan(before.id, { source: { ...before.source, isGone: undefined } })
