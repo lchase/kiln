@@ -2,7 +2,8 @@ import { useState, type ReactNode } from 'react'
 import { ArrowLeftIcon } from 'lucide-react'
 import type { TicketPlanSummary } from '../../src/plan.js'
 import { allStages, sourcesFor } from '../../src/review.js'
-import { isForYou, isReadyAsked, isRoundAsked, READY_QUESTION, ROUND_QUESTION, threadsOf, turnOf } from '../../src/open-pull-request.js'
+import { isForYou, isReadyAsked, isRoundAsked, isSafeUpdate, READY_QUESTION, ROUND_QUESTION, threadsOf, turnOf } from '../../src/open-pull-request.js'
+import { judgedIn, VERDICT_LABELS } from '../../src/update.js'
 import { needsHelp, pullRequestChecks, type TaskDetails, type TaskSummary } from '../../src/task.js'
 import { AnswerForm } from '@/components/answer-form'
 import { ChecksForApproval, FailedChecks } from '@/components/checks'
@@ -20,6 +21,7 @@ import { Said } from '@/components/said'
 import { StageFiles } from '@/components/stage-files'
 import { StageOutput } from '@/components/stage-output'
 import { TicketForm } from '@/components/ticket-form'
+import { SafeUpdates, safeLabel, VerdictDetails } from '@/components/update-verdict'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -27,15 +29,19 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/u
 import { Item } from '@/components/ui/item'
 import { useChanges, useNow, useTask } from '@/lib/api'
 import { Link } from '@/lib/router'
-import { asksLabel, CAN_MERGE, openApproval, openQuestion, openTicket, outputsOf, sourceLabel, stateLabel, waitLabel, whyClosed } from '@/lib/task-view'
+import { asksLabel, CAN_MERGE, listLabel, openApproval, openQuestion, openTicket, outputsOf, sourceLabel, stateLabel, waitLabel, whyClosed } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
 
 /** The page's answer: how much needs you. It is the size of a control, not of the metadata around it. */
-export function WaitingLine({ count, plans = 0 }: { count: number; plans?: number }) {
-  if (count + plans === 0) return 'Nothing needs you'
-  const parts = [count > 0 && `${count} ${count === 1 ? 'task' : 'tasks'}`, plans > 0 && `${plans} ${plans === 1 ? 'plan' : 'plans'}`].filter((part) => part !== false)
-  return <span className="text-sm font-medium text-human">{`${parts.join(' and ')} ${count + plans === 1 ? 'needs' : 'need'} you`}</span>
+export function WaitingLine({ count, plans = 0, updates = 0 }: { count: number; plans?: number; updates?: number }) {
+  const all = count + plans + updates
+  if (all === 0) return 'Nothing needs you'
+  const some = (many: number, one: string) => (many === 0 ? [] : [`${many} ${one}${many === 1 ? '' : 's'}`])
+  return <span className="text-sm font-medium text-human">{`${listLabel([...some(count, 'task'), ...some(plans, 'plan'), ...some(updates, 'safe update')])} ${all === 1 ? 'needs' : 'need'} you`}</span>
 }
+
+/** The entry with all updates that need nothing but a merge. */
+const SAFE = 'safe updates'
 
 /** Everything that waits for you, the longest wait first, with one of them open. */
 export function InboxPage({ tasks, plans = [] }: { tasks: TaskSummary[]; plans?: TicketPlanSummary[] }) {
@@ -44,16 +50,24 @@ export function InboxPage({ tasks, plans = [] }: { tasks: TaskSummary[]; plans?:
   const [answered, setAnswered] = useState<ReadonlyMap<number, number>>(new Map())
   const waiting = tasks.filter((task) => isForYou(task) && answered.get(task.id) !== task.position)
 
+  const safe = waiting.filter(isSafeUpdate).sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
+  const others = waiting.filter((task) => !isSafeUpdate(task))
+  const asking = plans.filter(({ asks }) => asks)
+
   const items = [
-    ...waiting.map((task) => ({ key: `task ${task.id}`, since: task.updatedAt })),
-    ...plans.filter(({ asks }) => asks).map((plan) => ({ key: `plan ${plan.id}`, since: plan.updatedAt })),
+    ...safe.slice(0, 1).map(({ updatedAt }) => ({ key: SAFE, since: updatedAt })),
+    ...others.map((task) => ({ key: `task ${task.id}`, since: task.updatedAt })),
+    ...asking.map((plan) => ({ key: `plan ${plan.id}`, since: plan.updatedAt })),
   ].sort((a, b) => a.since.localeCompare(b.since))
 
   // The open one stays open when someone else answers it, so it can say so instead of turning into another question.
   const [openKey, setOpenKey] = useState<string>()
-  if (openKey === undefined && items[0]) setOpenKey(items[0].key)
+  // The last safe update is gone, and there is no page to say so.
+  const isGone = openKey === SAFE && safe.length === 0
+  if ((openKey === undefined || isGone) && openKey !== items[0]?.key) setOpenKey(items[0]?.key)
   const open = tasks.find(({ id }) => `task ${id}` === openKey)
   const openPlan = plans.find(({ id }) => `plan ${id}` === openKey)
+  const isSafeOpen = openKey === SAFE && safe.length > 0
   // On a phone there is room for the list or for the open one, not for both.
   const [isReading, setReading] = useState(false)
   const show = (next: boolean) => {
@@ -74,23 +88,24 @@ export function InboxPage({ tasks, plans = [] }: { tasks: TaskSummary[]; plans?:
   return (
     <>
       <PageHeader title="Inbox">
-        <WaitingLine count={waiting.length} plans={items.length - waiting.length} />
+        <WaitingLine count={others.length} plans={asking.length} updates={safe.length} />
       </PageHeader>
-      {!open && !openPlan && (
+      {!open && !openPlan && !isSafeOpen && (
         <Empty className="border">
           <EmptyHeader>
             <EmptyTitle>All answered</EmptyTitle>
-            <EmptyDescription>A task shows up here as soon as it has a question for you, fails, gets stuck or can be merged. So does a plan that waits for your approval, or whose order isn't clear.</EmptyDescription>
+            <EmptyDescription>A task shows up here as soon as it has a question for you, fails, gets stuck or can be merged. So does a dependency update with a verdict, and a plan that waits for your approval, or whose order isn't clear.</EmptyDescription>
           </EmptyHeader>
         </Empty>
       )}
-      {(open || openPlan) && (
+      {(open || openPlan || isSafeOpen) && (
         <div className="grid items-start gap-5 lg:grid-cols-[20rem_1fr]">
           <ul aria-label="Waiting on you" className={cn('flex min-w-0 flex-col gap-2', isReading && 'max-lg:hidden')}>
             {items.map(({ key, since }) => {
               const task = tasks.find(({ id }) => `task ${id}` === key)
               const plan = plans.find(({ id }) => `plan ${id}` === key)
               const row = { isOpen: key === openKey, wait: waitLabel(now.getTime() - Date.parse(since)), onPick: () => pick(key) }
+              if (key === SAFE) return <Row key={key} {...row} asks={VERDICT_LABELS.safe} title={safeLabel(safe.length)} from={listLabel([...new Set(safe.map(({ repo }) => repo))])} />
               if (plan) return <Row key={key} {...row} asks={plan.asks} title={plan.title} from={`${plan.repo} · Plan`} />
               return task && (
                 <Row key={key} {...row} isTrouble={needsHelp(task.state)} asks={`${needsHelp(task.state) ? `${stateLabel(task.state)}: ` : ''}${asksLabel(task) ?? ''}`} title={task.title} from={`${task.repo} · ${sourceLabel(task)}`} />
@@ -102,6 +117,7 @@ export function InboxPage({ tasks, plans = [] }: { tasks: TaskSummary[]; plans?:
               <ArrowLeftIcon aria-hidden /> All that needs you
             </Button>
             {open && <Question key={open.id} task={open} now={now} onAnswered={() => leave(open)} />}
+            {isSafeOpen && <SafeUpdates tasks={safe} />}
             {openPlan && <PlanToAnswer key={openKey} summary={openPlan} />}
           </div>
         </div>
@@ -201,6 +217,7 @@ function Question({ task, now, onAnswered }: { task: TaskSummary; now: Date; onA
 
   const approval = openApproval(data)
   const asked = openQuestion(data)
+  const verdict = data.task.state === 'waiting' ? judgedIn(data.history) : undefined
   const unready = openTicket(data)
   const isReady = isReadyAsked(data.task, data.history)
   const isRound = isRoundAsked(data.task, data.history)
@@ -208,12 +225,12 @@ function Question({ task, now, onAnswered }: { task: TaskSummary; now: Date; onA
   return (
     <Card className="min-w-0">
       <CardHeader>
-        <CardTitle className="text-base leading-snug wrap-anywhere">{(approval ?? asked)?.question ?? (isReady ? READY_QUESTION : isRound ? ROUND_QUESTION : hasReturned ? why : canMerge ? CAN_MERGE : unready ? UNREADY_TITLE : data.help ? HELP_TITLES[data.task.state] : 'This no longer needs you')}</CardTitle>
+        <CardTitle className="text-base leading-snug wrap-anywhere">{(approval ?? asked)?.question ?? (verdict ? VERDICT_LABELS[verdict.verdict] : isReady ? READY_QUESTION : isRound ? ROUND_QUESTION : hasReturned ? why : canMerge ? CAN_MERGE : unready ? UNREADY_TITLE : data.help ? HELP_TITLES[data.task.state] : 'This no longer needs you')}</CardTitle>
         <CardDescription>
           <Link href={`/tasks/${task.id}`} className="underline underline-offset-4">
             {task.title}
           </Link>
-          {(approval || asked || unready || isReady || isRound || hasReturned || canMerge || data.help) && ` · waiting for ${waitedFor(task, now)}`}
+          {(approval || asked || verdict || unready || isReady || isRound || hasReturned || canMerge || data.help) && ` · waiting for ${waitedFor(task, now)}`}
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-5">
@@ -234,6 +251,8 @@ function Question({ task, now, onAnswered }: { task: TaskSummary; now: Date; onA
           </>
         ) : asked ? (
           <ReplyForm key={asked.visit} taskId={task.id} asked={asked} canEnd onAnswered={onAnswered} />
+        ) : verdict ? (
+          <VerdictDetails details={data} verdict={verdict} onAnswered={onAnswered} />
         ) : isReady ? (
           <ReadyForm key={data.task.position} details={data} canEnd onAnswered={onAnswered} />
         ) : isRound ? (

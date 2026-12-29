@@ -95,6 +95,22 @@ blueprint:
           when: You posted it, or decided not to.
           x-kiln: { otherwise: true, pullRequest: false, outcome: Reviewed }
 
+    # Only for automations/updates, which starts here once Kiln has run the repository's checks on the update.
+    dependency_update:
+      displayName: Judge a dependency update
+      worker: reviewer
+      prompt: { file: stages/dependency-update.md }
+      x-kiln:
+        skills: []
+        maxQuestions: 0
+        artifacts: { verdict: { schema: schemas/verdict.json } }
+        # Kiln compares it with what the checks said, and shows it in your Inbox.
+        verdict: verdict
+      to:
+        - stage: end
+          when: The verdict is there.
+          x-kiln: { otherwise: true, pullRequest: false }
+
     delivery:
       worker: delivery-lead
       start: { to: build }

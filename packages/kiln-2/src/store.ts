@@ -2,6 +2,7 @@ import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import type { NewTicketPlan, PlanLogEntry, TicketCheck, TicketPlan } from './plan.js'
 import type { Redactor } from './redact.js'
 import { turnOf } from './open-pull-request.js'
+import { judgedIn } from './update.js'
 import { isFinal, kindKey, type HistoryEntry, type HistoryEvent, type NewTask, type PlanLimits, type Progress, type ReviewedPull, type CurrentCheck, type Task, type TaskEvent, type TaskState, type TaskSummary, type Usage } from './task.js'
 
 export * from './task.js'
@@ -365,12 +366,14 @@ export class TaskStore {
       .get(task.id)
     const currentCheck = this.checking.get(task.id)
     const turn = turnOf({ ...task, text }, task.pullRequest ? this.history(task.id) : [])
+    const verdict = task.pull?.isUpdate && task.state === 'waiting' ? judgedIn(this.history(task.id)) : undefined
     return {
       ...task,
       ...(turn ? { turn } : {}),
       ...(this.isKindPaused(task) ? { isHeld: true as const } : {}),
       ...(currentCheck ? { currentCheck } : {}),
       ...(last ? { visit: last.visit as string } : {}),
+      ...(verdict ? { verdict: { verdict: verdict.verdict, why: verdict.why } } : {}),
       usage: this.usageOf(task.id),
     }
   }

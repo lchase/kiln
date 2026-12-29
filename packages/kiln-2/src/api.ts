@@ -316,6 +316,11 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
     if (await runner.cancel(task.id)) return { status: 200, body: { task: store.get(task.id) } }
     return error(409, `Task ${task.id} is already ${store.get(task.id)?.state}`)
   }
+  if (action === 'put-aside' && req.method === 'POST') {
+    if (!runner) return error(409, NOT_SET_UP)
+    if (runner.putAside(task.id, user)) return { status: 200, body: { task: store.get(task.id) } }
+    return error(409, `Task ${task.id} doesn't wait with a verdict on an update`)
+  }
   if (action === 'take-over' && req.method === 'POST') {
     if (!runner) return error(409, NOT_SET_UP)
     if (await runner.takeOver(task.id, user)) return { status: 200, body: { task: store.get(task.id) } }

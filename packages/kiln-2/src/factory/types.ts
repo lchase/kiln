@@ -118,6 +118,8 @@ export interface WorkStage extends StageBase {
   checks: Check[]
   /** For a stage that checks the ticket: where its answer has the acceptance criteria, and what is missing. */
   ticket?: { criteria: Field; missing: Field }
+  /** For a stage that judges a dependency update: the output with its verdict. */
+  verdict?: string
   /** Which files it hands over besides that, in words. Without this, none. */
   files?: string
   /** The skill that starts it, as if you had typed its name. */

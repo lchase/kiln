@@ -106,7 +106,7 @@ describe('automations', () => {
       return factory
     }
 
-    it('name the bots, and go through no stage', () => {
+    it('name the bots, and go through no stage unless they name one', () => {
       const factory = withChecks(updates('authors: { in: [dependabot] }, skip_bots: none')).load()
       expect(factory.notYet).toEqual([])
       expect(factory.automations).toMatchObject([{ event: 'pull_request_opened', authors: ['dependabot'], labels: [] }])
@@ -119,7 +119,7 @@ describe('automations', () => {
       expect(withChecks(updates('authors: [x], skip_bots: all')).problems()).toEqual([expect.stringContaining('would leave out the bots')])
       expect(problemsOf(updates())).toEqual([expect.stringMatching(/:3: .*your-name\/your-repo has no x-kiln\.checks/)])
       expect(problemsOf(`enabled: false\n${updates()}`)).toEqual([])
-      expect(withChecks(`stage: build\n${updates()}`).load().notYet.map(formatProblem)).toEqual([expect.stringContaining('no stage can follow')])
+      expect(withChecks(`stage: build\n${updates()}`).problems()).toEqual([expect.stringContaining('no stage from "build" on has x-kiln.verdict')])
     })
   })
 

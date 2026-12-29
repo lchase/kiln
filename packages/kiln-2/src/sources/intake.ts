@@ -3,6 +3,7 @@ import { postedIn } from '../posted-review.js'
 import type { TaskRunner } from '../run/runner.js'
 import type { SkippedItem, SourceStatus, TaskStore } from '../store.js'
 import { isFinal, kindKey, lastCommit, sinceAsked, type AddedFile, type Task } from '../task.js'
+import { judgedIn } from '../update.js'
 import { planOf } from '../run/plans.js'
 import { takeInPlans } from './plan-intake.js'
 import { StatusUpdates } from './status-updates.js'
@@ -46,7 +47,7 @@ export interface AutomatedSource {
 
 export interface IntakeOptions {
   store: TaskStore
-  runner: Pick<TaskRunner, 'factory' | 'factoryFor' | 'automations' | 'wake' | 'waitingForTicket' | 'changeTicket' | 'waitingForOthers' | 'changeBlockers' | 'cancel'>
+  runner: Pick<TaskRunner, 'factory' | 'factoryFor' | 'automations' | 'wake' | 'waitingForTicket' | 'changeTicket' | 'waitingForOthers' | 'changeBlockers' | 'cancel' | 'end'>
   sources: SourceSetup[]
   automated?: AutomatedSource[]
   checkEveryMs?: number
@@ -182,7 +183,7 @@ export class Intake {
         const isPosted = postedIn(store.history(task.id)) !== undefined
         const reason = await automated.whyOver(isPosted && task.pull ? { ...task, pull: { ...task.pull, byHand: true } } : task, signal)
         if (signal.aborted) return
-        if (reason) await runner.cancel(task.id, reason)
+        if (reason) await runner.end(task.id, reason)
       } catch (err) {
         if (signal.aborted) return
         // The next check tries again. When the whole source is down, its kinds say so already.
@@ -319,6 +320,11 @@ export class Intake {
         if (source.replaces && task.state === 'cancelled') {
           // Kiln gives a reason when it ends one, and you don't. Yours stay ended.
           if (task.reason !== undefined) again.push(known)
+          continue
+        }
+        // Closed without a merge, and open again.
+        if (source.replaces && task.state === 'done' && judgedIn(history) && !sinceAsked(history).some(({ type }) => type === 'update.put_aside')) {
+          again.push(known)
           continue
         }
         const commit = lastCommit(sinceAsked(history), {})

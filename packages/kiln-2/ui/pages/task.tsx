@@ -25,6 +25,7 @@ import { StageOutput } from '@/components/stage-output'
 import { TakeOverButton } from '@/components/take-over-button'
 import { TicketForm } from '@/components/ticket-form'
 import { UpdateResult } from '@/components/update-result'
+import { VerdictCard } from '@/components/update-verdict'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -90,6 +91,7 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
       </PageHeader>
       <Outcome task={summary} posted={data && postedIn(data.history)?.url} />
       {summary.state === 'running' && summary.currentCheck && <CheckInProgress check={summary.currentCheck} now={now} />}
+      {data && <VerdictCard details={data} />}
       {tested && <UpdateResult test={tested} into={data.task.pull!.into} />}
       {data?.waitsFor && <WaitsForCard waitsFor={data.waitsFor} isHeldUp={data.help !== undefined} />}
       {data?.task.state === 'in_review' && <InReview task={data.task} history={data.history} now={now} />}
@@ -217,11 +219,12 @@ interface TaskTabsProps {
 }
 
 function TaskTabs({ details, summary, now, isReview, about, picked, onPick }: TaskTabsProps) {
-  const first: Tab = isReview ? 'review' : details.task.pullRequest ? 'pull-request' : details.task.pull?.isUpdate ? 'ticket' : 'stages'
+  const hasStages = !details.task.pull?.isUpdate || details.stages.length > 0
+  const first: Tab = isReview ? 'review' : details.task.pullRequest ? 'pull-request' : hasStages ? 'stages' : 'ticket'
   const [chosen, setTab] = useState(() => tabIn(location.search) ?? first)
   const hasTab: Partial<Record<Tab, boolean>> = {
-    // No agent works on an update.
-    stages: !details.task.pull?.isUpdate,
+    // Without a stage, no agent works on an update.
+    stages: hasStages,
     'pull-request': details.task.pullRequest !== undefined,
     review: details.history.some((entry) => entry.type === 'visit.finished' && entry.commit !== undefined),
   }

@@ -86,7 +86,6 @@ export function readAutomations(files: FactoryFiles, repositories: Pick<Reposito
     const wanted = valuesOf(names as Filter | undefined) ?? []
     if (event === 'issue_labeled' && wanted.length === 0) problems.push(source.problem([...at, 'filter'], 'needs "labels", or every issue would become a task'))
     if (isUpdate && wanted.length === 0) problems.push(source.problem([...at, 'filter'], 'needs "authors", the bots that update your dependencies, such as "dependabot[bot]"'))
-    if (isUpdate && stage !== undefined) notYet.push(source.problem(['stage'], 'Kiln only runs the checks on a dependency update yet, so no stage can follow'))
     for (const repo of valuesOf(repos) ?? []) {
       if (!known.some((other) => isSame(other, repo))) problems.push(source.problem([...at, 'filter', 'repos'], `${repo} isn't in factory.yaml`))
     }
@@ -103,7 +102,7 @@ export function readAutomations(files: FactoryFiles, repositories: Pick<Reposito
     const first = automations.find((other) => enabled && other.enabled && takesAllOf(other, automation))
     if (first) problems.push(source.problem([...at, 'filter'], event !== 'issue_labeled' ? `would never get a pull request, because "${first.name}" looks for the same and comes first` : `would never get an issue, because "${first.name}" has the same labels and comes first`))
     if (stage !== undefined && workflow) {
-      const mistake = whyNotFrom(workflow, stage)
+      const mistake = whyNotFrom(workflow, stage, isUpdate)
       if (mistake) problems.push(source.problem(['stage'], mistake))
     }
     automations.push(automation)
@@ -117,8 +116,8 @@ export function enterBy(factory: Factory, name: string | undefined): Factory {
   const automation = factory.automations.find((other) => other.name === name)
   if (!automation) throw new Error(`the factory has no automation "${name}" any more`)
   const { event, stage } = automation
-  // Running the checks is all that Kiln does for one, and needs no agent.
-  if (event === 'pull_request_opened') return { ...factory, workflow: factory.workflow && { ...factory.workflow, stages: [], start: [{ to: 'end', otherwise: false }] } }
+  // Without a stage, running the checks is all that Kiln does for one.
+  if (event === 'pull_request_opened' && stage === undefined) return { ...factory, workflow: factory.workflow && { ...factory.workflow, stages: [], start: [{ to: 'end', otherwise: false }] } }
   return stage !== undefined && factory.workflow ? { ...factory, workflow: startingAt(factory.workflow, stage) } : factory
 }
 
@@ -131,7 +130,7 @@ function takesAllOf(first: Automation, later: Automation): boolean {
 }
 
 /** Why the blueprint can't start at this stage. */
-function whyNotFrom(workflow: Group, name: string): string | undefined {
+function whyNotFrom(workflow: Group, name: string, needsVerdict: boolean): string | undefined {
   const { stages } = workflow
   if (!stages.some((stage) => stage.name === name)) return `"${name}" isn't a stage at the top of the blueprint. It has: ${stages.map((stage) => stage.name).join(', ')}`
   const seen = new Set<string>()
@@ -143,6 +142,7 @@ function whyNotFrom(workflow: Group, name: string): string | undefined {
   }
   if (!seen.has('end')) return 'no path from here reaches "end"'
   const work = stages.filter((stage) => seen.has(stage.name)).flatMap(workIn)
+  if (needsVerdict && !work.some(({ verdict }) => verdict !== undefined)) return `no stage from "${name}" on has x-kiln.verdict, so nothing would come of a dependency update. Leave out "stage" to only run the checks`
   const made = new Set(work.flatMap(({ artifacts }) => artifacts.map((artifact) => artifact.name)))
   for (const { name: other, checks } of work) {
     const lost = checks.find((check) => check.kind === 'every' && !made.has(check.source.output))

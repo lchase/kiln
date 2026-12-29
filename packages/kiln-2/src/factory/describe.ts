@@ -22,7 +22,7 @@ export function describeFactory(factory: Factory): string {
   for (const { name, enabled, event, stage, labels, teams, authors, repositories } of factory.automations) {
     const where = repositories ? ` in ${repositories.join(', ')}` : ''
     const what = event === 'issue_labeled' ? `issues labeled ${labels.join(' or ')}`  : event === 'pull_request_opened' ? `dependency updates by ${authors?.join(' or ')}` : `pull requests that ask for your review${teams ? `, or that of ${teams.join(' or ')}` : ''}`
-    lines.push(`  ${name}${enabled ? '' : ' (turned off)'}: ${what}${where}, ${event === 'pull_request_opened' ? 'to run the checks on them' : `from ${stage ? `the stage ${stage}` : 'the start'}`}`)
+    lines.push(`  ${name}${enabled ? '' : ' (turned off)'}: ${what}${where}, ${event === 'pull_request_opened' ? `to run the checks on them${stage ? `, then from the stage ${stage}` : ''}` : `from ${stage ? `the stage ${stage}` : 'the start'}`}`)
   }
   if (factory.notYet.length > 0) {
     lines.push('', "Kiln can't run this factory yet, because it uses:")

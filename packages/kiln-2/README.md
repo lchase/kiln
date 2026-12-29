@@ -638,8 +638,26 @@ update, and shows what the update itself breaks. Turn it on with an
 - **A check that sometimes fails** can be blamed on the update. The page shows what it printed both times.
 - A draft waits until it is ready.
 
-Kiln only reports. It never merges, closes or pushes to these pull requests, and writes nothing on GitHub. No agent works on them, so they go
-on while a limit of your Claude plan is reached. Testing again doesn't count towards the daily limit.
+Kiln only reports. It never merges, closes or pushes to these pull requests, and writes nothing on GitHub. The checks need no agent, so they
+go on while a limit of your Claude plan is reached. Testing again doesn't count towards the daily limit.
+
+### The verdict
+
+When the automation has a [`stage`](FACTORY.md#testing-dependency-updates), an agent then reads the release notes and looks at how your code uses each
+package. The task waits in your Inbox with one verdict for the whole pull request, however many packages it updates:
+
+| Verdict | What it means | What you get |
+| ------- | ------------- | ------------ |
+| Safe to merge | It can be merged as it is. | All of these together are one entry in the Inbox. |
+| Needs a fix | Your own code has to change first. | The places to change, and a prompt to copy for your own coding agent. |
+| Hold | It shouldn't be merged now, or nobody can tell. | The reason. |
+
+- **The checks have the last word.** An update that breaks a check is never called safe, whatever the agent says. The same goes for one that conflicts, and
+  for one with a failing check that can't be explained.
+- **Missing release notes** are shown as missing. Kiln refuses an answer that says what they have but not where they are. It can't tell whether an agent
+  read them correctly.
+- **You merge or close it on GitHub.** Kiln notices within about a minute, and the task leaves the Inbox.
+- **Put aside** takes it out of the Inbox without that. New commits bring it back with a new verdict.
 
 ## Adding a markdown file
 

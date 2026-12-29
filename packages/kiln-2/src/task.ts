@@ -3,7 +3,7 @@
 import type { Turn } from './open-pull-request.js'
 import type { PostSources } from './posted-review.js'
 import type { ReviewSources } from './review.js'
-import type { UpdateTest } from './update.js'
+import type { UpdateTest, UpdateVerdict } from './update.js'
 
 export type TaskState =
   | 'queued'
@@ -444,6 +444,9 @@ export type TaskEvent =
    * `tested` the two together. */
   | { type: 'update.testing'; runId: string; commit: string; main: string; tested: string; hasConflicts?: true }
   | { type: 'update.tested'; test: UpdateTest }
+  /** The stages are done. It waits for you until its pull request is merged or closed, or you put it aside. */
+  | { type: 'update.judged'; verdict: UpdateVerdict }
+  | { type: 'update.put_aside'; by: string }
   /** Kiln read what you said about the pull request before. */
   | { type: 'review.read'; earlier: EarlierReview }
   /** What GitHub says about the pull request itself. `author` is who opened it there, which is you. `conflicts`: with the main
@@ -500,6 +503,8 @@ export interface TaskSummary extends Omit<Task, 'text'> {
   turn?: Turn
   /** Only while Kiln runs the repository's checks. */
   currentCheck?: CurrentCheck
+  /** For a dependency update that waits for you to merge or close it. */
+  verdict?: Pick<UpdateVerdict, 'verdict' | 'why'>
 }
 
 /** A stage of the task's workflow, whether it has run or not. */
