@@ -60,6 +60,8 @@ export interface Task extends NewTask {
   baseCommit?: string
   /** The address of the pull request that Kiln opened for it. */
   pullRequest?: string
+  /** What it ended with, when the factory has a name for that and there is no pull request. */
+  outcome?: string
   /** Position of its latest history entry. */
   position: number
 }
@@ -403,6 +405,8 @@ export type HistoryEntry = HistoryEvent & {
 export interface TaskSummary extends Omit<Task, 'text'> {
   /** The visit that started last. */
   visit?: string
+  /** It hasn't started, and doesn't while you have its kind of work paused. */
+  isHeld?: true
   /** Everything its visits have cost so far. */
   usage: Usage
   /** Who has to act next on its open pull request. */
@@ -509,6 +513,8 @@ export interface SourceStatus {
   name: string
   /** Set when an automation of the factory looks here, and not `config.json`. */
   automation?: { name: string; enabled: boolean; stage?: string }
+  /** When you paused it. Nothing new starts until you have it go on. */
+  pausedAt?: string
   title: string
   /** What makes something ready, in words. */
   ready: string
@@ -525,12 +531,15 @@ export interface SourceStatus {
   retryAt?: string
   /** What went wrong with a part of it. */
   problems: string[]
-  /** How many ready ones wait because the limit is reached. */
+  /** How many ready ones wait because the limit is reached, or it is paused. */
   held: number
   skipped: SkippedItem[]
   /** Missing when Kiln sends no status back. */
   updates?: StatusUpdatesInfo
 }
+
+/** Names one kind of work: an automation, or without one all other work from a source. */
+export const kindKey = (source: string, automation?: string) => `${source}/${automation ?? ''}`
 
 /** `filesToChange` and `files_to_change` both read as `Files to change`. */
 export function nameLabel(name: string): string {

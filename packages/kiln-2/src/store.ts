@@ -2,7 +2,7 @@ import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import type { NewTicketPlan, PlanLogEntry, TicketCheck, TicketPlan } from './plan.js'
 import type { Redactor } from './redact.js'
 import { turnOf } from './open-pull-request.js'
-import { isFinal, type HistoryEntry, type HistoryEvent, type NewTask, type PlanLimits, type Progress, type CurrentCheck, type Task, type TaskEvent, type TaskState, type TaskSummary, type Usage } from './task.js'
+import { isFinal, kindKey, type HistoryEntry, type HistoryEvent, type NewTask, type PlanLimits, type Progress, type CurrentCheck, type Task, type TaskEvent, type TaskState, type TaskSummary, type Usage } from './task.js'
 
 export * from './task.js'
 
@@ -14,6 +14,7 @@ export interface TaskChange {
   branch?: string
   baseCommit?: string
   pullRequest?: string
+  outcome?: string
   /** What the ticket says now, in its source. */
   title?: string
   text?: string
@@ -104,6 +105,10 @@ const MIGRATIONS = [
   `
   ALTER TABLE tasks ADD COLUMN automation TEXT;
   `,
+  `
+  ALTER TABLE tasks ADD COLUMN outcome TEXT;
+  CREATE TABLE paused_kinds (kind TEXT PRIMARY KEY, paused_at TEXT NOT NULL) STRICT;
+  `,
 ]
 
 /** What a task's source should be told. A task that ended without a result takes its last status back. */
@@ -129,6 +134,7 @@ function toTask(row: Row): Task {
     text: row.text as string,
     ...(row.url !== null ? { url: row.url as string } : {}),
     workflow: row.workflow as string,
+    ...(row.outcome !== null ? { outcome: row.outcome as string } : {}),
     ...(row.automation !== null ? { automation: row.automation as string } : {}),
     blockedBy: JSON.parse(row.blocked_by as string) as string[],
     state: row.state as TaskState,
@@ -269,18 +275,18 @@ export class TaskStore {
 
   /** Records what happened to a task and its new state, all or nothing. */
   record(id: number, change: TaskChange): Task {
-    const { events = [], state, reason, factoryVersion, branch, baseCommit, pullRequest, title, text, blockedBy } = this.redactor.json(change)
+    const { events = [], state, reason, factoryVersion, branch, baseCommit, pullRequest, outcome, title, text, blockedBy } = this.redactor.json(change)
     const task = this.transaction(() => {
       const before = this.require(id)
       const at = new Date().toISOString()
       this.db
         .prepare(
           `UPDATE tasks SET factory_version = COALESCE(?, factory_version), branch = COALESCE(?, branch),
-             base_commit = COALESCE(?, base_commit), pull_request = COALESCE(?, pull_request),
+             base_commit = COALESCE(?, base_commit), pull_request = COALESCE(?, pull_request), outcome = COALESCE(?, outcome),
              title = COALESCE(?, title), text = COALESCE(?, text),
              blocked_by = COALESCE(?, blocked_by) WHERE id = ?`,
         )
-        .run(factoryVersion ?? null, branch ?? null, baseCommit ?? null, pullRequest ?? null, title ?? null, text ?? null, blockedBy ? JSON.stringify(blockedBy) : null, id)
+        .run(factoryVersion ?? null, branch ?? null, baseCommit ?? null, pullRequest ?? null, outcome ?? null, title ?? null, text ?? null, blockedBy ? JSON.stringify(blockedBy) : null, id)
       for (const event of events) this.append(id, at, event)
 
       if (state !== undefined && (state !== before.state || reason !== before.reason)) {
@@ -339,6 +345,7 @@ export class TaskStore {
     return {
       ...task,
       ...(turn ? { turn } : {}),
+      ...(this.isKindPaused(task) ? { isHeld: true as const } : {}),
       ...(currentCheck ? { currentCheck } : {}),
       ...(last ? { visit: last.visit as string } : {}),
       usage: this.usageOf(task.id),
@@ -347,6 +354,23 @@ export class TaskStore {
 
   history(id: number): HistoryEntry[] {
     return this.db.prepare('SELECT * FROM history WHERE task_id = ? ORDER BY position').all(id).map(toEntry)
+  }
+
+  /** The kinds of work that you paused, by `kindKey`, with when. */
+  pausedKinds(): Map<string, string> {
+    return new Map(this.db.prepare('SELECT kind, paused_at FROM paused_kinds').all().map((row) => [row.kind as string, row.paused_at as string]))
+  }
+
+  pauseKind(kind: string, isPaused: boolean): void {
+    if (isPaused) this.db.prepare('INSERT INTO paused_kinds (kind, paused_at) VALUES (?, ?) ON CONFLICT (kind) DO NOTHING').run(kind, new Date().toISOString())
+    else this.db.prepare('DELETE FROM paused_kinds WHERE kind = ?').run(kind)
+    this.changed()
+  }
+
+  /** Whether this task doesn't start because of that. One of a plan does, as you approved it, and can pause it on its own. */
+  isKindPaused({ state, factoryVersion, source, automation, dedupeKey }: Pick<Task, 'state' | 'factoryVersion' | 'source' | 'automation' | 'dedupeKey'>): boolean {
+    if (state !== 'queued' || factoryVersion !== undefined || !this.pausedKinds().has(kindKey(source, automation))) return false
+    return !this.plans().some(({ approved, tickets }) => approved && tickets.some(({ key }) => key === dedupeKey))
   }
 
   /** What was saved last about the limits of your Claude plan. Some of it can have been reset since. */

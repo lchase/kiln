@@ -262,7 +262,7 @@ class BlueprintReader {
     let sawJudgment = false
     return raw.map((edge, i): Route => {
       const path = [...at, i]
-      const kiln = this.#kilnKey<{ if?: string; maxVisits?: number; otherwise?: true; pullRequest?: false }>('route', edge['x-kiln'], path)
+      const kiln = this.#kilnKey<{ if?: string; maxVisits?: number; otherwise?: true; pullRequest?: false; outcome?: string }>('route', edge['x-kiln'], path)
       const otherwise = kiln?.otherwise ?? false
       if (otherwise && i < raw.length - 1) {
         this.#problem([...path, 'x-kiln', 'otherwise'], 'must be on the last route, or the ones after it are never used')
@@ -277,6 +277,9 @@ class BlueprintReader {
       if (kiln?.pullRequest !== undefined && (edge.stage !== END || !leaves)) {
         this.#problem([...path, 'x-kiln', 'pullRequest'], `only works on a route to "${END}" from a stage at the top of the blueprint`)
       }
+      if (kiln?.outcome !== undefined && kiln.pullRequest === undefined) {
+        this.#problem([...path, 'x-kiln', 'outcome'], 'only works beside "pullRequest: false"')
+      }
       return {
         to: target(edge.stage, [...path, 'stage']),
         when: edge.when,
@@ -284,6 +287,7 @@ class BlueprintReader {
         maxVisits: kiln?.maxVisits,
         otherwise,
         pullRequest: kiln?.pullRequest,
+        outcome: kiln?.outcome,
       }
     })
   }

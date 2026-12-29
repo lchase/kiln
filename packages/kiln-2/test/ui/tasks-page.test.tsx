@@ -84,6 +84,21 @@ describe('the Tasks page', () => {
     expect(markup).toMatch(/<a[^>]*href="https:\/\/github.com\/me\/app\/pull\/3"[^>]*><svg[^>]*lucide-git-pull-request[^>]*>.*?<\/svg>Pull request #3<\/a>/)
   })
 
+  it('names the kind of work once there is more than one', () => {
+    expect(page([task(1, 'done')])).not.toContain('GitHub issues')
+    const markup = page([task(1, 'done', { automation: 'small_chores' }), task(2, 'running'), task(3, 'queued', { source: 'manual', isHeld: true })])
+    expect(markup).toContain('Kind of work')
+    expect(groups(markup).get('Finished')).toContain('>Small chores<')
+    expect(groups(markup).get('Running')).toMatch(/>GitHub issues<.*>Paused<.*>Added by you<.*You paused this kind of work/s)
+  })
+
+  it('says how a task without a pull request ended', () => {
+    const finished = groups(page([task(1, 'done', { outcome: 'Review posted' }), task(2, 'done'), task(3, 'cancelled')])).get('Finished')!
+    expect(finished).toContain('Review posted')
+    // Once in the table and once in the list for phones.
+    expect(finished.match(/No pull request/g)).toHaveLength(2)
+  })
+
   it('says what a waiting task asks', () => {
     const markup = page([task(1, 'waiting', { reason: 'Approve the plan?\n\nprinted' })])
     expect(groups(markup).get('Needs you')).toContain('Approve the plan?')

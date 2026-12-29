@@ -106,6 +106,13 @@
         "pullRequest": {
           "description": "On a route from the blueprint to `end`: the task is done there, and nothing is pushed, whatever was changed.",
           "const": false
+        },
+        "outcome": {
+          "description": "Beside `pullRequest: false`: what the pages say such a task ended with, such as `Question answered`.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "\\S"
         }
       },
       "not": { "required": ["if", "otherwise"] }

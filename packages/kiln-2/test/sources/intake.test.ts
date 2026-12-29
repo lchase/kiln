@@ -238,9 +238,9 @@ describe.each([
     const [one, two] = [world.key(1), world.key(2)]
     const reasons = Object.fromEntries(statusOf(intake).skipped.map(({ key, reason }) => [key, reason]))
     expect(reasons).toEqual({
-      [one]: `These wait for each other, so none of them can start: ${one} → ${two} → ${one}`,
-      [two]: `These wait for each other, so none of them can start: ${two} → ${one} → ${two}`,
-      [world.key(3)]: `These wait for each other, so none of them can start: ${two} → ${one} → ${two}`,
+      [one]: `These wait for each other, so none of them can start: ${one} → ${two} → ${one}. Take one of the links away`,
+      [two]: `These wait for each other, so none of them can start: ${two} → ${one} → ${two}. Take one of the links away`,
+      [world.key(3)]: `These wait for each other, so none of them can start: ${two} → ${one} → ${two}. Take one of the links away`,
     })
 
     world.put(1)
@@ -349,7 +349,7 @@ describe('Intake', () => {
     const intake = intakeOf([source])
     await intake.check()
     expect(store.list()).toEqual([])
-    expect(statusOf(intake).skipped).toMatchObject([{ key: 'a', reason: "The factory doesn't list its repository, some/other" }])
+    expect(statusOf(intake).skipped).toMatchObject([{ key: 'a', reason: expect.stringContaining("The factory doesn't list its repository, some/other") }])
   })
 
   it('goes on after one item that fails', async () => {

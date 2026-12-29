@@ -69,7 +69,7 @@ export type NextStep =
   /** No route may be taken from this visit. Without `visit`, from a group's start. `atLimit` when you can allow more rounds. */
   | { type: 'stuck'; reason: string; visit?: string; atLimit: boolean }
   /** With `pullRequest: false`, nothing is to be pushed. */
-  | { type: 'done'; pullRequest?: false }
+  | { type: 'done'; pullRequest?: false; /** What it ended with instead. */ outcome?: string }
 
 /**
  * Works out what comes next, which is one step except inside a parallel group, by replaying a task's history over its workflow.
@@ -154,7 +154,7 @@ function walk(group: Group, prefix: string, round: number, history: HistoryEntry
       next = begin()
       continue
     }
-    if (to === 'end') return next.pullRequest === false ? [{ type: 'done', pullRequest: false }] : []
+    if (to === 'end') return next.pullRequest === false ? [{ type: 'done', pullRequest: false, outcome: next.outcome }] : []
     const stage = group.stages.find(({ name }) => name === to)
     if (!stage) throw new Error(`there is no stage "${to}"`)
 
@@ -381,7 +381,7 @@ function outputsOf(visit: string, history: HistoryEntry[]): Outputs {
   return outputs
 }
 
-type Choice = { to: string; when?: string; pullRequest?: false } | { stuck: string; atLimit: boolean }
+type Choice = { to: string; when?: string; pullRequest?: false; outcome?: string } | { stuck: string; atLimit: boolean }
 
 interface Use {
   count: number
@@ -422,7 +422,7 @@ function choose(routes: Route[], outputs: Outputs, taken: Taken, from: string, d
     if (use) use.failure = undefined
   }
   taken.set(route, { count: count + 1, added, free: Math.max(0, free - 1), failure })
-  return { to: route.to, when: route.when, pullRequest: route.pullRequest }
+  return { to: route.to, when: route.when, pullRequest: route.pullRequest, outcome: route.outcome }
 }
 
 function holds({ output, field, operator, value }: Rule, outputs: Outputs): boolean {

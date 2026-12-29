@@ -240,6 +240,7 @@ describe('mistakes in groups and routes', () => {
     expect(inExample("{ if: ticket.kind == 'bug' }", "{ if: ticket.kind == 'bug', pullRequest: false }")).toEqual(wrong)
     expect(inExample('{ if: review.users_notice == false }', '{ if: review.users_notice == false, pullRequest: false }')).toEqual(wrong)
     expect(inExample('{ if: fix.fixed == false }', '{ if: fix.fixed == false, pullRequest: false }')).toEqual(wrong)
+    expect(inExample('pullRequest: false, outcome', 'outcome')).toEqual([expect.stringMatching(/x-kiln\.outcome: only works beside "pullRequest: false"/)])
   })
 
   it('reads how many rounds a pull request gets', () => {

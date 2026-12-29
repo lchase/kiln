@@ -72,7 +72,7 @@ blueprint:
       to:
         - stage: end
           when: You approved it.
-          x-kiln: { otherwise: true, pullRequest: false }
+          x-kiln: { otherwise: true, pullRequest: false, outcome: Question answered }
 
     delivery:
       worker: delivery-lead

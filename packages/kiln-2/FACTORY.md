@@ -113,6 +113,7 @@ Kiln adds these keys under `x-kiln`, so the file still passes the spec's own sch
 | `maxVisits` | A route in a list  | How often the route may be taken. After that the task stops as stuck, and never takes another route |
 | `otherwise` | The last route     | Taken when no other route applies                                                                 |
 | `pullRequest` | A route to `end` | `false` ends the task there without a pull request. [See below](#more-than-one-way-through)        |
+| `outcome`   | A route to `end`   | Beside `pullRequest: false`: what the task ended with, in at most 40 characters                   |
 | `parallel`  | A group            | Runs all of its stages at the same time. See below                                                |
 | `artifacts` | A stage            | What it must produce, each with a JSON Schema file                                                |
 | `skill`     | A stage            | The skill that starts it. See below                                                               |
@@ -436,8 +437,10 @@ A way that ends without a pull request says so on its route to `end`:
 to:
   - stage: end
     when: You approved it.
-    x-kiln: { otherwise: true, pullRequest: false }
+    x-kiln: { otherwise: true, pullRequest: false, outcome: Question answered }
 ```
+
+`outcome` is what the pages then say the task ended with. Without it, they say "No pull request".
 
 Then nothing is ever pushed, also when an agent changed files on the way, and Kiln doesn't merge what is new on the main branch when
 you approve. This only works for a stage at the top of the blueprint, not inside a group or a round. The task's page shows the

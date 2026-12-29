@@ -1,6 +1,7 @@
 import type { Automation } from '../factory/types.js'
 import type { TaskRunner } from '../run/runner.js'
 import type { SkippedItem, SourceStatus, TaskStore } from '../store.js'
+import { kindKey } from '../task.js'
 import { planOf } from '../run/plans.js'
 import { takeInPlans } from './plan-intake.js'
 import { StatusUpdates } from './status-updates.js'
@@ -100,7 +101,8 @@ export class Intake {
 
   status(): SourceStatus[] {
     // What is sent back is the same for all kinds, so it is said once.
-    return this.#places.flatMap(({ kinds, updates }) => kinds.map((kind, index) => ({ ...kind.status, ...this.#today(kind), ...(index === 0 ? { updates: updates?.status() } : {}) })))
+    const paused = this.#opts.store.pausedKinds()
+    return this.#places.flatMap(({ name, kinds, updates }) => kinds.map((kind, index) => ({ ...kind.status, pausedAt: paused.get(kindKey(name, kind.automation?.name)), ...this.#today(kind), ...(index === 0 ? { updates: updates?.status() } : {}) })))
   }
 
   /** Checks every source once. */
@@ -179,8 +181,9 @@ export class Intake {
     // Only what no earlier kind has. It stays theirs when their limit is reached, too.
     const own = isOn ? items.filter(({ key }) => !taken.has(key)) : []
     for (const { key } of own) taken.add(key)
+    const isPaused = store.pausedKinds().has(kindKey(source.name, automation?.name))
     const ready = mistake ? [] : own
-    const plans = await takeInPlans(source, ready, { store, runner, repositories, signal }, automation?.name)
+    const plans = await takeInPlans(source, isPaused ? [] : ready, { store, runner, repositories, signal }, automation?.name)
     const problems = [...(mistake ? [mistake] : []), ...listProblems, ...plans.problems, ...(await this.#lookForChanges(watched, items)), ...(await this.#lookAtWaiting(watched))]
     const planned = new Set(store.plans().flatMap(({ tickets, next }) => [...tickets, ...(next?.tickets ?? [])]).map(({ key }) => key.toLowerCase()))
     const fresh = signal.aborted ? [] : ready.filter(({ key, isPlan }) => !store.byKey(keyOf(source, key)) && !planned.has(keyOf(source, key).toLowerCase()) && !(isPlan && source.readPlan))
@@ -188,6 +191,10 @@ export class Intake {
 
     let held = 0
     for (const listed of fresh) {
+      if (isPaused) {
+        if (!skipped.has(listed.key)) held += 1
+        continue
+      }
       const { key } = listed
       if (Date.now() - (skipped.get(key)?.at ?? 0) < LOOK_AGAIN_MS) continue
       if (this.#today(watched).nextAt !== undefined) {
@@ -248,18 +255,18 @@ export class Intake {
       if (kind.automation?.enabled === false) continue
       const parent = await kind.source.parentOf?.(key, this.#closed.signal)
       if (this.#closed.signal.aborted) return undefined
-      if (parent && !store.byKey(keyOf(source, parent))) return `It is part of ${parent}, which is handed over as a whole`
+      if (parent && !store.byKey(keyOf(source, parent))) return `It is part of ${parent}, which is handed over as a whole. To build it alone, take the label off that one`
     }
     const { repo, title, text, url } = item
-    if (!repositories.includes(repo)) return `The factory doesn't list its repository, ${repo}`
+    if (!repositories.includes(repo)) return `The factory doesn't list its repository, ${repo}. Add it to factory.yaml, or take the label off`
 
     const blockers = item.blockedBy.map((blocker) => ({ ...blocker, key: keyOf(source, blocker.key) }))
     const missing = blockers.find((blocker) => blocker.state === 'missing' && !store.byKey(blocker.key))
     // Most likely a mistake in the text.
-    if (missing) return `Blocked by ${missing.key.slice(source.name.length + 1)}, which can't be found`
+    if (missing) return `Blocked by ${missing.key.slice(source.name.length + 1)}, which can't be found. Correct that line in its text, or take it out`
     const loop = await this.#loopFrom(source, key, item.blockedBy)
     if (this.#closed.signal.aborted) return undefined
-    if (loop) return loop
+    if (loop) return `${loop}. Take one of the links away`
 
     const workflow = runner.factoryFor(repo, automation).name
     const { blockedBy = [], ...change } = lookAtBlockers(blockers, (other) => store.byKey(other))

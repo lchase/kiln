@@ -159,4 +159,6 @@ export interface Route {
   otherwise: boolean
   /** Only on a way out of the blueprint: the task ends there without a pull request. */
   pullRequest?: false
+  /** What such a task ended with, in a few words. */
+  outcome?: string
 }

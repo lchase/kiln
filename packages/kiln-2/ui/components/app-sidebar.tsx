@@ -1,4 +1,4 @@
-import { FlameIcon, InboxIcon, ListTodoIcon, PlugIcon, type LucideIcon } from 'lucide-react'
+import { FlameIcon, InboxIcon, ListTodoIcon, ZapIcon, type LucideIcon } from 'lucide-react'
 import { ThemePicker } from '@/components/theme-picker'
 import { Badge } from '@/components/ui/badge'
 import {
@@ -10,7 +10,7 @@ interface AppSidebarProps {
   path: string
   /** How many tasks and plans need you. */
   waiting: number
-  /** How many sources have a problem. */
+  /** How many kinds of work have a problem. */
   troubled: number
 }
 
@@ -31,7 +31,7 @@ export function AppSidebar({ path, waiting, troubled }: AppSidebarProps) {
               <SidebarMenu>
                 <NavItem href="/inbox" icon={InboxIcon} label="Inbox" isActive={path === '/inbox'} count={waiting} tone="human" counted="waiting" />
                 <NavItem href="/" icon={ListTodoIcon} label="Tasks" isActive={path === '/' || path.startsWith('/tasks') || path.startsWith('/plans')} />
-                <NavItem href="/sources" icon={PlugIcon} label="Sources" isActive={path === '/sources'} count={troubled} tone="destructive" counted="with a problem" />
+                <NavItem href="/automations" icon={ZapIcon} label="Automations" isActive={path === '/automations' || path === '/sources'} count={troubled} tone="destructive" counted="with a problem" />
               </SidebarMenu>
             </nav>
           </SidebarGroupContent>
