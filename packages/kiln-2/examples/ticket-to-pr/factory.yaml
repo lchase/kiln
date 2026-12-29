@@ -111,6 +111,128 @@ blueprint:
           when: The verdict is there.
           x-kiln: { otherwise: true, pullRequest: false }
 
+    # Only for automations/vulnerabilities, which starts here. Kiln looks up the installed versions and the open pull requests of bots itself.
+    vulnerability:
+      displayName: Is it affected
+      worker: investigator
+      prompt: { file: stages/vulnerability.md }
+      x-kiln:
+        skills: []
+        runChecks: false
+        artifacts: { assessment: { schema: schemas/assessment.json } }
+        vulnerability: assessment
+      to:
+        - stage: second_look
+          when: The repository isn't affected.
+          x-kiln: { if: assessment.affected == false }
+        - stage: second_look
+          when: A bot's pull request fixes it already.
+          x-kiln: { if: assessment.fixedBy > 0 }
+        - stage: fix_vulnerability
+          when: Anything else.
+          x-kiln: { otherwise: true }
+
+    # Another agent checks an answer that would end the task without a fix. Then you do.
+    second_look:
+      worker: reviewer
+      prompt: { file: stages/second-look.md }
+      x-kiln:
+        skills: []
+        runChecks: false
+        artifacts: { assessment: { schema: schemas/assessment.json } }
+        vulnerability: assessment
+      gates:
+        agreed:
+          prompt: Do you agree with this answer?
+          outputs: Approve, or say what to look at again.
+      to:
+        - stage: vulnerability
+          when: You want it to look again.
+          x-kiln: { if: agreed.answer == 'revise', maxVisits: 5 }
+        - stage: end
+          when: You agree that the repository isn't affected.
+          x-kiln: { if: assessment.affected == false, pullRequest: false, outcome: Not affected }
+        - stage: end
+          when: You agree that a bot's pull request fixes it already.
+          x-kiln: { if: assessment.fixedBy > 0, pullRequest: false, outcome: Fixed by another pull request }
+        - stage: fix_vulnerability
+          when: The second look found that it is affected after all.
+          x-kiln: { otherwise: true }
+
+    fix_vulnerability:
+      displayName: Fix the vulnerability
+      worker: delivery-lead
+      start: { to: fix }
+      stages:
+        fix:
+          worker: builder
+          prompt: { file: stages/fix-vulnerability.md }
+          x-kiln:
+            skills: [tdd]
+            artifacts: { repair: { schema: schemas/repair.json } }
+            checks:
+              - { changed: repair.files }
+              - { installed: repair.updates.name, versions: repair.updates.installed }
+          to:
+            - stage: recheck
+              when: Only packages were updated, so a new test isn't needed.
+              x-kiln: { if: repair.kind == 'package' }
+            - stage: fix
+              when: The new tests also pass without the fix. Add one that fails without it.
+              x-kiln: { if: newTests.result == 'unproven', maxVisits: 3 }
+            - stage: fix
+              when: There is no new test. Add one that fails without the fix.
+              x-kiln: { if: newTests.result == 'none', maxVisits: 3 }
+            - stage: recheck
+              when: Anything else.
+              x-kiln: { otherwise: true }
+        # Asks the first question again, about the code as it is now.
+        recheck:
+          displayName: Is it fixed
+          worker: reviewer
+          prompt: { file: stages/recheck-vulnerability.md }
+          x-kiln:
+            skills: []
+            artifacts:
+              assessment: { schema: schemas/assessment.json }
+              recheck: { schema: schemas/recheck.json }
+            vulnerability: assessment
+            checks:
+              - { exists: recheck.findings.file, line: recheck.findings.line }
+          to:
+            - stage: fix
+              when: The repository is still affected.
+              x-kiln: { if: assessment.affected == true, maxVisits: 3 }
+            - stage: fix
+              when: The fix has a problem.
+              x-kiln: { if: recheck.verdict == 'changes', maxVisits: 3 }
+            - stage: end
+              when: Anything else.
+              x-kiln: { otherwise: true }
+      to: announce
+
+    announce:
+      displayName: Pull request without the attack
+      worker: lead
+      prompt: { file: stages/announce.md }
+      x-kiln:
+        skills: []
+        artifacts: { announcement: { schema: schemas/announcement.json } }
+        # The pull request shows this, and nothing else that agents or the report say.
+        publishes: announcement
+      gates:
+        publish:
+          prompt: Should this become a pull request?
+          outputs: Approve, or say what to change. Everyone who can see the repository can read it.
+          x-kiln: { review: { findings: [recheck.findings] } }
+      to:
+        - stage: fix_vulnerability
+          when: You asked for changes.
+          x-kiln: { if: publish.answer == 'revise', maxVisits: 5 }
+        - stage: end
+          when: You approved it.
+          x-kiln: { otherwise: true }
+
     delivery:
       worker: delivery-lead
       # The delivery lead reads the ticket, or your note, and says where to begin. Work that has both parts begins at the backend, which hands it on.

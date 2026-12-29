@@ -25,6 +25,7 @@ import { StageOutput } from '@/components/stage-output'
 import { TakeOverButton } from '@/components/take-over-button'
 import { TicketForm } from '@/components/ticket-form'
 import { UpdateResult } from '@/components/update-result'
+import { AssessmentCard } from '@/components/assessment'
 import { VerdictCard } from '@/components/update-verdict'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -92,6 +93,7 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
       <Outcome task={summary} posted={data && postedIn(data.history)?.url} />
       {summary.state === 'running' && summary.currentCheck && <CheckInProgress check={summary.currentCheck} now={now} />}
       {data && <VerdictCard details={data} />}
+      {data && <AssessmentCard details={data} />}
       {tested && <UpdateResult test={tested} into={data.task.pull!.into} />}
       {data?.waitsFor && <WaitsForCard waitsFor={data.waitsFor} isHeldUp={data.help !== undefined} />}
       {data?.task.state === 'in_review' && <InReview task={data.task} history={data.history} now={now} />}

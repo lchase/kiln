@@ -688,6 +688,21 @@ package. The task waits in your Inbox with one verdict for the whole pull reques
 - **You merge or close it on GitHub.** Kiln notices within about a minute, and the task leaves the Inbox.
 - **Put aside** takes it out of the Inbox without that. New commits bring it back with a new verdict.
 
+## Vulnerability reports
+
+Kiln can take in the issues that your scanner files, and find out first whether your code is affected at all. The [ticket-to-pr](examples/ticket-to-pr) example has
+[the stages for it](FACTORY.md#vulnerability-reports). It ends in one of three ways:
+
+| How it ends | What you get |
+| ----------- | ------------ |
+| Not affected | The installed version or the code that shows it. A second agent has tried to prove it wrong, and the task ends only when you agree. |
+| Fixed by another pull request | A link to the pull request in which a bot fixes it already, also once you agree. |
+| A draft pull request | For a package, the smallest update that fixes it. For your own code, a fix with a test that fails without it. |
+
+- **The task's page and the Inbox** show the answer, with the installed versions, the first version with the fix and the places in your code.
+- **Installed versions are checked twice.** Kiln compares what an agent says with your lock files, before the fix and after it.
+- **The pull request doesn't say how to attack the old version.** It has a title and a text of its own, which you approve first. What the agents found out stays in Kiln.
+
 ## Adding a markdown file
 
 A ticket in a markdown file, such as those Matt Pocock's `to-tickets` skill writes, becomes a task from the New task page

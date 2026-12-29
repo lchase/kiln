@@ -122,6 +122,10 @@ export interface WorkStage extends StageBase {
   ticket?: { criteria: Field; missing: Field }
   /** For a stage that judges a dependency update: the output with its verdict. */
   verdict?: string
+  /** For a stage that finds out whether a vulnerability affects the repository: the output with its answer. */
+  vulnerability?: string
+  /** The output with the title and text of the pull request, which then shows nothing else that agents wrote. */
+  publishes?: string
   /** Which files it hands over besides that, in words. Without this, none. */
   files?: string
   /** The skill that starts it, as if you had typed its name. */

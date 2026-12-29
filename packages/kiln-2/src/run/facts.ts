@@ -5,6 +5,7 @@ import type { WorkStage } from '../factory/types.js'
 import type { HistoryEntry } from '../store.js'
 import type { LineRange } from './diff.js'
 import { HANDOVER } from './files.js'
+import { lockedVersions, plainVersion } from './lock-files.js'
 
 /** What Kiln found out itself about a stage's work. */
 export interface Facts {
@@ -60,6 +61,16 @@ async function lookInto(check: Check, output: Record<string, unknown>, { ticket,
         return valuesAt(place, field.path.slice(-1)).flatMap((name) => whyMissing(worktree, String(name), line) ?? [])
       })
       return [...new Set(problems)].map((problem) => `${field.text}: ${problem}`)
+    }
+    case 'installed': {
+      const locked = lockedVersions(worktree)
+      if (!locked) return []
+      const packages = valuesAt(output[field.output], field.path.slice(0, -1)) as Record<string, unknown>[]
+      return packages.flatMap((each) => {
+        const name = String(each[field.path.at(-1)!])
+        const [is, says] = [locked(name), [...new Set(valuesAt(each, [check.versions]).map((version) => plainVersion(String(version))))].sort()]
+        return is.join() === says.join() ? [] : [`${field.text}: the lock files have ${quote(name)} ${is.length === 0 ? 'in no version' : `in ${is.join(', ')}`}, and \`${check.versions}\` says ${says.length === 0 ? 'none' : says.join(', ')}.`]
+      })
     }
     case 'inChange': {
       if (!inChange) return []
@@ -152,6 +163,8 @@ export function describeCheck(check: Check): string {
       return `\`${text}\` has only files that you changed, added or deleted in this stage, as paths from the top of this folder. It is empty only if you changed none.`
     case 'exists':
       return `\`${text}\` has only files that exist, as paths from the top of this folder${check.line === undefined ? '' : `, and \`${check.line}\` is a line in that file`}.`
+    case 'installed':
+      return `\`${check.versions}\` beside \`${text}\` has every version of that package in the lock files, written in full, and no others. It is empty when they don't have the package.`
     case 'inChange':
       return `\`${text}\` and \`${check.line}\` name a line that the diff of the pull request shows, with its number in the new version of the file. For something that was removed, take the closest line that is still there.`
     case 'earlier':

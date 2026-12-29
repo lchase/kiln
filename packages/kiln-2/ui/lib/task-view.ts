@@ -787,6 +787,11 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
       const attention = packages.filter(({ needsAttention }) => needsAttention).map(({ name }) => name)
       return { who: 'Kiln', text: `The verdict on the update: ${VERDICT_LABELS[verdict].toLowerCase()}. ${why}${attention.length > 0 ? ` To look at: ${listLabel(attention)}.` : ''}` }
     }
+    case 'vulnerability.looked': {
+      const { pulls, problem } = entry
+      if (problem !== undefined) return { who: 'Kiln', text: `Couldn't look for pull requests of bots that may fix it already. ${problem}` }
+      return { who: 'Kiln', text: pulls.length === 0 ? 'Looked for pull requests of bots that may fix it already. There are none.' : `Gave the agent the open pull requests of bots, which may fix it already: ${listLabel(pulls.map(({ number }) => `#${number}`))}.` }
+    }
     case 'update.put_aside':
       return { who: entry.by, text: 'Put the update aside.' }
     case 'review.read': {

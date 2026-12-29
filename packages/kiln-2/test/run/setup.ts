@@ -14,7 +14,7 @@ const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd, encoding: 'utf8' }).trim()
 
 /** What a stage's output is called, where it isn't the stage's own name. */
-const OUTPUTS: Record<string, string> = { test: 'tests', check_ticket: 'ticket', reproduce: 'bug', investigate: 'report', judge: 'verdict', foreman: 'next_stage' }
+const OUTPUTS: Record<string, string> = { test: 'tests', check_ticket: 'ticket', reproduce: 'bug', investigate: 'report', judge: 'verdict', foreman: 'next_stage', vulnerability: 'assessment', second_look: 'assessment', announce: 'announcement' }
 
 /** Kiln with its own home, a factory (the simple example), and a throwaway repository. `answers` is what the mock agent
  * gives for each stage, one after the other when it is told that one is wrong. `test-2` is for `test` from its second round on. */
@@ -37,7 +37,7 @@ export function setup(answers: Record<string, unknown[]> = {}, options: Partial<
     mkdirSync(fixtures, { recursive: true })
     const name = typeof outputs[0] === 'string' ? 'text' : (OUTPUTS[stage.replace(/-\d+$/, '')] ?? stage.replace(/-\d+$/, ''))
     // A question, or several outputs at once, already have their names.
-    const isWhole = (output: unknown) => typeof output === 'object' && output !== null && ('question' in output || 'change' in output)
+    const isWhole = (output: unknown) => typeof output === 'object' && output !== null && ('question' in output || 'change' in output || 'recheck' in output || 'repair' in output)
     const responses = outputs.map((output) => ({ output: isWhole(output) ? output : { [name]: output }, tokens: { input: 10, output: 5 } }))
     writeFileSync(path.join(fixtures, 'work.json'), JSON.stringify(responses))
   }

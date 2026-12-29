@@ -161,6 +161,25 @@ describe('the ticket check', () => {
   })
 })
 
+describe('a stage for a vulnerability', () => {
+  it('has Kiln look into the versions and places in its answer', () => {
+    const stage = copyExample('ticket-to-pr').load().workflow!.stages.find(({ name }) => name === 'vulnerability')
+    expect(stage).toMatchObject({ vulnerability: 'assessment', checks: [{ kind: 'installed', field: { text: 'assessment.packages.name' }, versions: 'installed' }, { kind: 'exists', field: { text: 'assessment.places.file' }, line: 'line' }] })
+  })
+
+  it.each([
+    ['schemas/assessment.json', '"fixedIn": {', '"fixed_in": {', /x-kiln\.vulnerability: assessment\.packages doesn't define "fixedIn"/],
+    ['factory.yaml', 'vulnerability: assessment', 'vulnerability: found', /x-kiln\.vulnerability: this stage never produces "found"/],
+    ['schemas/announcement.json', '"text": {', '"body": {', /x-kiln\.publishes: announcement doesn't define "text"/],
+    ['factory.yaml', 'versions: repair.updates.installed', 'versions: repair.files', /repair\.files must be beside repair\.updates\.name/],
+    ['factory.yaml', 'versions: repair.updates.installed', 'versions: repair.updates.now', /repair\.updates doesn't define "now"/],
+  ])('refuses %s with another %s', (file, from, to, expected) => {
+    const factory = copyExample('ticket-to-pr')
+    factory.replace(file, from, to)
+    expect(factory.problems().join('\n')).toMatch(expected)
+  })
+})
+
 describe('mistakes in groups and routes', () => {
   it.each([
     ['a misspelled Kiln key', 'maxVisits: 3', 'maxVisit: 3', /^factory\.yaml:46: .*maxVisit: isn't a known key/],

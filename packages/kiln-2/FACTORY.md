@@ -145,6 +145,8 @@ Kiln adds these keys under `x-kiln`, so the file still passes the spec's own sch
 | `files`     | A stage            | Which files it hands over, such as screenshots, in words for its agent. Without it, none          |
 | `ticket`    | A stage            | Makes it check the ticket before work starts. See below                                           |
 | `verdict`   | A stage            | The output with its verdict on a dependency update. [See below](#testing-dependency-updates)      |
+| `vulnerability` | A stage        | The output that says whether a reported vulnerability affects the repository. [See below](#vulnerability-reports) |
+| `publishes` | A stage            | The output with the `title` and `text` of the pull request, which then shows nothing else that agents wrote. [See below](#what-everyone-can-read) |
 | `runChecks` | A stage            | `false` leaves out [the repository's checks](#what-each-repository-needs) after this stage        |
 | `checks`    | A stage            | Claims in its answer that Kiln looks into itself. See below                                       |
 | `maxQuestions` | A stage         | How many questions its agents may ask you in one task. 3 without it, and 0 for none               |
@@ -380,6 +382,7 @@ An answer can have the right shape and still be wrong. Under `checks`, a stage l
 | `{ every: ticket.criteria.id, in: plan.steps.criterion }` | The second field has every value of the first, which another stage gave, and nothing else |
 | `{ changed: change.files }` | This stage changed each of these files. An empty list means that it changed none |
 | `{ exists: review.findings.file, line: review.findings.line }` | Each file exists, and has that line. `line` can be left out |
+| `{ installed: repair.updates.name, versions: repair.updates.installed }` | [The lock files](#vulnerability-reports) have each package in exactly these versions |
 | `{ handedOver: proof.entries.files }` | Each file is among those the stage handed over |
 
 A field is written as `<output>.<field>`, and goes through lists by itself. The agent is told about the checks before it
@@ -551,6 +554,73 @@ Fix what the report is about, and nothing else. If it is wrong, say what shows t
   Two reports are the same when title and text match apart from dates and times, or when two tools name the same CVE or GHSA number in their titles. One tool
   that names it under two titles means two places, so those are two tasks. If the finding is reported again after its fix was merged, it gets a new task.
 - **No plans.** An issue of a bot that has sub-issues, or is one, is skipped.
+
+### Vulnerability reports
+
+The [ticket-to-pr](examples/ticket-to-pr) example has stages for these, and `automations/vulnerabilities`, which starts there. It is turned off
+until you take out `enabled: false`. Name the tool that files your issues under `trustedBots`, and give the issues the label that it has under `labels`.
+
+| Stage | What happens | Where it goes next |
+| ----- | ------------ | ------------------ |
+| Is it affected | An agent finds out whether your repository is affected, and names the installed version or the code that shows it | To the fix, or to Second look when there is nothing to fix |
+| Second look | Another agent tries to prove that answer wrong, and gives its own | You agree, and the task ends as "Not affected" or "Fixed by another pull request". Or you send it back |
+| Fix | For a package, it tries the smallest update with the fix first. For your own code, it writes a test that fails without the fix. Then Kiln runs the repository's checks | Back to itself when [no new test shows it](#when-new-tests-show-nothing), at most 3 times for each reason |
+| Is it fixed | Another agent answers the first question again, for the code as it is now, and reviews the change | Back to Fix when it is still affected or the change has a problem, at most 3 times each |
+| Pull request without the attack | An agent writes [what everyone can read](#what-everyone-can-read) | You approve it, send it back or reject it |
+
+In your own factory, a stage names the output that has the answer:
+
+```yaml
+vulnerability:
+  worker: investigator
+  prompt: { file: stages/vulnerability.md }
+  x-kiln:
+    artifacts: { assessment: { schema: schemas/assessment.json } }
+    vulnerability: assessment
+```
+
+The names in that output are fixed, and its schema has to define all of them:
+
+| Field | What it has |
+| ----- | ----------- |
+| `affected` | `false` only when something shows that it does no harm here. `true` when the agent can't tell |
+| `why` | What decided it |
+| `packages` | A list with `name`, `installed` (every version, as a list) and `fixedIn` (the smallest version with a fix, empty when there is none) |
+| `places` | The code that shows it: a list with `file`, `line` (a whole number) and `shows` |
+| `fixedBy` | The number of a bot's open pull request that fixes it already, or 0 |
+
+Kiln tells the agent what the fields are for, and looks into the answer itself. It goes back to the agent, twice at most, when:
+
+- it says that nothing is affected, and names neither a package nor a place in the code
+- the installed versions aren't those in the lock files, or a place isn't in the code
+- `fixedBy` isn't one of the pull requests that Kiln found
+
+**Installed versions** come from every `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `poetry.lock`, `uv.lock`, `Cargo.lock`,
+`Gemfile.lock`, `composer.lock` and `go.mod` in the repository, also those of examples and test data. Kiln can't check the versions when there is none of
+these, or when it can't read one of them. It also doesn't know which versions have the vulnerability. That is for the agents to find out.
+
+**Pull requests of bots:** agents have no access to GitHub. So before the stage starts, Kiln looks for the open pull requests that bots such as
+Dependabot have in the repository, and gives the agent the newest 50 of them. When GitHub can't be asked, the work goes on without them, and the task's history says so. Kiln
+never merges or changes such a pull request.
+
+#### What everyone can read
+
+A pull request with a fix can be read before the fix is in use. With `publishes`, a stage writes the title and the text for everyone:
+
+```yaml
+announce:
+  worker: lead
+  prompt: { file: stages/announce.md }
+  x-kiln:
+    artifacts: { announcement: { schema: schemas/announcement.json } }
+    publishes: announcement
+```
+
+- The pull request shows its `title` and `text`, how the checks went, and a link to the issue. It leaves out what the other stages wrote and the title of
+  the issue. You still see all of that in Kiln.
+- After a stage with `vulnerability`, commits have only the name of their stage, without the title of the issue.
+- Kiln can't tell whether a text explains an attack. The prompts of the example say to leave that out, another agent looks at the change for it, and you approve
+  the text. The change itself always shows what was fixed, and an issue in the same repository is as public as the pull request.
 
 ### Testing dependency updates
 
