@@ -131,7 +131,7 @@ describe('kiln2', () => {
     expect(unclear.output()).toContain("The order isn't clear yet:\n- 02-names.md: It doesn't say what it waits for.\n")
     kiln.stop()
     expect(await kiln.exited).toBe(0)
-  }, 60_000)
+  })
 
   it('checks a factory folder', async () => {
     const examples = path.join(import.meta.dirname, '..', 'examples')

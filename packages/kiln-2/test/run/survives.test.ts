@@ -129,7 +129,7 @@ function newKiln({ make, env: extra }: Scenario) {
       child.stdout.on('data', (chunk) => (output += chunk))
       child.stderr.on('data', (chunk) => (output += chunk))
       // Not `close`: git can outlive Kiln and keep its output open.
-      const timeout = setTimeout(() => child.kill('SIGTERM'), 20_000)
+      const timeout = setTimeout(() => child.kill('SIGTERM'), 120_000)
       child.once('exit', (_, signal) => {
         clearTimeout(timeout)
         resolve({ killed: signal === 'SIGKILL', output })
@@ -204,6 +204,8 @@ const range = (name: string, from: number, to: number) => Array.from({ length: t
 it('ends right wherever Kiln, or Kiln and its run, is killed', async () => {
   const whole = newKiln(STRAIGHT)
   const { output } = await whole.run()
+  // Without it, the run never ended, and its output says why.
+  expect(output).toMatch(/saves:\d+/)
   const saves = Number(/saves:(\d+)/.exec(output)?.[1])
   const gitCalls = whole.gitCalls()
   expect(whole.k.store.list()[0]).toMatchObject({ state: 'done' })
@@ -216,10 +218,11 @@ it('ends right wherever Kiln, or Kiln and its run, is killed', async () => {
     ...saved.map((at) => ({ at, withRun: true })),
   ]
   expect(await stopAtEach(STRAIGHT, points)).toEqual([])
-}, 240_000)
+})
 
 it('ends right wherever it is killed from round two on', async () => {
   const { output } = await newKiln(LOOP).run()
+  expect(output).toMatch(/saves:\d+/)
   const saves = Number(/saves:(\d+)/.exec(output)?.[1])
   const roundTwo = Number(/round-two:(\d+)/.exec(output)?.[1])
   expect(roundTwo).toBeGreaterThan(4)
@@ -229,11 +232,12 @@ it('ends right wherever it is killed from round two on', async () => {
   // With its run too only while round two is at work: a killed run always ends the task there.
   const working = [...range('before', roundTwo, roundTwo + 3), ...range('after', roundTwo, roundTwo + 3)]
   expect(await stopAtEach(LOOP, [...saved.map((at) => ({ at, withRun: false })), ...working.map((at) => ({ at, withRun: true }))])).toEqual([])
-}, 240_000)
+})
 
 it('ends right wherever it is killed with two stages at the same time', async () => {
   const whole = newKiln(TOGETHER)
   const { output } = await whole.run()
+  expect(output).toMatch(/saves:\d+/)
   const saves = Number(/saves:(\d+)/.exec(output)?.[1])
   const gitCalls = whole.gitCalls()
   expect(saves).toBeGreaterThan(4)
@@ -241,4 +245,4 @@ it('ends right wherever it is killed with two stages at the same time', async ()
 
   const points = [...range('before', 1, saves), ...range('after', 1, saves - 1), ...range('git', 1, gitCalls)]
   expect(await stopAtEach(TOGETHER, points.map((at) => ({ at, withRun: false })))).toEqual([])
-}, 240_000)
+})

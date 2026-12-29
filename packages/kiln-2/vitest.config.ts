@@ -5,9 +5,10 @@ import { defineConfig } from 'vitest/config'
 // slows them down past their time limit.
 const HEAVY = 'test/run/survives.test.ts'
 
-// Many tests start several real processes, about a second each, and many more on a busy machine. The usual 5 seconds,
-// and even 20, are too close to that.
-const TIMEOUT_MS = 60_000
+// Many tests start several real processes, about a second each. On a busy machine that grows past four times as much,
+// so the limits stay far from what the tests take on an idle one: under 30 seconds, and about 3 minutes for HEAVY.
+const TIMEOUT_MS = 180_000
+const HEAVY_TIMEOUT_MS = 900_000
 
 // Separate from vite.config.ts, whose root is the UI.
 const ui = { '@': path.resolve(import.meta.dirname, 'ui') }
@@ -16,7 +17,7 @@ export default defineConfig({
   test: {
     projects: [
       { resolve: { alias: ui }, test: { name: 'tests', include: ['test/**/*.test.{ts,tsx}'], exclude: [HEAVY], testTimeout: TIMEOUT_MS, sequence: { groupOrder: 0 } } },
-      { test: { name: 'survives', include: [HEAVY], sequence: { groupOrder: 1 } } },
+      { test: { name: 'survives', include: [HEAVY], testTimeout: HEAVY_TIMEOUT_MS, sequence: { groupOrder: 1 } } },
     ],
   },
 })

@@ -66,6 +66,18 @@ describe('approving a plan', () => {
     expect(store.list()).toHaveLength(1)
   })
 
+  it('tells the approval before the start of a task in the same millisecond', () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-01-02T03:04:05.678Z') })
+    try {
+      const { id } = add(file('01-a.md', 'Blocked by: none'))
+      approve(id)
+      store.record(store.list()[0]!.id, { state: 'running' })
+      expect(planEvents(store.plan(id)!, store).map(({ text }) => text)).toEqual(['Started', 'The plan was approved'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('saves all of it or nothing', () => {
     const { id } = add(file('01-a.md', 'Blocked by: none'))
     const good = { source: 'markdown', dedupeKey: 'x', repo: REPO, title: 'A', text: '', workflow: 'w' }
