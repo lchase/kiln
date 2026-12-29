@@ -39,6 +39,8 @@ export interface NewTask {
   /** Where it came from, to look at it there. */
   url?: string
   workflow: string
+  /** The automation that found it. It says where in the blueprint the task begins. */
+  automation?: string
   /** The keys of what this one waits for, written like `dedupeKey`. Kiln may have no task for some. */
   blockedBy?: string[]
 }
@@ -505,6 +507,8 @@ export interface SkippedItem {
 /** How a source is doing, as of its last check. */
 export interface SourceStatus {
   name: string
+  /** Set when an automation of the factory looks here, and not `config.json`. */
+  automation?: { name: string; enabled: boolean; stage?: string }
   title: string
   /** What makes something ready, in words. */
   ready: string

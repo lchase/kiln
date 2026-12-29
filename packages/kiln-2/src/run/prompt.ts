@@ -8,7 +8,7 @@ import { MAX_HELPERS, mayStartAgents, SKILLS, TEXT } from './visit.js'
 
 /** Everything an agent is told for one visit to a stage. It starts with no
  * memory of earlier stages, so their outputs are part of it. */
-export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, history: HistoryEntry[], { sentBack, retryOf, corrects, recheckOf, answered, wasPaused, note }: Arrival = {}, mayAsk = false, aside = false, repository?: Repository, comments?: AnsweredComments, releases: string[] = [], readable: { repo: string; dir: string; commit: string }[] = []): string {
+export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, history: HistoryEntry[], { sentBack, retryOf, corrects, recheckOf, answered, wasPaused, note }: Arrival = {}, mayAsk = false, aside = false, repository?: Repository, comments?: AnsweredComments, releases: string[] = [], readable: { repo: string; dir: string; commit: string }[] = [], kind?: string): string {
   const earlier = newest(history).flatMap((entry) => {
     if (entry.type === 'visit.finished') return [`### ${entry.visit}\n\n${JSON.stringify(entry.output, null, 2)}`]
     if (entry.type === 'approval.answered' && entry.note) {
@@ -31,6 +31,7 @@ export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, histor
     worker.prompt,
     `## Your stage: ${stage.displayName ?? stage.name}\n\n${stage.prompt}`,
     stage.inputs && `## What you are given\n\n${stage.inputs}`,
+    kind && `## The kind of work\n\n${kind}`,
     `## The task: ${task.title}\n\n${task.text}`,
     releases.length > 0 &&
       `## Releases that this needs\n\nThis task waited for these, and the person this work is for said that they are out. Use them as they were released:\n\n${releases.map((release) => `- ${release}`).join('\n')}`,

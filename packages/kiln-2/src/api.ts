@@ -490,7 +490,7 @@ function planDetails(plan: TicketPlan, store: TaskStore, runner: TaskRunner | un
     tasks[key] = { id, title, state, reason, pullRequest, turn }
   }
   const said = Object.fromEntries(plan.tickets.map(({ key, text, linked = [] }) => [key, [...linked, ...blockersInFile(text)]]))
-  return { plan, order: checkOrder(plan, store), tasks, said, atOnce: runner?.tasksAtOnce, usage: store.planUsage(plan), changes: changesOf(plan, store), lost: lostIn(plan, store), releases: releasesIn(plan, store), events: plan.approved ? planEvents(plan, store) : [], canCheck: runner?.canCheckTickets(plan.repo) ?? false }
+  return { plan, order: checkOrder(plan, store), tasks, said, atOnce: runner?.tasksAtOnce, usage: store.planUsage(plan), changes: changesOf(plan, store), lost: lostIn(plan, store), releases: releasesIn(plan, store), events: plan.approved ? planEvents(plan, store) : [], canCheck: runner?.canCheckTickets(plan) ?? false }
 }
 
 function addPlan(body: unknown, store: TaskStore, runner: TaskRunner | undefined): ApiAnswer {

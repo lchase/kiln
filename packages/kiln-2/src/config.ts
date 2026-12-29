@@ -6,8 +6,8 @@ import { Ajv2020, type JSONSchemaType } from 'ajv/dist/2020.js'
 /** Where work comes from, next to what you add by hand. A source that isn't here is off. */
 export interface SourcesConfig {
   github?: {
-    /** The label that marks an issue as ready. */
-    label: string
+    /** The label that marks an issue as ready. Not needed when the factory's automations say what to look for. */
+    label?: string
     /** The most tasks it may add in any 24 hours. Default 10. */
     newTasksPerDay?: number
     /** The label that shows each status on the issue. Without this, Kiln writes nothing to GitHub. */
@@ -59,11 +59,13 @@ export const SCHEMA: JSONSchemaType<Config> = {
       properties: {
         github: {
           type: 'object',
-          required: ['label'],
+          required: [],
+          // On its own, newTasksPerDay would do nothing.
+          anyOf: [{ required: ['label'] }, { required: ['statusLabels'] }],
           additionalProperties: false,
           nullable: true,
           properties: {
-            label: { type: 'string', minLength: 1, pattern: '^[^,]+$' },
+            label: { type: 'string', minLength: 1, pattern: '^[^,]+$', nullable: true },
             newTasksPerDay: { type: 'integer', minimum: 1, nullable: true },
             statusLabels: {
               type: 'object',

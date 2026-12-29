@@ -74,6 +74,15 @@
       }
     },
     "command": { "type": "string", "pattern": "\\S" },
+    "automation": {
+      "description": "At the top of an automation.md.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "newTasksPerDay": { "description": "The most tasks that this kind of work may add in any 24 hours. 10 without it.", "type": "integer", "minimum": 1 }
+      }
+    },
     "route": {
       "description": "On one entry of a `to` list.",
       "type": "object",

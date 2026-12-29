@@ -1,0 +1,94 @@
+import { describe, expect, it } from 'vitest'
+import { enterBy } from '../../src/factory/automations.js'
+import { describeFactory } from '../../src/factory/describe.js'
+import { formatProblem } from '../../src/factory/problem.js'
+import { copyExample } from './helpers.js'
+
+const REPO = 'your-name/your-repo'
+const FILE = 'automations/bugs/automation.md'
+
+const text = (settings: string, prompt = 'These are small.') => `---\n${settings}\n---\n${prompt}\n`
+const issues = (labels = '[bug]', more = '') => `triggers:\n  - provider: github\n    event: issue_labeled\n    filter: { labels: ${labels}${more} }`
+
+function factoryWith(files: Record<string, string>, example: 'simple' | 'ticket-to-pr' = 'simple') {
+  const factory = copyExample(example)
+  for (const [name, content] of Object.entries(files)) factory.write(`automations/${name}/automation.md`, content)
+  return factory
+}
+const problemsOf = (settings: string) => factoryWith({ bugs: text(settings) }).problems()
+const notYetOf = (settings: string) => factoryWith({ bugs: text(settings) }).load().notYet.map(formatProblem)
+
+describe('automations', () => {
+  it('say what to look for, where it starts and how many a day', () => {
+    const factory = factoryWith({
+      bugs: text(`stage: build\n${issues('[bug, crash]', ', repos: [Your-Name/Your-Repo], skip_bots: all')}\nx-kiln: { newTasksPerDay: 3 }`),
+      later: text(`enabled: false\n${issues('{ in: [later] }')}`, ''),
+    }).load()
+
+    expect(factory.notYet).toEqual([])
+    expect(factory.automations).toEqual([
+      { name: 'bugs', enabled: true, stage: 'build', labels: ['bug', 'crash'], repositories: [REPO], newTasksPerDay: 3, prompt: 'These are small.' },
+      { name: 'later', enabled: false, labels: ['later'], prompt: '' },
+    ])
+    expect(describeFactory(factory)).toContain(`bugs: issues labeled bug or crash in ${REPO}, from the stage build`)
+    expect(describeFactory(factory)).toContain('later (turned off): issues labeled later, from the start')
+  })
+
+  it('start the blueprint at their stage, and only for their tasks', () => {
+    const factory = factoryWith({ bugs: text(`stage: build\n${issues()}`), rest: text(issues('[rest]')) }).load()
+
+    expect(enterBy(factory, 'bugs').workflow?.start).toEqual([{ to: 'build', otherwise: false }])
+    expect(enterBy(factory, 'rest')).toBe(factory)
+    expect(enterBy(factory, undefined).workflow?.start).toMatchObject([{ to: 'plan' }])
+    expect(() => enterBy(factory, 'gone')).toThrow('the factory has no automation "gone" any more')
+  })
+
+  it.each([
+    ['an unknown key', `stag: build\n${issues()}`, `${FILE}:2: `],
+    ['a stage that is not there', `stage: biuld\n${issues()}`, `${FILE}:2: `],
+    ['a repository that is not in the factory', issues('[bug]', ', repos: [me/other]'), `${FILE}:5: `],
+    ['no labels', 'triggers:\n  - provider: github\n    event: issue_labeled', `${FILE}:`],
+    ['no trigger', 'stage: build', `${FILE}:`],
+    ['a limit of nothing', `${issues()}\nx-kiln: { newTasksPerDay: 0 }`, `${FILE}:6: `],
+    ['a label that GitHub cannot have', issues("['a,b']"), `${FILE}:5: `],
+  ])('are refused with %s, and the line', (_, settings, start) => {
+    const problems = problemsOf(settings)
+    expect(problems).toHaveLength(1)
+    expect(problems[0]).toContain(start)
+  })
+
+  it('are refused when an earlier one takes everything', () => {
+    const problems = factoryWith({ a: text(issues('[bug, crash]')), b: text(issues('[Bug]')) }).problems()
+    expect(problems).toEqual([expect.stringContaining('would never get an issue, because "a" has the same labels and comes first')])
+    expect(factoryWith({ a: text(`enabled: false\n${issues()}`), b: text(issues()) }).load().automations).toHaveLength(2)
+  })
+
+  it('are refused at a stage that needs what an earlier one produces', () => {
+    const problems = factoryWith({ bugs: text(`stage: reproduce\n${issues()}`) }, 'ticket-to-pr').problems()
+    expect(problems).toContainEqual(expect.stringMatching(/automation\.md:2: .*work can't start here.*ticket\.criteria\.id/))
+    const fine = factoryWith({ bugs: text(`stage: check_ticket\n${issues()}`) }, 'ticket-to-pr').problems()
+    // Its skills aren't fetched in tests.
+    expect(fine.filter((problem) => !problem.startsWith('imports/'))).toEqual([])
+  })
+
+  it('need a folder each, with the file in it', () => {
+    const factory = copyExample('simple')
+    factory.write('automations/bugs.md', 'x')
+    factory.write('automations/empty/notes.md', 'x')
+    const problems = factory.problems().join('\n')
+    expect(problems).toContain('automations/bugs.md: must be a folder')
+    expect(problems).toContain('automations/empty/automation.md: is missing')
+  })
+
+  it.each([
+    ['a schedule', 'triggers:\n  - provider: schedule\n    event: cron_fired\n    schedule: { cron: "0 9 * * 1" }', ':4: '],
+    ['another worker', `worker: builder\n${issues()}`, ':2: '],
+    ['another filter', issues('[bug]', ', authors: [maria]'), ':5: '],
+    ['a second trigger', `${issues()}\n  - provider: linear\n    event: issue_created`, ':6: '],
+    ['a shared one', 'extends: "@acme/bugs"', ':2: '],
+  ])('are not run yet with %s', (_, settings, line) => {
+    const notYet = notYetOf(settings)
+    expect(notYet).toHaveLength(1)
+    expect(notYet[0]).toContain(line)
+  })
+})

@@ -1,3 +1,4 @@
+import { readAutomations } from './automations.js'
 import { isShared, readBlueprint } from './blueprint.js'
 import { FactoryFiles, UnusablePathError } from './files.js'
 import type { Problem } from './problem.js'
@@ -14,7 +15,6 @@ const FACTORY = 'factory.yaml'
 
 /** Parts of the spec with their own folder that Kiln can't use yet. */
 const LATER_FOLDERS: Record<string, string> = {
-  automations: 'automations',
   benchmarks: 'benchmarks',
   routers: 'model routers',
   runners: 'runners',
@@ -101,6 +101,7 @@ function read(files: FactoryFiles, problems: Problem[], find: FindImport | undef
   }
   problems.push(...misplacedKilnKeys(source, kilnKeys))
 
+  const automations = readAutomations(files, repositories, workflow, problems, notYet)
   for (const [folder, what] of Object.entries(LATER_FOLDERS)) {
     if (files.readAll(folder).length > 0) notYet.push({ file: `${folder}/`, message: `Kiln can't use ${what} yet` })
   }
@@ -114,6 +115,7 @@ function read(files: FactoryFiles, problems: Problem[], find: FindImport | undef
     round,
     maxRounds,
     comments,
+    automations,
     notYet,
   }
 }

@@ -33,7 +33,8 @@ export function nextTickets(plan: TicketPlan, { title, tickets, leftOut }: NewTi
 export function taskFor(plan: TicketPlan, { key, title, text, url, repo = plan.repo }: PlannedTicket, blockedBy: string[], { store, runner }: { store: TaskStore; runner: TaskRunner }): NewTask {
   const source = plan.source?.name ?? 'markdown'
   const missing = missingReleases(plan, key)
-  return { source, dedupeKey: key, repo, title, text, url, workflow: runner.factoryFor(repo).name, blockedBy: blockedBy.filter((other) => store.byKey(other)?.state !== 'done' || missing.includes(other)) }
+  const automation = plan.source?.automation
+  return { source, automation, dedupeKey: key, repo, title, text, url, workflow: runner.factoryFor(repo, automation).name, blockedBy: blockedBy.filter((other) => store.byKey(other)?.state !== 'done' || missing.includes(other)) }
 }
 
 /** Whether the tickets say something else than the plan. */

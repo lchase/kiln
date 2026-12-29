@@ -20,8 +20,27 @@ export interface Factory {
   maxRounds?: number
   /** Whose comments on the pull request Kiln answers. */
   comments?: AnsweredComments
+  /** The kinds of work that Kiln finds by itself. An item that fits several goes to the first. */
+  automations: Automation[]
   /** Valid parts of the spec that this factory uses and Kiln can't run yet. A task must not start while there are any. */
   notYet: Problem[]
+}
+
+/** One kind of work, from `automations/<name>/automation.md`. */
+export interface Automation {
+  name: string
+  /** When false, nothing new starts. What started goes on. */
+  enabled: boolean
+  /** The stage at the top of the blueprint where its tasks begin. Without it, where all others do. */
+  stage?: string
+  /** An open issue with any of these is ready. */
+  labels: string[]
+  /** By `owner/name`. Without it, every one in the factory. */
+  repositories?: string[]
+  /** The most tasks it may add in any 24 hours. */
+  newTasksPerDay?: number
+  /** What its agents are told about this kind of work. */
+  prompt: string
 }
 
 export interface AnsweredComments {

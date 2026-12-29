@@ -24,8 +24,10 @@ interface Issue {
 }
 
 export interface GitHubOptions {
-  /** The label that marks an issue as ready. */
-  label: string
+  /** The label that marks an issue as ready. With several, any of them does. */
+  label: string | string[]
+  /** Only looks in these, by `owner/name`. */
+  only?: string[]
   /** The label for each status. Without any, Kiln writes nothing to GitHub. */
   statusLabels?: Partial<Record<Progress, string>>
   github?: GitHubApi
@@ -37,19 +39,22 @@ export class GitHubIssues implements Source {
   readonly title = 'GitHub issues'
   readonly ready: string
   readonly report?: StatusReport
-  readonly #label: string
+  readonly #labels: string[]
+  readonly #only?: string[]
   readonly #github: GitHubApi
   /** What GitHub said about single issues. Asking again is free while nothing changed. */
   readonly #known: Answers = new Map()
 
-  constructor({ label, statusLabels = {}, github = new GitHubApi() }: GitHubOptions) {
-    this.ready = `Open issues with the label "${label}"`
-    this.#label = label
+  constructor({ label, only, statusLabels = {}, github = new GitHubApi() }: GitHubOptions) {
+    this.#labels = [label].flat()
+    this.#only = only
+    this.ready = `Open issues${only ? ` in ${only.join(' and ')}` : ''} with the label ${this.#labels.map((name) => `"${name}"`).join(' or ')}`
     this.#github = github
 
-    const names = [label, ...Object.values(statusLabels)].map((name) => name.toLowerCase())
-    if (new Set(names).size < names.length) throw new Error('config.json: the label for ready issues and those in statusLabels must all differ')
-    if (names.length > 1) {
+    const ready = new Set(this.#labels.map((name) => name.toLowerCase()))
+    const statuses = Object.values(statusLabels).map((name) => name.toLowerCase())
+    if (new Set([...ready, ...statuses]).size < ready.size + statuses.length) throw new Error('config.json: the label for ready issues and those in statusLabels must all differ')
+    if (statuses.length > 0) {
       this.report = {
         supported: PROGRESS.filter((progress) => statusLabels[progress]),
         send: (key, progress, signal) => this.#showStatus(key, progress && statusLabels[progress], Object.values(statusLabels), signal),
@@ -61,6 +66,7 @@ export class GitHubIssues implements Source {
     const found: (ReadyItem & { createdAt: string })[] = []
     const problems: string[] = []
     for (const repo of repositories) {
+      if (this.#only && !this.#only.includes(repo)) continue
       try {
         for (const issue of await this.#labelled(repo, signal)) {
           if (!issue.pull_request) found.push({ ...toItem(repo, issue), createdAt: issue.created_at })
@@ -79,7 +85,7 @@ export class GitHubIssues implements Source {
   async read(key: string, signal: AbortSignal): Promise<SourceItem | undefined> {
     const [repo, number] = key.split('#') as [string, string]
     const issue = await this.#issue(repo, number, signal)
-    if (!issue || issue.state !== 'open' || issue.pull_request || !this.#isReady(issue)) return undefined
+    if (!issue || issue.state !== 'open' || issue.pull_request || !this.#isReady(repo, issue)) return undefined
 
     const item = { ...toItem(repo, issue), repo, text: issue.body ?? '', blockedBy: [] }
     const skip = await this.#whyNotTrusted(repo, issue, signal)
@@ -95,7 +101,7 @@ export class GitHubIssues implements Source {
   async readPlan(key: string, repositories: string[], signal: AbortSignal): Promise<SourcePlan | undefined> {
     const [repo, number] = key.split('#') as [string, string]
     const issue = await this.#issue(repo, number, signal)
-    if (!issue || issue.state !== 'open' || issue.pull_request || !this.#isReady(issue)) return undefined
+    if (!issue || issue.state !== 'open' || issue.pull_request || !this.#isReady(repo, issue)) return undefined
     const plan = { ...toItem(repo, issue), repo }
     const skip = await this.#whyNotTrusted(repo, issue, signal)
     if (skip) return { ...plan, skip, parts: [] }
@@ -108,7 +114,9 @@ export class GitHubIssues implements Source {
   async parentOf(key: string, signal: AbortSignal): Promise<string | undefined> {
     const [repo, number] = key.split('#') as [string, string]
     const parent = await this.#getOrNone<Issue>(`/repos/${repo}/issues/${number}/parent`, signal)
-    return parent?.state === 'open' && this.#isReady(parent) ? keyFromUrl(parent.html_url) : undefined
+    if (parent?.state !== 'open') return undefined
+    const parentKey = keyFromUrl(parent.html_url)
+    return this.#isReady(parentKey.split('#')[0]!, parent) ? parentKey : undefined
   }
 
   /** Only reads the text of an issue that Kiln may build. */
@@ -146,17 +154,19 @@ export class GitHubIssues implements Source {
   }
 
   async #labelled(repo: string, signal: AbortSignal): Promise<Issue[]> {
-    const issues: Issue[] = []
-    for (let page = 1; ; page++) {
-      const query = new URLSearchParams({ labels: this.#label, state: 'open', per_page: String(PAGE), page: String(page) })
-      const more = await this.#github.ask<Issue[]>(`/repos/${repo}/issues?${query}`, signal)
-      issues.push(...more)
-      if (more.length < PAGE) return issues
+    // GitHub only gives issues that have every label it is asked for.
+    const issues = new Map<number, Issue>()
+    for (const label of this.#labels) {
+      const query = new URLSearchParams({ labels: label, state: 'open' })
+      for (const issue of await this.#github.askAll<Issue>(`/repos/${repo}/issues?${query}`, signal)) issues.set(issue.number, issue)
     }
+    return [...issues.values()]
   }
 
-  #isReady(issue: Issue): boolean {
-    return labelNames(issue).includes(this.#label.toLowerCase())
+  #isReady(repo: string, issue: Issue): boolean {
+    if (this.#only && !this.#only.some((other) => other.toLowerCase() === repo.toLowerCase())) return false
+    const has = labelNames(issue)
+    return this.#labels.some((label) => has.includes(label.toLowerCase()))
   }
 
   /** The text tells an agent what to do, so it must come from someone who could change the code anyway. */

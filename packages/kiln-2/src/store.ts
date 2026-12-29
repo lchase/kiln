@@ -101,6 +101,9 @@ const MIGRATIONS = [
     updated_at TEXT NOT NULL
   ) STRICT;
   `,
+  `
+  ALTER TABLE tasks ADD COLUMN automation TEXT;
+  `,
 ]
 
 /** What a task's source should be told. A task that ended without a result takes its last status back. */
@@ -126,6 +129,7 @@ function toTask(row: Row): Task {
     text: row.text as string,
     ...(row.url !== null ? { url: row.url as string } : {}),
     workflow: row.workflow as string,
+    ...(row.automation !== null ? { automation: row.automation as string } : {}),
     blockedBy: JSON.parse(row.blocked_by as string) as string[],
     state: row.state as TaskState,
     ...(row.reason !== null ? { reason: row.reason as string } : {}),
@@ -205,10 +209,10 @@ export class TaskStore {
     const at = new Date().toISOString()
     const { lastInsertRowid } = this.db
       .prepare(
-        `INSERT INTO tasks (source, dedupe_key, repo, title, text, url, workflow, blocked_by, state, created_at, updated_at, position)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+        `INSERT INTO tasks (source, dedupe_key, repo, title, text, url, workflow, automation, blocked_by, state, created_at, updated_at, position)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
       )
-      .run(task.source, task.dedupeKey, task.repo, task.title, task.text, task.url ?? null, task.workflow, JSON.stringify(task.blockedBy), task.blockedBy.length > 0 ? 'blocked' : 'queued', at, at)
+      .run(task.source, task.dedupeKey, task.repo, task.title, task.text, task.url ?? null, task.workflow, task.automation ?? null, JSON.stringify(task.blockedBy), task.blockedBy.length > 0 ? 'blocked' : 'queued', at, at)
     const id = Number(lastInsertRowid)
     this.append(id, at, { type: 'added' })
     return { task: this.require(id), created: true }
@@ -220,10 +224,10 @@ export class TaskStore {
     return row && toTask(row)
   }
 
-  /** When a source added its tasks since then, without those of plans, which you started. */
-  whenAdded(source: string, since: Date): string[] {
+  /** When a source added its tasks of one kind since then, without those of plans, which you started. */
+  whenAdded(source: string, since: Date, automation?: string): string[] {
     const planned = new Set(this.plans().flatMap(({ approved, tickets }) => (approved ? tickets.map(({ key }) => key) : [])))
-    const rows = this.db.prepare('SELECT created_at, dedupe_key FROM tasks WHERE source = ? AND created_at > ? ORDER BY created_at').all(source, since.toISOString())
+    const rows = this.db.prepare('SELECT created_at, dedupe_key FROM tasks WHERE source = ? AND automation IS ? AND created_at > ? ORDER BY created_at').all(source, automation ?? null, since.toISOString())
     return rows.filter(({ dedupe_key: key }) => !planned.has(String(key))).map(({ created_at: at }) => String(at))
   }
 

@@ -4,6 +4,7 @@ import commonSchema from './spec/common.schema.json' with { type: 'json' }
 import factorySchema from './spec/factory.schema.json' with { type: 'json' }
 import importSchema from './spec/import.schema.json' with { type: 'json' }
 import workerSchema from './spec/worker.schema.json' with { type: 'json' }
+import automationSchema from './automation.schema.json' with { type: 'json' }
 import kilnSchema from './x-kiln.schema.json' with { type: 'json' }
 import type { Path, YamlSource } from './yaml-source.js'
 
@@ -25,6 +26,7 @@ const validators = {
   stage: ajv.compile({ $ref: 'x-kiln.schema.json#/$defs/stage' }),
   gate: ajv.compile({ $ref: 'x-kiln.schema.json#/$defs/gate' }),
   group: ajv.compile({ $ref: 'x-kiln.schema.json#/$defs/group' }),
+  automation: ajv.compile(automationSchema),
 } satisfies Record<string, ValidateFunction>
 
 /** Checks a value against a schema. `at` is where the value sits in its file. */

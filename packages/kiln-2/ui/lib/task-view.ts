@@ -820,6 +820,9 @@ export const roundsLabel = (rounds: number) => (rounds === 1 ? '1 more round' : 
 
 export const heldLabel = (held: number) => (held === 1 ? '1 more is ready, and waits for its turn' : `${held} more are ready, and wait for their turn`)
 
+/** What the page calls one kind of work from a source. */
+export const kindLabel = ({ automation, title }: SourceStatus) => (automation ? nameLabel(automation.name) : title)
+
 /** What a source's daily limit means right now. */
 export function limitLabel({ addedToday, newTasksPerDay, held, nextAt }: SourceStatus, now: Date): string {
   if (!nextAt) return `Kiln can take in ${newTasksPerDay - addedToday} more now.`
