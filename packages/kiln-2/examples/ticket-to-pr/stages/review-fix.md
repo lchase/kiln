@@ -16,6 +16,7 @@ Then turn your report into `review`:
 
 - `report` is the whole report, in the format that the skill gives.
 - `findings` has every finding from P0 to P3 in that report, one entry each. Leave none out, and add none.
-- `verdict` is `changes` when there is a P0 or P1 finding, and `pass` otherwise.
+- `verdict` is `pass` when there is no P0 or P1 finding. Otherwise it is `frontend` when all of those are about what people see on a
+  screen, and `backend` when not. Both send it back to be fixed.
 - `users_notice` says whether anyone who uses this software could notice what the whole task changed, not only this round. Take it
   from the earlier review, unless this round changes the answer.
