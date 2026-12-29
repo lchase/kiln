@@ -46,7 +46,10 @@ export interface FakePullRequest {
   lineComments?: object[]
   checks?: FakeCheck[]
   statuses?: { context: string; state: string }[]
-  author?: string
+  author?: string | null
+  /** Who is asked for a review, by name and by team. */
+  reviewers?: string[]
+  teams?: string[]
   mergeable?: boolean | null
   mergeState?: string
   reviewDecision?: string
@@ -61,6 +64,8 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
     repos,
     token: 'good-token',
     writers: ['lawrence'],
+    /** Whose token it is. */
+    user: 'lawrence',
     /** Refuses to say who may write. */
     hidesWriters: false,
     /** When set, every answer is this. */
@@ -127,7 +132,7 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
     return issue && toJson(repo, issue)
   }
 
-  const pullToJson = (repo: string, { number, draft, sha, head, base }: FakePullRequest) => ({ number, node_id: `PR_${number}`, html_url: `https://github.com/${repo}/pull/${number}`, draft, state: 'open', head: { sha, ref: head }, base: { ref: base, repo: { default_branch: 'trunk' } } })
+  const pullToJson = (repo: string, { number, title, body, draft, sha, head, base, author, reviewers = [], teams = [], updatedAt }: FakePullRequest) => ({ number, title, body, created_at: new Date(Date.UTC(2026, 0, 1, 0, number)).toISOString(), updated_at: updatedAt ?? new Date(Date.UTC(2026, 0, 3)).toISOString(), user: author === null ? null : { login: author ?? 'lawrence', type: 'User' }, requested_reviewers: reviewers.map((login) => ({ login })), requested_teams: teams.map((slug) => ({ slug })), node_id: `PR_${number}`, html_url: `https://github.com/${repo}/pull/${number}`, draft, state: 'open', head: { sha, ref: head }, base: { ref: base, repo: { default_branch: 'trunk' } } })
   const said = (all: object[] = []) => all.map((one, index) => ({ id: index + 1, user: { login: 'maria', type: 'User' }, body: '', html_url: `https://github.com/said/${index + 1}`, ...one }))
   /** One pull request, with what its branch has now. */
   const onePull = (repo: string, pull: FakePullRequest, more: string | undefined) => {
@@ -138,7 +143,7 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
       pull.sha = github.git(repo, 'rev-parse', `refs/heads/${pull.head}`)
       github.git(repo, 'update-ref', `refs/pull/${pull.number}/head`, pull.sha)
     }
-    return { ...pullToJson(repo, pull), state, merged, mergeable: pull.mergeable ?? null, mergeable_state: pull.mergeState ?? 'unknown', user: { login: pull.author ?? 'lawrence', type: 'User' }, updated_at: updatedAt, merged_by: merged ? { login: 'maria' } : null, merge_commit_sha: merged ? 'f'.repeat(40) : null }
+    return { ...pullToJson(repo, pull), state, merged, mergeable: pull.mergeable ?? null, mergeable_state: pull.mergeState ?? 'unknown', updated_at: updatedAt, merged_by: merged ? { login: 'maria' } : null, merge_commit_sha: merged ? 'f'.repeat(40) : null }
   }
   const branchesOf = async (repo: string, prefix: string) => {
     const { stdout } = await promisify(execFile)('git', ['-C', path.join(github.root, `${repo}.git`), 'for-each-ref', '--format=%(refname) %(objectname)'])
@@ -155,6 +160,7 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
   }
 
   const answer = async (url: URL): Promise<unknown> => {
+    if (url.pathname === '/user') return { login: github.user }
     const [, , owner, name, kind, id, more] = url.pathname.split('/').map(decodeURIComponent)
     const repo = `${owner}/${name}`
     const issues = github.repos[repo]
@@ -175,6 +181,7 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
       return more === 'status' ? { statuses } : { total_count: checks.length, check_runs: checks }
     }
     if (kind === 'issues' && more === 'comments') return said(github.pulls.find(({ number }) => number === Number(id))?.comments)
+    if (kind === 'pulls' && !url.searchParams.has('head')) return url.searchParams.get('page') === '1' ? github.pulls.filter(({ state = 'open' }) => state === url.searchParams.get('state')).map((pull) => pullToJson(repo, pull)).reverse() : []
     if (kind === 'pulls') return github.pulls.filter(({ head }) => `${owner}:${head}` === url.searchParams.get('head')).map((pull) => pullToJson(repo, pull))
     if (kind === 'collaborators' && more === 'permission') return { permission: github.writers.includes(id ?? '') ? 'write' : 'read' }
     if (kind !== 'issues') return undefined
@@ -300,7 +307,7 @@ export async function startFakeGitHub(repos: Record<string, FakeIssue[]>) {
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost')
-    if (!url.pathname.startsWith('/repos/') && url.pathname !== '/graphql') return serveGit(req, res, url)
+    if (!url.pathname.startsWith('/repos/') && url.pathname !== '/graphql' && url.pathname !== '/user') return serveGit(req, res, url)
     github.asked.push(url.pathname)
     const send = (status: number, body: unknown, headers: Record<string, string> = {}) =>
       res.writeHead(status, { 'content-type': 'application/json', ...headers }).end(typeof body === 'string' ? body : JSON.stringify(body))

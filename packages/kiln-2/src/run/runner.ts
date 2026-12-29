@@ -348,7 +348,10 @@ export class TaskRunner {
     const isHeld = (task: Task) => held.has(task.dedupeKey) || this.#store.isKindPaused(task)
     for (const key of plans.flatMap((plan) => waitsForAnswer(plan, this.#store))) held.add(key)
     const queued = this.#store.inState('queued').filter((task) => (!isPaused && !isHeld(task)) || (task.factoryVersion !== undefined && !this.#stepsFor(task).some(({ type }) => type === 'start')))
-    for (const task of [...queued.filter((t) => t.factoryVersion), ...queued.filter((t) => !t.factoryVersion)]) {
+    const fresh = queued.filter((task) => !task.factoryVersion)
+    // What others ask of you comes after your own work.
+    const isAsked = ({ pull }: Task) => pull !== undefined && !pull.byHand
+    for (const task of [...queued.filter((t) => t.factoryVersion), ...fresh.filter((t) => !isAsked(t)), ...fresh.filter(isAsked)]) {
       if (this.#active.size + this.#tickets.size >= this.#limit) break
       if (!this.#active.has(task.id)) this.#begin(task)
     }
@@ -482,18 +485,19 @@ export class TaskRunner {
     return this.#follower.info(id)
   }
 
-  /** Stops the task and everything running for it. False when it had already ended. */
-  async cancel(id: number): Promise<boolean> {
+  /** Stops the task and everything running for it. False when it had already ended. `reason` is for when it wasn't you. */
+  async cancel(id: number, reason?: string): Promise<boolean> {
     const active = this.#active.get(id)
+    const end = { ...CANCELLED, reason }
     if (active) {
-      active.end = CANCELLED
+      active.end = end
       active.cancel.abort()
       await active.ended
       return this.#store.get(id)?.state === 'cancelled'
     }
     const task = this.#store.get(id)
     if (!task || isFinal(task.state)) return false
-    this.#store.record(id, CANCELLED)
+    this.#store.record(id, end)
     this.wake()
     return true
   }
@@ -711,14 +715,17 @@ export class TaskRunner {
 
   /** Whether Kiln checks the work itself. The mock agent has no sandbox, and a repository's commands never run outside one. */
   #hasChecks(task: Task, factory = this.#factoryOf(task)): boolean {
+    // It changes nothing.
+    if (task.pull) return false
     if (this.#opts.adapter === 'mock' && !this.#opts.commandsHere) return false
     return repositoryIn(factory, task.repo)?.checks !== undefined
   }
 
   /** The version that the task runs on. */
-  #factoryOf({ factoryVersion, automation }: Task): Factory | undefined {
-    const factory = factoryVersion ? this.#library.get(factoryVersion) : undefined
-    return factory && enterBy(factory, automation)
+  #factoryOf({ factoryVersion, automation, pull }: Task): Factory | undefined {
+    const saved = factoryVersion ? this.#library.get(factoryVersion) : undefined
+    const factory = saved && enterBy(saved, automation)
+    return pull && factory?.workflow ? { ...factory, workflow: { ...factory.workflow, readsOnly: true } } : factory
   }
 
   /** Starts nothing more. Runs in progress keep going, and the next start of Kiln picks them up. */
@@ -855,6 +862,10 @@ export class TaskRunner {
     switch (next?.type) {
       case 'done': {
         if (openRound(history)) return this.#finishRound(task, history, signal)
+        if (task.pull) {
+          this.#store.record(id, { state: 'done', outcome: next.outcome ?? 'Reviewed', reason: `Kiln read pull request #${task.pull.number}, and changed nothing in it.` })
+          return
+        }
         if (next.pullRequest === false) {
           this.#store.record(id, { state: 'done', outcome: next.outcome, reason: 'It ends without a pull request, as the factory says for this kind of work.' })
           return
@@ -963,7 +974,8 @@ export class TaskRunner {
         }
         files = collectFiles(worktree, filesDir(taskDir, runId), (text) => this.#store.clean(text))
         // Done again after a stop right here, it finds nothing left to commit.
-        if (!aside) commit = await this.#repositories.commit(repo, worktree, `${stage.displayName ?? stage.name}: ${task.title}`)
+        if (task.pull && !aside) await this.#repositories.reset(repo, worktree, lastCommit(history, task)!)
+        else if (!aside) commit = await this.#repositories.commit(repo, worktree, `${stage.displayName ?? stage.name}: ${task.title}`)
       } catch (err) {
         result = { status: 'failed', usage: result.usage, agent: result.agent, reason: `${stage.name}: ${err instanceof Error ? err.message : String(err)}` }
       }
@@ -1226,6 +1238,11 @@ export class TaskRunner {
     this.#library.refresh(this.#opts.factoryDir)
     await this.#imports.settled()
     const factory = this.factoryFor(task.repo, task.automation)
+    if (task.pull) {
+      // Without a branch of its own on the task, nothing could ever be pushed for it.
+      const { base, commit } = await this.#repositories.createReview(task.repo, task.id, worktree, task.pull, signal)
+      return this.#store.record(task.id, { factoryVersion: factory.version, baseCommit: base, events: [{ type: 'pull_request.fetched', commit }] })
+    }
     const { branch, base } = await this.#repositories.createWorktree(task.repo, task.id, worktree, signal)
     return this.#store.record(task.id, { factoryVersion: factory.version, branch, baseCommit: base })
   }

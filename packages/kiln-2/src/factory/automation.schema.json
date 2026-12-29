@@ -76,6 +76,25 @@
                   }
                 ]
               },
+              "reviewer_teams": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/names"
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "in"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "in": {
+                        "$ref": "#/$defs/names"
+                      }
+                    }
+                  }
+                ]
+              },
               "skip_bots": {
                 "enum": [
                   "all",

@@ -2,7 +2,7 @@ import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import type { NewTicketPlan, PlanLogEntry, TicketCheck, TicketPlan } from './plan.js'
 import type { Redactor } from './redact.js'
 import { turnOf } from './open-pull-request.js'
-import { isFinal, kindKey, type HistoryEntry, type HistoryEvent, type NewTask, type PlanLimits, type Progress, type CurrentCheck, type Task, type TaskEvent, type TaskState, type TaskSummary, type Usage } from './task.js'
+import { isFinal, kindKey, type HistoryEntry, type HistoryEvent, type NewTask, type PlanLimits, type Progress, type ReviewedPull, type CurrentCheck, type Task, type TaskEvent, type TaskState, type TaskSummary, type Usage } from './task.js'
 
 export * from './task.js'
 
@@ -109,6 +109,10 @@ const MIGRATIONS = [
   ALTER TABLE tasks ADD COLUMN outcome TEXT;
   CREATE TABLE paused_kinds (kind TEXT PRIMARY KEY, paused_at TEXT NOT NULL) STRICT;
   `,
+  // The pull request that a task is about, as JSON.
+  `
+  ALTER TABLE tasks ADD COLUMN pull TEXT;
+  `,
 ]
 
 /** What a task's source should be told. A task that ended without a result takes its last status back. */
@@ -136,6 +140,7 @@ function toTask(row: Row): Task {
     workflow: row.workflow as string,
     ...(row.outcome !== null ? { outcome: row.outcome as string } : {}),
     ...(row.automation !== null ? { automation: row.automation as string } : {}),
+    ...(row.pull !== null ? { pull: JSON.parse(row.pull as string) as ReviewedPull } : {}),
     blockedBy: JSON.parse(row.blocked_by as string) as string[],
     state: row.state as TaskState,
     ...(row.reason !== null ? { reason: row.reason as string } : {}),
@@ -215,10 +220,10 @@ export class TaskStore {
     const at = new Date().toISOString()
     const { lastInsertRowid } = this.db
       .prepare(
-        `INSERT INTO tasks (source, dedupe_key, repo, title, text, url, workflow, automation, blocked_by, state, created_at, updated_at, position)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+        `INSERT INTO tasks (source, dedupe_key, repo, title, text, url, workflow, automation, pull, blocked_by, state, created_at, updated_at, position)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
       )
-      .run(task.source, task.dedupeKey, task.repo, task.title, task.text, task.url ?? null, task.workflow, task.automation ?? null, JSON.stringify(task.blockedBy), task.blockedBy.length > 0 ? 'blocked' : 'queued', at, at)
+      .run(task.source, task.dedupeKey, task.repo, task.title, task.text, task.url ?? null, task.workflow, task.automation ?? null, task.pull ? JSON.stringify(task.pull) : null, JSON.stringify(task.blockedBy), task.blockedBy.length > 0 ? 'blocked' : 'queued', at, at)
     const id = Number(lastInsertRowid)
     this.append(id, at, { type: 'added' })
     return { task: this.require(id), created: true }
@@ -230,10 +235,11 @@ export class TaskStore {
     return row && toTask(row)
   }
 
-  /** When a source added its tasks of one kind since then, without those of plans, which you started. */
+  /** When a source added its tasks of one kind since then, without those that you started: tasks of plans, and pull requests
+   * that you handed over. */
   whenAdded(source: string, since: Date, automation?: string): string[] {
     const planned = new Set(this.plans().flatMap(({ approved, tickets }) => (approved ? tickets.map(({ key }) => key) : [])))
-    const rows = this.db.prepare('SELECT created_at, dedupe_key FROM tasks WHERE source = ? AND automation IS ? AND created_at > ? ORDER BY created_at').all(source, automation ?? null, since.toISOString())
+    const rows = this.db.prepare("SELECT created_at, dedupe_key FROM tasks WHERE source = ? AND automation IS ? AND created_at > ? AND pull ->> '$.byHand' IS NULL ORDER BY created_at").all(source, automation ?? null, since.toISOString())
     return rows.filter(({ dedupe_key: key }) => !planned.has(String(key))).map(({ created_at: at }) => String(at))
   }
 

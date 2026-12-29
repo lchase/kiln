@@ -106,6 +106,10 @@ describe('kiln2', () => {
     const added = run('add', file, '--port', port)
     expect(await added.exited).toBe(0)
     expect(added.output()).toContain(`Added task 1: Add a greeting\nhttp://127.0.0.1:${port}/tasks/1\n`)
+    const elsewhere = run('add', 'https://github.com/other/one/pull/1', '--port', port)
+    expect(await elsewhere.exited).toBe(1)
+    expect(elsewhere.output()).toContain("The factory doesn't list the repository other/one")
+
     const again = run('add', file, '--port', port, '--repo', 'your-name/your-repo')
     expect(await again.exited).toBe(0)
     expect(again.output()).toContain('already task 1')

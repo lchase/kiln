@@ -226,7 +226,7 @@ function TaskTabs({ details, summary, now, isReview, about, picked, onPick }: Ta
         <TabsList variant="line" aria-label="About this task">
           {tabs.map((name) => (
             <TabsTrigger key={name} value={name}>
-              {TAB_NAMES[name]}
+              {name === 'ticket' && details.task.pull ? 'Description' : TAB_NAMES[name]}
             </TabsTrigger>
           ))}
         </TabsList>

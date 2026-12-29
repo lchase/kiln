@@ -78,6 +78,27 @@ export class Repositories {
     return this.#inTurn(repo, () => this.#create(repo, taskId, worktree, signal))
   }
 
+  /** The same for a pull request that Kiln didn't open: its code as it is now. `base` is where it left the branch `into`. */
+  async createReview(repo: string, taskId: number, worktree: string, { number, into }: { number: number; into: string }, signal?: AbortSignal): Promise<Worktree & { commit: string }> {
+    return this.#inTurn(repo, async () => {
+      const copy = this.#copyOf(repo)
+      const git = (...args: string[]) => runGit(copy, args, signal, SAFE_GIT.env)
+      const found = await this.#create(repo, taskId, worktree, signal, () => this.#fetchPull(copy, number, signal))
+      // Without its branch, which may be gone, the main one is the best guess.
+      const target = await git('rev-parse', '--verify', '--quiet', `refs/remotes/origin/${into}^{commit}`).catch(() => signal?.throwIfAborted())
+      const base = await git('merge-base', target || 'refs/remotes/origin/HEAD', found.base).catch(() => signal?.throwIfAborted())
+      if (!base) throw new Error(`pull request #${number} has no commit in common with ${into}, so Kiln can't tell what it changes`)
+      return { ...found, base, commit: found.base }
+    })
+  }
+
+  /** The newest commit of a pull request. GitHub keeps this name even when its branch is gone, or in a fork. */
+  async #fetchPull(copy: string, number: number, signal?: AbortSignal): Promise<string> {
+    const ref = `refs/kiln2/pull/${number}`
+    await runGit(copy, ['fetch', '--quiet', 'origin', `+refs/pull/${number}/head:${ref}`], signal)
+    return runGit(copy, ['rev-parse', '--verify', `${ref}^{commit}`], signal, SAFE_GIT.env)
+  }
+
   /** Gives a stage its own copy of the files as they are in this commit. One that is there already is kept, so the
    * same stage can go on in it. */
   async createCopy(repo: string, folder: string, commit: string, signal?: AbortSignal): Promise<void> {
@@ -110,10 +131,7 @@ export class Repositories {
       const copy = this.#copyOf(repo)
       const { commit: main } = await this.#newestMain(repo, signal)
       const git = (...args: string[]) => runGit(copy, args, signal, SAFE_GIT.env)
-      // GitHub keeps this name even when the branch is gone.
-      const ref = `refs/kiln2/pull/${pull}`
-      await runGit(copy, ['fetch', '--quiet', 'origin', `+refs/pull/${pull}/head:${ref}`], signal)
-      const commit = await git('rev-parse', '--verify', `${ref}^{commit}`)
+      const commit = await this.#fetchPull(copy, pull, signal)
       if (commit === ours) return undefined
       const shared = await git('merge-base', ours, commit).catch(() => signal?.throwIfAborted())
       const base = await git('merge-base', main, commit).catch(() => signal?.throwIfAborted())
@@ -240,7 +258,8 @@ export class Repositories {
 
   readonly #copyOf = (repo: string) => path.join(this.dir, `${repo}.git`)
 
-  async #create(repo: string, taskId: number, worktree: string, signal?: AbortSignal): Promise<Worktree> {
+  /** `findStart` gives the commit to start from. Default: the newest of the main branch. */
+  async #create(repo: string, taskId: number, worktree: string, signal?: AbortSignal, findStart?: () => Promise<string>): Promise<Worktree> {
     if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || repo.split('/').some((part) => /^\.+$/.test(part))) {
       throw new Error(`"${repo}" isn't a repository name like owner/name`)
     }
@@ -249,7 +268,7 @@ export class Repositories {
     await this.#cleanUp(copy)
     await this.#fetch(repo, copy, git)
 
-    const main = await git('rev-parse', '--verify', 'refs/remotes/origin/HEAD^{commit}')
+    const start = await (findStart?.() ?? git('rev-parse', '--verify', 'refs/remotes/origin/HEAD^{commit}'))
     const branch = `${BRANCH_PREFIX}${taskId}`
     const hasBranch = async () => (await git('branch', '--list', branch)) !== ''
 
@@ -262,16 +281,16 @@ export class Repositories {
       rmSync(unfinished)
     }
 
-    if (existsSync(worktree)) return { path: worktree, branch, base: await this.#unused(worktree, main, signal) }
+    if (existsSync(worktree)) return { path: worktree, branch, base: await this.#unused(worktree, start, signal) }
     if (await hasBranch()) throw new Error(`the branch ${branch} already exists in ${copy}. Rename it, then add the task again`)
 
     mkdirSync(path.dirname(worktree), { recursive: true })
     writeFileSync(unfinished, '')
     await git('worktree', 'prune')
     // The repository's own files could start your hooks and filters here, just as they could when Kiln commits.
-    await runGit(copy, [...SAFE_GIT.args, 'worktree', 'add', '--quiet', '-b', branch, worktree, main], signal, SAFE_GIT.env)
+    await runGit(copy, [...SAFE_GIT.args, 'worktree', 'add', '--quiet', '-b', branch, worktree, start], signal, SAFE_GIT.env)
     rmSync(unfinished)
-    return { path: worktree, branch, base: main }
+    return { path: worktree, branch, base: start }
   }
 
   async #addCopy(copy: string, folder: string, commit: string, signal?: AbortSignal): Promise<void> {

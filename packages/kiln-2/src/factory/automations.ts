@@ -15,9 +15,11 @@ type Filter = string[] | { in: string[] }
 interface RawAutomation {
   enabled?: boolean
   stage?: string
-  triggers?: { provider: string; event: string; filter?: Record<string, unknown> & { repos?: Filter; labels?: Filter } }[]
+  triggers?: { provider: string; event: string; filter?: Record<string, unknown> & { repos?: Filter; labels?: Filter; reviewer_teams?: Filter } }[]
   'x-kiln'?: { newTasksPerDay?: number }
 }
+
+const EVENTS: readonly string[] = ['issue_labeled', 'pull_request_review_requested'] satisfies Automation['event'][]
 
 const valuesOf = (filter: Filter | undefined) => (Array.isArray(filter) || filter === undefined ? filter : filter.in)
 const isSame = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
@@ -61,28 +63,30 @@ export function readAutomations(files: FactoryFiles, repositories: Pick<Reposito
     if (second) notYet.push(source.problem(['triggers', 1], "Kiln can't use more than one trigger in an automation yet"))
     if (!trigger) continue
     const at = ['triggers', 0]
-    if (trigger.provider !== 'github' || trigger.event !== 'issue_labeled') {
-      notYet.push(source.problem([...at, 'event'], 'Kiln can only use "issue_labeled" from "github" yet'))
+    if (trigger.provider !== 'github' || !EVENTS.includes(trigger.event)) {
+      notYet.push(source.problem([...at, 'event'], 'Kiln can only use "issue_labeled" and "pull_request_review_requested" from "github" yet'))
       continue
     }
-    const { repos, labels, ...others } = trigger.filter ?? {}
+    const event = trigger.event as Automation['event']
+    const isReview = event === 'pull_request_review_requested'
+    const { repos, [isReview ? 'reviewer_teams' : 'labels']: names, ...others } = trigger.filter ?? {}
     for (const [key, value] of Object.entries(others)) {
-      // This is how Kiln treats every issue.
+      // This is how Kiln treats everything that it finds.
       if (key === 'skip_bots' && value === 'all') continue
       notYet.push(source.problem([...at, 'filter', key], "Kiln can't use this filter yet"))
     }
-    const wanted = valuesOf(labels) ?? []
-    if (wanted.length === 0) problems.push(source.problem([...at, 'filter'], 'needs "labels", or every issue would become a task'))
+    const wanted = valuesOf(names as Filter | undefined) ?? []
+    if (!isReview && wanted.length === 0) problems.push(source.problem([...at, 'filter'], 'needs "labels", or every issue would become a task'))
     for (const repo of valuesOf(repos) ?? []) {
       if (!known.some((other) => isSame(other, repo))) problems.push(source.problem([...at, 'filter', 'repos'], `${repo} isn't in factory.yaml`))
     }
     const inRepos = valuesOf(repos)
     const automation: Automation = {
-      name, enabled, stage, labels: wanted, newTasksPerDay, prompt: parts.body,
+      name, enabled, event, stage, labels: isReview ? [] : wanted, teams: isReview && wanted.length > 0 ? wanted : undefined, newTasksPerDay, prompt: parts.body,
       repositories: inRepos?.length ? known.filter((repo) => inRepos.some((other) => isSame(other, repo))) : undefined,
     }
     const first = automations.find((other) => enabled && other.enabled && takesAllOf(other, automation))
-    if (first) problems.push(source.problem([...at, 'filter'], `would never get an issue, because "${first.name}" has the same labels and comes first`))
+    if (first) problems.push(source.problem([...at, 'filter'], isReview ? `would never get a pull request, because "${first.name}" looks for the same and comes first` : `would never get an issue, because "${first.name}" has the same labels and comes first`))
     if (stage !== undefined && workflow) {
       const mistake = whyNotFrom(workflow, stage)
       if (mistake) problems.push(source.problem(['stage'], mistake))
@@ -105,8 +109,8 @@ const startingAt = (workflow: Group, stage: string): Group => ({ ...workflow, st
 
 /** Whether nothing that the later one asks for is left to it. */
 function takesAllOf(first: Automation, later: Automation): boolean {
-  const hasLabels = later.labels.every((label) => first.labels.some((other) => isSame(other, label)))
-  return hasLabels && (first.repositories === undefined || (later.repositories?.every((repo) => first.repositories!.includes(repo)) ?? false))
+  const has = (names: string[] = [], wanted: string[] = []) => wanted.every((name) => names.some((other) => isSame(other, name)))
+  return first.event === later.event && has(first.labels, later.labels) && has(first.teams, later.teams) && (first.repositories === undefined || (later.repositories?.every((repo) => first.repositories!.includes(repo)) ?? false))
 }
 
 /** Why the blueprint can't start at this stage. */

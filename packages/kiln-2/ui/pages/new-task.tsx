@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { FileTextIcon, FolderIcon, PencilIcon } from 'lucide-react'
+import { FileTextIcon, FolderIcon, GitPullRequestIcon, PencilIcon } from 'lucide-react'
 import { isRead } from '../../src/plan.js'
 import { nameLabel, type FactorySummary, type StageSummary, type Task } from '../../src/task.js'
 import { Loading } from '@/components/loading'
@@ -12,11 +12,12 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import { addFile, addFolder, addTask, useFactory } from '@/lib/api'
+import { addFile, addFolder, addLink, addTask, useFactory } from '@/lib/api'
 import { Link, navigate } from '@/lib/router'
 
 export function NewTaskPage() {
   const { data: factory, error } = useFactory()
+  const [tab, setTab] = useState('write')
   return (
     <>
       <PageHeader
@@ -41,20 +42,26 @@ export function NewTaskPage() {
       )}
       {!factory && !error && <Loading />}
       {factory && (
-        <div className="grid items-start gap-5 lg:grid-cols-[1fr_20rem]">
+        <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
           {/* Both stay on the page, so that what you wrote is still there after a look at the other. */}
-          <Tabs defaultValue="write" className="gap-4">
-            <TabsList aria-label="How to add it">
-              <TabsTrigger value="write">
-                <PencilIcon aria-hidden /> Write it here
-              </TabsTrigger>
-              <TabsTrigger value="file">
-                <FileTextIcon aria-hidden /> Add a file
-              </TabsTrigger>
-              <TabsTrigger value="folder">
-                <FolderIcon aria-hidden /> Add a folder
-              </TabsTrigger>
-            </TabsList>
+          <Tabs value={tab} onValueChange={setTab} className="gap-4">
+            {/* On a phone the names don't fit, so they scroll. */}
+            <div className="overflow-x-auto">
+              <TabsList aria-label="How to add it">
+                <TabsTrigger value="write">
+                  <PencilIcon aria-hidden /> Write it here
+                </TabsTrigger>
+                <TabsTrigger value="file">
+                  <FileTextIcon aria-hidden /> Add a file
+                </TabsTrigger>
+                <TabsTrigger value="folder">
+                  <FolderIcon aria-hidden /> Add a folder
+                </TabsTrigger>
+                <TabsTrigger value="review">
+                  <GitPullRequestIcon aria-hidden /> Review a pull request
+                </TabsTrigger>
+              </TabsList>
+            </div>
             <TabsContent value="write" forceMount className="data-[state=inactive]:hidden">
               <TaskForm factory={factory} />
             </TabsContent>
@@ -64,8 +71,12 @@ export function NewTaskPage() {
             <TabsContent value="folder" forceMount className="data-[state=inactive]:hidden">
               <FolderForm factory={factory} />
             </TabsContent>
+            <TabsContent value="review" forceMount className="data-[state=inactive]:hidden">
+              <LinkForm />
+            </TabsContent>
           </Tabs>
-          <NextSteps factory={factory} />
+          {/* A review goes its own way. */}
+          {tab !== 'review' && <NextSteps factory={factory} />}
         </div>
       )}
     </>
@@ -178,6 +189,69 @@ function FileForm({ factory }: { factory: FactorySummary }) {
             )}
             <Button type="submit" className="self-end" disabled={sending}>
               Add file
+            </Button>
+          </FieldGroup>
+        </form>
+      </CardContent>
+    </Card>
+  )
+}
+
+function LinkForm() {
+  const [problem, setProblem] = useState<string>()
+  const [existing, setExisting] = useState<Task>()
+  const [sending, setSending] = useState(false)
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const link = String(new FormData(event.currentTarget).get('link')).trim()
+    setSending(true)
+    setProblem(undefined)
+    setExisting(undefined)
+    try {
+      const { task, result } = await addLink(link)
+      if (result !== 'already added') return navigate(`/tasks/${task.id}`)
+      setExisting(task)
+    } catch (err) {
+      setProblem((err as Error).message)
+    }
+    setSending(false)
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Review a pull request</CardTitle>
+        <CardDescription>Kiln only reads it. It never pushes to it</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form onSubmit={(event) => void submit(event)}>
+          <FieldGroup>
+            <Field>
+              <FieldLabel htmlFor="link">Link</FieldLabel>
+              <Input id="link" name="link" type="url" required autoComplete="off" placeholder="https://github.com/owner/name/pull/12" aria-describedby="link-help" />
+              <FieldDescription id="link-help">
+                It can be yours, a draft, or from somebody who can't write to the repo. Agents then run that person's code in the sandbox.
+              </FieldDescription>
+            </Field>
+            {problem && (
+              <Alert variant="destructive">
+                <AlertTitle>The pull request wasn't added</AlertTitle>
+                <AlertDescription>{problem}</AlertDescription>
+              </Alert>
+            )}
+            {existing && (
+              <Alert>
+                <AlertTitle>This pull request already has a task</AlertTitle>
+                <AlertDescription>
+                  <Link href={`/tasks/${existing.id}`} className="underline underline-offset-4">
+                    {existing.title}
+                  </Link>
+                </AlertDescription>
+              </Alert>
+            )}
+            <Button type="submit" className="self-end" disabled={sending}>
+              Add pull request
             </Button>
           </FieldGroup>
         </form>

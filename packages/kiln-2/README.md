@@ -143,7 +143,8 @@ gives the same to a script. With an API key there are no such limits, and nothin
     the repository's checks went, and whether [the new tests fail without the change](FACTORY.md#when-new-tests-show-nothing),
     as they should. An approval also names tests that the change
     [removed or skipped](FACTORY.md#when-the-change-touches-the-tests).
-  - *Ticket*: the text that the agents work from.
+  - *Ticket*: the text that the agents work from. For a [review](#reviewing-a-pull-request) it is called
+    *Description*, and has what the author of the pull request wrote.
   - *History*: everything that happened, with who did it and when.
   - *Run details*: the models and tool versions that each stage really ran with, how many agents it started itself, the
     branch, and the version of the factory.
@@ -200,6 +201,7 @@ Start each with `node packages/kiln-2/dist/cli.js`:
 | `setup` | Says what is missing on this computer for the sandbox, and how to fix it |
 | `check <factory folder>` | Lists a factory's workers, stages, skills and paths, and reports mistakes with their file and line |
 | `add <file.md> [--repo <owner/name>]` | Makes a task from a [markdown file](#adding-a-markdown-file), in the Kiln that is running |
+| `add <link>` | Has Kiln [review a pull request](#reviewing-a-pull-request), whoever wrote it |
 | `add <folder> [--repo <owner/name>]` | Makes a plan from a [folder of tickets](#adding-a-folder-of-tickets), in the Kiln that is running |
 
 ## Kiln's home folder
@@ -554,6 +556,33 @@ An issue gets one task, ever. Closing it, or taking the label off and putting it
 
 To add a source, implement `Source` in [`src/sources/source.ts`](src/sources/source.ts), and turn it on in
 `src/sources/index.ts`. `test/sources/intake.test.ts` runs the same tests on every source.
+
+## Reviewing a pull request
+
+Kiln can also read a pull request that somebody else wrote. For now it ends with what your review stage says, on the task's page.
+Nothing is posted on GitHub.
+
+First tell the factory how to review, with an [automation and a stage for it](FACTORY.md#reviewing-somebody-elses-pull-request).
+Then about once a minute Kiln takes in the open pull requests of the factory's repositories that ask for your review **by name**. "You" is whoever
+the GitHub login belongs to. Requests to a team count only when the automation names the team.
+
+- A draft waits until it is ready.
+- Your own pull requests, and those that Kiln opened, are left alone.
+- One whose author can't write to the repository is skipped, because agents run its code. The Automations page says so.
+- Your own work goes first. A review request starts when no other new task waits for a place.
+
+You can also hand one over by its link, on the New task page or with a command. That works for any open pull request in a repository of
+the factory: your own, a draft, or one from somebody who can't write there. It doesn't count towards the daily limit.
+
+```sh
+kiln2 add https://github.com/your-name/your-repo/pull/12
+```
+
+The task ends by itself when the pull request is merged or closed. One that Kiln took in also ends when it doesn't ask for your review any
+more, because the request was withdrawn or you reviewed it on GitHub. Kiln never pushes to it, and never merges or closes it. Agents can't
+push at all.
+
+A pull request gets one task, ever. Asking for your review again doesn't start another one yet, and neither does its link.
 
 ## Adding a markdown file
 

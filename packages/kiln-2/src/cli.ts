@@ -25,13 +25,14 @@ const USAGE = `Usage: kiln2 serve [--port ${DEFAULT_PORT}]
        kiln2 setup
        kiln2 check <factory folder>
        kiln2 add <file.md or folder> [--repo <owner/name>] [--port ${DEFAULT_PORT}]
+       kiln2 add <link of a pull request> [--port ${DEFAULT_PORT}]
 
 setup checks that agents can run in their sandbox on this computer, and says how to fix what is missing.
 
 check reads a factory, lists its workers, stages and paths, and reports mistakes with their file and line.
 
 add makes a task from a markdown file, or a plan from a folder of them, in the Kiln that is running. It needs --repo
-when the factory has several.
+when the factory has several. With the link of a pull request on GitHub, Kiln reviews that one, whoever wrote it.
 
 Data is kept in $KILN2_HOME, or ~/.kiln2.`
 
@@ -93,8 +94,9 @@ async function check(folder: string, home: string): Promise<void> {
 }
 
 async function add(file: string, port: number, repo?: string): Promise<void> {
-  const isFolder = statSync(file).isDirectory()
-  const text = isFolder ? '' : readFileSync(file, 'utf8')
+  const isLink = /^https?:\/\//.test(file)
+  const isFolder = !isLink && statSync(file).isDirectory()
+  const text = isLink || isFolder ? '' : readFileSync(file, 'utf8')
   const base = `http://127.0.0.1:${port}`
   const ask = async <T>(target: string, body?: object): Promise<T> => {
     const init = body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }
@@ -110,6 +112,11 @@ async function add(file: string, port: number, repo?: string): Promise<void> {
     return answer
   }
 
+  if (isLink) {
+    const { task, result } = await ask<AddedFile>('tasks', { link: file })
+    console.log(`${result === 'added' ? `Added task ${task.id}` : `This pull request is already task ${task.id}, so nothing was added`}: ${task.title}\n${base}/tasks/${task.id}`)
+    return
+  }
   if (repo === undefined) {
     const { repositories } = await ask<FactorySummary>('factory')
     if (repositories.length !== 1) throw new Error(`Name the repository with --repo. The factory has:\n${repositories.join('\n')}`)

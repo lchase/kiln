@@ -67,7 +67,8 @@ export function visitLabel(visit: string): string {
     .join(' / ')
 }
 
-export function sourceLabel({ source, dedupeKey }: Pick<Task, 'source' | 'dedupeKey'>): string {
+export function sourceLabel({ source, dedupeKey, pull }: Pick<Task, 'source' | 'dedupeKey' | 'pull'>): string {
+  if (pull) return `Pull request #${pull.number} by ${pull.author}`
   if (source === 'manual') return 'Added here'
   if (source === 'markdown') return dedupeKey.replace(/^markdown:|#\w+$/g, '')
   const name = source === 'github' ? 'GitHub' : capitalize(source)
@@ -742,6 +743,8 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
       return { who: 'Kiln', text: `Opened ${entry.draft ? 'a draft pull request' : 'a pull request'}: ${entry.url}` }
     case 'pull_request.status':
       return entry.draft ? undefined : { who: 'GitHub', text: 'The pull request is ready for review.' }
+    case 'pull_request.fetched':
+      return { who: 'Kiln', text: `Got the code of the pull request, at commit ${entry.commit.slice(0, 7)}.` }
     case 'pull_request.pushed': {
       const { by, commit, commits } = entry
       const did = commits === undefined ? 'Rewrote the branch' : `Pushed ${commits === 1 ? '1 commit' : `${commits} commits`}`
@@ -822,7 +825,10 @@ export const roundsLabel = (rounds: number) => (rounds === 1 ? '1 more round' : 
 export const kindLabel = ({ automation, title }: SourceStatus) => (automation ? nameLabel(automation.name) : title)
 
 /** Work that no automation found, by where it came from. */
-const SOURCES: Record<string, string> = { manual: 'Added by you', markdown: 'Markdown files', github: 'GitHub issues' }
+const SOURCES: Record<string, string> = { manual: 'Added by you', markdown: 'Markdown files', github: 'GitHub issues', review: 'Review requests' }
+
+/** What one item of a source is called. */
+export const itemsLabel = (source: string, count: number) => `${count} ${source === 'review' ? 'pull request' : 'issue'}${count === 1 ? '' : 's'}`
 
 export const kindOf = ({ source, automation }: Pick<Task, 'source' | 'automation'>) => ({ key: kindKey(source, automation), label: automation ? nameLabel(automation) : (SOURCES[source] ?? nameLabel(source)) })
 
