@@ -103,8 +103,8 @@ export const asPlan = (plan: TicketPlan, { title, tickets, leftOut, waitsForNoth
 
 export interface PlanChanges {
   added: PlannedTicket[]
-  /** With what they say now. */
-  changed: { ticket: PlannedTicket; hasNewOrder: boolean; hasStarted: boolean }[]
+  /** With what they say now. `isChecked` when its task waits for a better ticket, so it takes this one. */
+  changed: { ticket: PlannedTicket; hasNewOrder: boolean; hasStarted: boolean; isChecked?: true }[]
   dropped: { ticket: PlannedTicket; hasStarted: boolean }[]
   /** What keeps you from taking the changes over. */
   order: PlanOrder

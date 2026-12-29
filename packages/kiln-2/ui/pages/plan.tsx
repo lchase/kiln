@@ -130,10 +130,12 @@ function Ticket({ ticket, details: { plan, order, tasks, said } }: { ticket: Pla
   const blockedBy = openBlockers(ticket, plan.approved, tasks)
   const needsRelease = ticket.needsRelease ?? []
   const missing = missingReleases(plan, key)
-  const merges = blockedBy.filter((other) => !needsRelease.includes(other))
+  const own = tasks[key]
+  // Once it started, that is over. Until then, only what isn't done holds it up.
+  const isWaiting = !plan.approved || own?.state === 'blocked'
+  const merges = blockedBy.filter((other) => !needsRelease.includes(other) && !(plan.approved && isWaiting && tasks[other]?.state === 'done'))
   const words = said[key] ?? []
   const isYourAnswer = plan.waitsForNothing?.includes(key) ?? false
-  const own = tasks[key]
   const check = own ? undefined : plan.checks?.[key]
   return (
     <Fold
@@ -147,7 +149,7 @@ function Ticket({ ticket, details: { plan, order, tasks, said } }: { ticket: Pla
             {file}
             {reposOf(plan).length > 1 && ` in ${repo ?? plan.repo}`}
           </span>
-          {merges.length > 0 && <span>Waits for {keyNames(merges, plan.tickets, tasks)}</span>}
+          {merges.length > 0 && <span>{isWaiting ? 'Waits' : 'Waited'} for {keyNames(merges, plan.tickets, tasks)}</span>}
           {missing.length > 0 && <span>Waits for the release of {keyNames(missing, plan.tickets, tasks)}</span>}
           {needsRelease.map((other) => {
             const release = plan.releases?.[other]

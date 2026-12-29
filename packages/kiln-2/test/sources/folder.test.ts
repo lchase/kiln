@@ -54,6 +54,32 @@ describe('a folder of tickets', () => {
     expect(tickets[6]).toMatchObject({ blockedBy: [], unplaced: [{ words: 'Same', why: 'It can be 05-a.md or 06-b.md' }] })
   })
 
+  it.each([
+    ['01 (chips: @a, @b), 03 (due, in view)', ['01-words.md', '03-due.md']],
+    ['01 (the words and chips) and 03', ['01-words.md', '03-due.md']],
+    ['01 (needs 02, really), 03', ['01-words.md', '03-due.md']],
+    ['01: More date words, and chips; 03: Due pages and dates', ['01-words.md', '03-due.md']],
+    ['"Due pages and dates" and 02', ['03-due.md', '02-search.md']],
+    ['[01: Words, chips](01-words.md) and [03](issues/03-due.md)', ['01-words.md', '03-due.md']],
+    ['issues/01-words.md, issues/03-due.md', ['01-words.md', '03-due.md']],
+    ['Tickets 1 and 3', ['01-words.md', '03-due.md']],
+    ['01/02/03', ['01-words.md', '02-search.md', '03-due.md']],
+    ['01 + 03', ['01-words.md', '03-due.md']],
+    ['02 (and 01)', ['02-search.md', '01-words.md']],
+    ['01 (words),\n03 (due)', ['01-words.md', '03-due.md']],
+  ])('finds every blocker in "%s"', (words, expected) => {
+    const set = [file('01-words.md', '# 01: More date words, and chips'), file('02-search.md', '# 02: Search'), file('03-due.md', '# 03: Due pages and dates')]
+    const files = [...set, file('05-x.md', `# 05: X\n\n**Blocked by:** ${words}\n\n**Status:** ready-for-agent`)]
+    expect(order(files)['05-x.md']).toEqual(expected)
+    expect(read(files).tickets.at(-1)?.unplaced).toEqual([])
+  })
+
+  it.each([['01 (old, small), the server (new)', 'the server (new)'], ['[02](issues/02-api.md), the server', 'the server'], ['the server, issues/01-store.md', 'the server']])('never hides what it can not place in "%s"', (words, missing) => {
+    const ticket = read([...SET, file('04-x.md', `Blocked by: ${words}`)]).tickets.at(-1)
+    expect(ticket?.blockedBy).toHaveLength(1)
+    expect(ticket?.unplaced).toMatchObject([{ words: missing }])
+  })
+
   it('leaves out and names what is no ticket, and takes its name from the spec', () => {
     const spec = file('spec.md', '# Partial refunds\n\nBlocked by: legal')
     const plan = read([...SET, spec, file('notes.md', 'Some thoughts'), file('issues/deep/08-x.md', ''), file('photo.png', '')])

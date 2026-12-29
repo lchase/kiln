@@ -579,6 +579,8 @@ You can also pick the folder on the New task page. Kiln reads the tickets and sa
   `prd.md`, are left out, and the page names them. The plan gets its name from the spec's title, or else from the folder.
 - The files can be in any order. "Blocked by: 01" always means the file in the same folder, never one of an older set. For something
   outside it, write the name of the file, its title, or an issue such as `#12`. Kiln needs a task for it.
+- A ticket can name several, with a remark for each: "Blocked by: 01 (date words, chips) and 03". Kiln takes nothing in the brackets
+  for a blocker, unless they go on with "and" or a comma, as in "02 (and 01)".
 - [The order must be clear](#when-the-order-of-a-plan-isnt-clear) before a plan can start.
 - A ticket can be [for another repository](#tickets-for-several-repositories) than the one you chose.
 - Add the folder again after you changed files. Kiln knows the plan by its tickets and takes over what they say now. A ticket is
@@ -708,7 +710,7 @@ the tasks of a running plan together, with a count such as "2 of 5 merged". What
   them until you merge or close them. What is merged stays merged.
 - **A spending limit** pauses the plan once its tasks have cost that many dollars, and asks in your Inbox. The check of its tickets counts
   too. Agents that run by then still finish, so it can cost a little more. Raise or remove the limit to go on. There is no limit unless you set
-  one, when you approve the plan or later on its page. With a Claude plan, dollars are an estimate and not a bill.
+  one, when you approve the plan or later on its page. Once every task is over, it asks no more. With a Claude plan, dollars are an estimate and not a bill.
 
 All of this survives a restart.
 

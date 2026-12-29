@@ -68,6 +68,15 @@ describe('a plan that changes while it runs', () => {
     expect(add(file('01-a.md', '# A\n\nOther words. Blocked by: 04'), file('02-b.md', '# B, too\n\nBlocked by: 04'), D).result).toBe('already added')
   })
 
+  it('says that a ticket that was not ready is checked again', () => {
+    start(A, B, D)
+    begin('01-a.md')
+    begin('04-d.md')
+    k.store.record(task('01-a.md').id, { state: 'waiting', reason: "The ticket isn't ready", events: [{ type: 'ticket.unready', visit: 'plan#1', missing: ['Say where.'] }] })
+    add(file('01-a.md', '# A\n\nIn the menu.\n\nBlocked by: none'), B, file('04-d.md', '# D\n\nMore.\n\nBlocked by: none'))
+    expect(changesOf(plan(), k.store)?.changed.map(({ ticket, isChecked }) => [ticket.file, isChecked])).toEqual([['01-a.md', true], ['04-d.md', undefined]])
+  })
+
   it('cancels what is gone, unless work on it has begun', () => {
     start(A, B, D)
     begin('01-a.md')

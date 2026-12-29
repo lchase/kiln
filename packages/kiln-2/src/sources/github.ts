@@ -1,7 +1,7 @@
 import { blockersInText } from './blockers.js'
 import { type Answers, GitHubApi, mayWrite, orNone, RefusedError } from '../github.js'
 import { PROGRESS, type Progress } from '../task.js'
-import { namedInFile } from './markdown.js'
+import { isNumberAlone, namedInFile, partsOf } from './markdown.js'
 import type { Blocker, ReadyItem, ReadyList, Source, SourceItem, SourcePart, SourcePlan, StatusReport } from './source.js'
 
 const PAGE = 100
@@ -127,7 +127,7 @@ export class GitHubIssues implements Source {
     const linked = await this.#links(repo, issue.number, signal)
     const named = namedInFile(text.replace(/\r\n?/g, '\n')).map(({ words, isRelease }) => ({ words, isRelease, keys: blockersInText(`Blocked by ${words}`, repo) }))
     const blockedBy = await this.#withStates(linked, named.flatMap(({ keys }) => keys), signal)
-    return { ...part, text, blockedBy, linked: [...linked.keys()], needsRelease: [...new Set(named.flatMap(({ isRelease, keys }) => (isRelease ? keys : [])))], unplaced: named.flatMap(({ words, keys }) => (keys.length > 0 ? [] : [words])) }
+    return { ...part, text, blockedBy, linked: [...linked.keys()], needsRelease: [...new Set(named.flatMap(({ isRelease, keys }) => (isRelease ? keys : [])))], unplaced: named.flatMap(({ words, keys }) => (keys.length > 0 ? partsOf(words).map((part) => part.trim()).filter((part) => isNumberAlone(part) && !part.includes('#')) : [words])) }
   }
 
   /** Leaves every label alone that isn't one of `statusLabels`. */

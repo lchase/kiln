@@ -42,6 +42,11 @@ export function whyHeld({ id }: TicketPlan, store: TaskStore): string | undefine
   const plan = store.plan(id)
   // What is left of a plan that you ended has a pull request, and goes on by itself.
   if (!plan || plan.ended) return undefined
+  if (isFinished(plan, store)) {
+    // Otherwise it would ask for more money that nothing needs.
+    if (plan.paused) store.updatePlan(id, { paused: undefined }, { what: 'has nothing left to do, so it is no longer paused' })
+    return undefined
+  }
   if (plan.paused) return heldReason(plan)
   if (!isOverLimit(plan, store)) return undefined
   return heldReason(store.updatePlan(id, { paused: { why: 'limit', at: new Date().toISOString() } }, { what: 'reached its limit' }))
@@ -53,6 +58,8 @@ export function waitsForAnswer(plan: TicketPlan, store: TaskStore): string[] {
   return changes ? plan.tickets.filter((ticket) => isInQuestion(ticket, changes)).map(({ key }) => key) : []
 }
 
+const isFinished = ({ tickets }: TicketPlan, store: TaskStore) => tickets.every(({ key }) => isFinal(store.byKey(key)?.state ?? 'queued'))
+
 const heldReason = ({ title, paused }: TicketPlan) => (paused?.why === 'limit' ? `The plan "${title}" reached its spending limit` : `The plan "${title}" is paused`)
 
 const isOverLimit = (plan: TicketPlan, store: TaskStore) => plan.spendLimit !== undefined && (store.planUsage(plan).usd ?? 0) >= plan.spendLimit
@@ -62,7 +69,7 @@ function running(id: number, store: TaskStore): TicketPlan {
   if (!plan) throw new PlanRefusedError(`There is no plan ${id}`)
   if (!plan.approved) throw new PlanRefusedError("This plan hasn't started")
   if (plan.ended) throw new PlanRefusedError('This plan was ended')
-  if (plan.tickets.every(({ key }) => isFinal(store.byKey(key)?.state ?? 'queued'))) throw new PlanRefusedError('This plan is finished')
+  if (isFinished(plan, store)) throw new PlanRefusedError('This plan is finished')
   return plan
 }
 

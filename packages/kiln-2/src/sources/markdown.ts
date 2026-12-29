@@ -64,9 +64,7 @@ export function readIssueFile(repo: string, file: IssueFile): ReadFile {
 function findBlockers(repo: string, { name, text, dedupeKey }: ReadFile, others: Task[], store: TaskStore): Blocker[] {
   const found = new Map<string, Blocker>()
   for (const words of blockersInFile(text)) {
-    const parts = partsOf(words).map((part) => findTasks(part, repo, others))
-    // A title can have a comma of its own.
-    const tasks = parts.every((some) => some.length > 0) ? parts : [findTasks(words, repo, others)]
+    const tasks = placeEach(words, (some) => findTasks(some, repo, others)).map(({ found }) => found)
     if (tasks.length === 0 || tasks.some((some) => some.length === 0)) {
       throw new FileRefusedError(`${name} says it is blocked by ${words}, and Kiln has no task for that. Add what comes first before it. If that is finished, take it out of the file`)
     }
@@ -82,11 +80,47 @@ function findBlockers(repo: string, { name, text, dedupeKey }: ReadFile, others:
   return [...found.values()]
 }
 
+/** A link, or a remark in brackets. One that goes on with "and" or a comma, such as `02 (and 03)`, names more. */
+const IN_BRACKETS = /\[[^\]]*\]\([^)]*\)|\((?!\s*(?:and\b|[,;&]))(?:[^()]|\([^()]*\))*\)/g
+/** A slash only between bare numbers, as in `01/03`. Otherwise it is part of a path. */
+const SEPARATOR = /[,;&]|\s\+\s|(?<=(?:^|[\s,;&/])#?\d+)\/(?=#?\d+(?![\w.-]))|\band\b/g
+
+/** Where each name in a list such as `01, 02 (search, filters) and 03` starts and ends. */
+function placesOf(words: string): { from: number; to: number }[] {
+  const masked = words.replace(IN_BRACKETS, (some) => '_'.repeat(some.length))
+  const cuts = [...masked.matchAll(SEPARATOR)].map(({ index, 0: { length } }) => ({ from: index, to: index + length }))
+  return [{ from: 0, to: 0 }, ...cuts].map(({ to }, at) => ({ from: to, to: cuts[at]?.from ?? words.length })).filter(({ from, to }) => /\w/.test(words.slice(from, to)))
+}
+
 /** The names in a list such as `01, 02 and 03`. */
-export const partsOf = (words: string): string[] => words.split(/[,;&]|\band\b/).filter((part) => /\w/.test(part))
+export const partsOf = (words: string): string[] => placesOf(words).map(({ from, to }) => words.slice(from, to))
+
+/** What each name in a list means. A title can have a comma or an "and" of its own, so names next to each other are also
+ * tried as one. Nothing is left out: what can't be found is there with an empty `found`. */
+export function placeEach<T>(words: string, find: (words: string) => T[]): { said: string; found: T[] }[] {
+  const places = placesOf(words)
+  if (places.length === 0) return [{ said: words, found: find(words) }]
+  const placed: { said: string; found: T[] }[] = []
+  for (let at = 0; at < places.length; ) {
+    const said = (last: number) => words.slice(places[at]!.from, places[last]!.to).trim()
+    let last = places.length - 1
+    let found: T[] = []
+    for (; last > at; last--) {
+      // Of a link, a path or a remark, only a part would count, and the other names would be lost.
+      const whole = said(last)
+      const bare = whole.replaceAll(IN_BRACKETS, '').trim()
+      found = whole.includes('](') || /[/(]/.test(bare) ? [] : find(bare)
+      if (found.length > 0) break
+    }
+    if (last === at) found = find(said(at))
+    placed.push({ said: said(last), found })
+    at = last + 1
+  }
+  return placed
+}
 
 /** Every set of files has a 01 and every repository a #1, so a number alone only means something near. */
-export const isNumberAlone = (words: string): boolean => /^\W*(?:ticket|issue|task)?\W*\d+\W*$/i.test(words)
+export const isNumberAlone = (words: string): boolean => /^\W*(?:ticket|issue|task)?s?\W*\d+\W*$/i.test(words)
 
 /** What these words can mean for a ticket of this repository. Only a name also means something in another one. */
 export function findTasks(words: string, repo: string, tasks: Task[]): Task[] {
@@ -110,7 +144,9 @@ export function matches<T extends Pick<Task, 'source' | 'dedupeKey' | 'title' | 
       const file = simple(keyLabel(task.dedupeKey).replace(/\.\w+$/, ''))
       const [, number, rest] = /^(\d+) ?(.*)$/.exec(file) ?? []
       const title = simple(task.title)
-      const names = [file, title, rest, number && `${number} ${title}`].filter((some): some is string => !!some)
+      // Tickets often have their number in the title too, as in "01: Set up".
+      const bare = number !== undefined && title.startsWith(`${number} `) ? title.slice(number.length + 1) : title
+      const names = [file, title, bare, rest, number && `${number} ${bare}`].filter((some): some is string => !!some)
       const rank = names.includes(said) ? 2 : number !== undefined && said === number ? 1 : 0
       return { task, rank }
     })
@@ -123,7 +159,7 @@ export function matches<T extends Pick<Task, 'source' | 'dedupeKey' | 'title' | 
 
 /** In lower case, with nothing but words and numbers, and without a word such as "ticket" or zeros in front. */
 const simple = (text: string) =>
-  (text.toLowerCase().match(/[\p{L}\d]+/gu) ?? []).join(' ').replace(/^(?:ticket|issue|task) (?=\d)/, '').replace(/^0+(?=\d)/, '')
+  (text.toLowerCase().match(/[\p{L}\d]+/gu) ?? []).join(' ').replace(/^(?:ticket|issue|task)s? (?=\d)/, '').replace(/^0+(?=\d)/, '')
 
 const FRONT_MATTER = /^---\n([\s\S]*?)\n---(?:\n|$)/
 
@@ -187,7 +223,7 @@ export function namedInFile(text: string): { words: string; isRelease: boolean }
     if (at > 0) found.push(...parts.map((part, place) => ({ words: part.replace(RELEASE_OF, ''), isRelease: place >= at })))
     else found.push({ words: at === 0 ? words.replace(RELEASE_OF, '') : words, isRelease: at === 0 })
   }
-  for (const line of withoutCode(text)) {
+  for (const line of unwrapped(withoutCode(text))) {
     const release = RELEASE_LABEL.exec(line)
     const label = release ?? LABEL.exec(line)
     if (label) {
@@ -202,6 +238,20 @@ export function namedInFile(text: string): { words: string; isRelease: boolean }
   }
   return found
 }
+
+/** Puts a "Blocked by" line that goes on after a comma or an "and" back into one. */
+function unwrapped(lines: string[]): string[] {
+  const whole: string[] = []
+  for (const line of lines) {
+    const before = whole.at(-1)
+    if (before !== undefined && /\S/.test(line) && !HEADING.test(line) && !LIST_ITEM.test(line) && (LABEL.test(before) || RELEASE_LABEL.test(before)) && goesOn(before)) whole[whole.length - 1] = `${before.trimEnd()} ${line.trim()}`
+    else whole.push(line)
+  }
+  return whole
+}
+
+/** Whether a list of names goes on in the next line. */
+export const goesOn = (line: string): boolean => /(?:[,;&+]|\band)\s*$/i.test(line)
 
 /** Whether the file says anything about what comes before it, also when that is "None". */
 export const namesBlockers = (text: string): boolean => withoutCode(text).some((line) => LABEL.test(line)) || namedInFile(text).length > 0

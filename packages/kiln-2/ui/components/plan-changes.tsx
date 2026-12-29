@@ -70,9 +70,11 @@ export function PlanChangesForm({ details: { plan, changes, tasks } }: { details
       )}
       {changed.length > 0 && (
         <Entries title="Changed">
-          {changed.map(({ ticket: { key, title, file, blockedBy }, hasNewOrder, hasStarted }) => (
+          {changed.map(({ ticket: { key, title, file, blockedBy }, hasNewOrder, hasStarted, isChecked }) => (
             <Entry key={key} title={title} file={file}>
-              {hasStarted ? (
+              {isChecked ? (
+                <span>Its task waits because the ticket wasn't ready. An agent checks the ticket again</span>
+              ) : hasStarted ? (
                 <span className="text-muted-foreground">Work on it has begun, so its task goes on with what the {ticketWord(plan)} said before</span>
               ) : (
                 !isUnclear(key) && <span>{hasNewOrder ? (blockedBy.length > 0 ? `Now waits for ${names(blockedBy)}` : 'Now waits for nothing') : 'Has another text or title'}</span>
