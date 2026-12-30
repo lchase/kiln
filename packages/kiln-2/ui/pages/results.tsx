@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { ChartColumnIcon, ShapesIcon, type LucideIcon } from 'lucide-react'
-import type { FinishedTask } from '../../src/results.js'
-import { counts } from '../../src/results.js'
+import { counts, resultsOf, type FinishedTask } from '../../src/results.js'
+import { Bars, Columns, type Series } from '@/components/chart'
 import { Fold } from '@/components/fold'
 import { Loading } from '@/components/loading'
 import { PageHeader } from '@/components/page-header'
@@ -10,9 +10,9 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { useFinished, useNow } from '@/lib/api'
-import { changeMeasures, leftOut, otherMeasures, PERIOD_AT_FIRST, periodLabel, PERIODS, pickTasks, type Measure } from '@/lib/results-view'
+import { amountOf, changeMeasures, leftOut, otherMeasures, PERIOD_AT_FIRST, periodLabel, PERIODS, pickTasks, stepKinds, stretchesOf, type Measure } from '@/lib/results-view'
 import { Link, useQuery } from '@/lib/router'
-import { kindOf, whenLabel } from '@/lib/task-view'
+import { kindOf, waitLabel, whenLabel } from '@/lib/task-view'
 
 /** `version` changes with the tasks, to load the numbers again. */
 export function ResultsPage({ version }: { version: number }) {
@@ -64,7 +64,7 @@ export function ResultList({ all }: { all: FinishedTask[] }) {
         {(kinds.length > 1 || kind !== undefined) && <PickFilter label="Kind of work" options={kinds} wanted={kind} onChange={setKind} />}
       </div>
       {changes.length > 0 ? (
-        <Measures title="Changes" icon={ChartColumnIcon} measures={changes} earlier={earlier} now={now} />
+        <Changes measures={changes} tasks={tasks} weeks={period} earlier={earlier} now={now} />
       ) : (
         <p className="text-sm text-muted-foreground">{others.length > 0 ? 'No change has ended in this time.' : 'Nothing of this has ended in this time.'}</p>
       )}
@@ -77,6 +77,73 @@ export function ResultList({ all }: { all: FinishedTask[] }) {
         </ul>
       )}
     </>
+  )
+}
+
+const ENDS: Record<Series, string> = { usual: 'Merged', notable: 'Came to nothing' }
+const WAITS: Record<Series, string> = { usual: 'Agents, checks and others', notable: 'Waited for you' }
+/** How many of the merged changes have a bar. */
+const BARS = 6
+
+/** The numbers about changes, each with its chart. */
+function Changes({ measures, tasks, weeks, earlier, now }: { measures: Measure[]; tasks: FinishedTask[]; weeks?: number; earlier?: string; now: Date }) {
+  const { changes, merged } = resultsOf(tasks)
+  const stretches = stretchesOf(tasks, weeks, now)
+  const amount = amountOf(changes)
+  const slowest = merged.toSorted((a, b) => b.record.totalMs - a.record.totalMs).slice(0, BARS)
+  const charts: Record<string, ReactNode> = {
+    cost: <Columns label="What the changes that ended cost, over time" names={ENDS} format={amount.format} columns={stretches.map(({ label, merged: usual, lost }) => ({ label, usual: amount.of(usual), notable: amount.of(lost) }))} />,
+    merged: <Columns label="How many changes ended, over time" names={ENDS} format={String} isWhole columns={stretches.map(({ label, merged: usual, lost }) => ({ label, usual: usual.length, notable: lost.length }))} />,
+    steps: <Bars names={{ usual: 'As planned', notable: 'More than planned' }} bars={stepKinds(changes).map(({ name, count, isPlanned }) => ({ key: name, name, value: String(count), usual: isPlanned ? count : 0, notable: isPlanned ? 0 : count }))} />,
+    time: slowest.length > 0 && (
+      <Bars
+        names={WAITS}
+        bars={slowest.map(({ id, title, record: { totalMs, yourMs } }) => ({ key: id, name: title, href: `/tasks/${id}`, value: waitLabel(totalMs), usual: totalMs - yourMs, notable: yourMs, about: `It waited for you for ${waitLabel(yourMs)} of ${waitLabel(totalMs)}.` }))}
+      />
+    ),
+  }
+  return (
+    <section className="flex flex-col gap-3">
+      <h2 className="flex items-center gap-2 text-base font-semibold">
+        <ChartColumnIcon aria-hidden className="size-4" />
+        Changes
+      </h2>
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2">
+        {measures.map((measure) => (
+          <Panel key={measure.name} measure={measure} earlier={earlier} now={now}>
+            {charts[measure.id]}
+          </Panel>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+function Panel({ measure, earlier, now, children }: { measure: Measure; earlier?: string; now: Date; children: ReactNode }) {
+  const { name, value, about, before, tasks } = measure
+  return (
+    <section aria-label={name} className="flex min-w-0 flex-col gap-4 rounded-md bg-muted/50 p-4">
+      <div className="flex flex-col gap-1">
+        <h3 className="text-sm font-semibold">{name}</h3>
+        <p className="flex flex-wrap items-baseline gap-x-3">
+          <span className="text-2xl font-semibold">{value}</span>
+          {before && earlier && (
+            <span className="text-xs text-muted-foreground">
+              {before} in {earlier}
+            </span>
+          )}
+        </p>
+        <p className="text-xs text-muted-foreground">{about}</p>
+      </div>
+      {children}
+      {tasks.length > 0 && (
+        <div className="mt-auto">
+          <Fold title={tasks.length === 1 ? 'See the task behind it' : `See the ${tasks.length} tasks behind it`}>
+            <TaskList measure={measure} now={now} />
+          </Fold>
+        </div>
+      )}
+    </section>
   )
 }
 

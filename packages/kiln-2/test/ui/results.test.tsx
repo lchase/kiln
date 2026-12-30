@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { changeMeasures, leftOut, otherMeasures, pickTasks } from '@/lib/results-view'
+import { amountOf, ceilingOf, changeMeasures, leftOut, otherMeasures, pickTasks, stepKinds, stretchesOf } from '@/lib/results-view'
 import { ResultList } from '@/pages/results'
 import { resultsOf, workOf, type FinishedTask } from '../../src/results.js'
 import type { SteppedIn, TaskRecord } from '../../src/task.js'
@@ -84,6 +84,47 @@ describe('the results', () => {
   })
 })
 
+describe('the charts', () => {
+  it('have a column for each day, with every change that the numbers count and no other', () => {
+    const lost = finished('rejected', 3, { days: 6 })
+    const tasks = [finished('merged', 1, { days: 0 }), finished('merged', 2, { days: 1 }), lost, finished('failed', 9), finished('done', 9)]
+    const days = stretchesOf(tasks, 1, NOW)
+    expect(days).toHaveLength(7)
+    expect(days.map(({ merged }) => merged.length)).toEqual([0, 0, 0, 0, 0, 1, 1])
+    expect(days[0]!.lost).toEqual([lost])
+    expect(stretchesOf(tasks, 4, NOW)).toHaveLength(28)
+  })
+
+  it('put days together when there would be too many, and lose none', () => {
+    const tasks = [1, 80, 83].map((days) => finished('merged', 1, { days }))
+    expect(stretchesOf(tasks, 12, NOW)).toHaveLength(12)
+    for (const age of [3, 40, 300, 2000]) {
+      const all = [finished('merged', 1, { days: age }), finished('closed', 1, { days: 0 })]
+      const stretches = stretchesOf(all, undefined, NOW)
+      expect(stretches.length).toBeLessThanOrEqual(28)
+      expect(stretches[0]!.merged.length + stretches[1]!.merged.length).toBe(age === 3 ? 0 : 1)
+      expect(stretches.flatMap(({ merged, lost }) => [...merged, ...lost])).toHaveLength(2)
+    }
+  })
+
+  it('end at a round number', () => {
+    expect([0, 0.3, 3, 9.55, 41, 100].map((value) => ceilingOf(value))).toEqual([1, 0.4, 4, 10, 50, 100])
+    expect(ceilingOf(0.3, true)).toBe(1)
+  })
+
+  it('show tokens when no agent gives a price', () => {
+    const tasks = [finished('merged', 1)]
+    delete tasks[0]!.record.usage.usd
+    const { of, format } = amountOf(tasks)
+    expect(format(of(tasks))).toBe('1k')
+  })
+
+  it('tell what you planned to do from what you had to do', () => {
+    const tasks = [finished('merged', 1, { steppedIn: { approvals: 2, help: 1 } }), finished('rejected', 1, { steppedIn: { sentBack: 3 } })]
+    expect(stepKinds(tasks).map(({ count, isPlanned }) => [count, isPlanned])).toEqual([[3, true], [0, false], [1, false], [3, false]])
+  })
+})
+
 describe('the Results page', () => {
   it('says so when no work has ended yet, or none in the time that you chose', () => {
     expect(show([])).toContain('No work has ended yet')
@@ -97,6 +138,7 @@ describe('the Results page', () => {
     const markup = show([finished('merged', 2)])
     expect(markup).toContain('$2.00')
     expect(markup).toContain('From ticket to merge')
+    expect(markup).toContain('Came to nothing')
     expect(markup).not.toContain('Repository')
     expect(show([finished('merged', 2), finished('merged', 2, { repo: 'me/other' })])).toContain('Repository')
   })
