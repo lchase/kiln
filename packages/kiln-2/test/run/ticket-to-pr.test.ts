@@ -54,7 +54,7 @@ describe('the ticket-to-pr example', () => {
     const t = await run({ foreman: [begin('build_frontend')], review: [review()], proof: [proof('proven')] })
     expect(t.visits).toEqual(['check_ticket#1', 'foreman#1', 'build_frontend#1', 'review#1', 'proof#1', 'finish#1'])
     expect(t.promptOf('delivery#1/build_frontend#1')).toMatch(/\/[\w-]+:frontend-design /)
-  }, 30_000)
+  })
 
   it('takes work with both parts through both stages, and only what needs fixing back to its own', async () => {
     const t = await run({
@@ -73,14 +73,14 @@ describe('the ticket-to-pr example', () => {
     ])
     expect(t.promptOf('delivery#1/build_frontend#1')).toContain('Built the export.')
     expect(t.promptOf('delivery#1/build_frontend#2')).toContain('The name can be empty.')
-  }, 30_000)
+  })
 
   it('has the delivery lead read your note when you send it back', async () => {
     const t = await run({ review: [review()], proof: [proof('proven')] })
     k!.runner.answer(t.id, { approval: 'finish#1/ship', answer: 'revise', by: 'lawrence', note: 'The button is too small.' })
     await k!.runner.idle()
     expect(t.promptOf('delivery#2/foreman#1')).toContain('The button is too small.')
-  }, 30_000)
+  })
 
   it('leaves out the proof when nobody could notice the change, and keeps the reason', async () => {
     const t = await run({ review: [review({ users_notice: false, users_notice_why: 'Only names inside the code changed.' })] })
@@ -89,15 +89,9 @@ describe('the ticket-to-pr example', () => {
   })
 
   it('sends the work back when a criterion is not met, and not when it only could not be shown', async () => {
-<<<<<<< 500cfcd85829bc0863176552403ff81631d6293b
-    const t = await run({ review: [review()], 'review-2': [review()], proof: [proof('failed')], 'proof-2': [proof('not_evidenced')] })
-    expect(t.visits).toEqual(['check_ticket#1', 'build#1', 'review#1', 'proof#1', 'build#2', 'review#2', 'proof#2', 'finish#1'])
-  })
-=======
     const t = await run({ review: [review()], 'review-2': [review()], proof: [proof('failed', 'backend')], 'proof-2': [proof('not_evidenced')] })
     expect(t.visits).toEqual(['check_ticket#1', 'foreman#1', 'build_backend#1', 'review#1', 'proof#1', 'build_backend#2', 'review#2', 'proof#2', 'finish#1'])
-  }, 30_000)
->>>>>>> b20fe899cf4f66d004b8678db891934de477160f
+  })
 
   it('has a review of the work, and asks for a reason to approve what is not proven', async () => {
     const t = await run({ review: [review({ findings: [{ ...FINDING, severity: 'P2' }] })], proof: [proof('not_evidenced')] })
@@ -120,15 +114,9 @@ describe('the ticket-to-pr example', () => {
 
   it('reproduces a bug before it is fixed', async () => {
     const t = await run({ check_ticket: [{ ...TICKET, kind: 'bug' }], reproduce: [bug(true)], review: [review()], proof: [proof('proven')] })
-<<<<<<< 500cfcd85829bc0863176552403ff81631d6293b
-    expect(t.visits).toEqual(['check_ticket#1', 'reproduce#1', 'build#1', 'review#1', 'proof#1', 'finish#1'])
-    expect(t.promptOf('delivery#1/build#1')).toContain('Export with an empty name.')
-  })
-=======
     expect(t.visits).toEqual(['check_ticket#1', 'reproduce#1', 'foreman#1', 'build_backend#1', 'review#1', 'proof#1', 'finish#1'])
     expect(t.promptOf('delivery#1/build_backend#1')).toContain('Export with an empty name.')
-  }, 30_000)
->>>>>>> b20fe899cf4f66d004b8678db891934de477160f
+  })
 
   it('reports on a bug that it cannot reproduce, instead of guessing a fix', async () => {
     const t = await run({ check_ticket: [{ ...TICKET, kind: 'bug' }], reproduce: [bug(false)], investigate: [report] })

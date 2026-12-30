@@ -37,7 +37,7 @@ describe('issues that Sonar found', () => {
     expect(pull!.body.startsWith(`Closes ${REPO}#1\nCloses ${REPO}#3\n\nTakes out unused variables.`)).toBe(true)
     expect(pull!.body).not.toContain(`Closes ${REPO}#2`)
     expect(issuesOf(t.task(), t.history()).map(({ decision }) => decision?.worth)).toEqual([true, false, true])
-  }, 60_000)
+  })
 
   it('end with the reason once a second agent and you agree that none is worth a change', async () => {
     const t = await run([issue(1)], { code_smells: [decide(false)], leave: [decide(false)] })
@@ -45,23 +45,23 @@ describe('issues that Sonar found', () => {
     await t.answer('leave#1/left', 'approve')
     expect(t.task()).toMatchObject({ state: 'done', outcome: 'Not worth a change' })
     expect(github.pulls).toEqual([])
-  }, 30_000)
+  })
 
   it('come to you as well when the fix shows that none was worth it', async () => {
     const t = await run([issue(1)], { code_smells: [decide(true)], tidy: [tidy(decide(false), [])], leave: [decide(false)] })
     expect(t.visits()).toEqual(['code_smells#1', 'fix_code_smells#1/tidy#1', 'leave#1'])
-  }, 30_000)
+  })
 
   it('start no fix while the checks fail without one', async () => {
     const t = await run([issue(1)], { code_smells: [decide(true)], tidy: [tidy(decide(true), ['a1.js'])] }, { tidy: { 'a1.js': '\n' } }, ['grep no ok.txt'])
     expect(t.task()).toMatchObject({ state: 'failed', reason: expect.stringContaining('The checks already fail without any change') })
     expect(t.history().some(({ type }) => type === 'visit.finished' && type)).toBe(true)
     expect(t.k.git('log', '--oneline').split('\n')).toHaveLength(2)
-  }, 30_000)
+  })
 
   it('refuse a fix that only hides the finding or changes a test', async () => {
     const t = await run([issue(1)], { code_smells: [decide(true)], tidy: [tidy(decide(true), ['a1.js', 'a1.test.js'])] }, { tidy: { 'a1.js': 'let a = 1 // NOSONAR\n', 'a1.test.js': 'x\n' } })
     expect(t.refused()[0]).toMatch(/a1\.js now tells a tool to ignore something.*\n.*You changed a1\.test\.js/)
     expect(t.task().state).toBe('failed')
-  }, 30_000)
+  })
 })

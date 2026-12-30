@@ -229,7 +229,7 @@ describe('TaskRunner with loops', () => {
     expect(prompt).toContain('Only your answer counts.')
     const { workflow } = copyExample('delivery').load()
     expect(describePullRequest(k.store.get(id)!, workflow!, k.store.history(id)).body).not.toContain('Only the names inside changed.')
-  }, 20_000)
+  })
 
   it('takes no route that the factory does not list', async () => {
     const k = kiln({ ...answers, foreman: [{ to: 'build', reason: 'I would like more tests.' }] }, {}, copyExample('delivery').root)
@@ -238,7 +238,7 @@ describe('TaskRunner with loops', () => {
     await k.runner.idle()
     expect(k.store.get(id)?.state).toBe('failed')
     expect(visits(k, id).at(-1)).toBe('delivery#1/foreman#1')
-  }, 20_000)
+  })
 
   it('stops as stuck at the limit, and stays so after a restart', async () => {
     const failing = (output: string) => [{ failed: 2, output }]
