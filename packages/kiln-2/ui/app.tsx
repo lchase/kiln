@@ -1,6 +1,6 @@
 import { inboxCount } from '../src/open-pull-request.js'
 import type { TicketPlanSummary } from '../src/plan.js'
-import type { PlanWindow } from '../src/task.js'
+import { hasEnded, type PlanWindow } from '../src/task.js'
 import { AppSidebar } from '@/components/app-sidebar'
 import { LimitAlert } from '@/components/limit-alert'
 import { Loading } from '@/components/loading'
@@ -16,6 +16,7 @@ import { AutomationsPage } from '@/pages/automations'
 import { InboxPage } from '@/pages/inbox'
 import { NewTaskPage } from '@/pages/new-task'
 import { PlanPage } from '@/pages/plan'
+import { ResultsPage } from '@/pages/results'
 import { TaskPage } from '@/pages/task'
 import { TasksPage } from '@/pages/tasks'
 import { WorkflowPage } from '@/pages/workflow'
@@ -78,6 +79,7 @@ function Page({ path, tasks, sources, plans, windows }: PageProps) {
   // It was called Sources before.
   if (path === '/automations' || path === '/sources') return <AutomationsPage {...sources} />
   if (path === '/workflow') return <WorkflowPage tasks={tasks ?? []} />
+  if (path === '/results') return tasks ? <ResultsPage version={tasks.reduce((sum, { state, position }) => (hasEnded(state) ? sum + position : sum), 0)} /> : <Loading />
   if (path === '/tasks/new') return <NewTaskPage />
 
   const plan = Number(/^\/plans\/(\d+)$/.exec(path)?.[1])

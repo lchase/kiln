@@ -172,6 +172,17 @@ describe('TaskStore', () => {
     expect(before[2]).toBeUndefined()
   })
 
+  it('lists every task that has ended, with its record', () => {
+    const [merged, review] = [store.add({ ...TASK, dedupeKey: 'a' }).task.id, store.add({ ...TASK, dedupeKey: 'b', pull: { number: 1, author: 'maria', into: 'main' } }).task.id]
+    store.add({ ...TASK, dedupeKey: 'c' })
+    store.record(merged, { state: 'done', factoryVersion: 'v1', events: [{ type: 'pull_request.merged' }] })
+    store.record(review, { state: 'cancelled' })
+    expect(store.finished()).toMatchObject([
+      { id: merged, title: TASK.title, factoryVersion: 'v1', work: 'change', record: { result: 'merged' } },
+      { id: review, work: 'review', record: { result: 'cancelled' } },
+    ])
+  })
+
   it('refuses a database from a newer version', () => {
     store.close()
     const db = new DatabaseSync(file)
