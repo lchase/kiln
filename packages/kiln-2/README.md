@@ -153,6 +153,7 @@ The bar beside a limit turns yellow once 75% of it is used, and red from 90%. Th
   - *History*: everything that happened, with who did it and when. Below it are the run's details: the models and tool
     versions that each stage really ran with, how many agents it started itself, the branch, and the version of the factory.
 - **A plan's page** shows the tickets of a [folder](#adding-a-folder-of-tickets), what each waits for, and which files were left out.
+- **Workflow** draws [what tasks go through](#the-workflow-page), and where each task is now.
 - **Automations** has each [kind of work that Kiln finds by itself](#taking-in-github-issues): when it last looked, how much of the daily
   limit is used, and what it skipped and why. You can pause one there.
 
@@ -188,6 +189,26 @@ this browser. On the board, each task is a card in one of five columns:
   it. Press the name again, or *Clear*, to go back.
 - **Kiln moves the cards**, so you can't drag them.
 - **On a phone**, swipe sideways to get to the next column.
+
+### The Workflow page
+
+It draws the stages of your [factory](FACTORY.md), first to last from top to bottom. You can only look at it: a change is made in the
+factory's files, and shows when you load the page again.
+
+- **An arrow** is a way that work can take. Lines on the right skip stages, and lines on the left go back. A solid line follows a
+  fixed rule. A dashed one is for [the foreman to decide](FACTORY.md#when-the-foreman-decides).
+- **A box around stages** is a group, with its own start and end. In one that says "all at the same time", nothing waits for the others.
+- **Pick a stage**, and its arrows stand out. Beside the drawing you read who works on it with which model and skills, what it must hand over,
+  what Kiln checks itself, what it asks you, and where the work goes next with the rule for each way. "What its agents are
+  told" opens its instructions. On a phone this comes up from below.
+- **Kind of work** at the top is there when your factory has [more than one place to begin](FACTORY.md#each-kind-of-work-with-its-own-start), or
+  [rounds on the pull request](FACTORY.md#rounds-on-the-pull-request). Each kind shows only the stages that it can get to.
+- **A task's number** is at the stage where the task is, in orange when it waits for you and in red when it is stuck or failed. With
+  several tasks there, you see how many, and picking the stage lists them. Tasks that haven't started are at the start, and those
+  with an open pull request at the end.
+
+The page draws the version that new tasks run on. A task keeps the version that it started with. When it is at a stage that is gone now, its name is
+below the drawing.
 
 ## Settings
 
