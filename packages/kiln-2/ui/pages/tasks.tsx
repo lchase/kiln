@@ -125,10 +125,10 @@ export function Counts({ tasks, plans = 0 }: { tasks: TaskSummary[]; plans?: num
   )
 }
 
-/** How much of each source's daily limit is used, because work stops coming in once it is. */
+/** How much of each source's daily limit is used, because work stops coming in once it is. A schedule says on its own page when it runs. */
 function DailyLimits({ sources }: { sources: SourceStatus[] }) {
   const now = useNow(60_000)
-  return sources.filter(({ automation }) => automation?.enabled !== false).map((source) => {
+  return sources.filter(({ automation, schedule }) => automation?.enabled !== false && !schedule).map((source) => {
     const title = kindLabel(source)
     const { name, automation, pausedAt, addedToday, newTasksPerDay, nextAt } = source
     const key = kindKey(name, automation?.name)

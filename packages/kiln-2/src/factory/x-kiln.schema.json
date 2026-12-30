@@ -81,6 +81,7 @@
       "minProperties": 1,
       "properties": {
         "newTasksPerDay": { "description": "The most tasks that this kind of work may add in any 24 hours. 10 without it.", "type": "integer", "minimum": 1 },
+        "timeZone": { "description": "For a schedule: the time zone of its times, such as `America/Denver`, or `local` for that of the computer. UTC without it, as in the spec.", "type": "string", "minLength": 1 },
         "sameRule": { "description": "Up to this many open issues that name the same Sonar rule, in the same repository, become one task. Without it, each has its own.", "type": "integer", "minimum": 2, "maximum": 50 },
         "trustedBots": {
           "description": "The bots whose issues this kind of work takes in too, by their names on GitHub, such as `github-actions[bot]`.",

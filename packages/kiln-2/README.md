@@ -713,6 +713,15 @@ Kiln can fix the small issues that Sonar finds, once they are GitHub issues. The
 - **Hiding a finding isn't a fix.** Kiln refuses a change to Sonar's settings, a disabled rule and a `NOSONAR` comment.
 - **Not every finding is worth a change.** An agent says why, and the task ends as "Not worth a change" only when you agree.
 
+## Work at set times
+
+A schedule starts a task by itself, for example each Monday at 7:00. You [write it in the factory](FACTORY.md#work-at-set-times), with its times, the stage
+where it begins and what to do.
+
+- **The Automations page** shows when each one runs next, in your time zone. *Run now* starts it at once, and changes nothing about its times.
+- **Kiln has to be running.** If your computer was off or asleep, a schedule runs once when Kiln is back, not once for every time it missed.
+- **It never runs twice at the same time.** When the last run isn't finished, the next one is left out, and the page says why.
+
 ## Adding a markdown file
 
 A ticket in a markdown file, such as those Matt Pocock's `to-tickets` skill writes, becomes a task from the New task page
