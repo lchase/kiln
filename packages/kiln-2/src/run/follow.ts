@@ -5,7 +5,7 @@ import { findChecks, lookIntoFailures, type FoundCheck } from './pull-request-ch
 import { canBeReady, commentsForKiln, isOnlyBehind, isReadyAsked, nextRound, READY_QUESTION, statusOf, threadsOf } from '../open-pull-request.js'
 import type { AnsweredComments } from '../factory/types.js'
 import { type GitHubThread, isAnswered, isOfKiln, readReplied, readThreads, sendReply } from './comments.js'
-import { outcomeOf } from './blockers.js'
+import { outcomeOf } from '../record.js'
 import { countRounds, haveComeBack, nextNumber } from './rounds.js'
 
 const CHECK_EVERY_MS = 60_000

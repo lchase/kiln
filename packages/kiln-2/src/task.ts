@@ -28,6 +28,8 @@ const FINAL_STATES: ReadonlySet<TaskState> = new Set(['done', 'rejected', 'cance
 export const isFinal = (state: TaskState): boolean => FINAL_STATES.has(state)
 /** It can't go on until you say how. */
 export const needsHelp = (state: TaskState): boolean => state === 'stuck' || state === 'failed'
+/** It has a record of what it took. A failed one loses it when you have it tried again. */
+export const hasEnded = (state: TaskState): boolean => isFinal(state) || state === 'failed'
 /** It waits for you, with a question or because it needs help. */
 export const needsYou = (state: TaskState): boolean => state === 'waiting' || needsHelp(state)
 
@@ -171,6 +173,40 @@ export interface PullRequestOutcome {
   openMs: number
   /** From when the task was added. */
   totalMs: number
+}
+
+/** How often you had to do something for a task. Merging its pull request doesn't count. */
+export interface SteppedIn {
+  /** Answers that the factory asks for each time, such as to an approval. Sending work back is counted below. */
+  approvals: number
+  /** An agent asked you something, or the ticket wasn't ready. */
+  questions: number
+  /** You had it tried again, gave it more rounds, or took over its pull request. */
+  help: number
+  sentBack: number
+}
+
+/** What a task took, saved when it ends. */
+export interface TaskRecord {
+  /** `done`: it ended without a pull request, as it should. `closed`: its pull request was, without a merge. */
+  result: 'merged' | 'closed' | 'done' | 'rejected' | 'cancelled' | 'failed'
+  endedAt: string
+  usage: Usage
+  /** How many visits have a cost that nobody knows, for example because they were stopped. `usage` is without those. */
+  unknownCosts: number
+  /** How long agents worked, added up. */
+  workMs: number
+  /** Without the time between the end of a review and its next start. */
+  totalMs: number
+  /** How much of that it waited for you, also to merge its pull request. */
+  yourMs: number
+  steppedIn: SteppedIn
+  /** How often a stage had to do its work again, for whatever reason. */
+  wentBack: number
+  /** On its pull request. */
+  rounds: number
+  /** More than one of a kind when it changed on the way. */
+  ranWith: { models: string[]; claudeCode: string[]; kiln: string[] }
 }
 
 /** Something that a task waits for. */
@@ -591,6 +627,8 @@ export interface TaskDetails {
   stages: StageSummary[]
   /** The stages of a round on the open pull request, when the factory has them. */
   round?: StageSummary
+  /** Only once it has ended. */
+  record?: TaskRecord
   /** Only while it is stuck or failed. */
   help?: Help
   /** Only until it starts. */

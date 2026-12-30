@@ -308,7 +308,7 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
   if (!task) return error(404, `There is no task ${idText}`)
   if (action === undefined && req.method === 'GET') {
     const plan = planOf(task, store.plans())
-    const details: TaskDetails = { task, history: store.history(task.id), stages: runner?.stagesOf(task) ?? [], round: runner?.roundOf(task), help: runner?.helpFor(task), waitsFor: waitsFor(task, (key) => store.byKey(key), plan && missingReleases(plan, task.dedupeKey)) }
+    const details: TaskDetails = { task, history: store.history(task.id), stages: runner?.stagesOf(task) ?? [], round: runner?.roundOf(task), record: store.recordOf(task.id), help: runner?.helpFor(task), waitsFor: waitsFor(task, (key) => store.byKey(key), plan && missingReleases(plan, task.dedupeKey)) }
     const picked = details.history.flatMap((entry) => (entry.type === 'approval.answered' ? (entry.suggested?.picked ?? []) : []))
     if (picked.length > 0) details.taskIds = Object.fromEntries(picked.flatMap(({ key }) => { const made = store.byKey(key); return made ? [[key, made.id]] : [] }))
     return { status: 200, body: details }

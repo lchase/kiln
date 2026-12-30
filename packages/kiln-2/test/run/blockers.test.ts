@@ -3,11 +3,10 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { GitHubApi } from '../../src/github.js'
-import { findLoop, outcomeOf } from '../../src/run/blockers.js'
+import { findLoop } from '../../src/run/blockers.js'
 import { Repositories } from '../../src/run/repos.js'
 import { GitHubIssues } from '../../src/sources/github.js'
 import { Intake } from '../../src/sources/intake.js'
-import type { HistoryEntry } from '../../src/store.js'
 import { startFakeGitHub, type FakeIssue } from '../sources/fake-github.js'
 import { REPO, setup } from './setup.js'
 
@@ -149,22 +148,5 @@ describe('findLoop', () => {
     expect(findLoop('a', next({ a: 'bc', b: 'd', c: 'd', d: '' }))).toBeUndefined()
     expect(findLoop('a', next({ a: 'b', b: 'cd', c: '', d: 'b' }))).toEqual(['b', 'd', 'b'])
     expect(findLoop('a', next({ a: 'a' }))).toEqual(['a', 'a'])
-  })
-})
-
-describe('outcomeOf', () => {
-  it('adds up the work of agents, also when a visit failed', () => {
-    const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 0, minute)).toISOString()
-    const history = [
-      { type: 'added', at: at(0) },
-      { type: 'visit.started', visit: 'build#1', at: at(1) },
-      { type: 'visit.failed', visit: 'build#1', at: at(3), usage: { tokens: 5 } },
-      { type: 'visit.started', visit: 'build#2', at: at(4) },
-      { type: 'visit.finished', visit: 'build#2', at: at(8), usage: { tokens: 7, usd: 0.2 } },
-      { type: 'pull_request.opened', at: at(10) },
-      { type: 'round.started', round: 1, at: at(20) },
-    ] as unknown as HistoryEntry[]
-    const minutes = (count: number) => count * 60_000
-    expect(outcomeOf(history, Date.parse(at(30)))).toEqual({ rounds: 1, usage: { tokens: 12, usd: 0.2 }, workMs: minutes(6), openMs: minutes(20), totalMs: minutes(30) })
   })
 })

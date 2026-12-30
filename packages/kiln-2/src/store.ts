@@ -3,9 +3,10 @@ import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import type { NewTicketPlan, PlanLogEntry, TicketCheck, TicketPlan } from './plan.js'
 import type { Redactor } from './redact.js'
 import { turnOf } from './open-pull-request.js'
+import { RECORD_FORMAT, recordOf } from './record.js'
 import { judgedIn } from './update.js'
 import type { KnownSuggestion, PickedSuggestions } from './suggested.js'
-import { isFinal, kindKey, placeOf, type HistoryEntry, type HistoryEvent, type NewTask, type PlanLimits, type Progress, type OtherIssue, type SkippedItem, type ReviewedPull, type CheckCounts, type CurrentCheck, type FollowInfo, lastCommit, type Task, type TaskEvent, type TaskState, type TaskSummary, type Usage } from './task.js'
+import { hasEnded, isFinal, kindKey, placeOf, type HistoryEntry, type HistoryEvent, type NewTask, type PlanLimits, type Progress, type OtherIssue, type SkippedItem, type ReviewedPull, type CheckCounts, type CurrentCheck, type FollowInfo, lastCommit, type Task, type TaskEvent, type TaskRecord, type TaskState, type TaskSummary, type Usage } from './task.js'
 
 export * from './task.js'
 
@@ -137,6 +138,14 @@ const MIGRATIONS = [
   `
   CREATE TABLE schedules (kind TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
   `,
+  // What each task that has ended took, as JSON. All of it comes from the history.
+  `
+  CREATE TABLE records (
+    task_id INTEGER PRIMARY KEY REFERENCES tasks (id),
+    format  INTEGER NOT NULL,
+    data    TEXT NOT NULL
+  ) STRICT;
+  `,
 ]
 
 /** What a task's source should be told. A task that ended without a result takes its last status back. */
@@ -231,6 +240,7 @@ export class TaskStore {
       PRAGMA foreign_keys = ON;
     `)
     this.migrate()
+    this.addMissingRecords()
   }
 
   close(): void {
@@ -330,6 +340,7 @@ export class TaskStore {
       this.db.prepare(`UPDATE tasks SET state = 'queued', reason = NULL, outcome = NULL, title = ?, text = ?, pull = ? WHERE id = ?`).run(title, text, JSON.stringify(pull), id)
       this.append(id, at, { type: 'review.asked', ...(pull?.byHand ? { byHand: true } : {}), ...(pull?.isUpdate ? { isUpdate: true } : {}) })
       this.append(id, at, { type: 'state', from: state, to: 'queued' })
+      this.saveRecord(id)
       return this.require(id)
     })
     this.changed()
@@ -357,6 +368,7 @@ export class TaskStore {
         this.db.prepare('UPDATE tasks SET state = ?, reason = ? WHERE id = ?').run(state, reason ?? null, id)
         this.append(id, at, { type: 'state', from: before.state, to: state, ...(reason !== undefined ? { reason } : {}) })
       }
+      this.saveRecord(id)
       return this.require(id)
     })
     this.changed()
@@ -434,6 +446,28 @@ export class TaskStore {
       ...(verdict ? { verdict: { verdict: verdict.verdict, why: verdict.why } } : {}),
       usage: this.usageOf(task.id),
     }
+  }
+
+  /** What a task took. Undefined until it has ended. */
+  recordOf(id: number): TaskRecord | undefined {
+    const row = this.db.prepare('SELECT data FROM records WHERE task_id = ?').get(id)
+    return row && (JSON.parse(row.data as string) as TaskRecord)
+  }
+
+  /** Brings the task's record up to date. Part of a transaction. */
+  private saveRecord(id: number): void {
+    const task = this.require(id)
+    const record = hasEnded(task.state) ? recordOf(task, this.history(id)) : undefined
+    if (!record) this.db.prepare('DELETE FROM records WHERE task_id = ?').run(id)
+    else this.db.prepare('INSERT INTO records (task_id, format, data) VALUES (?1, ?2, ?3) ON CONFLICT (task_id) DO UPDATE SET format = ?2, data = ?3').run(id, RECORD_FORMAT, JSON.stringify(record))
+  }
+
+  /** For tasks that ended with an older Kiln. */
+  private addMissingRecords(): void {
+    this.transaction(() => {
+      const missing = this.db.prepare(`SELECT id FROM tasks WHERE state IN ('done', 'rejected', 'cancelled', 'failed') AND id NOT IN (SELECT task_id FROM records WHERE format = ?)`).all(RECORD_FORMAT)
+      for (const { id } of missing) this.saveRecord(id as number)
+    })
   }
 
   history(id: number): HistoryEntry[] {
