@@ -89,15 +89,9 @@ describe('the ticket-to-pr example', () => {
   }, 90_000)
 
   it('sends the work back when a criterion is not met, and not when it only could not be shown', async () => {
-<<<<<<< 3d724888490ca174b78d7d0ccff37f86d468aa05
-    const t = await run({ review: [review()], 'review-2': [review()], proof: [proof('failed')], 'proof-2': [proof('not_evidenced')] })
-    expect(t.visits).toEqual(['check_ticket#1', 'build#1', 'review#1', 'proof#1', 'build#2', 'review#2', 'proof#2', 'finish#1'])
-  }, 90_000)
-=======
     const t = await run({ review: [review()], 'review-2': [review()], proof: [proof('failed', 'backend')], 'proof-2': [proof('not_evidenced')] })
     expect(t.visits).toEqual(['check_ticket#1', 'foreman#1', 'build_backend#1', 'review#1', 'proof#1', 'build_backend#2', 'review#2', 'proof#2', 'finish#1'])
-  }, 30_000)
->>>>>>> b20fe899cf4f66d004b8678db891934de477160f
+  }, 90_000)
 
   it('has a review of the work, and asks for a reason to approve what is not proven', async () => {
     const t = await run({ review: [review({ findings: [{ ...FINDING, severity: 'P2' }] })], proof: [proof('not_evidenced')] })
@@ -120,15 +114,9 @@ describe('the ticket-to-pr example', () => {
 
   it('reproduces a bug before it is fixed', async () => {
     const t = await run({ check_ticket: [{ ...TICKET, kind: 'bug' }], reproduce: [bug(true)], review: [review()], proof: [proof('proven')] })
-<<<<<<< 3d724888490ca174b78d7d0ccff37f86d468aa05
-    expect(t.visits).toEqual(['check_ticket#1', 'reproduce#1', 'build#1', 'review#1', 'proof#1', 'finish#1'])
-    expect(t.promptOf('delivery#1/build#1')).toContain('Export with an empty name.')
-  }, 90_000)
-=======
     expect(t.visits).toEqual(['check_ticket#1', 'reproduce#1', 'foreman#1', 'build_backend#1', 'review#1', 'proof#1', 'finish#1'])
     expect(t.promptOf('delivery#1/build_backend#1')).toContain('Export with an empty name.')
-  }, 30_000)
->>>>>>> b20fe899cf4f66d004b8678db891934de477160f
+  }, 90_000)
 
   it('reports on a bug that it cannot reproduce, instead of guessing a fix', async () => {
     const t = await run({ check_ticket: [{ ...TICKET, kind: 'bug' }], reproduce: [bug(false)], investigate: [report] })

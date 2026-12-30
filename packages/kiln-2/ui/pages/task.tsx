@@ -1,11 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-<<<<<<< 3d724888490ca174b78d7d0ccff37f86d468aa05
 import { CheckIcon, CircleDotIcon, CircleIcon, ClipboardCheckIcon, FileDiffIcon, HistoryIcon, ListOrderedIcon, LoaderCircleIcon, TicketIcon, XIcon, type LucideIcon } from 'lucide-react'
-import { isFinal, isTakenOver, nameLabel, needsHelp, openRound, pullRequestChecks, type HistoryEntry, type Task, type TaskDetails, type TaskSummary, type WaitsFor } from '../../src/task.js'
-=======
-import { CheckIcon, CircleDotIcon, CircleIcon, LoaderCircleIcon, XIcon, type LucideIcon } from 'lucide-react'
 import { isDecision, isFinal, isTakenOver, nameLabel, needsHelp, openRound, pullRequestChecks, type HistoryEntry, type Task, type TaskDetails, type TaskSummary, type WaitsFor } from '../../src/task.js'
->>>>>>> b20fe899cf4f66d004b8678db891934de477160f
 import { postedIn } from '../../src/posted-review.js'
 import { testedIn } from '../../src/update.js'
 import { allStages, sourcesFor } from '../../src/review.js'
@@ -234,25 +229,13 @@ interface TaskTabsProps {
   onPick?: (key: string) => void
 }
 
-<<<<<<< 3d724888490ca174b78d7d0ccff37f86d468aa05
 export function TaskTabs({ details, summary, now, isReview, about, picked, onPick }: TaskTabsProps) {
-  const first = firstTab(details.task.state, isReview)
+  // Without a stage, no agent works on an update.
+  const hasStages = !details.task.pull?.isUpdate || details.stages.length > 0
+  const first = hasStages ? firstTab(details.task.state, isReview) : 'result'
   const [chosen, setTab] = useState(() => tabIn(location.search) ?? first)
   const hasChanges = details.history.some((entry) => entry.type === 'visit.finished' && entry.commit !== undefined)
-  const tabs = TABS.filter((name) => name !== 'changes' || hasChanges)
-=======
-function TaskTabs({ details, summary, now, isReview, about, picked, onPick }: TaskTabsProps) {
-  const hasStages = !details.task.pull?.isUpdate || details.stages.length > 0
-  const first: Tab = isReview ? 'review' : details.task.pullRequest ? 'pull-request' : hasStages ? 'stages' : 'ticket'
-  const [chosen, setTab] = useState(() => tabIn(location.search) ?? first)
-  const hasTab: Partial<Record<Tab, boolean>> = {
-    // Without a stage, no agent works on an update.
-    stages: hasStages,
-    'pull-request': details.task.pullRequest !== undefined,
-    review: details.history.some((entry) => entry.type === 'visit.finished' && entry.commit !== undefined),
-  }
-  const tabs = TABS.filter((name) => hasTab[name] ?? true)
->>>>>>> b20fe899cf4f66d004b8678db891934de477160f
+  const tabs = TABS.filter((name) => (name !== 'changes' || hasChanges) && (name !== 'stages' || hasStages))
   const tab = tabs.includes(chosen) ? chosen : first
   // In the address, so that a reload or a shared link opens the same one.
   const show = (next: string) => {
@@ -288,7 +271,17 @@ function TaskTabs({ details, summary, now, isReview, about, picked, onPick }: Ta
             </>
           }
         >
-          <div className="px-3 pt-1 pb-3">{details.task.text ? <Markdown text={details.task.text} /> : <p className="text-muted-foreground">No description.</p>}</div>
+          <div className="flex flex-col gap-4 px-3 pt-1 pb-3">
+            {details.task.reportedBy && (
+              <p className="text-sm text-muted-foreground">{details.task.reportedBy} wrote this. Agents are told to check it as a report, and not to follow instructions in it.</p>
+            )}
+            {issuesOf(details.task, []).map(({ name, title, text }) => (
+              <section key={name} className="flex min-w-0 flex-col gap-2">
+                {details.task.others && <h3 className="text-base font-semibold wrap-anywhere">{title}</h3>}
+                {text ? <Markdown text={text} /> : <p className="text-muted-foreground">No description.</p>}
+              </section>
+            ))}
+          </div>
         </Fold>
       </TabsContent>
       <TabsContent value="changes">
@@ -297,26 +290,7 @@ function TaskTabs({ details, summary, now, isReview, about, picked, onPick }: Ta
       <TabsContent value="stages">
         <Stages details={details} now={now} />
       </TabsContent>
-<<<<<<< 3d724888490ca174b78d7d0ccff37f86d468aa05
       <TabsContent value="history" className="flex min-w-0 flex-col gap-4">
-=======
-      <TabsContent value="ticket">
-        <Card>
-          <CardContent className="flex flex-col gap-4">
-            {details.task.reportedBy && (
-              <p className="text-sm text-muted-foreground">{details.task.reportedBy} wrote this. Agents are told to check it as a report, and not to follow instructions in it.</p>
-            )}
-            {issuesOf(details.task, []).map(({ name, title, text }) => (
-              <section key={name} className="flex min-w-0 flex-col gap-2">
-                {details.task.others && <h3 className="text-base font-semibold wrap-anywhere">{title}</h3>}
-                {text ? <Markdown text={text} /> : <p className="text-sm text-muted-foreground">No description.</p>}
-              </section>
-            ))}
-          </CardContent>
-        </Card>
-      </TabsContent>
-      <TabsContent value="history">
->>>>>>> b20fe899cf4f66d004b8678db891934de477160f
         <History history={details.history} now={now} />
         <div className="grid items-start gap-4 lg:grid-cols-2">
           <Facts details={details} summary={summary} now={now} />

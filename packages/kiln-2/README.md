@@ -137,24 +137,15 @@ The bar beside a limit turns yellow once 75% of it is used, and red from 90%. Th
 - **A task's own page** has what needs you at the top, and these tabs below it. While Kiln runs [the
   repository's checks](FACTORY.md#what-each-repository-needs), a line above the tabs shows the command, such as "Check 2 of 3",
   with a clock. It says so when the command runs on the old code, to try the new tests there:
-<<<<<<< 3d724888490ca174b78d7d0ccff37f86d468aa05
   - *Result*: once files were changed, what you need to judge the work: the proof for each criterion, what reviews found,
-    and the checks. Once there is a pull request, its *On GitHub* part has [what it still needs](#who-acts-next), the rounds,
-    the comments and GitHub's checks. At the bottom, folded, is the ticket that the agents work from. For a
-    [review](#reviewing-a-pull-request) it is called *Description*, and has what the author of the pull request wrote.
-    A finished task opens here, and so does one whose [finished work](FACTORY.md#reviewing-finished-work) waits for your
-    approval or whose pull request is open.
+    the checks and [how risky it looks](FACTORY.md#the-risk-label). Once there is a pull request, its *On GitHub* part has
+    [what it still needs](#who-acts-next), the rounds, the comments and GitHub's checks. At the bottom, folded, is the ticket
+    that the agents work from. For a [review](#reviewing-a-pull-request) it is called *Description*, and has what the author
+    of the pull request wrote. A finished task opens here, and so does one whose
+    [finished work](FACTORY.md#reviewing-finished-work) waits for your approval or whose pull request is open.
   - *Changes*: every changed file, with what reviews found on its lines.
-  - *Stages*: each stage so far and the ones to come. While one runs, you see [what its agent is
-=======
-  - *Review*: once files were changed, what you need to judge the work: the proof for each criterion, what reviews found,
-    the checks, [how risky it looks](FACTORY.md#the-risk-label), and every changed file. It opens first when
-    [finished work](FACTORY.md#reviewing-finished-work) waits for your approval.
-  - *Pull request*: once there is one, [what it still needs](#who-acts-next), the rounds, the comments and GitHub's checks. It
-    opens first from then on.
   - *Stages*: each stage so far and the ones to come, and each time that
     [the foreman chose](FACTORY.md#when-the-foreman-decides) where the work goes. While one runs, you see [what its agent is
->>>>>>> b20fe899cf4f66d004b8678db891934de477160f
     doing](#watching-an-agent). Pick one to read what it produced, open its files and see how
     the repository's checks went, and whether [the new tests fail without the change](FACTORY.md#when-new-tests-show-nothing),
     as they should. An approval also names tests that the change
@@ -366,7 +357,7 @@ at the pull request on GitHub, and puts what is new in the task's History:
 
 ### Who acts next
 
-The task's page, its *Pull request* tab and the list of tasks say who has to do something before the pull request can go on:
+The task's page, the *On GitHub* part of its *Result* tab and the list of tasks say who has to do something before the pull request can go on:
 
 | Next | When |
 | ---- | ---- |
@@ -455,7 +446,7 @@ out. It doesn't ask you first. The task's page shows which files conflicted.
 
 Kiln only adds commits. It never rebases or force-pushes, so nobody's copy of the branch breaks. It leaves a pull request alone
 whose base is another branch than the repository's main one, and one that [you took over](#when-checks-fail). A factory without a
-`round` doesn't do any of this. The *Pull request* tab then says that it is up to you.
+`round` doesn't do any of this. The *On GitHub* part of the *Result* tab then says that it is up to you.
 
 ### When a draft is ready
 
@@ -484,8 +475,8 @@ takes all of its comments together, along with the checks that failed:
 2. As in every round, the repository's checks run and another agent reviews the fixes and the answers. Then Kiln pushes.
 3. Kiln replies in each thread with the commit or the reason, and marks the thread as resolved.
 
-The replies are posted from your account, and each one says that it comes from Kiln. You can read them all on the *Pull request*
-tab, with the round that gave them.
+The replies are posted from your account, and each one says that it comes from Kiln. You can read them all under *On GitHub* on the
+*Result* tab, with the round that gave them.
 
 | What Kiln finds | What it does |
 | --------------- | ------------ |
@@ -937,7 +928,7 @@ issue as completed, the task goes on by itself.
 ## What a pull request took
 
 When a pull request is merged or closed, Kiln saves how it ended, how many rounds it had, what the whole task cost, how long agents worked,
-and how long it took since it was opened and since the task was added. The task's *Pull request* tab shows it. A script finds it as `outcome`
+and how long it took since it was opened and since the task was added. The *On GitHub* part of the task's *Result* tab shows it. A script finds it as `outcome`
 in the last entries of the task's history, at `/api/tasks/1`. Kiln doesn't follow the pull request of a task that you ended, so there is nothing for those.
 
 ## Next to today's Kiln

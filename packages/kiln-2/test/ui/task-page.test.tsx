@@ -82,4 +82,14 @@ describe("a task's tabs", () => {
     expect(openTab(markup)).toBe('Result')
     expect(markup).toContain('No stage has left a result.')
   })
+
+  it('leave out Stages for an update that no agent works on, and open it on Result with its description', () => {
+    vi.stubGlobal('location', { search: '', pathname: '/tasks/1' })
+    const plain = details('running')
+    const shown = { ...plain, task: { ...plain.task, pull: { isUpdate: true }, reportedBy: 'renovate' }, history: [], stages: [] } as unknown as TaskDetails
+    const markup = renderToStaticMarkup(<TaskTabs details={shown} summary={summary(shown)} now={new Date(at)} isReview={false} picked={new Set()} />)
+    expect(tabNames(markup)).toEqual(['Result', 'History'])
+    expect(openTab(markup)).toBe('Result')
+    expect(markup).toMatch(/aria-expanded="false"[^>]*>.*Description</)
+  })
 })
