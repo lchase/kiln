@@ -11,6 +11,7 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { pauseKind, runNow, useNow, type Loaded } from '@/lib/api'
 import { Link } from '@/lib/router'
+import { wayHref } from '@/lib/workflow-view'
 import { dueLabel, hasProblem, itemsLabel, kindHref, kindLabel, limitLabel, listLabel, readsPulls, resetLabel, whenLabel } from '@/lib/task-view'
 
 export function AutomationsPage({ data, error }: Loaded<{ sources: SourceStatus[] }>) {
@@ -119,6 +120,14 @@ function KindCard({ source }: { source: SourceStatus }) {
           <Link href={kindHref(source.name, automation?.name)} className="underline underline-offset-4">
             See its tasks
           </Link>
+          {(source.name !== 'update' || automation?.stage) && (
+            <>
+              {' or '}
+              <Link href={wayHref(automation?.stage)} className="underline underline-offset-4">
+                what they go through
+              </Link>
+            </>
+          )}
         </p>
       </CardContent>
     </Card>

@@ -402,6 +402,11 @@ it('lists stages as work moves through them, without going back', () => {
   expect(stagesInOrder(flow).map(({ name }) => name)).toEqual(['b', 'c', 'd'])
 })
 
+it('lists a stage before the ones that send work back to it, whichever route comes first', () => {
+  const flow = workflow('back', work('back', [when('front', 'x.y == 1'), otherwise('review')]), work('front', to('review')), work('review', [when('back', 'x.y == 1', 3), when('front', 'x.y == 2', 3), when('extra', 'x.y == 3', 1), otherwise('end')]), work('extra', to('end')))
+  expect(stagesInOrder(flow).map(({ name }) => name)).toEqual(['back', 'front', 'review', 'extra'])
+})
+
 describe("the repository's own checks", () => {
   const flow = workflow('build', work('build', to('end'), [gate('ok')]))
   const log = (...events: object[]) => events.map((event, index) => ({ position: index + 1, taskId: 1, at: '', ...event }) as HistoryEntry)

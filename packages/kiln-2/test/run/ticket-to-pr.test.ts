@@ -73,6 +73,8 @@ describe('the ticket-to-pr example', () => {
     ])
     expect(t.promptOf('delivery#1/build_frontend#1')).toContain('Built the export.')
     expect(t.promptOf('delivery#1/build_frontend#2')).toContain('The name can be empty.')
+    expect(t.promptOf('delivery#1/build_frontend#1')).not.toContain('Why this comes back to you')
+    expect(t.promptOf('delivery#1/build_frontend#2')).toContain('Why this comes back to you')
   }, 30_000)
 
   it('has the delivery lead read your note when you send it back', async () => {

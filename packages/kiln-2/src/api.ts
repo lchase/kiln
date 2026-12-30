@@ -260,7 +260,8 @@ const isJson = (req: IncomingMessage) => /^application\/json\b/i.test(req.header
 /** Answers a request under `/api/`. */
 export async function handleApi(req: IncomingMessage, pathname: string, { store, runner, intake, user, startFoldersUpTo }: TaskApi, query = new URLSearchParams()): Promise<ApiAnswer> {
   const [, , collection, idText, action, ...rest] = pathname.split('/')
-  if (collection === 'factory' && idText === undefined && req.method === 'GET') return readFactory(runner)
+  if (collection === 'factory' && idText === undefined && req.method === 'GET') return readFactory(runner, (at) => at.factory())
+  if (collection === 'workflow' && idText === undefined && req.method === 'GET') return readFactory(runner, (at) => at.workflow())
   if (collection === 'sources' && idText === undefined && req.method === 'GET') return { status: 200, body: { sources: intake?.status() ?? [] } }
   if (collection === 'automations' && idText === 'pause' && action === undefined && req.method === 'POST') {
     if (!isJson(req)) return error(415, 'Send JSON')
@@ -465,10 +466,10 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
 
 const NOT_SET_UP = 'No factory is set up. Add its folder to config.json in the Kiln home folder, then restart Kiln'
 
-function readFactory(runner: TaskRunner | undefined): ApiAnswer {
+function readFactory(runner: TaskRunner | undefined, read: (runner: TaskRunner) => unknown): ApiAnswer {
   if (!runner) return error(409, NOT_SET_UP)
   try {
-    return { status: 200, body: runner.factory() }
+    return { status: 200, body: read(runner) }
   } catch (err) {
     return error(422, err instanceof Error ? err.message : String(err))
   }

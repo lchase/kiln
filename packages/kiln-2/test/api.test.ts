@@ -325,6 +325,15 @@ describe('/api/tasks', () => {
     await reader.cancel()
   })
 
+  it('gives the whole workflow, for the page that draws it', async () => {
+    const res = await fetch(`${server.url}/api/workflow`)
+    expect(res.status).toBe(200)
+    const { version, ways, ...rest } = (await res.json()) as Record<string, any>
+    expect(rest).toEqual({ name: 'Simple', problems: [] })
+    expect(version).toMatch(/^[0-9a-f]{16}$/)
+    expect(ways).toMatchObject([{ key: 'start', automations: [], group: { start: [{ to: 'plan', how: 'always' }], stages: [{ name: 'plan', approvals: [{ question: 'Is this plan right?' }], prompt: expect.any(String) }, { name: 'build' }] } }])
+  })
+
   it('tells the form which repositories and stages there are, or why there are none', async () => {
     const ask = async () => {
       const res = await fetch(`${server.url}/api/factory`)

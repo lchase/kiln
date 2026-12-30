@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { AddedPlan, FolderFile, TicketPlanDetails, TicketPlanSummary } from '../../src/plan.js'
 import type { AddedFile, Answer, FactorySummary, FileDiff, FollowInfo, MainNews, PlanLimits, PullNews, SetupProblem, SourceStatus, Task, TaskChanges, TaskDetails, TaskSummary, VisitActivity } from '../../src/task.js'
+import type { WorkflowDetails } from '../../src/workflow.js'
 
 /** Asks Kiln, and throws with its own explanation when it refuses. */
 async function call<T>(target: string, init?: RequestInit): Promise<T> {
@@ -122,6 +123,8 @@ const changesOf = (id: number, query: Record<string, string>, round?: number) =>
 export const useChanges = (id: number, version: number, round?: number) => useLoaded<TaskChanges>(changesOf(id, {}, round), version)
 export const useDiff = (id: number, file: string, version: number, round?: number) => useLoaded<FileDiff>(changesOf(id, { file }, round), version)
 
+/** What new tasks run on, in full. */
+export const useWorkflow = () => useLoaded<WorkflowDetails>('workflow', 0)
 export const useFactory = () => useLoaded<FactorySummary>('factory', 0)
 
 /** Asks again now and then, for what changes without a task changing. */

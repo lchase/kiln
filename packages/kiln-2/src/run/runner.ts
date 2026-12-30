@@ -18,6 +18,7 @@ import { findBotPulls } from './bot-pulls.js'
 import { judgedIn, readVerdict, sumUp, testedIn, VERDICT_LABELS, wrongVerdict, type UpdateVerdict } from '../update.js'
 import { draftOf, earlierReview, postedIn, postFor } from '../posted-review.js'
 import { newsOf, noteFor, postReview } from './post-review.js'
+import { drawWorkflow, type WorkflowDetails } from '../workflow.js'
 import { ANSWERED, isFinal, isTakenOver, lastCommit, openRound, sinceAsked, ownFailures, pullRequestChecks, TAKEN_OVER, type Answer, type ChangedFile, type ChangeSize, needsHelp, type FactorySummary, type FileDiff, type FollowInfo, type Help, type HistoryEntry, type MainNews, type NewTests, type PlanLimits, type PostedReview, type PullNews, type ReviewComment, type ReviewedPull, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskChanges, type TaskEvent, type TaskStore, type VisitActivity, placeOf, type CheckResult, type NewTask } from '../store.js'
 import { allStages, reviewOf, sourcesFor } from '../review.js'
 import { riskOf } from '../risk.js'
@@ -257,6 +258,12 @@ export class TaskRunner {
   factory(): FactorySummary {
     const { factory, problems } = this.#newest()
     return { name: factory.name, repositories: repositoryNames(factory), stages: summarizeStages(factory), problems }
+  }
+
+  /** The same for the page that draws it, with everything about each stage. */
+  workflow(): WorkflowDetails {
+    const { factory, problems } = this.#newest()
+    return { ...drawWorkflow(factory), problems }
   }
 
   /** The kinds of work that Kiln finds by itself. Throws when Kiln can't run the factory. */

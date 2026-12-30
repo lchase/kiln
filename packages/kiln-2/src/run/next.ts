@@ -489,21 +489,28 @@ function compare(operator: '>' | '<' | '>=' | '<=', a: RuleValue, b: RuleValue):
   return operator === '>=' ? a >= b : a <= b
 }
 
-/** The stages of a group as work moves through them, first to last. Routes that go back don't count. */
+/** The stages of a group as work moves through them, first to last. Routes that go back don't count. Every loop has a route with a limit,
+ * so without those nothing goes back. */
 export function stagesInOrder({ start, stages, parallel }: Group): Stage[] {
   if (parallel) return stages
   const seen = new Set<string>()
-  const ordered: Stage[] = []
-  const follow = (routes: Route[]) => {
-    // A stage is added in front once everything after it is there.
-    for (const { to } of routes.toReversed()) {
-      const stage = stages.find(({ name }) => name === to)
-      if (!stage || seen.has(to)) continue
-      seen.add(to)
-      follow(stage.to)
-      ordered.unshift(stage)
+  const orderFrom = (first: Route[]): Stage[] => {
+    const ordered: Stage[] = []
+    const follow = (routes: Route[]) => {
+      // A stage is added in front once everything after it is there.
+      for (const { to } of routes.toReversed()) {
+        const stage = stages.find(({ name }) => name === to)
+        if (!stage || seen.has(to)) continue
+        seen.add(to)
+        follow(stage.to.filter(({ maxVisits }) => maxVisits === undefined))
+        ordered.unshift(stage)
+      }
     }
+    follow(first)
+    return ordered
   }
-  follow(start)
+  const ordered = orderFrom(start)
+  // One that only a route with a limit leads to comes right after the stage with that route.
+  for (let at = 0; at < ordered.length; at++) ordered.splice(at + 1, 0, ...orderFrom(ordered[at]!.to))
   return ordered
 }
