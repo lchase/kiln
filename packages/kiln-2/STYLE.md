@@ -69,6 +69,7 @@ Source Sans 3 for text. JetBrains Mono for code, paths, ids, costs and durations
 - A page opens on what matters now: a running task on its activity, a finished one on its result.
 - No tile row for numbers. Put counts in one line under the page title, and leave out zeros.
 - Do not repeat in a column what the group heading already says.
+- The folded sidebar still shows its counts, on the corner of each icon.
 
 ## Words
 

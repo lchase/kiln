@@ -14,9 +14,9 @@ import type { TaskSummary } from '../../src/task.js'
 
 const UI = path.join(import.meta.dirname, '..', '..', 'ui')
 
-const sidebar = (waiting: number) =>
+const sidebar = (waiting: number, open = true) =>
   renderToStaticMarkup(
-    <SidebarProvider>
+    <SidebarProvider defaultOpen={open}>
       <AppSidebar path="/" waiting={waiting} troubled={0} />
     </SidebarProvider>,
   )
@@ -38,6 +38,12 @@ describe('waiting on you', () => {
     const page = sidebar(3)
     expect(page).toMatch(/<span[^>]*text-human[^>]*>3 <span class="sr-only">waiting<\/span>/)
     expect(page).not.toContain('text-changes')
+  })
+
+  it('is still counted when the sidebar is folded', () => {
+    const badge = /<div[^>]*data-slot="sidebar-menu-badge"[^>]*>/.exec(sidebar(3, false))?.[0]
+    expect(badge).toContain('group-data-[collapsible=icon]:flex')
+    expect(badge).not.toContain('group-data-[collapsible=icon]:hidden')
   })
 })
 
