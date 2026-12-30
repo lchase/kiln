@@ -26,6 +26,7 @@ it.each([
   ['{ "factory": "f", "sandbox": { "allow": ["*.example.com"] } }', /sandbox\/allow\/0 must match/],
   ['{ "factory": "f", "sandbox": { "allow": ["https://example.com"] } }', /sandbox\/allow\/0 must match/],
   ['{ "factory": "f", "sandbox": { "off": true } }', /"off" isn't a known setting/],
+  ['{ "factory": "f", "sources": { "folders": { "startPlansUpTo": 0 } } }', /startPlansUpTo must be >= 1/],
   ['{ "factory": "f", "sources": { "gitlab": {} } }', /"gitlab" isn't a known setting/],
 ])('explains a mistake in %s', (text, expected) => {
   expect(() => readConfig(home(text))).toThrow(expected)

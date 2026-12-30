@@ -10,7 +10,7 @@ import type { AutomatedSource, IntakeOptions, SourceSetup } from './intake.js'
 
 /** The source that `config.json` turns on, and those that the factory's automations can use. */
 export function createSources({ github: settings = {} }: SourcesConfig = {}, github = new GitHubApi()): Pick<IntakeOptions, 'sources'> & { automated: AutomatedSource[] } {
-  const { label, newTasksPerDay = NEW_TASKS_PER_DAY, statusLabels: { started, needsYou, inReview, done } = {} } = settings
+  const { label, startPlansUpTo, newTasksPerDay = NEW_TASKS_PER_DAY, statusLabels: { started, needsYou, inReview, done } = {} } = settings
   const named: [Progress, string | undefined][] = [['started', started], ['needs you', needsYou], ['in review', inReview], ['done', done]]
   const statusLabels = Object.fromEntries(named.filter(([, name]) => name)) as Partial<Record<Progress, string>>
 
@@ -19,7 +19,7 @@ export function createSources({ github: settings = {} }: SourcesConfig = {}, git
     const clash = labels.find((name) => Object.values(statusLabels).some((other) => other.toLowerCase() === name.toLowerCase()))
     const mistake = clash && `The label "${clash}" is also in statusLabels in config.json, so Kiln would set off its own work. Use another one.`
     const leftTo = all.filter((other) => other !== automation && other.enabled && other.trustedBots).map(({ trustedBots, labels, repositories }): BotIssues => ({ trustedBots, labels, repositories }))
-    return { source: new GitHubIssues({ label: labels, only, trustedBots, leftTo, github }), newTasksPerDay, automation, leftTo, mistake }
+    return { source: new GitHubIssues({ label: labels, only, trustedBots, leftTo, github }), newTasksPerDay, startPlansUpTo, automation, leftTo, mistake }
   }
   const reviewsFor = (automation: Automation): SourceSetup => {
     const { teams, repositories: only, newTasksPerDay = NEW_TASKS_PER_DAY } = automation
@@ -32,7 +32,7 @@ export function createSources({ github: settings = {} }: SourcesConfig = {}, git
   const reviews = new ReviewRequests({ github })
   const updates = new DependencyUpdates({ authors: [], github })
   return {
-    sources: label === undefined ? [] : [{ source: new GitHubIssues({ label, statusLabels, github }), newTasksPerDay }],
+    sources: label === undefined ? [] : [{ source: new GitHubIssues({ label, statusLabels, github }), newTasksPerDay, startPlansUpTo }],
     automated: [{
       name: 'github',
       setupsFor: (automations) => automations.filter(({ event }) => event === 'issue_labeled').map((automation, _, all) => setupFor(automation, all)),

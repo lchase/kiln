@@ -10,9 +10,13 @@ export interface SourcesConfig {
     label?: string
     /** The most tasks it may add in any 24 hours. Default 10. */
     newTasksPerDay?: number
+    /** Issues with up to this many sub-issues start without your approval when their order is clear. Without this, all ask. */
+    startPlansUpTo?: number
     /** The label that shows each status on the issue. Without this, Kiln writes nothing to GitHub. */
     statusLabels?: { started?: string; needsYou?: string; inReview?: string; done?: string }
   }
+  /** Folders of markdown tickets that you add. */
+  folders?: { /** The same for a folder's tickets. */ startPlansUpTo?: number }
 }
 
 /** `config.json` in Kiln's home folder. */
@@ -61,12 +65,13 @@ export const SCHEMA: JSONSchemaType<Config> = {
           type: 'object',
           required: [],
           // On its own, newTasksPerDay would do nothing.
-          anyOf: [{ required: ['label'] }, { required: ['statusLabels'] }],
+          anyOf: [{ required: ['label'] }, { required: ['statusLabels'] }, { required: ['startPlansUpTo'] }],
           additionalProperties: false,
           nullable: true,
           properties: {
             label: { type: 'string', minLength: 1, pattern: '^[^,]+$', nullable: true },
             newTasksPerDay: { type: 'integer', minimum: 1, nullable: true },
+            startPlansUpTo: { type: 'integer', minimum: 1, nullable: true },
             statusLabels: {
               type: 'object',
               required: [],
@@ -75,6 +80,13 @@ export const SCHEMA: JSONSchemaType<Config> = {
               properties: { started: STATUS_LABEL, needsYou: STATUS_LABEL, inReview: STATUS_LABEL, done: STATUS_LABEL },
             },
           },
+        },
+        folders: {
+          type: 'object',
+          required: [],
+          additionalProperties: false,
+          nullable: true,
+          properties: { startPlansUpTo: { type: 'integer', minimum: 1, nullable: true } },
         },
       },
     },

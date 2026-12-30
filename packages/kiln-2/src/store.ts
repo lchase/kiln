@@ -275,10 +275,10 @@ export class TaskStore {
     return row && toTask(row)
   }
 
-  /** When a source added its tasks of one kind since then, without those that you started: tasks of plans, pull requests
+  /** When a source added its tasks of one kind since then, without those that you started: tasks of plans that you approved, pull requests
    * that you handed over, and runs of a schedule with "Run now". */
   whenAdded(source: string, since: Date, automation?: string): string[] {
-    const planned = new Set(this.plans().flatMap(({ approved, tickets }) => (approved ? tickets.map(({ key }) => key) : [])))
+    const planned = new Set(this.plans().flatMap(({ approved, tickets }) => (approved && !approved.byItself ? tickets.map(({ key }) => key) : [])))
     const rows = this.db.prepare("SELECT created_at, dedupe_key FROM tasks WHERE source = ? AND automation IS ? AND created_at > ? AND pull ->> '$.byHand' IS NULL AND dedupe_key NOT LIKE 'schedule:%:now:%' ORDER BY created_at").all(source, automation ?? null, since.toISOString())
     return rows.filter(({ dedupe_key: key }) => !planned.has(String(key))).map(({ created_at: at }) => String(at))
   }
@@ -465,10 +465,10 @@ export class TaskStore {
     if (due.length > 0) this.changed()
   }
 
-  /** Whether this task doesn't start because of that. One of a plan does, as you approved it, and can pause it on its own. */
+  /** Whether this task doesn't start because of that. One of a plan that you approved does, and you can pause that on its own. */
   isKindPaused({ state, factoryVersion, source, automation, dedupeKey }: Pick<Task, 'state' | 'factoryVersion' | 'source' | 'automation' | 'dedupeKey'>): boolean {
     if (state !== 'queued' || factoryVersion !== undefined || !this.pausedKinds().has(kindKey(source, automation))) return false
-    return !this.plans().some(({ approved, tickets }) => approved && tickets.some(({ key }) => key === dedupeKey))
+    return !this.plans().some(({ approved, tickets }) => approved && !approved.byItself && tickets.some(({ key }) => key === dedupeKey))
   }
 
   /** What a stage suggested for this repository before and shouldn't again: what you turned down, also later as a task, and what is still at work. */
@@ -536,7 +536,7 @@ export class TaskStore {
   }
 
   /** Changes what you don't approve with a plan, so its `updatedAt` stays. */
-  notePlan(id: number, note: Pick<NewTicketPlan, 'source' | 'shown' | 'doneOutside'>): void {
+  notePlan(id: number, note: Pick<NewTicketPlan, 'source' | 'shown' | 'doneOutside' | 'start' | 'isStartSeen'>): void {
     this.transaction(() => {
       const plan = this.plan(id)
       if (!plan) return
@@ -573,15 +573,15 @@ export class TaskStore {
   }
 
   /** Saves that the plan may start, together with its tasks. One that Kiln already has stays as it is. */
-  approvePlan(id: number, { by, spendLimit }: { by: string; spendLimit?: number }, tasks: NewTask[]): TicketPlan {
+  approvePlan(id: number, { by, byItself, spendLimit }: { by: string; byItself?: true; spendLimit?: number }, tasks: NewTask[]): TicketPlan {
     const approved = this.transaction(() => {
       const plan = this.plan(id)
       if (!plan) throw new Error(`no plan ${id}`)
       for (const task of tasks) this.insert(task)
-      const { id: _, createdAt: __, updatedAt: ___, later: ____, checks, ...content } = plan
+      const { id: _, createdAt: __, updatedAt: ___, later: ____, start: _____, checks, ...content } = plan
       const at = new Date().toISOString()
       const done = Object.entries(checks ?? {}).filter(([, { state }]) => state === 'done')
-      return this.changePlan(id, { ...content, checks: Object.fromEntries(done), approved: { by, at }, spendLimit, log: [{ at, by, what: 'was approved' }] })
+      return this.changePlan(id, { ...content, checks: Object.fromEntries(done), approved: { by, at, ...(byItself ? { byItself } : {}) }, spendLimit, log: [byItself ? { at, what: 'started by itself, because every ticket says what it waits for' } : { at, by, what: 'was approved' }] })
     })
     this.changed()
     return approved

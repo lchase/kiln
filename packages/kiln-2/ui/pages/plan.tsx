@@ -60,7 +60,7 @@ export function Plan({ details }: { details: TicketPlanDetails }) {
         <span>Added {whenLabel(createdAt, now)}</span>
         {approved && (
           <span>
-            Approved by {approved.by} {whenLabel(approved.at, now)}
+            {approved.byItself ? 'Started by itself' : `Approved by ${approved.by}`} {whenLabel(approved.at, now)}
           </span>
         )}
       </PageHeader>

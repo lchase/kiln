@@ -30,7 +30,7 @@ export function nextTickets(plan: TicketPlan, { title, tickets, leftOut }: NewTi
 }
 
 /** Throws when the factory doesn't have the ticket's repository any more. */
-export function taskFor(plan: TicketPlan, { key, title, text, url, repo = plan.repo }: PlannedTicket, blockedBy: string[], { store, runner }: { store: TaskStore; runner: TaskRunner }): NewTask {
+export function taskFor(plan: TicketPlan, { key, title, text, url, repo = plan.repo }: PlannedTicket, blockedBy: string[], { store, runner }: { store: TaskStore; runner: Pick<TaskRunner, 'factoryFor'> }): NewTask {
   const source = plan.source?.name ?? 'markdown'
   const missing = missingReleases(plan, key)
   const automation = plan.source?.automation

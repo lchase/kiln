@@ -7,7 +7,7 @@ import { FactoryLibrary } from '../factory/library.js'
 import { formatProblem } from '../factory/problem.js'
 import type { Automation, Factory, Group, WorkStage } from '../factory/types.js'
 import { GitHubApi } from '../github.js'
-import { missingReleases, PlanRefusedError, reposOf, uncheckedIn, type TicketPlan } from '../plan.js'
+import { missingReleases, PlanRefusedError, reposOf, startedLabel, uncheckedIn, type TicketPlan } from '../plan.js'
 import { toolVersions } from '../versions.js'
 import { readEarlier } from './earlier-review.js'
 import { wrongAssessment, type Assessment } from '../vulnerability.js'
@@ -430,7 +430,7 @@ export class TaskRunner {
 
   /** Has an agent read every ticket of the plan that none has read as it is now. */
   checkTickets(plan: TicketPlan): void {
-    if (plan.approved) throw new PlanRefusedError(`${plan.approved.by} already approved this plan`)
+    if (plan.approved) throw new PlanRefusedError(startedLabel(plan.approved))
     if (!ticketStage(this.factoryFor(plan.repo, plan.source?.automation))) throw new PlanRefusedError("The factory's workflow doesn't start with a stage that checks the ticket")
     const tasks = Object.fromEntries(plan.tickets.flatMap(({ key }) => this.#store.byKey(key) ?? []).map((task) => [task.dedupeKey, task]))
     for (const { key } of uncheckedIn(plan, tasks)) this.#store.savePlanCheck(plan.id, key, { state: 'waiting' })

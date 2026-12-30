@@ -66,7 +66,7 @@ async function serve(port: number): Promise<void> {
   const server = await startServer({
     port,
     uiDir: fileURLToPath(new URL('./ui', import.meta.url)),
-    api: { store, runner, intake, user: userInfo().username },
+    api: { store, runner, intake, startFoldersUpTo: config?.sources?.folders?.startPlansUpTo, user: userInfo().username },
   })
   console.log(`Kiln 2.0 is running at ${server.url} (data in ${home})`)
   if (!config) console.log(`No factory is set up yet. Put its folder in ${path.join(home, 'config.json')}: {"factory": "..."}`)
@@ -133,7 +133,7 @@ async function add(file: string, port: number, repo?: string): Promise<void> {
     const left = plan.leftOut.length > 0 ? `\nLeft out, because they aren't tickets: ${plan.leftOut.join(', ')}` : ''
     const points = [...order.unclear.map((ticket) => `- ${ticket.file}: ${ticket.why.join('. ')}.`), ...order.loops.map((loop) => `- ${loop}`)]
     const unclear = isClear(order) ? '' : `\nThe order isn't clear yet:\n${points.join('\n')}`
-    const started = plan.approved ? `${plan.approved.by} approved it already.` : isClear(order) ? 'Nothing starts before you approve the plan.' : 'Nothing has started.'
+    const started = plan.approved?.byItself ? (result === 'already added' || plan.next ? 'It started by itself.' : 'It starts now, because every ticket says what it waits for.') : plan.approved ? `${plan.approved.by} approved it already.` : isClear(order) ? `${typeof plan.start === 'object' ? `${plan.start.asks} ` : ''}Nothing starts before you approve the plan.` : 'Nothing has started.'
     console.log(`${said[result]}\nTickets: ${plan.tickets.length}. ${started}${left}${unclear}\n${base}/plans/${plan.id}`)
     return
   }

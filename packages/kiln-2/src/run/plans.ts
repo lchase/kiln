@@ -1,4 +1,4 @@
-import { asksOf, isClear, PlanRefusedError, stepsOf, whyNotClear, type PlanEvent, type TicketPlan } from '../plan.js'
+import { asksOf, isClear, PlanRefusedError, startedLabel, stepsOf, whyNotClear, type PlanEvent, type TicketPlan } from '../plan.js'
 import { changesOf, isInQuestion, lostIn, releasesIn, taskFor } from './plan-changes.js'
 import { checkOrder } from '../sources/order.js'
 import { isFinal, type Progress, type Task, type TaskStore } from '../store.js'
@@ -9,10 +9,10 @@ import type { TaskRunner } from './runner.js'
  * others are blocked, and start as any blocked task does. `seen` is the plan's
  * `updatedAt` as you saw it, so you never approve something else.
  */
-export function approvePlan(id: number, { seen, by, spendLimit }: { seen: string; by: string; spendLimit?: number }, { store, runner }: { store: TaskStore; runner: TaskRunner }): TicketPlan {
+export function approvePlan(id: number, { seen, by, byItself, spendLimit }: { seen: string; by: string; byItself?: true; spendLimit?: number }, { store, runner }: { store: TaskStore; runner: Pick<TaskRunner, 'factoryFor' | 'wake'> }): TicketPlan {
   const plan = store.plan(id)
   if (!plan) throw new PlanRefusedError(`There is no plan ${id}`)
-  if (plan.approved) throw new PlanRefusedError(`${plan.approved.by} already approved this plan`)
+  if (plan.approved) throw new PlanRefusedError(startedLabel(plan.approved))
   if (plan.updatedAt !== seen) throw new PlanRefusedError('The plan has changed since you looked at it. Look at it again')
   const order = checkOrder(plan, store)
   if (!isClear(order)) throw new PlanRefusedError(`${whyNotClear(order)}. Nothing has started`)
@@ -26,7 +26,7 @@ export function approvePlan(id: number, { seen, by, spendLimit }: { seen: string
   const inOrder = stepsOf(plan, tasks).flatMap(({ tickets }) => tickets)
   const approved = store.approvePlan(
     id,
-    { by, spendLimit },
+    { by, byItself, spendLimit },
     inOrder.map((ticket) => taskFor(plan, ticket, ticket.blockedBy, { store, runner })),
   )
   runner.wake()

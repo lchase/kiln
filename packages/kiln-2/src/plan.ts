@@ -49,7 +49,11 @@ export interface NewTicketPlan {
   /** The keys of tickets that don't say what they wait for, where you said that it is nothing. */
   waitsForNothing?: string[]
   /** Who let it start, and when. From then on its tickets are tasks. */
-  approved?: { by: string; at: string }
+  approved?: { by: string; at: string; /** Nobody looked at it before. */ byItself?: true }
+  /** Whether it starts without you, or why it asks. Missing when plans of its source always ask. `byYou` when you wanted to look first, which stays so when its tickets change. */
+  start?: 'alone' | { asks: string; byYou?: true }
+  /** You know that it started by itself. */
+  isStartSeen?: true
   /** You put it aside, so it isn't in the Inbox. */
   later?: boolean
   /** No agent starts for it. By you, or because it used up its spending limit. */
@@ -168,6 +172,10 @@ export type TicketPlanSummary = Pick<TicketPlan, 'id' | 'repo' | 'title' | 'crea
   isApproved: boolean
   isPaused: boolean
   isEnded: boolean
+  /** It starts by itself soon, unless its tickets change. */
+  startsAlone?: boolean
+  /** It started by itself, and you haven't said yet that you know. With when. */
+  startedAlone?: string
   /** Its tasks, once you approved it. */
   taskIds: number[]
   /** What it needs from you. */
@@ -229,7 +237,7 @@ export function asksOf(plan: NewTicketPlan, order: PlanOrder, { lost = [], relea
     // A release can take days, so it comes after what you can answer at once.
     return plan.next ? CHANGED : releases.length > 0 ? releaseLabel(releases) : undefined
   }
-  return whyNotClear(order) ?? (plan.later ? undefined : (whyNotReady(plan) ?? START_QUESTION))
+  return whyNotClear(order) ?? (plan.later || plan.start === 'alone' ? undefined : (whyNotReady(plan) ?? START_QUESTION))
 }
 
 /** The tickets that lack something, as far as they were checked. */
@@ -261,6 +269,8 @@ export const LIMIT_REACHED = 'This plan reached its spending limit'
 export const CHANGED = 'The tickets of this plan have changed'
 export const lostLabel = ({ task, behind }: LostBlocker) => `"${task.title}" was ${task.state}, and ${behind.length === 1 ? '1 ticket waits' : `${behind.length} tickets wait`} for it`
 export const releaseLabel = ([first, ...more]: AwaitedRelease[]) => (more.length > 0 ? `Are these ${more.length + 1} releases out?` : `Is the release of "${first?.title}" out?`)
+/** Why it can't be approved again. */
+export const startedLabel = ({ by, byItself }: NonNullable<NewTicketPlan['approved']>): string => (byItself ? 'This plan started by itself already' : `${by} already approved this plan`)
 export const START_QUESTION = 'Can Kiln start this plan?'
 
 export function whyNotClear({ unclear, loops }: PlanOrder): string | undefined {

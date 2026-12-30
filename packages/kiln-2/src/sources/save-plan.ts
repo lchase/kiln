@@ -10,7 +10,7 @@ export function savePlan(plan: NewTicketPlan, before: TicketPlan | undefined, st
   if (!before) return answer(store.addPlan(plan), 'added')
   if (before.approved) return answer(...changeRunning(before, plan, store))
 
-  const { title, tickets, leftOut, waitsForNothing = [], checks = {}, shown } = before
+  const { title, tickets, leftOut, waitsForNothing = [], checks = {}, shown, start } = before
   const path = plan.path ?? before.path
   const isSame = JSON.stringify([title, tickets, leftOut]) === JSON.stringify([plan.title, plan.tickets, plan.leftOut])
   if (isSame && path === before.path) return answer(before, 'already added')
@@ -18,7 +18,7 @@ export function savePlan(plan: NewTicketPlan, before: TicketPlan | undefined, st
   const kept = waitsForNothing.filter((key) => textOf(plan, key) === textOf(before, key))
   // What an agent said also depends on what comes first.
   const heldChecks = Object.fromEntries(Object.entries(checks).filter(([key]) => wholeOf(plan, key) === wholeOf(before, key)))
-  return answer(store.changePlan(before.id, { ...plan, path, shown, waitsForNothing: kept, checks: heldChecks, ...(isSame ? { later: before.later } : {}) }), isSame ? 'already added' : 'changed')
+  return answer(store.changePlan(before.id, { ...plan, path, shown, waitsForNothing: kept, checks: heldChecks, ...(isSame ? { later: before.later } : {}), ...(isSame || (typeof start === 'object' && start.byYou) ? { start } : {}) }), isSame ? 'already added' : 'changed')
 }
 
 /** A plan that you approved keeps its tickets, and holds what they say now until you agree. */
