@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TaskTabs } from '@/pages/task'
-import type { HistoryEntry, Task, TaskDetails, TaskState, TaskSummary } from '../../src/task.js'
+import { recordFacts } from '@/lib/task-view'
+import type { HistoryEntry, Task, TaskDetails, TaskRecord, TaskState, TaskSummary } from '../../src/task.js'
 
 const at = '2026-12-20T10:00:00.000Z'
 const PULL_REQUEST = 'https://github.com/me/app/pull/3'
@@ -59,6 +60,20 @@ describe("a task's tabs", () => {
     const history = page('?tab=history')
     expect(history).toContain('Factory version')
     expect(history).toContain('kiln/1')
+  })
+
+  it('say on History what a finished task took', () => {
+    const record: TaskRecord = {
+      result: 'cancelled', endedAt: '', usage: { tokens: 0 }, unknownCosts: 1, workMs: 300_000, totalMs: 3_600_000, yourMs: 60_000,
+      steppedIn: { approvals: 2, questions: 1, help: 0, sentBack: 1 }, wentBack: 1, rounds: 0, ranWith: { models: [], claudeCode: [], kiln: [] },
+    }
+    expect(recordFacts(record)).toEqual([
+      ['Cost not known for', '1 stage'],
+      ['Agents worked', '5m 0s'],
+      ['Waited for you', '1m'],
+      ['You stepped in', '2 approvals, 1 question, sent it back once'],
+      ['Work went back', 'once'],
+    ])
   })
 
   it('open an old link on the tab that shows it now', () => {

@@ -993,11 +993,24 @@ It comes to your Inbox instead when waiting is no use:
 There you can **start it anyway** or end it. When the reason goes away, for example because someone did the work by hand and closed the
 issue as completed, the task goes on by itself.
 
-## What a pull request took
+## What a task took
 
-When a pull request is merged or closed, Kiln saves how it ended, how many rounds it had, what the whole task cost, how long agents worked,
-and how long it took since it was opened and since the task was added. The *On GitHub* part of the task's *Result* tab shows it. A script finds it as `outcome`
-in the last entries of the task's history, at `/api/tasks/1`. Kiln doesn't follow the pull request of a task that you ended, so there is nothing for those.
+When a task ends, Kiln saves one record of it, also when it was rejected or cancelled, or failed. The *Run* card in the task's *History*
+tab shows it, and a script finds it as `record` at `/api/tasks/1`:
+
+- **Time** since the task was added. Between two reviews of the same pull request, no time counts.
+- **Agents worked**: the time of all agents, added up, so it can be more than the task took.
+- **Waited for you**: while it had a question, an approval or a problem for you, and while its pull request waited for you, also for your merge.
+- **You stepped in**: approvals, questions, help for a task that was stuck or failed, and work that you sent back, each counted on its own.
+  A ticket that wasn't ready counts as a question, and taking over a pull request as help. Merging doesn't count.
+- **Work went back**: how often a stage had to do its work again, because of you, a check, a later stage or news on the main branch.
+- **Cost**, as Claude Code reports it. Nobody knows what an agent cost that was stopped halfway, so the card says when some of it is missing.
+
+Tasks that ended before Kiln kept records get one when it starts. When a failed task is tried again, or a finished review starts
+again, the record goes away until the task ends once more. The new one has everything since the task was added.
+
+When a pull request is merged or closed, the *On GitHub* part of the *Result* tab shows how long it was open too. A script finds that as `outcome`
+in the last entries of the task's history. Kiln doesn't follow the pull request of a task that you ended, so there is nothing for those.
 
 ## Next to today's Kiln
 

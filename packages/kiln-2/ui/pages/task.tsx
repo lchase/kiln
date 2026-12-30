@@ -39,7 +39,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useChanges, useNow, useTask } from '@/lib/api'
 import { Link } from '@/lib/router'
 import {
-  costLabel, describeEntry, durationLabel, eventsOf, filesOf, firstTab, historyLines, openApproval, openQuestion, openTicket, outputsOf, pathOf, pullRequestLabel, ranWith, sourceLabel,
+  costLabel, describeEntry, durationLabel, eventsOf, filesOf, firstTab, historyLines, openApproval, openQuestion, openTicket, outputsOf, pathOf, pullRequestLabel, ranWith, recordFacts, sourceLabel,
   stateLabel, stateTone, stepToShow, TABS, taskLabel, tabIn, tokensLabel, visitLabel, whenLabel, type PathStep, type Tab,
 } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
@@ -514,12 +514,13 @@ function Events({ entries, now }: { entries: HistoryEntry[]; now: Date }) {
   )
 }
 
-function Facts({ details: { task, history }, summary, now }: { details: TaskDetails; summary: TaskSummary; now: Date }) {
+function Facts({ details: { task, history, record }, summary, now }: { details: TaskDetails; summary: TaskSummary; now: Date }) {
   const end = isFinal(summary.state) ? Date.parse(summary.updatedAt) : now.getTime()
   const facts = [
-    ['Time', durationLabel(end - Date.parse(task.createdAt))],
+    ['Time', durationLabel(record?.totalMs ?? end - Date.parse(task.createdAt))],
     ['Tokens', tokensLabel(summary.usage.tokens)],
     ['Cost', summary.usage.usd === undefined ? '–' : costLabel(summary.usage)],
+    ...(record ? recordFacts(record) : []),
     ['Workflow', task.workflow],
     ...(task.automation ? [['Kind of work', nameLabel(task.automation)] as const] : []),
     ...(task.reportedBy ? [['Reported by', task.reportedBy] as const] : []),

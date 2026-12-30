@@ -1,6 +1,6 @@
 import type { Blocker } from '../sources/source.js'
 import type { TaskChange } from '../store.js'
-import { isFinal, keyLabel, type HistoryEntry, type PullRequestOutcome, type Task, type WaitsFor } from '../task.js'
+import { isFinal, keyLabel, type Task, type WaitsFor } from '../task.js'
 
 /** The task for a key, if Kiln ever had one. */
 type FindTask = (key: string) => Task | undefined
@@ -71,26 +71,3 @@ export function findLoop(start: string, next: Map<string, string[]>): string[] |
 export const loopLabel = (loop: string[]) => `These wait for each other, so none of them can start: ${loop.map(keyLabel).join(' → ')}`
 
 const listOf = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names.join(''))
-
-/** What it took to get a pull request to its end, which is now. */
-export function outcomeOf(history: HistoryEntry[], now = Date.now()): PullRequestOutcome {
-  const since = (type: HistoryEntry['type']) => {
-    const at = history.find((entry) => entry.type === type)?.at
-    return at === undefined ? 0 : now - Date.parse(at)
-  }
-  let workMs = 0
-  let tokens = 0
-  let usd: number | undefined
-  for (const entry of history) {
-    if ('usage' in entry && entry.usage) {
-      tokens += entry.usage.tokens
-      if (entry.usage.usd !== undefined) usd = (usd ?? 0) + entry.usage.usd
-    }
-    if (entry.type !== 'visit.started') continue
-    const ended = history.find((other) => ENDS.has(other.type) && 'visit' in other && other.visit === entry.visit)
-    if (ended) workMs += Date.parse(ended.at) - Date.parse(entry.at)
-  }
-  return { rounds: history.filter(({ type }) => type === 'round.started').length, usage: { tokens, ...(usd !== undefined ? { usd } : {}) }, workMs, openMs: since('pull_request.opened'), totalMs: since('added') }
-}
-
-const ENDS: ReadonlySet<HistoryEntry['type']> = new Set(['visit.finished', 'visit.failed', 'visit.refused', 'visit.paused', 'question.asked'])
