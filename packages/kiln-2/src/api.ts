@@ -5,6 +5,8 @@ import { ApprovalClosedError, NewCommitsError, ReasonNeededError, RetryRefusedEr
 import { waitsFor } from './run/blockers.js'
 import type { AddedPastTasks } from './past-tasks.js'
 import { SetRefusedError } from './run/past.js'
+import { MAX_TIMES, type ComparisonLimits } from './comparisons.js'
+import type { NewComparison } from './run/comparisons.js'
 import type { Reruns } from './run/reruns.js'
 import { answerLost, changesOf, leaveChanges, lostIn, releasesIn, answerRelease, takeOverChanges } from './run/plan-changes.js'
 import { decideStart, startAlone } from './run/start-alone.js'
@@ -245,6 +247,17 @@ const isRerun = new Ajv2020().compile<{ set: number; task: number; folder?: stri
   type: 'object', required: ['set', 'task'], additionalProperties: false, maxProperties: 3,
   properties: { set: { type: 'integer' }, task: { type: 'integer' }, folder: { type: 'string', minLength: 1 }, version: { type: 'string', minLength: 1 } },
 })
+const FACTORIES = {
+  type: 'array', minItems: 2, maxItems: 2,
+  items: { type: 'object', additionalProperties: false, maxProperties: 1, properties: { folder: { type: 'string', minLength: 1 }, version: { type: 'string', minLength: 1 } } },
+}
+const LIMITS = { type: 'object', required: ['weekly'], additionalProperties: false, properties: { weekly: { type: 'number', exclusiveMinimum: 0, maximum: 1 }, usdPerDay: { type: 'number', exclusiveMinimum: 0 } } }
+const isPreview = new Ajv2020().compile<Pick<NewComparison, 'set' | 'setups'>>({ type: 'object', required: ['set', 'setups'], additionalProperties: false, properties: { set: { type: 'integer' }, setups: FACTORIES } })
+const isComparison = new Ajv2020().compile<NewComparison>({
+  type: 'object', required: ['set', 'setups', 'times', 'limits'], additionalProperties: false,
+  properties: { set: { type: 'integer' }, setups: FACTORIES, times: { type: 'integer', minimum: 1, maximum: MAX_TIMES }, limits: LIMITS },
+})
+const isGoOn = new Ajv2020().compile<{ limits?: ComparisonLimits }>({ type: 'object', additionalProperties: false, properties: { limits: LIMITS } })
 const isRunNow = new Ajv2020().compile<{ automation: string }>({ type: 'object', required: ['automation'], additionalProperties: false, properties: { automation: { type: 'string' } } })
 
 export interface ApiAnswer {
@@ -286,6 +299,7 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
     if (action !== undefined && action !== 'changes' && action !== 'activity' && action !== 'cancel') return error(404, 'Not found')
     return handleApi(req, pathname.replace('/reruns/', '/tasks/'), { store: reruns.store, runner: reruns.runner, user }, query)
   }
+  if (collection === 'comparisons' && rest.length === 0) return reruns ? handleComparisons(req, idText, action, reruns, query) : error(409, NOT_SET_UP)
   if (collection === 'sources' && idText === undefined && req.method === 'GET') return { status: 200, body: { sources: intake?.status() ?? [] } }
   if (collection === 'automations' && idText === 'pause' && action === undefined && req.method === 'POST') {
     if (!isJson(req)) return error(415, 'Send JSON')
@@ -585,6 +599,41 @@ async function handleReruns(req: IncomingMessage, reruns: Reruns): Promise<ApiAn
     if (err instanceof SetRefusedError) return error(409, err.message)
     throw err
   }
+}
+
+/** Two factories that do the same tasks. Every answer to a change has all comparisons, as they are then. */
+async function handleComparisons(req: IncomingMessage, idText: string | undefined, action: string | undefined, { comparisons, runner }: Reruns, query: URLSearchParams): Promise<ApiAnswer> {
+  const answer = (): ApiAnswer => ({ status: 200, body: { comparisons: comparisons.list() } })
+  if (idText === undefined && req.method === 'GET') return answer()
+  if (idText === 'diff' && action === undefined && req.method === 'GET') {
+    const file = query.get('file') ?? ''
+    const found = await runner.versionDiff(query.get('from') ?? '', query.get('to') ?? '', file)
+    return found ? { status: 200, body: found } : error(404, `${file} is the same in both`)
+  }
+  if (req.method !== 'POST') return error(405, 'Method not allowed')
+  if (!isJson(req)) return error(415, 'Send JSON')
+  const body = await readJson(req)
+  if (body instanceof BadBody) return body.answer
+  try {
+    if (idText === undefined) {
+      if (!isComparison(body)) return error(400, `A comparison needs "set", two "setups" (each a "folder" or a "version" of your factory, or {} for yours as it is now), "times" (1 to ${MAX_TIMES}) and "limits" with "weekly" (above 0, up to 1) and maybe "usdPerDay"`)
+      return { status: 201, body: { id: await comparisons.add(body) } }
+    }
+    if (idText === 'preview' && action === undefined) {
+      if (!isPreview(body)) return error(400, 'Say in "set" which tasks, and in "setups" on which two factories')
+      return { status: 200, body: await comparisons.preview(body.set, body.setups) }
+    }
+    const id = /^\d{1,15}$/.test(idText) ? Number(idText) : NaN
+    if (action === 'stop') return comparisons.stop(id) ? answer() : error(404, `There is no comparison ${idText}`)
+    if (action === 'go-on') {
+      if (!isGoOn(body)) return error(400, 'Say at most "limits", with "weekly" (above 0, up to 1) and maybe "usdPerDay"')
+      return comparisons.goOn(id, body.limits) ? answer() : error(404, `There is no comparison ${idText}`)
+    }
+  } catch (err) {
+    if (err instanceof SetRefusedError) return error(409, err.message)
+    throw err
+  }
+  return error(404, 'Not found')
 }
 
 async function handlePlans(req: IncomingMessage, id: string | undefined, action: string | undefined, { store, runner, user, startFoldersUpTo }: TaskApi): Promise<ApiAnswer> {

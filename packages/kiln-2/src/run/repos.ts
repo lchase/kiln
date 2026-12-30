@@ -294,6 +294,11 @@ export class Repositories {
     })
   }
 
+  /** Gives the code of `commit` as a single step from `base`, so that nothing tells in how many steps it was made, or by which stages. */
+  async inOneStep(repo: string, base: string, commit: string, message: string, signal?: AbortSignal): Promise<string> {
+    return runGit(this.#copyOf(repo), [...SAFE_GIT.args, '-c', 'user.name=Kiln', '-c', 'user.email=kiln@localhost', 'commit-tree', `${commit}^{tree}`, '-p', base, '-m', message], signal, SAFE_GIT.env)
+  }
+
   /** Lets git clean up what `keepPast` kept. */
   async forgetPast(repo: string, task: number): Promise<void> {
     await this.#inTurn(repo, async () => {

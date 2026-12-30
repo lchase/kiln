@@ -1,4 +1,5 @@
 // Finished tasks that you keep, to try a factory on them again. The page and the server both use it, so nothing here may need Node.js.
+import type { RunOf } from './comparisons.js'
 import { isFinal, undoneIn, type HistoryEntry, type Task, type TaskRecord, type TaskSummary, type Undone } from './task.js'
 
 /** Everything that a finished task needs to be done again as it was, apart from what your factory says. */
@@ -24,6 +25,8 @@ export interface Rerun extends Pick<PastTask, 'pullRequest' | 'start' | 'change'
   /** The task that it repeats. */
   of: number
   factory: { version: string; /** The folder that it was read from. */ folder: string }
+  /** It is one of the runs of a comparison. */
+  comparison?: RunOf
 }
 
 export interface PastTaskSet {

@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import type { NewTicketPlan, PlanLogEntry, TicketCheck, TicketPlan } from './plan.js'
 import type { Redactor } from './redact.js'
+import type { Comparison, Judgment } from './comparisons.js'
 import type { PastTask, PastTaskSet, Rerun } from './past-tasks.js'
 import { turnOf } from './open-pull-request.js'
 import { RECORD_FORMAT, recordOf } from './record.js'
@@ -166,6 +167,11 @@ const MIGRATIONS = [
   // What a rerun repeats, as JSON. Always NULL in the database of your own tasks.
   `
   ALTER TABLE tasks ADD COLUMN rerun TEXT;
+  `,
+  // Two factories that do the same past tasks, and what became of each run. Always empty in the database of your own tasks.
+  `
+  CREATE TABLE comparisons (id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL) STRICT;
+  CREATE TABLE judgments (task_id INTEGER PRIMARY KEY REFERENCES tasks (id), data TEXT NOT NULL) STRICT;
   `,
 ]
 
@@ -555,6 +561,31 @@ export class TaskStore {
 
   takeOut(set: number, task: number): void {
     this.db.prepare('DELETE FROM past_tasks WHERE set_id = ? AND task_id = ?').run(set, task)
+  }
+
+  /** Oldest first. */
+  comparisons(): Comparison[] {
+    return this.db.prepare('SELECT id, data FROM comparisons ORDER BY id').all().map((row) => ({ id: row.id as number, ...(JSON.parse(row.data as string) as Omit<Comparison, 'id'>) }))
+  }
+
+  addComparison(comparison: Omit<Comparison, 'id' | 'createdAt'>): number {
+    const data = JSON.stringify(this.redactor.json({ ...comparison, createdAt: new Date().toISOString() }))
+    return Number(this.db.prepare('INSERT INTO comparisons (data) VALUES (?)').run(data).lastInsertRowid)
+  }
+
+  changeComparison({ id, ...comparison }: Comparison): void {
+    this.db.prepare('UPDATE comparisons SET data = ? WHERE id = ?').run(JSON.stringify(this.redactor.json(comparison)), id)
+  }
+
+  /** What is known about the result of a rerun. */
+  judgmentOf(task: number): Judgment | undefined {
+    const row = this.db.prepare('SELECT data FROM judgments WHERE task_id = ?').get(task)
+    return row && (JSON.parse(row.data as string) as Judgment)
+  }
+
+  saveJudgment(task: number, judgment: Judgment): void {
+    const data = JSON.stringify(this.redactor.json(judgment))
+    this.db.prepare('INSERT INTO judgments (task_id, data) VALUES (?1, ?2) ON CONFLICT (task_id) DO UPDATE SET data = ?2').run(task, data)
   }
 
   /** Brings the task's record up to date. Part of a transaction. */

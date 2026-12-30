@@ -63,7 +63,7 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
     <>
       <PageHeader
         title={summary.title}
-        above={summary.rerun ? <BackLink href="/sets" label="Task sets" /> : <BackLink />}
+        above={summary.rerun?.comparison ? <BackLink href={`/comparisons/${summary.rerun.comparison.id}`} label="Comparison" /> : summary.rerun ? <BackLink href="/sets" label="Task sets" /> : <BackLink />}
         actions={
           (summary.rerun ? hasEnded(summary.state) : isFinal(summary.state)) ? data && !summary.rerun && <AddToSet task={data.task} history={data.history} /> : !data?.help && (
             <>

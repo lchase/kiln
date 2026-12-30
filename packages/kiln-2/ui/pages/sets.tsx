@@ -1,8 +1,9 @@
 import { useId, useState, type MouseEvent } from 'react'
-import { PencilIcon, PlusIcon } from 'lucide-react'
+import { PencilIcon, PlusIcon, ScaleIcon } from 'lucide-react'
 import type { AddedPastTasks, PastTaskSetNow } from '../../src/past-tasks.js'
 import type { FinishedTask } from '../../src/results.js'
 import { Fold } from '@/components/fold'
+import { ComparisonList } from '@/components/comparison-list'
 import { RerunList } from '@/components/rerun-list'
 import { RunAgain } from '@/components/run-again'
 import { Loading } from '@/components/loading'
@@ -19,7 +20,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/u
 import { Field, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
-import { addToSet, createSet, removeSet, renameSet, takeOutOfSet, useFinished, useNow, useReruns, useSets } from '@/lib/api'
+import { addToSet, createSet, removeSet, renameSet, takeOutOfSet, useFinished, useComparisons, useNow, useReruns, useSets } from '@/lib/api'
 import { Link, navigate } from '@/lib/router'
 import { pullRequestLabel, taskCount, undoneLabel, visitLabel, whenLabel } from '@/lib/task-view'
 
@@ -50,16 +51,25 @@ export function SetsPage() {
           }}
         />
       )}
+      <Comparisons />
       <Reruns />
     </>
   )
+}
+
+/** Those of this set, or all. */
+function Comparisons({ of }: { of?: number }) {
+  const { data, error } = useComparisons()
+  if (error) return <p className="text-sm text-destructive">The comparisons couldn't be loaded. {error}</p>
+  return data && <ComparisonList comparisons={data.comparisons.filter(({ set }) => of === undefined || set.id === of)} />
 }
 
 /** Those of these tasks, or all. */
 function Reruns({ of }: { of?: number[] }) {
   const { data, error } = useReruns()
   if (error) return <p className="text-sm text-destructive">The reruns couldn't be loaded. {error}</p>
-  return data && <RerunList reruns={data.reruns.filter(({ rerun }) => of === undefined || of.includes(rerun!.of))} />
+  // A run of a comparison is on the page of that.
+  return data && <RerunList reruns={data.reruns.filter(({ rerun }) => !rerun!.comparison && (of === undefined || of.includes(rerun!.of)))} />
 }
 
 export function SetList({ sets }: { sets: PastTaskSetNow[] }) {
@@ -119,6 +129,14 @@ export function SetPage({ id }: { id: number }) {
               Rename
             </Button>
             <RemoveButton set={set} />
+            {set.tasks.length > 0 && (
+              <Button asChild variant="outline">
+                <Link href={`/sets/${id}/compare`}>
+                  <ScaleIcon aria-hidden data-icon="inline-start" />
+                  Compare two factories
+                </Link>
+              </Button>
+            )}
             <AddTasks set={set} />
           </>
         }
@@ -139,6 +157,7 @@ export function SetPage({ id }: { id: number }) {
       )}
       {error && <Failed error={error} />}
       <PastTaskList set={set} />
+      <Comparisons of={id} />
       <Reruns of={set.tasks.map((task) => task.id)} />
     </>
   )
