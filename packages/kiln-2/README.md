@@ -325,7 +325,21 @@ factories use) reads the ticket, the result, and the change that you merged. It 
 there are two. Another way than yours is fine when it does what the ticket asks. It works in the sandbox like all agents, on a copy that is thrown away afterwards. What the judging costs counts towards your limits,
 but not towards the cost of a run. When the agent fails twice, the run stays without a judgment, and the page says so.
 
-The page of a comparison shows every run with its result, the reason, its cost and its time, and links to its change. A script gets all of it from `/api/comparisons`.
+**Which one did better?** The page of a comparison shows for both factories how many runs were good, and what a run cost and how long it took in the middle. Failed runs count too, and
+runs that you cancelled don't.
+
+- **It says when a difference may be chance.** Kiln compares only runs of the same task with each other. It then asks how often a difference this big would turn up if it didn't matter
+  which factory a run was on. Up to 1 time in 20, the page says that it is hardly chance. Otherwise it says how many more runs would show it, if the difference stays as it is. *Run more* does them.
+  Even so, about 1 in 20 comparisons of equally good factories will look clear. A set of similar tasks also says little about other work.
+- **Every task has a row.** One that always ends the same way on both is marked, because it tells nothing about which one is better. Click a result to see all runs of the task with the reasons,
+  and what a run on each factory changed, side by side.
+- **A cheaper factory** is only called better when its results don't look worse.
+
+***Use this factory* takes one of them over.** Kiln first shows what would change in your factory folder. It then puts the files there, so new tasks start on them. Files that Kiln doesn't
+read stay. It refuses when your folder changed after you looked, and puts everything back when the result wouldn't be the same factory. Kiln never commits, so when your folder is in git, do that yourself.
+The factory that you had stays under [versions](#comparing-versions-of-your-factory).
+
+A script gets all runs from `/api/comparisons`.
 
 ## Settings
 

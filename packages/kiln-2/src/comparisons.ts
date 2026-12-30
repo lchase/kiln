@@ -99,6 +99,16 @@ export interface ComparisonPreview {
   once?: Expected
 }
 
+/** What it means to take one of the two factories over. */
+export interface TakeOver {
+  setup: Setup
+  /** Your factory folder, and the version of what is in it now. */
+  yours: Setup
+  /** Empty when yours is like that already. */
+  changes: FactoryChange[]
+  files: ChangedFile[]
+}
+
 /** What one task took, as far as it is known. */
 export interface Took {
   usd?: number

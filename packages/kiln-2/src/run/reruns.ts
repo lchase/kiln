@@ -5,6 +5,7 @@ import { enterBy } from '../factory/automations.js'
 import { FactoryLibrary } from '../factory/library.js'
 import { formatProblem } from '../factory/problem.js'
 import type { Factory } from '../factory/types.js'
+import { replaceFactory } from '../factory/write.js'
 import { GitHubApi } from '../github.js'
 import type { RunOf } from '../comparisons.js'
 import type { PastTask, Rerun, RerunSummary } from '../past-tasks.js'
@@ -133,6 +134,19 @@ export class Reruns {
   async pick(picked: PickedFactory): Promise<{ factory: Factory; folder: string }> {
     const folder = this.#folderOf(picked)
     return { factory: await this.#read(folder), folder }
+  }
+
+  /** Puts the files of a saved factory in your factory folder. `seen` is the version that you know is in there now. */
+  async takeOver(version: string, seen: string): Promise<void> {
+    const { factoryDir } = this.#opts
+    if ((await this.pick({})).factory.version !== seen) throw new SetRefusedError('Your factory folder has changed since you looked. Look at the difference again')
+    const [before, now] = [this.#library.read(seen), this.#library.read(version)]
+    if (!before || !now) throw new SetRefusedError(`Kiln has no copy of version ${version} any more`)
+    replaceFactory(factoryDir, before.files, now.files)
+    const found = this.#library.refresh(factoryDir)
+    if (found.problems.length === 0 && found.factory?.version === version) return
+    replaceFactory(factoryDir, now.files, before.files)
+    throw new SetRefusedError(`Something else in ${factoryDir} doesn't fit this factory, so Kiln put your files back.${found.problems.map((problem) => `\n${formatProblem(problem)}`).join('')}`)
   }
 
   /** A saved one. */

@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import type { FactoryVersion, VersionChange } from '../../src/factory-versions.js'
 import type { AddedPlan, FolderFile, TicketPlanDetails, TicketPlanSummary } from '../../src/plan.js'
-import type { ComparisonLimits, ComparisonNow, ComparisonPreview } from '../../src/comparisons.js'
+import type { ComparisonLimits, ComparisonNow, ComparisonPreview, TakeOver } from '../../src/comparisons.js'
 import type { AddedPastTasks, RerunSummary } from '../../src/past-tasks.js'
 import type { FinishedTask } from '../../src/results.js'
 import type { AddedFile, Answer, FactorySummary, FileDiff, FollowInfo, MainNews, PlanLimits, PullNews, SetupProblem, SourceStatus, Task, TaskChanges, TaskDetails, TaskSummary, VisitActivity } from '../../src/task.js'
@@ -233,6 +233,13 @@ export async function changeComparison(id: number, what: 'stop' | 'go-on', limit
   await post(`comparisons/${id}/${what}`, limits ? { limits } : {})
   window.dispatchEvent(new Event(SETS_CHANGED))
 }
+export async function runMore(id: number, times: number): Promise<void> {
+  await post(`comparisons/${id}/run-more`, { times })
+  window.dispatchEvent(new Event(SETS_CHANGED))
+}
+/** What it would mean to use one of the two in your factory folder. */
+export const useAdoption = (id: number, setup: 0 | 1) => useLoaded<TakeOver>(`comparisons/${id}/take-over?setup=${setup}`, 0)
+export const adoptFactory = (id: number, setup: 0 | 1, seen: string) => post(`comparisons/${id}/take-over`, { setup, seen })
 export const takeOutOfSet = (id: number, task: number) => changeSets(`sets/${id}/take-out`, { tasks: [task] })
 
 /** Every version of the factory, oldest first. */
