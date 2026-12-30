@@ -2,7 +2,7 @@
 import { endedDifferently, repeatedChecks, repeatedLabel, SUGGESTION } from '../../src/suggested.js'
 import {
   FOREMAN, isDecision, NEXT_STAGE, NONE,
-  ANSWERED, checkLabel, openRound, isFinal, keyLabel, kindKey, nameLabel, needsYou, SCHEDULE, isPaused, ownFailures, pullRequestChecks, sinceAsked, TAKEN_OVER, type HistoryEntry, type MainNews, type PlanLimit, type PlanPause, type PlanWindow, type PullNews, type PullRequestCheck, type CurrentCheck, type SourceStatus, type StageFile, type StageSummary, type SteppedIn, type Task, type TestChanges, type TaskDetails, type TaskRecord, type TaskState, type TaskSummary,
+  ANSWERED, checkLabel, openRound, isFinal, keyLabel, kindKey, nameLabel, needsYou, SCHEDULE, isPaused, ownFailures, pullRequestChecks, sinceAsked, TAKEN_OVER, type HistoryEntry, type MainNews, type PlanLimit, type PlanPause, type PlanWindow, type PullNews, type PullRequestCheck, type CurrentCheck, type SourceStatus, type StageFile, type StageSummary, type SteppedIn, type Task, type TestChanges, type TaskDetails, type TaskRecord, type Undone, type TaskState, type TaskSummary,
   type Usage, type VisitActivity,
   newTestsLabel,
 } from '../../src/task.js'
@@ -231,6 +231,10 @@ export const steppedInLabel = ({ approvals, questions, help, sentBack }: Stepped
   ]
     .filter(Boolean)
     .join(', ') || 'never'
+
+/** How merged work was undone. */
+export const undoneLabel = (undone: Undone): string =>
+  undone.how === 'reverted' ? `${undone.by} reverted it on ${new Date(undone.at).toLocaleDateString([], { day: 'numeric', month: 'long' })}, with commit ${undone.commit.slice(0, 7)}.` : 'Most of its lines were gone 30 days after the merge.'
 
 /** What a task that has ended took, beside its time and cost. */
 export function recordFacts({ workMs, yourMs, unknownCosts, steppedIn, wentBack, rounds }: TaskRecord): [string, string][] {
@@ -896,6 +900,11 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
     }
     case 'pull_request.merged':
       return { who: entry.by ?? 'GitHub', text: `Merged the pull request${entry.commit ? ` as commit ${entry.commit.slice(0, 7)}` : ''}.` }
+    case 'pull_request.looked_back':
+      if (entry.undone) return { who: 'Kiln', text: undoneLabel(entry.undone) }
+      return { who: 'Kiln', text: entry.isFinal ? "Looked again after 30 days. The change wasn't undone." : 'The revert was reverted, so the change is there again.' }
+    case 'undone.excused':
+      return { who: entry.by, text: entry.isExcused ? "Said that undoing it wasn't Kiln's fault." : 'Said that it counts as undone after all.' }
     case 'pull_request.closed':
       // The end of the task says the same.
       return undefined

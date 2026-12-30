@@ -60,6 +60,8 @@ export const takeOver = (id: number) => post(`tasks/${id}/take-over`, {})
 export const answerReady = (id: number, ready: boolean) => post(`tasks/${id}/ready`, { ready })
 export const answerRound = (id: number, answer: { asked: number; answer: 'approve' | 'revise'; note?: string; replies?: { comment: number; reply: string }[] }) => post(`tasks/${id}/round`, answer)
 export const goOnNow = () => post('limits/go-on', {})
+/** Whether undoing it later wasn't Kiln's fault. */
+export const excuseUndone = (id: number, excused: boolean) => post(`tasks/${id}/undone`, { excused })
 export const handBack = (id: number) => post(`tasks/${id}/hand-back`, {})
 
 export interface LiveTasks {

@@ -10,7 +10,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { useFinished, useNow } from '@/lib/api'
-import { amountOf, changeMeasures, leftOut, otherMeasures, PERIOD_AT_FIRST, periodLabel, PERIODS, pickTasks, stepKinds, stretchesOf, type Measure } from '@/lib/results-view'
+import { afterwardsKinds, amountOf, changeMeasures, leftOut, otherMeasures, PERIOD_AT_FIRST, periodLabel, PERIODS, pickTasks, stepKinds, stretchesOf, type Measure } from '@/lib/results-view'
 import { Link, useQuery } from '@/lib/router'
 import { kindOf, waitLabel, whenLabel } from '@/lib/task-view'
 
@@ -104,6 +104,7 @@ function Changes({ measures, tasks, weeks, earlier, now }: { measures: Measure[]
     cost: <Columns label="What the changes that ended cost, over time" names={ENDS} format={amount.format} columns={stretches.map(({ label, merged: usual, lost }) => ({ label, usual: amount.of(usual), notable: amount.of(lost) }))} />,
     merged: <Columns label="How many changes ended, over time" names={ENDS} format={String} isWhole columns={stretches.map(({ label, merged: usual, lost }) => ({ label, usual: usual.length, notable: lost.length }))} />,
     steps: <Bars names={{ usual: 'As planned', notable: 'More than planned' }} bars={stepKinds(changes).map(({ name, count, isPlanned }) => ({ key: name, name, value: String(count), usual: isPlanned ? count : 0, notable: isPlanned ? 0 : count }))} />,
+    undone: merged.length > 0 && <Bars names={{ usual: 'There, as far as Kiln knows', notable: 'Undone' }} bars={afterwardsKinds(merged).map(({ name, count, isUndone }) => ({ key: name, name, value: String(count), usual: isUndone ? 0 : count, notable: isUndone ? count : 0 }))} />,
     time: slowest.length > 0 && (
       <Bars
         names={WAITS}
@@ -131,7 +132,7 @@ function Changes({ measures, tasks, weeks, earlier, now }: { measures: Measure[]
 function Panel({ measure, earlier, now, children }: { measure: Measure; earlier?: string; now: Date; children: ReactNode }) {
   const { name, value, about, before, tasks } = measure
   return (
-    <section aria-label={name} className="flex min-w-0 flex-col gap-4 rounded-md bg-muted/50 p-4">
+    <section aria-label={name} className="flex min-w-0 flex-col gap-4 rounded-md bg-muted/50 p-4 lg:odd:last:col-span-2">
       <div className="flex flex-col gap-1">
         <h3 className="text-sm font-semibold">{name}</h3>
         <p className="flex flex-wrap items-baseline gap-x-3">

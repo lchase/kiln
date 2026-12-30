@@ -21,7 +21,7 @@ import { judgedIn, readVerdict, sumUp, testedIn, VERDICT_LABELS, wrongVerdict, t
 import { draftOf, earlierReview, postedIn, postFor } from '../posted-review.js'
 import { newsOf, noteFor, postReview } from './post-review.js'
 import { drawWorkflow, type WorkflowDetails } from '../workflow.js'
-import { ANSWERED, isFinal, isTakenOver, lastCommit, openRound, sinceAsked, ownFailures, pullRequestChecks, TAKEN_OVER, type Answer, type ChangedFile, type ChangeSize, needsHelp, type FactorySummary, type FileDiff, type FollowInfo, type Help, type HistoryEntry, type MainNews, type NewTests, type PlanLimits, type PostedReview, type PullNews, type ReviewComment, type ReviewedPull, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskChanges, type TaskEvent, type TaskStore, type VisitActivity, placeOf, type CheckResult, type NewTask } from '../store.js'
+import { ANSWERED, isFinal, isTakenOver, lastCommit, openRound, sinceAsked, ownFailures, pullRequestChecks, TAKEN_OVER, undoneIn, type Answer, type ChangedFile, type ChangeSize, needsHelp, type FactorySummary, type FileDiff, type FollowInfo, type Help, type HistoryEntry, type MainNews, type NewTests, type PlanLimits, type PostedReview, type PullNews, type ReviewComment, type ReviewedPull, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskChanges, type TaskEvent, type TaskStore, type VisitActivity, placeOf, type CheckResult, type NewTask } from '../store.js'
 import { allStages, reviewOf, sourcesFor } from '../review.js'
 import { riskOf } from '../risk.js'
 import { readActivity } from './activity.js'
@@ -32,6 +32,7 @@ import { Imports } from './imports.js'
 import { runChecks, type ChecksOptions } from './checks.js'
 import { judge, runsTests, type OldCode } from './new-tests.js'
 import { isWork, nextStep, nextSteps, stagesInOrder, type CheckStep, type NextStep, type SyncStep, type WorkStep } from './next.js'
+import { LookBack } from './look-back.js'
 import { TicketChecker, ticketStage } from './ticket-check.js'
 import { releasesFor } from './plan-changes.js'
 import { endsWith, planOf, waitsForAnswer, whyHeld } from './plans.js'
@@ -190,6 +191,7 @@ export class TaskRunner {
   readonly #repositories: Repositories
   readonly #github: GitHubApi
   readonly #follower: Follower
+  readonly #lookBack: LookBack
   readonly #limit: number
   readonly #tickets: TicketChecker
   /** `end` is what to save when it is cancelled. */
@@ -228,6 +230,7 @@ export class TaskRunner {
       checkEveryMs: opts.checkEveryMs,
       quietMs: opts.quietMs,
     })
+    this.#lookBack = new LookBack({ store: opts.store, repositories: this.#repositories, names: () => repositoryNames(this.#newest().factory) })
     this.#limit = opts.tasksAtOnce ?? 3
     this.#tickets = new TicketChecker({
       store: opts.store,
@@ -375,6 +378,7 @@ export class TaskRunner {
     this.#library.refresh(this.#opts.factoryDir)
     this.wake()
     this.#follower.start()
+    this.#lookBack.start()
     this.#timer = setInterval(() => {
       // Fixed in the meantime, perhaps.
       if (this.#setup?.length) this.#setup = undefined
@@ -648,6 +652,19 @@ export class TaskRunner {
     return task
   }
 
+  /** Looks now whether merged work was undone. */
+  lookBack(now?: Date): Promise<void> {
+    return this.#lookBack.look(now)
+  }
+
+  /** Notes that Kiln's work wasn't the reason for undoing it, or that it was. False when it wasn't undone. */
+  excuse(id: number, by: string, isExcused: boolean): boolean {
+    const { undone, isExcused: before = false } = undoneIn(this.#store.history(id))
+    if (!undone) return false
+    if (isExcused !== before) this.#store.record(id, { events: [{ type: 'undone.excused', by, isExcused }] })
+    return true
+  }
+
   /** Kiln goes on with the pull request as it is now. False when you didn't have it. */
   handBack(id: number, by: string): boolean {
     const task = this.#store.get(id)
@@ -886,6 +903,7 @@ export class TaskRunner {
   close(): void {
     this.#closed = true
     this.#follower.close()
+    this.#lookBack.close()
     this.#tickets.close()
     clearInterval(this.#timer)
   }

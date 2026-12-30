@@ -115,6 +115,13 @@ export const VERSION_MEASURES: VersionMeasure[] = [
     names: { usual: 'Agents, checks and others', notable: 'Waited for you' },
     of: ({ timeToMerge, merged }) => timeToMerge && { value: waitLabel(timeToMerge.totalMs), count: mergedLabel(merged.length), usual: timeToMerge.totalMs - timeToMerge.yourMs, notable: timeToMerge.yourMs, about: `Waited for you for ${waitLabel(timeToMerge.yourMs)}` },
   },
+  {
+    id: 'undone',
+    name: 'Undone later',
+    about: 'Merged changes that were reverted within 30 days, or mostly rewritten by then. The newest ones can still be.',
+    names: { usual: 'There, as far as Kiln knows', notable: 'Undone' },
+    of: ({ undone, merged }) => (merged.length === 0 ? undefined : { value: `${Math.round((undone.length / merged.length) * 100)}%`, count: `${undone.length} of ${merged.length}`, usual: 1 - undone.length / merged.length, notable: undone.length / merged.length }),
+  },
 ]
 
 export const numbersOf = (tasks: FinishedTask[]) => {

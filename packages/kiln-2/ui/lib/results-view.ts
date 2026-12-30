@@ -1,5 +1,5 @@
 // How the Results page reads. No React in here, so tests can call it directly.
-import { counts, resultsOf, stepsOf, usageOf, type FinishedTask, type Results } from '../../src/results.js'
+import { counts, isUndone, resultsOf, stepsOf, usageOf, type FinishedTask, type Results } from '../../src/results.js'
 import type { SteppedIn, TaskRecord } from '../../src/task.js'
 import { costLabel, kindOf, steppedInLabel, tokensLabel, waitLabel } from '@/lib/task-view'
 
@@ -107,6 +107,7 @@ export function changeMeasures(tasks: FinishedTask[], earlier: FinishedTask[] = 
   const before = resultsOf(earlier)
   if (now.changes.length === 0) return []
   const lost = now.lost.length > 0 ? ` ${costLabel(now.lostUsage)} of it went into ${changes(now.lost.length)} that came to nothing.` : ''
+  const tooNew = now.merged.filter(({ record: { afterwards } }) => !afterwards?.undone && !afterwards?.isFinal).length
   const measure = (id: string, name: string, valueOf: (results: Results) => string | undefined, rest: Omit<Measure, 'id' | 'name' | 'value' | 'before'>): Measure => ({ id, name, value: valueOf(now) ?? '–', before: valueOf(before), ...rest })
   return [
     measure('cost', 'Cost of a merged change', ({ perMerged }) => perMerged && costLabel(perMerged), {
@@ -129,7 +130,32 @@ export function changeMeasures(tasks: FinishedTask[], earlier: FinishedTask[] = 
       tasks: by(now.merged, ({ record }) => record.totalMs),
       each: ({ record }) => waitLabel(record.totalMs),
     }),
+    measure('undone', 'Undone later', ({ undone, merged }) => (merged.length > 0 ? `${undone.length} of ${merged.length}` : undefined), {
+      about: now.merged.length === 0 ? 'None was merged.' : `Merged changes that were reverted within 30 days, or mostly rewritten by then.${tooNew > 0 ? ` ${tooNew === 1 ? '1 of them is' : `${tooNew} of them are`} newer than that, so it can still happen.` : ''}`,
+      tasks: by(now.merged, (task) => (isUndone(task) ? 2 : task.record.afterwards?.undone ? 1 : 0)),
+      each: afterwardsLabel,
+    }),
   ]
+}
+
+/** What became of it after the merge. */
+function afterwardsLabel({ record: { afterwards } }: FinishedTask): string {
+  if (afterwards?.isExcused) return "Undone, but not Kiln's fault"
+  if (afterwards?.undone) return afterwards.undone.how === 'reverted' ? 'Reverted' : 'Mostly rewritten'
+  return afterwards?.isFinal ? STILL_THERE : NOT_YET
+}
+
+const STILL_THERE = 'Still there after 30 days'
+const NOT_YET = 'Not 30 days old yet'
+
+/** What became of all that were merged, by kind. The usual ones always show. */
+export function afterwardsKinds(merged: FinishedTask[]): { name: string; count: number; isUndone: boolean }[] {
+  const kinds = new Map([STILL_THERE, NOT_YET].map((name) => [name, { name, count: 0, isUndone: false }]))
+  for (const task of merged) {
+    const name = afterwardsLabel(task)
+    kinds.set(name, { name, count: (kinds.get(name)?.count ?? 0) + 1, isUndone: isUndone(task) })
+  }
+  return [...kinds.values()]
 }
 
 /** Work that isn't meant to end with a merged pull request of Kiln's. Leaves out what there was none of. */

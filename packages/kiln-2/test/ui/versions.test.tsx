@@ -45,7 +45,7 @@ describe('the versions of the factory', () => {
     expect(numbers.get('merged')).toMatchObject({ value: '50%', count: '1 of 2' })
     expect(numbers.get('steps')).toMatchObject({ value: '2 per change', count: '2 changes', usual: 1, notable: 1 })
     expect(numbers.get('time')).toMatchObject({ value: '2h 0m', count: '1 merged', usual: HOUR, notable: HOUR })
-    expect([...numbersOf([]).values()]).toEqual([undefined, undefined, undefined, undefined])
+    expect([...numbersOf([]).values()]).toEqual([undefined, undefined, undefined, undefined, undefined])
   })
 
   it('say when a newer model or Claude Code came under the same version', () => {

@@ -1,9 +1,9 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { amountOf, ceilingOf, changeMeasures, leftOut, otherMeasures, pickTasks, stepKinds, stretchesOf } from '@/lib/results-view'
+import { afterwardsKinds, amountOf, ceilingOf, changeMeasures, leftOut, otherMeasures, pickTasks, stepKinds, stretchesOf } from '@/lib/results-view'
 import { ResultList } from '@/pages/results'
 import { resultsOf, workOf, type FinishedTask } from '../../src/results.js'
-import type { SteppedIn, TaskRecord } from '../../src/task.js'
+import type { Afterwards, SteppedIn, TaskRecord } from '../../src/task.js'
 
 const NOW = new Date()
 const HOUR = 3_600_000
@@ -51,6 +51,20 @@ describe('the results', () => {
       ['Dependency updates', '$4.00 for 1'],
       ['Ended without a pull request, as planned', '$2.00 for 1'],
     ])
+  })
+
+  it('count merged work that was undone later, unless that was not its fault', () => {
+    const merged = (afterwards?: Afterwards) => {
+      const task = finished('merged', 1)
+      return { ...task, record: { ...task.record, afterwards } }
+    }
+    const revert = { how: 'reverted', commit: 'abc', by: 'maria', at: daysAgo(1) } as const
+    const tasks = [merged(), merged({ isFinal: true }), merged({ undone: revert, isExcused: true }), merged({ undone: { how: 'rewritten' }, isFinal: true }), merged({ undone: revert }), finished('closed', 1)]
+    const undone = valueOf(changeMeasures(tasks), 'Undone later')!
+    expect(undone).toMatchObject({ value: '2 of 5', about: expect.stringContaining('1 of them is newer than that') })
+    expect(undone.tasks.map(undone.each)).toEqual(['Mostly rewritten', 'Reverted', "Undone, but not Kiln's fault", 'Not 30 days old yet', 'Still there after 30 days'])
+    expect(afterwardsKinds(resultsOf(tasks).merged).map(({ count, isUndone }) => [count, isUndone])).toEqual([[1, false], [1, false], [1, false], [1, true], [1, true]])
+    expect(show(tasks)).toContain('Mostly rewritten')
   })
 
   it('leave out what never started, and what failed but may still go on', () => {
