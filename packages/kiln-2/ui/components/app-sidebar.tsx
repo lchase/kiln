@@ -34,7 +34,7 @@ export function AppSidebar({ path, waiting, troubled }: AppSidebarProps) {
                 <NavItem href="/workflow" icon={WorkflowIcon} label="Workflow" isActive={path === '/workflow'} />
                 <NavItem href="/automations" icon={ZapIcon} label="Automations" isActive={path === '/automations' || path === '/sources'} count={troubled} tone="destructive" counted="with a problem" />
                 <NavItem href="/results" icon={ChartColumnIcon} label="Results" isActive={path.startsWith('/results')} />
-                <NavItem href="/sets" icon={FlaskConicalIcon} label="Task sets" isActive={path.startsWith('/sets')} />
+                <NavItem href="/sets" icon={FlaskConicalIcon} label="Task sets" isActive={path.startsWith('/sets') || path.startsWith('/reruns')} />
               </SidebarMenu>
             </nav>
           </SidebarGroupContent>

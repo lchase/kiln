@@ -5,7 +5,7 @@ import { Ajv2020 } from 'ajv/dist/2020.js'
 import type { WorkStage } from '../factory/types.js'
 import type { AgentInfo, PlanPause, Usage } from '../store.js'
 import { readLimits, type SessionLimits } from './limits.js'
-import { sandboxCommand, sandboxStep, type SandboxConfig } from './sandbox.js'
+import { sandboxCommand, sandboxStep, withoutGitHub, type SandboxConfig } from './sandbox.js'
 import { followYak } from './yak-run.js'
 
 /** The spec has no list of tools per worker, so every worker gets these. */
@@ -46,6 +46,8 @@ export interface VisitOptions {
   adapter: AdapterId
   /** Where Claude Code runs. The mock agent runs nothing, so it needs none. */
   sandbox?: SandboxConfig
+  /** Keeps the agent itself off GitHub, whatever `sandbox` allows. The setup can still get packages there. */
+  hidesGitHub?: boolean
   /** Folders outside of `worktree` that the agent can read and never change. Only in the sandbox. */
   readDirs?: string[]
   /** The repository's own commands to run first, when this copy of the files hasn't had them yet. */
@@ -130,7 +132,7 @@ function workflowName({ adapter, stage, round, worktree }: VisitOptions): string
 }
 
 /** The yak workflow for a visit: its agent, after the repository's setup when that is still to be done. */
-export function visitWorkflow({ stage, prompt, model, sandbox, mayAsk, skillDir, readDirs = [], setup = [], name = stage.name }: Pick<VisitOptions, 'stage' | 'prompt' | 'model' | 'sandbox' | 'mayAsk' | 'setup' | 'readDirs'> & { name?: string; skillDir?: string }): object {
+export function visitWorkflow({ stage, prompt, model, sandbox, hidesGitHub, mayAsk, skillDir, readDirs = [], setup = [], name = stage.name }: Pick<VisitOptions, 'stage' | 'prompt' | 'model' | 'sandbox' | 'hidesGitHub' | 'mayAsk' | 'setup' | 'readDirs'> & { name?: string; skillDir?: string }): object {
   return {
     name,
     version: '1',
@@ -150,7 +152,7 @@ export function visitWorkflow({ stage, prompt, model, sandbox, mayAsk, skillDir,
           tools: [...TOOLS, ...(stage.skills.length > 0 ? [SKILL_TOOL] : []), ...(mayStartAgents(stage) ? [AGENT_TOOL] : [])],
           ...(mayStartAgents(stage) ? { maxSubagents: MAX_HELPERS } : {}),
           ...(skillDir !== undefined ? { skillDirs: [skillDir], skillPlugin: SKILLS } : {}),
-          ...(sandbox ? { ...sandboxStep(sandbox), ...(readDirs.length > 0 ? { readDirs } : {}) } : {}),
+          ...(sandbox ? { ...sandboxStep(hidesGitHub ? withoutGitHub(sandbox) : sandbox), ...(readDirs.length > 0 ? { readDirs } : {}) } : {}),
           ...(model !== undefined ? { model } : {}),
           schema: { inline: answerSchema(stage, mayAsk) },
         },

@@ -1,5 +1,6 @@
 // What the server and the page both know about tasks. Nothing here may need Node.js.
 
+import type { Rerun } from './past-tasks.js'
 import type { PickedSuggestions } from './suggested.js'
 import type { Turn } from './open-pull-request.js'
 import type { PostSources } from './posted-review.js'
@@ -79,6 +80,8 @@ export interface NewTask {
   others?: OtherIssue[]
   /** What the first issue is called, when there are `others`. */
   firstTitle?: string
+  /** It repeats a finished task. Only reruns have this, and they have a database of their own. */
+  rerun?: Rerun
   /** The keys of what this one waits for, written like `dedupeKey`. Kiln may have no task for some. */
   blockedBy?: string[]
 }

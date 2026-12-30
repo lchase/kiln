@@ -1,5 +1,5 @@
 import type { HistoryEntry } from '../../src/task.js'
-import { fileUrl } from '@/lib/api'
+import { useShown } from '@/lib/api'
 import { filesOf, isPicture, sizeLabel, visitLabel } from '@/lib/task-view'
 
 interface StageFilesProps {
@@ -11,6 +11,7 @@ interface StageFilesProps {
 
 /** Screenshots and other files that stages handed over. */
 export function StageFiles({ taskId, history, visit }: StageFilesProps) {
+  const { fileUrl } = useShown()
   return filesOf(history, visit).map(({ visit: from, files }) => (
     <section key={from} className="flex flex-col gap-2">
       <h3 className="text-sm text-muted-foreground">Files from {visitLabel(from)}</h3>

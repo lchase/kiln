@@ -1,5 +1,5 @@
 // Finished tasks that you keep, to try a factory on them again. The page and the server both use it, so nothing here may need Node.js.
-import { isFinal, undoneIn, type HistoryEntry, type Task, type Undone } from './task.js'
+import { isFinal, undoneIn, type HistoryEntry, type Task, type TaskRecord, type TaskSummary, type Undone } from './task.js'
 
 /** Everything that a finished task needs to be done again as it was, apart from what your factory says. */
 export interface PastTask extends Pick<Task, 'id' | 'source' | 'dedupeKey' | 'repo' | 'title' | 'text' | 'url' | 'workflow' | 'automation' | 'reportedBy' | 'others' | 'firstTitle'> {
@@ -17,6 +17,13 @@ export interface PastTask extends Pick<Task, 'id' | 'source' | 'dedupeKey' | 're
   releases?: string[]
   /** The other repositories that its agents could read. */
   readable?: { repo: string; commit: string }[]
+}
+
+/** A finished task that is done again to try a factory. Nothing of it leaves Kiln. */
+export interface Rerun extends Pick<PastTask, 'pullRequest' | 'start' | 'change' | 'answers' | 'accepted' | 'releases' | 'readable'> {
+  /** The task that it repeats. */
+  of: number
+  factory: { version: string; /** The folder that it was read from. */ folder: string }
 }
 
 export interface PastTaskSet {
@@ -71,4 +78,12 @@ export function answersIn(history: HistoryEntry[]): Pick<PastTask, 'answers' | '
 export function undoneOf(history: HistoryEntry[]): Undone | undefined {
   const { undone, isExcused } = undoneIn(history)
   return isExcused ? undefined : undone
+}
+
+/** One line in the list of reruns. */
+export interface RerunSummary extends TaskSummary {
+  /** How often an agent asked, and was told to decide itself. */
+  questions: number
+  /** Only once it has ended. */
+  record?: TaskRecord
 }

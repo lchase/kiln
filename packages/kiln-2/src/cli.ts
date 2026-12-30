@@ -13,6 +13,7 @@ import { isClear, type AddedPlan } from './plan.js'
 import { createRedactor } from './redact.js'
 import { Imports } from './run/imports.js'
 import { checkpointsFor, checkSandbox } from './run/sandbox.js'
+import { Reruns } from './run/reruns.js'
 import { TaskRunner } from './run/runner.js'
 import { startServer } from './server.js'
 import { DEFAULT_PORT, kilnHome } from './settings.js'
@@ -59,25 +60,30 @@ async function serve(port: number): Promise<void> {
 
   const lock = lockHome(home)
   const config = readConfig(home)
-  const store = new TaskStore(path.join(home, 'kiln.db'), createRedactor())
+  const redactor = createRedactor()
+  const store = new TaskStore(path.join(home, 'kiln.db'), redactor)
   const runner = config && new TaskRunner({ ...config, store, home, factoryDir: config.factory })
+  const reruns = runner && new Reruns({ ...config, store, home, factoryDir: config.factory, runner, redactor })
   const intake = runner && new Intake({ store, runner, ...createSources(config.sources) })
 
   const server = await startServer({
     port,
     uiDir: fileURLToPath(new URL('./ui', import.meta.url)),
-    api: { store, runner, intake, startFoldersUpTo: config?.sources?.folders?.startPlansUpTo, user: userInfo().username },
+    api: { store, runner, reruns, intake, startFoldersUpTo: config?.sources?.folders?.startPlansUpTo, user: userInfo().username },
   })
   console.log(`Kiln 2.0 is running at ${server.url} (data in ${home})`)
   if (!config) console.log(`No factory is set up yet. Put its folder in ${path.join(home, 'config.json')}: {"factory": "..."}`)
   runner?.start()
+  reruns?.start()
   intake?.start()
 
   const stop = async () => {
     intake?.close()
     runner?.close()
+    reruns?.close()
     await server.close()
     store.close()
+    reruns?.store.close()
     lock.close()
     // Runs in progress would keep this process waiting. They go on without it.
     process.exit(0)

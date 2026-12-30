@@ -21,6 +21,9 @@ export function sandboxFor(repository: Repository | undefined, { allow = [], che
   return { allow: [...new Set([...allow, ...(repository?.allow ?? [])])], checkpoint: repository?.checkpoint ?? checkpoint }
 }
 
+/** For an agent that must not find what became of its task. */
+export const withoutGitHub = ({ allow = [], ...rest }: SandboxConfig): SandboxConfig => ({ ...rest, allow: allow.filter((host) => !/(^|\.)(github|githubusercontent)\.com$/i.test(host)) })
+
 /** Every checkpoint that agents start from. */
 export function checkpointsFor(repositories: Repository[], config?: SandboxConfig): string[] {
   const names = repositories.map((repository) => sandboxFor(repository, config).checkpoint ?? DEFAULT_CHECKPOINT)

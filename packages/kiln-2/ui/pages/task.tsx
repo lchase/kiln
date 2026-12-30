@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { CheckIcon, CircleDotIcon, CircleIcon, ClipboardCheckIcon, FileDiffIcon, HistoryIcon, ListOrderedIcon, LoaderCircleIcon, TicketIcon, XIcon, type LucideIcon } from 'lucide-react'
-import { isDecision, isFinal, isTakenOver, nameLabel, needsHelp, openRound, pullRequestChecks, type HistoryEntry, type Task, type TaskDetails, type TaskSummary, type WaitsFor } from '../../src/task.js'
+import { hasEnded, isDecision, isFinal, isTakenOver, nameLabel, needsHelp, openRound, pullRequestChecks, type HistoryEntry, type Task, type TaskDetails, type TaskSummary, type WaitsFor } from '../../src/task.js'
 import { postedIn } from '../../src/posted-review.js'
 import { testedIn } from '../../src/update.js'
 import { allStages, sourcesFor } from '../../src/review.js'
@@ -41,7 +41,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useChanges, useNow, useTask } from '@/lib/api'
 import { Link } from '@/lib/router'
 import {
-  costLabel, describeEntry, durationLabel, eventsOf, filesOf, firstTab, historyLines, openApproval, openQuestion, openTicket, outputsOf, pathOf, pullRequestLabel, ranWith, recordFacts, sourceLabel,
+  costLabel, describeEntry, durationLabel, factoryLabel, eventsOf, filesOf, firstTab, historyLines, openApproval, openQuestion, openTicket, outputsOf, pathOf, pullRequestLabel, ranWith, recordFacts, sourceLabel,
   stateLabel, stateTone, stepToShow, TABS, taskLabel, tabIn, tokensLabel, visitLabel, whenLabel, type PathStep, type Tab,
 } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
@@ -63,11 +63,9 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
     <>
       <PageHeader
         title={summary.title}
-        above={
-          <BackLink />
-        }
+        above={summary.rerun ? <BackLink href="/sets" label="Task sets" /> : <BackLink />}
         actions={
-          isFinal(summary.state) ? data && <AddToSet task={data.task} history={data.history} /> : !data?.help && (
+          (summary.rerun ? hasEnded(summary.state) : isFinal(summary.state)) ? data && !summary.rerun && <AddToSet task={data.task} history={data.history} /> : !data?.help && (
             <>
               <CancelButton id={summary.id} isInReview={summary.pullRequest !== undefined} />
               {/* Without rounds, Kiln leaves it alone anyway. */}
@@ -80,7 +78,14 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
           {taskLabel(summary)}
           {stage}
         </Badge>
-        {summary.url ? (
+        {summary.rerun ? (
+          <>
+            <Link href={`/tasks/${summary.rerun.of}`} className="underline underline-offset-4">
+              Task #{summary.rerun.of} again
+            </Link>
+            <span className="wrap-anywhere">on {factoryLabel(summary.rerun)}</span>
+          </>
+        ) : summary.url ? (
           <a href={summary.url} target="_blank" rel="noreferrer" className="underline underline-offset-4">
             {sourceLabel(summary)}
           </a>
@@ -522,7 +527,7 @@ function Facts({ details: { task, history, record }, summary, now }: { details: 
     ['Time', durationLabel(record?.totalMs ?? end - Date.parse(task.createdAt))],
     ['Tokens', tokensLabel(summary.usage.tokens)],
     ['Cost', summary.usage.usd === undefined ? '–' : costLabel(summary.usage)],
-    ...(record ? recordFacts(record) : []),
+    ...(record ? recordFacts(record, task.rerun !== undefined) : []),
     ['Workflow', task.workflow],
     ...(task.automation ? [['Kind of work', nameLabel(task.automation)] as const] : []),
     ...(task.reportedBy ? [['Reported by', task.reportedBy] as const] : []),

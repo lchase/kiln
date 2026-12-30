@@ -23,7 +23,7 @@ export function stagePrompt(task: Task, worker: Worker, stage: WorkStage, histor
   })
   const accepted = history.flatMap((entry) => (entry.type === 'ticket.accepted' ? [entry] : [])).at(-1)
   const names = stage.artifacts.length === 0 ? [TEXT] : stage.artifacts.map(({ name }) => name)
-  const answers = questionsIn(history).flatMap(({ visit, question, answer }) => (answer === undefined ? [] : [`${visit} asked: ${question}\n\nThe answer: ${answer}`]))
+  const answers = [...(task.rerun?.answers ?? []), ...questionsIn(history)].flatMap(({ visit, question, answer }) => (answer === undefined ? [] : [`${visit} asked: ${question}\n\nThe answer: ${answer}`]))
   const open = openRound(history)
   const tested = task.pull?.isUpdate ? testedIn(history) : undefined
   const failing = open ? pullRequestChecks(history, open.position).filter(({ result }) => result === 'failed') : []
