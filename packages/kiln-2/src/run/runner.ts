@@ -5,6 +5,7 @@ import { ROUND } from '../factory/blueprint.js'
 import { enterBy } from '../factory/automations.js'
 import { FactoryLibrary } from '../factory/library.js'
 import { VersionHistory } from '../factory/versions.js'
+import type { FactoryChange } from '../factory/changes.js'
 import type { FactoryVersion, VersionChange } from '../factory-versions.js'
 import { formatProblem } from '../factory/problem.js'
 import type { Automation, Factory, Group, WorkStage } from '../factory/types.js'
@@ -34,6 +35,7 @@ import { judge, runsTests, type OldCode } from './new-tests.js'
 import { isWork, nextStep, nextSteps, stagesInOrder, type CheckStep, type NextStep, type SyncStep, type WorkStep } from './next.js'
 import { LookBack } from './look-back.js'
 import { TicketChecker, ticketStage } from './ticket-check.js'
+import { wholeDiff } from './judge.js'
 import { PastTasks } from './past.js'
 import { releasesFor } from './plan-changes.js'
 import { endsWith, planOf, waitsForAnswer, whyHeld } from './plans.js'
@@ -49,7 +51,7 @@ import { isHeldUp, lookAtBlockers } from './blockers.js'
 import type { Blocker } from '../sources/source.js'
 import { limitsAt, mergeLimits, pausedReason, readLimits, type SessionLimits } from './limits.js'
 import { checkpointsFor, checkSandbox, sandboxFor, type SandboxConfig } from './sandbox.js'
-import { runVisit, sessionFile, SETUP, STEP } from './visit.js'
+import { runVisit, sessionFile, SETUP, STEP, type VisitOptions, type VisitResult } from './visit.js'
 
 export interface RunnerOptions {
   store: TaskStore
@@ -88,6 +90,11 @@ export interface RerunOptions {
   copyCode: (repo: string, commit: string, folder: string, signal: AbortSignal) => Promise<void>
   /** Called when one has ended, or stopped for now. */
   onEnded: () => void
+}
+
+export interface AgentVisit extends Omit<VisitOptions, 'adapter' | 'sandbox' | 'commandsHere' | 'command' | 'hidesGitHub'> {
+  /** Says in which sandbox. */
+  repository?: Factory['repositories'][number]
 }
 
 /** Whoever else uses the places of this runner. */
@@ -324,6 +331,11 @@ export class TaskRunner {
     return this.#versions.between(from, to)
   }
 
+  /** The same in words only. */
+  changesBetween(from: string, to: string): FactoryChange[] | undefined {
+    return this.#versions.changesBetween(from, to)
+  }
+
   /** The changed lines of one of its files. */
   async versionDiff(from: string, to: string, file: string): Promise<FileDiff | undefined> {
     const diff = await this.#versions.diffOf(from, to, file)
@@ -375,6 +387,24 @@ export class TaskRunner {
     if (!file) return undefined
     const diff = await this.#codeOf(task).diffOf(task.repo, ...range, file)
     return { ...diff, text: this.#store.clean(diff.text) }
+  }
+
+  /** Gives somebody who judges the task's result a copy of the code, and the whole change as one text. */
+  async copyForJudge(task: Task, folder: string, signal: AbortSignal): Promise<string> {
+    const [from, to] = this.#rangeOf(task)!
+    const code = this.#codeOf(task)
+    await code.createCopy(task.repo, folder, await code.inOneStep(task.repo, from, to, 'The result', signal), signal)
+    return wholeDiff(await code.filesBetween(task.repo, from, to), (file) => code.diffOf(task.repo, from, to, file))
+  }
+
+  /** Runs an agent that belongs to no stage of the factory, in the sandbox like all others and without GitHub. */
+  async runAgent({ repository, ...visit }: AgentVisit): Promise<VisitResult> {
+    const session = sessionFile({ cwd: visit.worktree, runId: visit.runId, runsDir: path.join(visit.taskDir, 'runs') })
+    const { adapter = 'claude-code', sandbox, commandsHere, command } = this.#opts
+    this.#sessions.add(session)
+    const result = await runVisit({ ...visit, adapter, sandbox: sandboxFor(repository, sandbox), commandsHere, command, hidesGitHub: true }).finally(() => this.#sessions.delete(session))
+    if (!this.#closed && result.status !== 'cancelled' && result.limits && (result.agent || result.status === 'paused')) this.#learnLimits(result.limits, result.status)
+    return result
   }
 
   /** What the agent of a visit did so far. Undefined when there was no such visit. */

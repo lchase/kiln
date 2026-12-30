@@ -13,6 +13,7 @@ import { useLimits, useLiveTasks, usePlans, useSetup, useSources } from '@/lib/a
 import { Link, usePath } from '@/lib/router'
 import { hasProblem } from '@/lib/task-view'
 import { AutomationsPage } from '@/pages/automations'
+import { ComparePage, ComparisonPage } from '@/pages/comparisons'
 import { InboxPage } from '@/pages/inbox'
 import { NewTaskPage } from '@/pages/new-task'
 import { PlanPage } from '@/pages/plan'
@@ -90,6 +91,10 @@ function Page({ path, tasks, sources, plans, windows }: PageProps) {
     if (path === '/results/versions/compare') return <CompareVersionsPage version={ended} />
   }
   if (path === '/sets') return <SetsPage />
+  const comparison = Number(/^\/comparisons\/(\d+)$/.exec(path)?.[1])
+  if (comparison) return <ComparisonPage id={comparison} />
+  const toCompare = Number(/^\/sets\/(\d+)\/compare$/.exec(path)?.[1])
+  if (toCompare) return <ComparePage key={toCompare} set={toCompare} />
   const rerun = Number(/^\/reruns\/(\d+)$/.exec(path)?.[1])
   if (rerun) return <RerunPage key={`rerun ${rerun}`} id={rerun} />
   const set = Number(/^\/sets\/(\d+)$/.exec(path)?.[1])

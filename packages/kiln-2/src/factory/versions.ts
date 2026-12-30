@@ -31,20 +31,20 @@ export class VersionHistory {
         ...(version === current ? { isCurrent: true as const } : {}),
         // A copy that is gone is like no other.
         workings: this.#workingsOf(version) ?? version,
-        ...(before !== undefined ? { before, changes: this.#changesOf(before, version) } : {}),
+        ...(before !== undefined ? { before, changes: this.changesBetween(before, version) } : {}),
       }
     })
   }
 
   /** Undefined when Kiln has no copy of one of them any more. */
   async between(from: string, to: string): Promise<VersionChange | undefined> {
-    const changes = this.#changesOf(from, to)
+    const changes = this.changesBetween(from, to)
     return changes && { changes, files: await this.#files(from, to) }
   }
 
   /** The changed lines of one file. Undefined when it isn't different. */
   async diffOf(from: string, to: string, name: string): Promise<FileDiff | undefined> {
-    if (!this.#changesOf(from, to)) return undefined
+    if (!this.changesBetween(from, to)) return undefined
     const file = (await this.#files(from, to)).find((changed) => changed.name === name)
     if (!file) return undefined
     const old = file.status === 'added' ? '/dev/null' : `${from}/${file.before ?? name}`
@@ -61,7 +61,8 @@ export class VersionHistory {
     return workings
   }
 
-  #changesOf(from: string, to: string): FactoryVersion['changes'] {
+  /** What is different in words. Undefined when there is no copy of one of them. */
+  changesBetween(from: string, to: string): FactoryVersion['changes'] {
     const key = `${from} ${to}`
     // The words stay true when a copy is gone, but there are no files to show then.
     const known = this.#changes.get(key)

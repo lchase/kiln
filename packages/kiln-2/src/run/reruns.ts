@@ -6,10 +6,12 @@ import { FactoryLibrary } from '../factory/library.js'
 import { formatProblem } from '../factory/problem.js'
 import type { Factory } from '../factory/types.js'
 import { GitHubApi } from '../github.js'
-import type { PastTask, RerunSummary } from '../past-tasks.js'
+import type { RunOf } from '../comparisons.js'
+import type { PastTask, Rerun, RerunSummary } from '../past-tasks.js'
 import type { Redactor } from '../redact.js'
 import { SourceDownError } from '../sources/source.js'
 import { hasEnded, TaskStore, type Task } from '../store.js'
+import { Comparisons } from './comparisons.js'
 import { Imports } from './imports.js'
 import { SetRefusedError } from './past.js'
 import { TaskRunner, type RunnerOptions } from './runner.js'
@@ -37,6 +39,7 @@ const LEFTOVERS = ['worktree', 'copies', 'origins', 'reading', 'skills']
 export class Reruns {
   readonly store: TaskStore
   readonly runner: TaskRunner
+  readonly comparisons: Comparisons
   readonly #opts: RerunsOptions
   readonly #home: string
   readonly #library: FactoryLibrary
@@ -60,8 +63,7 @@ export class Reruns {
       checkSetup: opts.checkSetup ?? (opts.adapter === 'mock' ? async () => [] : async () => checkSandbox(checkpointsFor(this.#repositories(), opts.sandbox))),
       reruns: {
         limits: store,
-        // One place stays free for a task of your own, unless there is only one.
-        hasRoom: () => own.freePlaces > (own.tasksAtOnce > 1 ? 1 : 0),
+        hasRoom: () => this.hasRoom,
         copyCode: (repo, commit, folder, signal) => own.past.copyCode(repo, commit, folder, signal),
         onEnded: () => {
           this.#clear()
@@ -70,7 +72,18 @@ export class Reruns {
         },
       },
     })
-    own.share(this.runner)
+    this.comparisons = new Comparisons({ store: this.store, ownStore: store, own, reruns: this, home: this.#home })
+    const { runner, comparisons } = this
+    own.share({
+      get atWork() {
+        return runner.atWork + comparisons.atWork
+      },
+      wake: () => {
+        runner.wake()
+        comparisons.wake()
+      },
+    })
+    own.past.isNeeded = (task) => comparisons.needs(task)
   }
 
   /** Picks up what was going on when Kiln stopped. */
@@ -79,7 +92,14 @@ export class Reruns {
     this.runner.start()
   }
 
+  /** One place stays free for a task of your own, unless there is only one. */
+  get hasRoom(): boolean {
+    const { runner } = this.#opts
+    return runner.freePlaces > (runner.tasksAtOnce > 1 ? 1 : 0)
+  }
+
   close(): void {
+    this.comparisons.close()
     this.runner.close()
   }
 
@@ -102,18 +122,35 @@ export class Reruns {
     const past = (await runner.past.list()).find((one) => one.id === set)?.tasks.find((task) => task.id === id)
     if (!past) throw new SetRefusedError(`The set has no task ${id}`)
     if (past.problem) throw new SetRefusedError(`It can't be run now. ${past.problem}`)
+    const { factory, folder } = await this.pick(picked)
+    this.check(factory, past)
+    const task = this.queue(past, { version: factory.version, folder })
+    runner.wake()
+    return task
+  }
+
+  /** Reads a factory, and saves a copy of it. */
+  async pick(picked: PickedFactory): Promise<{ factory: Factory; folder: string }> {
     const folder = this.#folderOf(picked)
-    const factory = await this.#read(folder)
-    this.#check(factory, past)
-    const { source, repo, title, text, url, workflow: _, automation, reportedBy, others, firstTitle, pullRequest, start, change, answers, accepted, releases, readable } = past
+    return { factory: await this.#read(folder), folder }
+  }
+
+  /** A saved one. */
+  factory(version: string): Factory | undefined {
+    return this.#library.get(version)
+  }
+
+  /** Queues a run on a factory that `pick` read. */
+  queue(past: PastTask, { version, folder }: Rerun['factory'], comparison?: RunOf): Task {
+    const { id } = past
+    const { source, repo, title, text, url, automation, reportedBy, others, firstTitle, pullRequest, start, change, answers, accepted, releases, readable } = past
     this.#count++
     const { task } = this.store.add({
       source, repo, title, text, url, automation, reportedBy, others, firstTitle,
-      workflow: factory.name,
+      workflow: this.factory(version)?.name ?? past.workflow,
       dedupeKey: `rerun:${id}:${Date.now()}:${this.#count}`,
-      rerun: { of: id, factory: { version: factory.version, folder }, pullRequest, start, change, answers, accepted, releases, readable },
+      rerun: { of: id, factory: { version, folder }, pullRequest, start, change, answers, accepted, releases, readable, ...(comparison ? { comparison } : {}) },
     })
-    runner.wake()
     return task
   }
 
@@ -141,7 +178,8 @@ export class Reruns {
     return factory
   }
 
-  #check(factory: Factory, { repo, automation }: PastTask): void {
+  /** Throws `SetRefusedError` when the task can't run on this factory. */
+  check(factory: Factory, { repo, automation }: PastTask): void {
     if (!factory.repositories.some(({ owner, name }) => `${owner}/${name}` === repo)) throw new SetRefusedError(`This factory doesn't have ${repo}`)
     try {
       enterBy(factory, automation)

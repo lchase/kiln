@@ -1,6 +1,7 @@
 import { answersIn, MAX_SET_NAME, undoneOf, whyNotKept, type AddedPastTasks, type PastTask, type PastTaskSetNow } from '../past-tasks.js'
 import { lastCommit, type HistoryEntry, type Task, type TaskStore } from '../store.js'
 import { pullNumber } from './follow.js'
+import { wholeDiff } from './judge.js'
 import { releasesFor } from './plan-changes.js'
 import { planOf } from './plans.js'
 import type { Repositories } from './repos.js'
@@ -19,6 +20,9 @@ export interface PastTasksOptions {
 
 /** The sets of finished tasks that you keep, and the code that each of those needs. */
 export class PastTasks {
+  /** Whether something else than a set still needs the code of a task. */
+  isNeeded: (task: number) => boolean = () => false
+
   constructor(private readonly opts: PastTasksOptions) {}
 
   async list(): Promise<PastTaskSetNow[]> {
@@ -49,6 +53,17 @@ export class PastTasks {
   /** Gives a rerun the code that it starts from. */
   copyCode(repo: string, commit: string, folder: string, signal: AbortSignal): Promise<void> {
     return this.opts.repositories.copyCode(repo, commit, folder, signal)
+  }
+
+  /** What was merged, as one text. */
+  async diffOf({ repo, change: { from, to } }: Pick<PastTask, 'repo' | 'change'>): Promise<string> {
+    const { repositories } = this.opts
+    return wholeDiff(await repositories.filesBetween(repo, from, to), (file) => repositories.diffOf(repo, from, to, file))
+  }
+
+  /** Lets git clean up the code of these tasks, unless something still needs it. */
+  release(tasks: Pick<Task, 'id' | 'repo'>[]): Promise<void> {
+    return this.#letGo(tasks)
   }
 
   /** Makes an empty set, and gives its number. */
@@ -133,7 +148,7 @@ export class PastTasks {
 
   /** Git may clean up the code of tasks that are in no set any more. */
   async #letGo(tasks: Pick<Task, 'id' | 'repo'>[]): Promise<void> {
-    for (const { id, repo } of tasks) if (this.opts.store.setsWith(id).length === 0) await this.opts.repositories.forgetPast(repo, id)
+    for (const { id, repo } of tasks) if (this.opts.store.setsWith(id).length === 0 && !this.isNeeded(id)) await this.opts.repositories.forgetPast(repo, id)
   }
 }
 

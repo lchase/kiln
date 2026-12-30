@@ -306,6 +306,27 @@ If you allow agents to install packages from a website, one could in theory find
 
 Every rerun keeps its own copy of the repository's commits, so that you can still open its change later. Kiln doesn't delete reruns yet. A script gets them from `/api/reruns`.
 
+### Comparing two factories
+
+To find out whether a cheaper model or another prompt is good enough, have two factories do the same tasks. Open a set and press *Compare two factories*. Name both, in the same
+way as for [one rerun](#running-a-past-task-again). Kiln then shows how the second differs from the first, and what the runs will probably cost, going by what the tasks cost when they
+were yours. Nothing starts before you say how often each task runs on each factory. Three times is a good start, because the same task can go well once and badly the next time.
+
+- **The first task runs alone**, once on each factory. When one of these runs fails, for example because the set-up doesn't work any more, the comparison stops and says why, before
+  all the others start. *Go on* runs them anyway.
+- **It stops at your limits**: when half of your weekly Claude limit is used, or the share that you choose, and at an amount in dollars per day if you set one. Your own tasks count
+  towards the weekly limit too. It goes on by itself once there is room again. Runs at work go on to their end. Without a Claude plan, with an API key, only the amount per day works.
+- **It keeps what is finished.** After a restart, a limit, or *Stop* and *Go on*, no finished run is done again. Both factories stay as they were at the start, whatever you change in
+  their folders, and so does the list of tasks.
+- **Your own tasks go first**, as with every rerun.
+
+**When is a run good?** First its own stages have to agree. A run that failed, changed nothing, or left acceptance criteria unproven isn't good enough. Then an agent (always opus, whatever the
+factories use) reads the ticket, the result, and the change that you merged. It says whether the result could be merged as it is, and why. It isn't told which factory made the result, or that
+there are two. Another way than yours is fine when it does what the ticket asks. It works in the sandbox like all agents, on a copy that is thrown away afterwards. What the judging costs counts towards your limits,
+but not towards the cost of a run. When the agent fails twice, the run stays without a judgment, and the page says so.
+
+The page of a comparison shows every run with its result, the reason, its cost and its time, and links to its change. A script gets all of it from `/api/comparisons`.
+
 ## Settings
 
 They are in `config.json` in [Kiln's home folder](#kilns-home-folder). Restart Kiln after a change. A name that it doesn't

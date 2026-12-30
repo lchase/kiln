@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import type { FactoryVersion, VersionChange } from '../../src/factory-versions.js'
 import type { AddedPlan, FolderFile, TicketPlanDetails, TicketPlanSummary } from '../../src/plan.js'
+import type { ComparisonLimits, ComparisonNow, ComparisonPreview } from '../../src/comparisons.js'
 import type { AddedPastTasks, RerunSummary } from '../../src/past-tasks.js'
 import type { FinishedTask } from '../../src/results.js'
 import type { AddedFile, Answer, FactorySummary, FileDiff, FollowInfo, MainNews, PlanLimits, PullNews, SetupProblem, SourceStatus, Task, TaskChanges, TaskDetails, TaskSummary, VisitActivity } from '../../src/task.js'
@@ -214,10 +215,23 @@ export const addToSet = (id: number, tasks: number[]) => changeSets(`sets/${id}/
 /** The past tasks that ran again, newest first. */
 export const useReruns = () => usePolled<{ reruns: RerunSummary[] }>('reruns', 5_000, SETS_CHANGED)
 /** Without a folder or a version, on your factory as it is now. */
-export async function runAgain(set: number, task: number, factory: { folder?: string; version?: string }): Promise<{ id: number }> {
+export async function runAgain(set: number, task: number, factory: PickedFactory): Promise<{ id: number }> {
   const answer = await post<{ id: number }>('reruns', { set, task, ...factory })
   window.dispatchEvent(new Event(SETS_CHANGED))
   return answer
+}
+/** What picks a factory: its folder, a version of yours, or neither for yours as it is now. */
+export interface PickedFactory {
+  folder?: string
+  version?: string
+}
+export const useComparisons = () => usePolled<{ comparisons: ComparisonNow[] }>('comparisons', 5_000, SETS_CHANGED)
+export const previewComparison = (set: number, setups: PickedFactory[]) => post<ComparisonPreview>('comparisons/preview', { set, setups })
+export const diffOfSetups = ([from, to]: ComparisonPreview['setups'], file: string) => `comparisons/diff?${new URLSearchParams({ from: from.version, to: to.version, file })}`
+export const startComparison = (set: number, setups: PickedFactory[], times: number, limits: ComparisonLimits) => post<{ id: number }>('comparisons', { set, setups, times, limits })
+export async function changeComparison(id: number, what: 'stop' | 'go-on', limits?: ComparisonLimits): Promise<void> {
+  await post(`comparisons/${id}/${what}`, limits ? { limits } : {})
+  window.dispatchEvent(new Event(SETS_CHANGED))
 }
 export const takeOutOfSet = (id: number, task: number) => changeSets(`sets/${id}/take-out`, { tasks: [task] })
 

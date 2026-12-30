@@ -238,7 +238,7 @@ export const undoneLabel = (undone: Undone): string =>
   undone.how === 'reverted' ? `${undone.by} reverted it on ${new Date(undone.at).toLocaleDateString([], { day: 'numeric', month: 'long' })}, with commit ${undone.commit.slice(0, 7)}.` : 'Most of its lines were gone 30 days after the merge.'
 
 /** The factory of a rerun, by its folder or as one of the versions that Kiln keeps. */
-export function factoryLabel({ factory: { version, folder } }: Rerun): string {
+export function factoryLabel({ factory: { version, folder } }: Pick<Rerun, 'factory'>): string {
   const code = version.slice(0, 7)
   return folder.endsWith(`/factories/${version}`) ? `version ${code} of your factory` : `${folder}, version ${code}`
 }
