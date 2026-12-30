@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { FactoryVersion, VersionChange } from '../../src/factory-versions.js'
 import type { AddedPlan, FolderFile, TicketPlanDetails, TicketPlanSummary } from '../../src/plan.js'
+import type { AddedPastTasks } from '../../src/past-tasks.js'
 import type { FinishedTask } from '../../src/results.js'
 import type { AddedFile, Answer, FactorySummary, FileDiff, FollowInfo, MainNews, PlanLimits, PullNews, SetupProblem, SourceStatus, Task, TaskChanges, TaskDetails, TaskSummary, VisitActivity } from '../../src/task.js'
 import type { WorkflowDetails } from '../../src/workflow.js'
@@ -184,6 +185,22 @@ export const useSetup = () => usePolled<{ problems: SetupProblem[] }>('setup')
 
 /** Every task that has ended or failed, with what it took. `version` changes with the tasks. */
 export const useFinished = (version: number) => useLoaded<{ tasks: FinishedTask[] }>('results', version)
+
+/** After one of these, every part of the page that shows sets asks for them again. */
+async function changeSets(target: string, body: object): Promise<AddedPastTasks> {
+  const answer = await post<AddedPastTasks>(target, body)
+  window.dispatchEvent(new Event(SETS_CHANGED))
+  return answer
+}
+const SETS_CHANGED = 'kiln:sets'
+/** Your sets of finished tasks. */
+export const useSets = () => usePolled<AddedPastTasks>('sets', 60_000, SETS_CHANGED)
+/** The new set is the last one in the answer. */
+export const createSet = (name: string) => changeSets('sets', { name })
+export const renameSet = (id: number, name: string) => changeSets(`sets/${id}/name`, { name })
+export const removeSet = (id: number) => changeSets(`sets/${id}/remove`, {})
+export const addToSet = (id: number, tasks: number[]) => changeSets(`sets/${id}/add`, { tasks })
+export const takeOutOfSet = (id: number, task: number) => changeSets(`sets/${id}/take-out`, { tasks: [task] })
 
 /** Every version of the factory, oldest first. */
 export const useVersions = (version: number) => useLoaded<{ versions: FactoryVersion[] }>('versions', version)

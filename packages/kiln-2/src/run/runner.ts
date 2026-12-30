@@ -34,6 +34,7 @@ import { judge, runsTests, type OldCode } from './new-tests.js'
 import { isWork, nextStep, nextSteps, stagesInOrder, type CheckStep, type NextStep, type SyncStep, type WorkStep } from './next.js'
 import { LookBack } from './look-back.js'
 import { TicketChecker, ticketStage } from './ticket-check.js'
+import { PastTasks } from './past.js'
 import { releasesFor } from './plan-changes.js'
 import { endsWith, planOf, waitsForAnswer, whyHeld } from './plans.js'
 import { questionsIn, stagePrompt } from './prompt.js'
@@ -192,6 +193,8 @@ export class TaskRunner {
   readonly #github: GitHubApi
   readonly #follower: Follower
   readonly #lookBack: LookBack
+  /** The finished tasks that you keep in sets. */
+  readonly past: PastTasks
   readonly #limit: number
   readonly #tickets: TicketChecker
   /** `end` is what to save when it is cancelled. */
@@ -231,6 +234,7 @@ export class TaskRunner {
       quietMs: opts.quietMs,
     })
     this.#lookBack = new LookBack({ store: opts.store, repositories: this.#repositories, names: () => repositoryNames(this.#newest().factory) })
+    this.past = new PastTasks({ store: opts.store, repositories: this.#repositories, names: () => repositoryNames(this.#newest().factory) })
     this.#limit = opts.tasksAtOnce ?? 3
     this.#tickets = new TicketChecker({
       store: opts.store,

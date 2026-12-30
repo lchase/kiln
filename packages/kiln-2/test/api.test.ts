@@ -65,6 +65,25 @@ describe('/api/tasks', () => {
     expect((await versions('/name', { version: first.version, name: 'x'.repeat(81) })).status).toBe(400)
   })
 
+  it('makes, changes and removes sets of past tasks', async () => {
+    const sets = async (target = '', body?: unknown) => {
+      const init = body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }
+      const res = await fetch(`${server.url}/api/sets${target}`, init)
+      return { status: res.status, body: (await res.json()) as Record<string, any> }
+    }
+    expect(await sets()).toMatchObject({ status: 200, body: { sets: [] } })
+    expect(await sets('', { name: ' Small fixes ' })).toMatchObject({ status: 200, body: { sets: [{ id: 1, name: 'Small fixes', tasks: [] }] } })
+    expect(await sets('', { name: 'small fixes' })).toMatchObject({ status: 409, body: { error: 'There is already a set called small fixes' } })
+    expect((await sets('', {})).status).toBe(400)
+    expect((await sets('/1/name', { name: 'Big ones' })).body.sets[0].name).toBe('Big ones')
+    expect((await sets('/1/add', { tasks: [7] })).body.refused).toEqual([{ id: 7, title: 'Task 7', why: 'There is no such task' }])
+    expect((await sets('/1/add', { tasks: [] })).status).toBe(400)
+    expect((await sets('/1/take-out', { tasks: [7] })).status).toBe(200)
+    expect((await sets('/2/remove', {})).status).toBe(404)
+    expect((await sets('/1/other', {})).status).toBe(404)
+    expect(await sets('/1/remove', {})).toMatchObject({ status: 200, body: { sets: [] } })
+  })
+
   it("notes that undoing merged work wasn't Kiln's fault", async () => {
     const { id } = kiln.store.add({ source: 'manual', dedupeKey: 'x', repo: REPO, title: 'Fix export', text: '', workflow: 'w', blockedBy: ['github:x/y#1'] }).task
     expect(await call(`/${id}/undone`, { excused: true })).toMatchObject({ status: 409, body: { error: `The work of task ${id} wasn't undone` } })

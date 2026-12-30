@@ -7,6 +7,7 @@ import { allStages, sourcesFor } from '../../src/review.js'
 import { isReadyAsked, isRoundAsked, READY_QUESTION, ROUND_QUESTION } from '../../src/open-pull-request.js'
 import { LiveActivity, PastActivity } from '@/components/activity'
 import { AnswerForm } from '@/components/answer-form'
+import { AddToSet } from '@/components/add-to-set'
 import { CancelButton } from '@/components/cancel-button'
 import { ChangedTests, CheckInProgress, CheckList, ChecksForApproval, FailedChecks, NewTestsResult } from '@/components/checks'
 import { Fold } from '@/components/fold'
@@ -66,8 +67,7 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
           <BackLink />
         }
         actions={
-          !isFinal(summary.state) &&
-          !data?.help && (
+          isFinal(summary.state) ? data && <AddToSet task={data.task} history={data.history} /> : !data?.help && (
             <>
               <CancelButton id={summary.id} isInReview={summary.pullRequest !== undefined} />
               {/* Without rounds, Kiln leaves it alone anyway. */}

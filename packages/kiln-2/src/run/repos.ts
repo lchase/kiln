@@ -35,6 +35,22 @@ export class PushRefusedError extends Error {
   override name = 'PushRefusedError'
 }
 
+/** What is known about the code of a task that was merged. */
+export interface MergedWork {
+  task: number
+  pull: number
+  /** The newest commit of the main branch that Kiln gave it. */
+  base: string
+  /** The first and the last commit of its own. */
+  first?: string
+  last: string
+  /** What the merge left on the main branch. */
+  merged?: string
+}
+
+/** Git never cleans up what has a name. */
+const keptRef = (task: number) => `refs/kiln2/past/${task}`
+
 /**
  * Kiln's own copy of each repository, and one worktree per task made from
  * it. Your checkouts are never touched.
@@ -235,6 +251,43 @@ export class Repositories {
   async lookBack(repo: string, change: MergedChange, signal?: AbortSignal, now?: Date): Promise<LookedBack> {
     const { commit } = await this.#inTurn(repo, () => this.#newestMain(repo, signal, 5 * 60_000))
     return findUndone(this.#reader(repo), commit, change, now)
+  }
+
+  /** Whether Kiln has this commit. */
+  async has(repo: string, commit: string): Promise<boolean> {
+    return existsSync(this.#copyOf(repo)) && (await this.#reader(repo)(['cat-file', '-e', `${commit}^{commit}`]).then(() => true, () => false))
+  }
+
+  /** Finds where a merged task started and what was merged, and keeps both from now on, whatever happens to its branch. */
+  async keepPast(repo: string, past: MergedWork, signal?: AbortSignal): Promise<{ start: string; change: { from: string; to: string } }> {
+    return this.#inTurn(repo, async () => {
+      const copy = this.#copyOf(repo)
+      const git = (...args: string[]) => runGit(copy, args, signal, SAFE_GIT.env)
+      const find = (...args: string[]) => git(...args).catch(() => signal?.throwIfAborted())
+      const isThere = (commit: string) => find('rev-parse', '--verify', '--quiet', `${commit}^{commit}`)
+      const main = await this.#newestMain(repo, signal, 5 * 60_000)
+      // Merged a moment ago.
+      if (past.merged !== undefined && !(await isThere(past.merged))) await this.#newestMain(repo, signal)
+      // Someone else can have added a commit right before the merge.
+      const to = (await this.#fetchPull(copy, past.pull, signal).catch(() => signal?.throwIfAborted())) || (await isThere(past.last))
+      if (!to) throw new Error(`The commits of pull request #${past.pull} are gone, on GitHub and in Kiln's copy of ${repo}`)
+      const start = (await isThere(past.base)) && (past.first !== undefined && (await isThere(past.first)) ? await find('merge-base', past.first, past.base) : past.base)
+      if (!start) throw new Error(`Commit ${past.base.slice(0, 7)} is gone from ${repo}, so Kiln can't find where the task started`)
+      // The main branch right before the merge. A merge in several commits still leaves out all that is not from the pull request.
+      const before = (past.merged !== undefined && (await isThere(`${past.merged}^`))) || past.base
+      const from = await find('merge-base', before, to)
+      if (!from) throw new Error(`Pull request #${past.pull} has no commit in common with ${main.branch}, so Kiln can't tell what it changed`)
+      for (const [name, commit] of Object.entries({ start, from, to })) await git('update-ref', `${keptRef(past.task)}/${name}`, commit)
+      return { start, change: { from, to } }
+    })
+  }
+
+  /** Lets git clean up what `keepPast` kept. */
+  async forgetPast(repo: string, task: number): Promise<void> {
+    await this.#inTurn(repo, async () => {
+      if (!existsSync(this.#copyOf(repo))) return
+      for (const name of ['start', 'from', 'to']) await this.#reader(repo)(['update-ref', '-d', `${keptRef(task)}/${name}`])
+    })
   }
 
   /** The files that differ between two commits. */
