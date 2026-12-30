@@ -71,11 +71,17 @@ export function verdictOf({ tasks, runs, times }: Pick<ComparisonNow, 'tasks' | 
 const countsAsRun = ({ state }: ComparisonRun) => hasEnded(state) && state !== 'cancelled'
 const costOf = (run: ComparisonRun) => (countsAsRun(run) ? run.usage.usd : undefined)
 
+/** Compares how many of all were good on two sides. */
+export const compareShares = (good: [number, number], judged: [number, number]): Pick<Measured, 'better' | 'isClear'> => {
+  const { better, isClear } = measureSuccess([{ good, judged }], Infinity) ?? { isClear: false }
+  return { isClear, ...(better !== undefined ? { better } : {}) }
+}
+
 /** Compares only runs of the same task with each other, because some tasks are harder. */
-function measureSuccess(scores: TaskScore[], times: number): Measured | undefined {
+function measureSuccess(scores: Pick<TaskScore, 'good' | 'judged'>[], times: number): Measured | undefined {
   const known = scores.filter(({ judged: [a, b] }) => a > 0 && b > 0)
   if (known.length === 0) return undefined
-  const total = (of: (score: TaskScore) => number) => known.reduce((sum, score) => sum + of(score), 0)
+  const total = (of: (score: Pick<TaskScore, 'good' | 'judged'>) => number) => known.reduce((sum, score) => sum + of(score), 0)
   const counts: [number, number] = [total(({ judged }) => judged[0]), total(({ judged }) => judged[1])]
   const values: [number, number] = [total(({ good }) => good[0]) / counts[0], total(({ good }) => good[1]) / counts[1]]
   // How likely each number of good runs of the first is when it doesn't matter which factory a run was on.

@@ -61,7 +61,7 @@ describe('the versions of the factory', () => {
     expect(html).toContain('Review: opus instead of sonnet')
     expect(html).toContain('$3.00 (1 merged)')
     expect(html).toContain('2 not ended')
-    expect(html).toContain('2 versions that differ only in the setup of repositories')
+    expect(html).toContain('2 versions that differ only in scorers or in the setup of repositories')
     expect(html).toContain(`href="/results/versions/compare?from=${B.version}&amp;to=${C.version}"`)
     expect(html).not.toContain('me/app: other checks')
     expect(show(<VersionList versions={[]} all={[]} onRenamed={() => {}} />)).toContain('No version yet')

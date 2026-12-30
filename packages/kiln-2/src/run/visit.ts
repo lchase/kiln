@@ -10,6 +10,7 @@ import { followYak } from './yak-run.js'
 
 /** The spec has no list of tools per worker, so every worker gets these. */
 const TOOLS = ['Read', 'Grep', 'Glob', 'Bash', 'Write', 'Edit']
+const CHANGES_FILES: ReadonlySet<string> = new Set(['Write', 'Edit'])
 /** Lets an agent start a skill by itself. */
 const SKILL_TOOL = 'Skill'
 /** Lets an agent start others, which many skills do. They run in its sandbox. */
@@ -48,6 +49,8 @@ export interface VisitOptions {
   sandbox?: SandboxConfig
   /** Keeps the agent itself off GitHub, whatever `sandbox` allows. The setup can still get packages there. */
   hidesGitHub?: boolean
+  /** It gets no tools that change files. */
+  onlyReads?: boolean
   /** Folders outside of `worktree` that the agent can read and never change. Only in the sandbox. */
   readDirs?: string[]
   /** The repository's own commands to run first, when this copy of the files hasn't had them yet. */
@@ -132,7 +135,7 @@ function workflowName({ adapter, stage, round, worktree }: VisitOptions): string
 }
 
 /** The yak workflow for a visit: its agent, after the repository's setup when that is still to be done. */
-export function visitWorkflow({ stage, prompt, model, sandbox, hidesGitHub, mayAsk, skillDir, readDirs = [], setup = [], name = stage.name }: Pick<VisitOptions, 'stage' | 'prompt' | 'model' | 'sandbox' | 'hidesGitHub' | 'mayAsk' | 'setup' | 'readDirs'> & { name?: string; skillDir?: string }): object {
+export function visitWorkflow({ stage, prompt, model, sandbox, hidesGitHub, onlyReads = false, mayAsk, skillDir, readDirs = [], setup = [], name = stage.name }: Pick<VisitOptions, 'stage' | 'prompt' | 'model' | 'sandbox' | 'hidesGitHub' | 'onlyReads' | 'mayAsk' | 'setup' | 'readDirs'> & { name?: string; skillDir?: string }): object {
   return {
     name,
     version: '1',
@@ -149,7 +152,7 @@ export function visitWorkflow({ stage, prompt, model, sandbox, hidesGitHub, mayA
         produces: OUTPUT,
         agent: {
           prompt: { inline: escapeTemplate(prompt) },
-          tools: [...TOOLS, ...(stage.skills.length > 0 ? [SKILL_TOOL] : []), ...(mayStartAgents(stage) ? [AGENT_TOOL] : [])],
+          tools: [...TOOLS.filter((tool) => !onlyReads || !CHANGES_FILES.has(tool)), ...(stage.skills.length > 0 ? [SKILL_TOOL] : []), ...(mayStartAgents(stage) ? [AGENT_TOOL] : [])],
           ...(mayStartAgents(stage) ? { maxSubagents: MAX_HELPERS } : {}),
           ...(skillDir !== undefined ? { skillDirs: [skillDir], skillPlugin: SKILLS } : {}),
           ...(sandbox ? { ...sandboxStep(hidesGitHub ? withoutGitHub(sandbox) : sandbox), ...(readDirs.length > 0 ? { readDirs } : {}) } : {}),

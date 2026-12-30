@@ -19,6 +19,7 @@ import { NewTaskPage } from '@/pages/new-task'
 import { PlanPage } from '@/pages/plan'
 import { ResultsPage } from '@/pages/results'
 import { RerunPage } from '@/pages/rerun'
+import { ScoresPage } from '@/pages/scores'
 import { SetPage, SetsPage } from '@/pages/sets'
 import { TaskPage } from '@/pages/task'
 import { TasksPage } from '@/pages/tasks'
@@ -90,6 +91,7 @@ function Page({ path, tasks, sources, plans, windows }: PageProps) {
     if (path === '/results/versions') return <VersionsPage version={ended} />
     if (path === '/results/versions/compare') return <CompareVersionsPage version={ended} />
   }
+  if (path === '/scores') return tasks ? <ScoresPage version={tasks.filter(({ state }) => hasEnded(state)).length} /> : <Loading />
   if (path === '/sets') return <SetsPage />
   const [, inComparison, compared] = /^\/comparisons\/(\d+)\/tasks\/(\d+)$/.exec(path) ?? []
   if (compared) return <ComparedTaskPage key={path} id={Number(inComparison)} task={Number(compared)} />

@@ -8,6 +8,7 @@ import { turnOf } from './open-pull-request.js'
 import { RECORD_FORMAT, recordOf } from './record.js'
 import { workOf, type FinishedTask } from './results.js'
 import { judgedIn } from './update.js'
+import type { Score } from './scores.js'
 import type { KnownSuggestion, PickedSuggestions } from './suggested.js'
 import { hasEnded, isFinal, kindKey, placeOf, type HistoryEntry, type HistoryEvent, type NewTask, type PlanLimits, type Progress, type OtherIssue, type SkippedItem, type ReviewedPull, type CheckCounts, type CurrentCheck, type FollowInfo, lastCommit, type Task, type TaskEvent, type TaskRecord, type TaskState, type TaskSummary, type Usage } from './task.js'
 
@@ -173,6 +174,18 @@ const MIGRATIONS = [
   CREATE TABLE comparisons (id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL) STRICT;
   CREATE TABLE judgments (task_id INTEGER PRIMARY KEY REFERENCES tasks (id), data TEXT NOT NULL) STRICT;
   `,
+  // What agents said about finished work, each as JSON, and up to which entry of the history Kiln looked for such work.
+  `
+  CREATE TABLE scores (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id  INTEGER NOT NULL REFERENCES tasks (id),
+    position INTEGER NOT NULL,
+    scorer   TEXT NOT NULL,
+    data     TEXT NOT NULL,
+    UNIQUE (position, scorer)
+  ) STRICT;
+  CREATE TABLE scored_up_to (id INTEGER PRIMARY KEY CHECK (id = 1), position INTEGER NOT NULL) STRICT;
+  `,
 ]
 
 /** What a task's source should be told. A task that ended without a result takes its last status back. */
@@ -239,6 +252,8 @@ function toEntry(row: Row): HistoryEntry {
     at: row.at,
   } as HistoryEntry
 }
+
+const toScore = (row: Row): Score => ({ ...(JSON.parse(row.data as string) as Omit<Score, 'id' | 'task' | 'position'>), id: row.id as number, task: row.task_id as number, position: row.position as number })
 
 const toPlan = (row: Row): TicketPlan => ({ ...(JSON.parse(row.data as string) as NewTicketPlan), id: row.id as number, createdAt: row.created_at as string, updatedAt: row.updated_at as string })
 
@@ -586,6 +601,48 @@ export class TaskStore {
   saveJudgment(task: number, judgment: Judgment): void {
     const data = JSON.stringify(this.redactor.json(judgment))
     this.db.prepare('INSERT INTO judgments (task_id, data) VALUES (?1, ?2) ON CONFLICT (task_id) DO UPDATE SET data = ?2').run(task, data)
+  }
+
+  /** Oldest first. */
+  scores(): Score[] {
+    return this.db.prepare('SELECT id, task_id, position, data FROM scores ORDER BY id').all().map(toScore)
+  }
+
+  /** Those that no agent has given yet, oldest first. */
+  scoresToCome(): Score[] {
+    return this.db.prepare("SELECT id, task_id, position, data FROM scores WHERE data ->> '$.state' IN ('waiting', 'running') ORDER BY id").all().map(toScore)
+  }
+
+  /** What was finished since the last look, by position: a visit, or a task. The first look finds nothing, so that no old work is judged. */
+  finishedSince(): { upTo: number; entries: HistoryEntry[] } {
+    const upTo = Number(this.db.prepare('SELECT COALESCE(MAX(position), 0) AS position FROM history').get()!.position)
+    const from = this.db.prepare('SELECT position FROM scored_up_to').get()?.position
+    if (from === undefined) {
+      this.addScores(upTo, [])
+      return { upTo, entries: [] }
+    }
+    return { upTo, entries: this.db.prepare("SELECT * FROM history WHERE position > ? AND position <= ? AND (type = 'visit.finished' OR (type = 'state' AND data ->> '$.to' IN ('done', 'cancelled'))) ORDER BY position").all(from, upTo).map(toEntry) }
+  }
+
+  /** Saves how far Kiln has looked, together with what is to be judged of it. */
+  addScores(upTo: number, scores: Omit<Score, 'id'>[]): void {
+    this.transaction(() => {
+      for (const score of scores) {
+        const { task, position, ...data } = this.redactor.json(score)
+        this.db.prepare('INSERT INTO scores (task_id, position, scorer, data) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING').run(task, position, data.scorer.name, JSON.stringify(data))
+      }
+      this.db.prepare('INSERT INTO scored_up_to (id, position) VALUES (1, ?1) ON CONFLICT (id) DO UPDATE SET position = ?1').run(upTo)
+    })
+  }
+
+  /** Changes what is known about one. What you said stays, unless `change` is about that. */
+  changeScore(id: number, change: Partial<Omit<Score, 'id' | 'task' | 'position'>>): void {
+    this.transaction(() => {
+      const row = this.db.prepare('SELECT data FROM scores WHERE id = ?').get(id)
+      if (!row) return
+      const data = { ...(JSON.parse(row.data as string) as object), ...this.redactor.json(change) }
+      this.db.prepare('UPDATE scores SET data = ? WHERE id = ?').run(JSON.stringify(data), id)
+    })
   }
 
   /** Brings the task's record up to date. Part of a transaction. */

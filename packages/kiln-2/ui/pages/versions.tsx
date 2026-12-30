@@ -90,7 +90,7 @@ export function VersionList({ versions, all, onRenamed }: { versions: FactoryVer
           <Field orientation="horizontal" className="w-auto">
             <Checkbox id={id} checked={!isApart} onCheckedChange={(checked) => setApart(checked === true ? undefined : 'yes')} />
             <FieldLabel htmlFor={id} className="font-normal">
-              Show versions that differ only in the setup of repositories as one
+              Show versions that differ only in scorers or in the setup of repositories as one
             </FieldLabel>
           </Field>
         )}
@@ -149,7 +149,7 @@ function Version({ row, beforeTitle, isApart, now, onRenamed }: { row: VersionRo
     since === undefined ? 'No task yet' : `First task ${whenLabel(since, now)}`,
     ...(tasks.length > 0 ? [`${tasksLabel(tasks.length)} ended`] : []),
     ...(unfinished > 0 ? [`${unfinished} not ended`] : []),
-    ...(versions.length > 1 ? [`${versions.length} versions that differ only in the setup of repositories`] : []),
+    ...(versions.length > 1 ? [`${versions.length} versions that differ only in scorers or in the setup of repositories`] : []),
   ]
   return (
     <article aria-label={title} className="flex flex-col gap-3 text-sm">
@@ -339,7 +339,7 @@ export function Comparison({ versions, tasks }: { versions: FactoryVersion[]; ta
             </TableBody>
           </Table>
         </div>
-        {isJoined && <p className="text-xs text-muted-foreground">With the tasks of versions that differ only in the setup of repositories.</p>}
+        {isJoined && <p className="text-xs text-muted-foreground">With the tasks of versions that differ only in scorers or in the setup of repositories.</p>}
       </section>
       <Difference key={`${from} ${to}`} from={from} to={to} />
     </>
