@@ -186,6 +186,18 @@ export interface SteppedIn {
   sentBack: number
 }
 
+/** How merged work was undone later: somebody reverted it, or most of its lines are gone. */
+export type Undone = { how: 'reverted'; commit: string; by: string; at: string } | { how: 'rewritten' }
+
+/** What became of a merged change afterwards. */
+export interface Afterwards {
+  undone?: Undone
+  /** You said that Kiln's work wasn't the reason. */
+  isExcused?: true
+  /** The time in which it counts is over. */
+  isFinal?: true
+}
+
 /** What a task took, saved when it ends. */
 export interface TaskRecord {
   /** `done`: it ended without a pull request, as it should. `closed`: its pull request was, without a merge. */
@@ -207,6 +219,8 @@ export interface TaskRecord {
   rounds: number
   /** More than one of a kind when it changed on the way. */
   ranWith: { models: string[]; claudeCode: string[]; kiln: string[] }
+  /** Missing until Kiln has something to say about it. */
+  afterwards?: Afterwards
 }
 
 /** Something that a task waits for. */
@@ -552,6 +566,10 @@ export type TaskEvent =
   | { type: 'pull_request.merged'; by?: string; commit?: string; outcome?: PullRequestOutcome }
   /** Without a merge. */
   | { type: 'pull_request.closed'; outcome?: PullRequestOutcome }
+  /** Some time after the merge. Without `undone`, the change is still there. `isFinal`: Kiln doesn't look again. */
+  | { type: 'pull_request.looked_back'; undone?: Undone; isFinal?: true }
+  /** Whether you say that Kiln's work wasn't the reason for undoing it. */
+  | { type: 'undone.excused'; by: string; isExcused: boolean }
 
 export type HistoryEvent = { type: 'added' } | { type: 'state'; from: TaskState; to: TaskState; reason?: string } | TaskEvent
 
@@ -788,6 +806,16 @@ export const sinceAsked = (history: HistoryEntry[]): HistoryEntry[] => history.s
 /** The branch's newest commit, as far as the history goes. */
 export const lastCommit = (history: HistoryEntry[], { baseCommit }: Pick<Task, 'baseCommit'>) =>
   history.reduce((last, entry) => ((entry.type === 'visit.finished' || entry.type === 'main.merged' || entry.type === 'pull_request.pushed' || entry.type === 'pull_request.fetched' || entry.type === 'round.finished') && entry.commit ? entry.commit : last), baseCommit)
+
+/** What Kiln last found out about a change after its merge. */
+export function undoneIn(history: HistoryEntry[]): Afterwards {
+  const looked = history.findLast((entry) => entry.type === 'pull_request.looked_back')
+  if (looked?.type !== 'pull_request.looked_back') return {}
+  const { undone, isFinal } = looked
+  const said = history.findLast((entry) => entry.type === 'undone.excused')
+  const isExcused = undone !== undefined && said?.type === 'undone.excused' && said.isExcused
+  return { ...(undone ? { undone } : {}), ...(isExcused ? { isExcused } : {}), ...(isFinal ? { isFinal } : {}) }
+}
 
 /** The task's reason while you have its pull request. */
 export const TAKEN_OVER = 'You took over the pull request. Kiln leaves its branch and comments alone until you hand it back.'

@@ -35,6 +35,8 @@ export interface Results {
   needingMore: FinishedTask[]
   /** In the middle of all that were merged. Undefined when none was. */
   timeToMerge?: { totalMs: number; workMs: number; yourMs: number }
+  /** Merged ones that were undone later, without those that you said weren't Kiln's fault. */
+  undone: FinishedTask[]
   reviews: FinishedTask[]
   updates: FinishedTask[]
   others: FinishedTask[]
@@ -59,11 +61,15 @@ export function resultsOf(all: FinishedTask[]): Results {
     ...(changes.length > 0 ? { stepsPerChange: changes.reduce((sum, task) => sum + stepsOf(task), 0) / changes.length } : {}),
     needingMore: changes.filter((task) => stepsOf(task) > task.record.steppedIn.approvals),
     ...(merged.length > 0 ? { timeToMerge: { totalMs: middle(({ totalMs }) => totalMs), workMs: middle(({ workMs }) => workMs), yourMs: middle(({ yourMs }) => yourMs) } } : {}),
+    undone: merged.filter(isUndone),
     reviews: of('review'),
     updates: of('update'),
     others: of('other'),
   }
 }
+
+/** Merged work that somebody reverted, or mostly rewrote, within 30 days. */
+export const isUndone = ({ record: { afterwards } }: FinishedTask): boolean => afterwards?.undone !== undefined && !afterwards.isExcused
 
 /** How often you did something for it. */
 export const stepsOf = ({ record: { steppedIn } }: FinishedTask): number => steppedIn.approvals + steppedIn.questions + steppedIn.help + steppedIn.sentBack

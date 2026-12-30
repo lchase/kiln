@@ -226,6 +226,7 @@ worth a look. Point at a column, tap it, or go through them with the arrow keys 
   The bars add up each kind for all of them.
 - **From ticket to merge** starts when Kiln got the ticket. It is the one in the middle, so a single task that took a week doesn't move it.
   The bars are the six that took longest, and how much of that they waited for you.
+- **Undone later** is how many merged changes [didn't last](#work-that-is-undone-later).
 
 *Other work* has what isn't meant to end with a merge: reviews, dependency updates, and kinds of work that
 [end without a pull request](FACTORY.md#more-than-one-way-through), such as an investigation. Those never count as changes that failed. But Kiln can't
@@ -233,6 +234,19 @@ tell what you cancelled or rejected halfway was going to be, so that counts as a
 
 A task that ended before it started isn't counted, and a failed one counts once you end it. What the
 [checks of a plan's tickets](#checking-the-tickets-first) cost isn't in here, because they belong to no task. A script gets all of it from `/api/results`.
+
+### Work that is undone later
+
+A merge isn't yet proof that the work was good. So Kiln fetches the repository again every six hours, and looks for 30 days after a merge whether the change was
+
+- **reverted**: a commit on the main branch reverts it, made with GitHub's *Revert* button or with `git revert`. When the revert is reverted too, the change counts as there again.
+- **mostly rewritten**: after those 30 days, more than half of the lines that it added are gone. A line that was moved to another file or formatted in another way
+  is still there. Lock files and lines with fewer than eight letters or digits don't count, and a change that added almost nothing is never called rewritten.
+
+The task's page then says so, with the commit. If it wasn't Kiln's fault, for example because the plan changed, say so there, and the numbers leave it out.
+
+Kiln reads all of this from its own copy of the repository, and only for repositories that are in your factory now. Work that was merged earlier is looked at too,
+as things were 30 days after its merge. A revert whose message was rewritten isn't found, but its lines will be gone.
 
 ### Comparing versions of your factory
 

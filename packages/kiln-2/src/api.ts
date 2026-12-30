@@ -359,6 +359,15 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
     if (runner.handBack(task.id, user)) return { status: 200, body: { task: store.get(task.id) } }
     return error(409, `You haven't taken over the pull request of task ${task.id}`)
   }
+  if (action === 'undone' && req.method === 'POST') {
+    const body = await readJson(req)
+    if (body instanceof BadBody) return body.answer
+    const { excused } = (body ?? {}) as { excused?: unknown }
+    if (typeof excused !== 'boolean') return error(400, "Say in \"excused\" whether it wasn't Kiln's fault: true or false")
+    if (!runner) return error(409, NOT_SET_UP)
+    if (runner.excuse(task.id, user, excused)) return { status: 200, body: { task: store.get(task.id) } }
+    return error(409, `The work of task ${task.id} wasn't undone`)
+  }
   if (action === 'ready' && req.method === 'POST') {
     const body = await readJson(req)
     if (body instanceof BadBody) return body.answer

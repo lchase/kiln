@@ -65,6 +65,16 @@ describe('/api/tasks', () => {
     expect((await versions('/name', { version: first.version, name: 'x'.repeat(81) })).status).toBe(400)
   })
 
+  it("notes that undoing merged work wasn't Kiln's fault", async () => {
+    const { id } = kiln.store.add({ source: 'manual', dedupeKey: 'x', repo: REPO, title: 'Fix export', text: '', workflow: 'w', blockedBy: ['github:x/y#1'] }).task
+    expect(await call(`/${id}/undone`, { excused: true })).toMatchObject({ status: 409, body: { error: `The work of task ${id} wasn't undone` } })
+    kiln.store.record(id, { state: 'done', events: [{ type: 'pull_request.merged' }, { type: 'pull_request.looked_back', undone: { how: 'rewritten' }, isFinal: true }] })
+    expect((await call(`/${id}/undone`, { excused: 'yes' })).status).toBe(400)
+    expect((await call(`/${id}/undone`, { excused: true })).status).toBe(200)
+    expect((await call(`/${id}`)).body.record.afterwards).toEqual({ undone: { how: 'rewritten' }, isExcused: true, isFinal: true })
+    expect(kiln.store.history(id).at(-1)).toMatchObject({ type: 'undone.excused', by: 'lawrence' })
+  })
+
   it('adds a markdown file once', async () => {
     const file = { name: '01-fix-export.md', text: '# 01: Fix export\n\n**Blocked by:** None\n' }
     expect(await call('', { repo: REPO, file })).toMatchObject({ status: 201, body: { result: 'added', task: { id: 1, title: '01: Fix export', source: 'markdown' } } })

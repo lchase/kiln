@@ -8,6 +8,7 @@ import { stopProcessesWith } from './process-tree.js'
 import { changedFilesBetween, diffOf, linesShown, type LineRange } from './diff.js'
 import { narrow, type Narrowed } from './narrow.js'
 import { findOldCode, putBack, type OldCode } from './new-tests.js'
+import { findUndone, type LookedBack, type MergedChange } from './undone.js'
 import { testChanges } from './test-changes.js'
 import type { ChangedFile, FileDiff, MainNews, NewTests, TestChanges } from '../task.js'
 
@@ -228,6 +229,12 @@ export class Repositories {
     } catch (err) {
       return { removed: [], skipped: [], checkFiles: [], problem: err instanceof Error ? err.message : String(err) }
     }
+  }
+
+  /** Whether a merged change was undone since. What Kiln fetched a few minutes ago is new enough. */
+  async lookBack(repo: string, change: MergedChange, signal?: AbortSignal, now?: Date): Promise<LookedBack> {
+    const { commit } = await this.#inTurn(repo, () => this.#newestMain(repo, signal, 5 * 60_000))
+    return findUndone(this.#reader(repo), commit, change, now)
   }
 
   /** The files that differ between two commits. */

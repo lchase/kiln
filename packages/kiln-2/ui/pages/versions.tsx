@@ -110,7 +110,7 @@ export function VersionList({ versions, all, onRenamed }: { versions: FactoryVer
                 return [{ key: row.key, name: row.title, value: number ? `${number.value} (${number.count})` : 'None merged yet', usual: number?.usual ?? 0, notable: number?.notable ?? 0, about: number?.about }]
               })
               return (
-                <section key={measure} aria-label={name} className="flex min-w-0 flex-col gap-4 rounded-md bg-muted/50 p-4">
+                <section key={measure} aria-label={name} className="flex min-w-0 flex-col gap-4 rounded-md bg-muted/50 p-4 lg:odd:last:col-span-2">
                   <div className="flex flex-col gap-1">
                     <h3 className="text-sm font-semibold">{name}</h3>
                     <p className="text-xs text-muted-foreground">{about}</p>

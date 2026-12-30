@@ -26,6 +26,7 @@ import { StageFiles } from '@/components/stage-files'
 import { StageOutput } from '@/components/stage-output'
 import { TakeOverButton } from '@/components/take-over-button'
 import { TicketForm } from '@/components/ticket-form'
+import { UndoneAlert } from '@/components/undone'
 import { UpdateResult } from '@/components/update-result'
 import { AssessmentCard } from '@/components/assessment'
 import { issuesOf } from '../../src/grouped.js'
@@ -96,6 +97,7 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
       </PageHeader>
       <Outcome task={summary} posted={data && postedIn(data.history)?.url} />
       {summary.state === 'running' && summary.currentCheck && <CheckInProgress check={summary.currentCheck} now={now} />}
+      {data && <UndoneAlert id={data.task.id} repo={data.task.repo} history={data.history} />}
       {data && <VerdictCard details={data} />}
       {data && <AssessmentCard details={data} />}
       {data && <IssuesCard details={data} />}

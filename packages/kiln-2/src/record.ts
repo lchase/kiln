@@ -1,6 +1,6 @@
 // What a task took, worked out from its history once it has ended.
 import { turnOf } from './open-pull-request.js'
-import { hasEnded, isFinal, needsYou, type HistoryEntry, type PullRequestOutcome, type SteppedIn, type Task, type TaskRecord, type TaskState } from './task.js'
+import { hasEnded, isFinal, needsYou, undoneIn, type HistoryEntry, type PullRequestOutcome, type SteppedIn, type Task, type TaskRecord, type TaskState } from './task.js'
 
 /** Raise it when a record gets more or other content. Kiln then makes all of them again when it starts. */
 export const RECORD_FORMAT = 1
@@ -38,6 +38,7 @@ export function recordOf(task: Task, history: HistoryEntry[]): TaskRecord | unde
   const endedAt = history[last]?.at ?? task.updatedAt
   const { rounds, usage, workMs } = outcomeOf(history, Date.parse(endedAt))
   const visits = history.filter((entry) => entry.type === 'visit.started')
+  const afterwards = undoneIn(history)
   const agents = history.flatMap((entry) => ('agent' in entry && entry.agent ? [entry.agent] : []))
   return {
     result: resultOf(task.state, history),
@@ -54,6 +55,7 @@ export function recordOf(task: Task, history: HistoryEntry[]): TaskRecord | unde
       claudeCode: unique(agents.flatMap(({ claudeCode }) => claudeCode ?? [])),
       kiln: unique(visits.flatMap(({ versions }) => versions?.kiln ?? [])),
     },
+    ...(Object.keys(afterwards).length > 0 ? { afterwards } : {}),
   }
 }
 
