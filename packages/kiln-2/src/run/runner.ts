@@ -1080,7 +1080,7 @@ export class TaskRunner {
       round: roundOf(stage.name, visit, history),
       mayAsk,
       runId,
-      prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, corrects, recheckOf, answered, wasPaused, note }, mayAsk, aside, told, factory.comments, releasesFor(planOf(task, this.#store.plans()), task.dedupeKey, this.#store), readable, factory.automations.find(({ name }) => name === task.automation)?.prompt, looked),
+      prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, corrects, recheckOf, answered, wasPaused, note }, mayAsk, aside, told, factory.comments, releasesFor(planOf(task, this.#store.plans()), task.dedupeKey, this.#store), readable, factory.automations.find(({ name, schedule }) => name === task.automation && !schedule)?.prompt, looked),
       model: worker.model,
       worktree,
       readDirs: readable.map(({ dir }) => dir),

@@ -213,7 +213,11 @@ describe('TaskRunner with loops', () => {
     k.runner.answer(id, { approval: 'finish#1/work_ok', answer: 'revise', by: 'lawrence', note: 'Use the old file name.' })
     await until(() => visits(k, id).includes('delivery#2/build#1'))
     expect(promptOf(k, id, 'delivery#2/build#1')).toContain('Use the old file name.')
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
   })
+=======
+  }, 60_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
   it('lets the lead choose a route that no rule decides, and keeps the choice out of the pull request', async () => {
     const k = kiln({ ...answers, foreman: [{ to: 'end', reason: 'Only the names inside changed.' }] }, {}, copyExample('delivery').root)
@@ -254,7 +258,11 @@ describe('TaskRunner with loops', () => {
     await next.idle()
     expect(k.store.get(id)).toMatchObject({ state: 'stuck' })
     expect(await next.cancel(id)).toBe(true)
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
   })
+=======
+  }, 60_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
   it('stops earlier when the same failure comes back, until you allow another round', async () => {
     const k = kiln({ ...answers, 'test-2': [tests(2)] }, {}, copyExample('delivery').root)
@@ -268,7 +276,11 @@ describe('TaskRunner with loops', () => {
     await k.runner.idle()
     expect(visits(k, id).at(-1)).toBe('delivery#1/test#4')
     expect(promptOf(k, id, 'delivery#1/build#4')).toContain('Look at the time zone.')
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
   })
+=======
+  }, 60_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 })
 
 describe('TaskRunner with several outputs and files', () => {
@@ -354,7 +366,11 @@ describe('TaskRunner with claims to check', () => {
     k.runner.retry(id, { position: k.store.get(id)!.position, by: 'lawrence' })
     await k.runner.idle()
     expect(k.store.history(id).filter((e) => e.type === 'visit.refused')).toHaveLength(4)
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
   })
+=======
+  }, 60_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 })
 
 describe('TaskRunner with a ticket that is not ready', () => {
@@ -522,7 +538,11 @@ describe('TaskRunner with help from you', () => {
     expect(visits(k, id)).toEqual(['build#1', 'test#1', 'build#2', 'test#2', 'build#3', 'test#3'])
     expect(await k.runner.cancel(id)).toBe(true)
     expect(k.store.get(id)?.state).toBe('cancelled')
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
   })
+=======
+  }, 60_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
   it('tries again when the task failed before any stage', async () => {
     const k = kiln({ plan: [PLAN] })
@@ -805,7 +825,11 @@ blueprint:
     const history = k.store.history(id)
     expect(history.flatMap((e) => (e.type === 'visit.started' || e.type === 'visit.finished' ? [e.visit] : []))).toEqual(['reviews#1/bugs#1', 'reviews#1/safety#1', 'reviews#1/safety#1', 'reviews#1/bugs#1'])
     expect(existsSync(copyOf(k, id, 'bugs'))).toBe(false)
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
   })
+=======
+  }, 60_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
   it('lets the others finish when one fails, and does only that one again', async () => {
     const k = kiln({ safety: ['All safe.'] }, {}, factory())
@@ -830,7 +854,11 @@ blueprint:
     const pids = children.map((file) => Number(readFileSync(file, 'utf8')))
     expect(await k.runner.cancel(id)).toBe(true)
     expect(await Promise.all(pids.map((pid) => isAlive(pid)))).toEqual([false, false])
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
   })
+=======
+  }, 60_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 })
 
 describe('TaskRunner while agents work', () => {

@@ -5,9 +5,8 @@ import { GitHubApi } from '../github.js'
 import { type BotIssues, GitHubIssues } from './github.js'
 import { pullKeyIn, ReviewRequests } from './reviews.js'
 import { DependencyUpdates } from './updates.js'
+import { NEW_TASKS_PER_DAY } from './source.js'
 import type { AutomatedSource, IntakeOptions, SourceSetup } from './intake.js'
-
-const NEW_TASKS_PER_DAY = 10
 
 /** The source that `config.json` turns on, and those that the factory's automations can use. */
 export function createSources({ github: settings = {} }: SourcesConfig = {}, github = new GitHubApi()): Pick<IntakeOptions, 'sources'> & { automated: AutomatedSource[] } {

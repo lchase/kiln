@@ -2,6 +2,7 @@ import type { FactoryFiles } from './files.js'
 import type { Problem } from './problem.js'
 import { checkSchema } from './schemas.js'
 import type { Automation, Factory, Group, Repository, Stage, WorkStage } from './types.js'
+import { isTimeZone, Schedule } from '../cron.js'
 import { BOT } from '../github.js'
 import { splitFrontmatter, YamlSource } from './yaml-source.js'
 
@@ -16,14 +17,14 @@ type Filter = string[] | { in: string[] }
 interface RawAutomation {
   enabled?: boolean
   stage?: string
-  triggers?: { provider: string; event: string; filter?: Record<string, unknown> & { repos?: Filter; labels?: Filter; reviewer_teams?: Filter; authors?: Filter } }[]
-  'x-kiln'?: { newTasksPerDay?: number; trustedBots?: string[]; sameRule?: number }
+  triggers?: { provider: string; event: string; schedule?: { cron: string }; filter?: Record<string, unknown> & { repos?: Filter; labels?: Filter; reviewer_teams?: Filter; authors?: Filter } }[]
+  'x-kiln'?: { newTasksPerDay?: number; trustedBots?: string[]; sameRule?: number; timeZone?: string }
 }
 
-const EVENTS: readonly string[] = ['issue_labeled', 'pull_request_review_requested', 'pull_request_opened'] satisfies Automation['event'][]
+const EVENTS: readonly string[] = ['issue_labeled', 'pull_request_review_requested', 'pull_request_opened', 'cron_fired'] satisfies Automation['event'][]
 
 /** The filter that says which ones. */
-const NAMES = { issue_labeled: 'labels', pull_request_review_requested: 'reviewer_teams', pull_request_opened: 'authors' } as const
+const NAMES = { issue_labeled: 'labels', pull_request_review_requested: 'reviewer_teams', pull_request_opened: 'authors', cron_fired: undefined } as const
 
 const valuesOf = (filter: Filter | undefined) => (Array.isArray(filter) || filter === undefined ? filter : filter.in)
 const isSame = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
@@ -62,19 +63,23 @@ export function readAutomations(files: FactoryFiles, repositories: Pick<Reposito
     problems.push(...mistakes)
     if (mistakes.length > 0) continue
 
-    const { enabled = true, stage, triggers = [], 'x-kiln': { newTasksPerDay, trustedBots, sameRule } = {} } = source.value as RawAutomation
+    const { enabled = true, stage, triggers = [], 'x-kiln': { newTasksPerDay, trustedBots, sameRule, timeZone } = {} } = source.value as RawAutomation
     const [trigger, second] = triggers
     if (second) notYet.push(source.problem(['triggers', 1], "Kiln can't use more than one trigger in an automation yet"))
     if (!trigger) continue
     const at = ['triggers', 0]
-    if (trigger.provider !== 'github' || !EVENTS.includes(trigger.event)) {
-      notYet.push(source.problem([...at, 'event'], 'Kiln can only use "issue_labeled", "pull_request_review_requested" and "pull_request_opened" from "github" yet'))
+    if (trigger.provider !== (trigger.event === 'cron_fired' ? 'schedule' : 'github') || !EVENTS.includes(trigger.event)) {
+      notYet.push(source.problem([...at, 'event'], 'Kiln can only use "issue_labeled", "pull_request_review_requested" and "pull_request_opened" from "github", and "cron_fired" from "schedule" yet'))
       continue
     }
     const event = trigger.event as Automation['event']
     const isReview = event === 'pull_request_review_requested'
     const isUpdate = event === 'pull_request_opened'
-    const { repos, [NAMES[event]]: names, ...others } = trigger.filter ?? {}
+    const isSchedule = event === 'cron_fired'
+    if (isSchedule) problems.push(...scheduleMistakes(source, trigger.schedule?.cron, timeZone, parts.body))
+    else if (trigger.schedule) problems.push(source.problem([...at, 'schedule'], 'only works with the provider "schedule" and the event "cron_fired"'))
+    if (timeZone !== undefined && !isSchedule) problems.push(source.problem(['x-kiln', 'timeZone'], 'only works for a schedule'))
+    const { repos, [NAMES[event] ?? '']: names, ...others } = trigger.filter ?? {}
     for (const [key, value] of Object.entries(others)) {
       if (key === 'skip_bots' && isUpdate) {
         if (value === 'all') problems.push(source.problem([...at, 'filter', key], 'would leave out the bots that "authors" names. Use "none"'))
@@ -104,7 +109,7 @@ export function readAutomations(files: FactoryFiles, repositories: Pick<Reposito
     }
     const inRepos = valuesOf(repos)
     const automation: Automation = {
-      name, enabled, event, stage, labels: event === 'issue_labeled' ? wanted : [], teams: isReview && wanted.length > 0 ? wanted : undefined, authors: isUpdate ? wanted : undefined, trustedBots, newTasksPerDay, sameRule, prompt: parts.body,
+      name, enabled, event, stage, labels: event === 'issue_labeled' ? wanted : [], teams: isReview && wanted.length > 0 ? wanted : undefined, authors: isUpdate ? wanted : undefined, trustedBots, newTasksPerDay, sameRule, prompt: parts.body, schedule: isSchedule && trigger.schedule ? { cron: trigger.schedule.cron, timeZone: timeZone ?? 'UTC' } : undefined,
       repositories: inRepos?.length ? known.filter((repo) => inRepos.some((other) => isSame(other, repo))) : undefined,
     }
     if (isUpdate && enabled) {
@@ -112,7 +117,7 @@ export function readAutomations(files: FactoryFiles, repositories: Pick<Reposito
       const unchecked = known.filter((repo, index) => looksIn.includes(repo) && !repositories[index]!.checks?.length)
       if (unchecked.length > 0) problems.push(source.problem([...at], `${unchecked.join(' and ')} ${unchecked.length === 1 ? 'has' : 'have'} no x-kiln.checks in factory.yaml, so there is nothing to test an update with. Add them, or name the other repositories under filter.repos`))
     }
-    const first = automations.find((other) => enabled && other.enabled && takesAllOf(other, automation))
+    const first = isSchedule ? undefined : automations.find((other) => enabled && other.enabled && takesAllOf(other, automation))
     if (first) problems.push(source.problem([...at, 'filter'], event !== 'issue_labeled' ? `would never get a pull request, because "${first.name}" looks for the same and comes first` : `would never get an issue, because "${first.name}" has the same labels and comes first`))
     if (stage !== undefined && workflow) {
       const mistake = whyNotFrom(workflow, stage, isUpdate)
@@ -121,6 +126,21 @@ export function readAutomations(files: FactoryFiles, repositories: Pick<Reposito
     automations.push(automation)
   }
   return automations
+}
+
+function scheduleMistakes(source: YamlSource, cron: string | undefined, timeZone: string | undefined, prompt: string): Problem[] {
+  const mistakes: Problem[] = []
+  if (cron === undefined) mistakes.push(source.problem(['triggers', 0], 'needs "schedule" with "cron", its times'))
+  else {
+    try {
+      new Schedule(cron, 'UTC')
+    } catch (err) {
+      mistakes.push(source.problem(['triggers', 0, 'schedule', 'cron'], (err as Error).message))
+    }
+  }
+  if (timeZone !== undefined && timeZone !== 'local' && !isTimeZone(timeZone)) mistakes.push(source.problem(['x-kiln', 'timeZone'], `"${timeZone}" isn't a time zone. Use a name such as "America/Denver", or "local" for that of this computer`))
+  if (prompt.trim() === '') mistakes.push(source.problem(['triggers'], 'needs a text below the settings that says what to do, because its agents are told nothing else'))
+  return mistakes
 }
 
 /** The factory as a task of this kind goes through it. Throws when it has no such automation. */

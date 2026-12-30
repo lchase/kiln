@@ -33,7 +33,20 @@
             "type": "string"
           },
           "schedule": {
-            "type": "object"
+            "type": "object",
+            "required": [
+              "cron"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "cron": {
+                "type": "string",
+                "pattern": "\\S"
+              }
+            }
           },
           "filter": {
             "type": "object",

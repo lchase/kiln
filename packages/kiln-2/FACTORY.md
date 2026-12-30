@@ -157,6 +157,7 @@ Kiln adds these keys under `x-kiln`, so the file still passes the spec's own sch
 | `newTasksPerDay` | An `automation.md` | How many tasks this kind of work may add in 24 hours. 10 without it                         |
 | `trustedBots` | An `automation.md`   | The bots whose issues it takes in too. [See below](#issues-that-tools-write)                     |
 | `sameRule`  | An `automation.md` | Puts up to this many issues of one Sonar rule in one task. [See below](#sonar-issues)              |
+| `timeZone`  | An `automation.md` | The time zone of a schedule's times. [See below](#work-at-set-times)                                |
 
 A rule compares one required field with a number, `true`, `false`, or text in quotes. On a stage it can read that
 stage's outputs, and on a group the outputs of the stages inside it. For an approval it reads `<approval>.answer`: `approve`,
@@ -502,21 +503,23 @@ This is a small chore. Change nothing that a user could notice.
 | Key | What it does | Without it |
 | --- | ------------ | ---------- |
 | `stage` | The stage where its tasks begin. It must be at the top of the blueprint, not inside a group | They begin where all others do |
-| `triggers` | What to look for. For now that is one `issue_labeled`, [`pull_request_review_requested`](#reviewing-somebody-elses-pull-request) or [`pull_request_opened`](#testing-dependency-updates) from `github` | Needed |
+| `triggers` | What to look for. For now that is one `issue_labeled`, [`pull_request_review_requested`](#reviewing-somebody-elses-pull-request) or [`pull_request_opened`](#testing-dependency-updates) from `github`, or [`cron_fired`](#work-at-set-times) from `schedule` | Needed |
 | `filter.labels` | An open issue with any of these is taken in. Only for issues | Needed for issues |
 | `filter.reviewer_teams` | Review requests to these teams count too. Only for review requests | Only those that name you |
 | `filter.authors` | The bots whose pull requests are taken in. Only for dependency updates | Needed for dependency updates |
 | `filter.repos` | Only looks in these repositories of the factory | It looks in all of them |
 | `x-kiln.trustedBots` | The bots whose issues are taken in too. [See below](#issues-that-tools-write). Only for issues | Every issue that a bot wrote is skipped |
 | `x-kiln.sameRule` | How many issues of one Sonar rule can share a task, from 2 to 50. [See below](#sonar-issues). Only for issues | Every issue is a task of its own |
+| `schedule.cron` | The times of a schedule. [See below](#work-at-set-times) | Needed for schedules |
+| `x-kiln.timeZone` | The time zone of those times, such as `America/Denver`, or `local` for that of your computer | UTC, as in the spec |
 | `enabled` | `false` takes in nothing new. Tasks that are there go on | `true` |
 
 The text below the settings goes to every agent that works on such a task. These are ordinary keys of the Open Factory Spec, except for
-`x-kiln`. For parts that Kiln can't use yet, such as schedules, it says so with the line and runs nothing.
+`x-kiln`. For parts that Kiln can't use yet, such as a second trigger, it says so with the line and runs nothing.
 
 - **An issue that fits two kinds** becomes one task. The first kind takes it, in the order of their names, and the label in
   `config.json` comes last. It stays with the first even when that has reached its limit, so it never goes a way that you
-  didn't mean. A task's *Run details* say which kind took it.
+  didn't mean. A task's *History* tab says which kind took it.
 - **Limits are separate.** One kind that has reached its limit doesn't hold up another.
 - **An issue with sub-issues** is a plan, and all its tasks begin at the stage of the kind that took the parent.
 - **A stage can need what an earlier one produces.** In the `ticket-to-pr` example, *proof* is checked against the
@@ -526,6 +529,44 @@ The text below the settings goes to every agent that works on such a task. These
   hasn't started fails, or needs you if it waits for another issue, when you remove its automation.
 
 [Status labels](README.md#taking-in-github-issues) in `config.json` work for all kinds. None of them can also be a label here.
+
+### Work at set times
+
+A schedule starts a task by itself, for example each Monday at 7:00. This is `automations/weekly-report/automation.md`:
+
+```markdown
+---
+stage: build
+triggers:
+  - provider: schedule
+    event: cron_fired
+    schedule: { cron: "0 7 * * 1" }
+    filter:
+      repos: [your-name/your-repo]
+x-kiln:
+  timeZone: local
+---
+Bring CHANGELOG.md up to date with what was merged in the last week.
+```
+
+The text below the settings is the task, so a schedule needs one. Each repository gets a task of its own.
+
+**The times** are five fields: minute, hour, day of the month, month and day of the week. `*` stands for all of them.
+
+| `cron` | When |
+| ------ | ---- |
+| `0 7 * * 1` | Each Monday at 7:00 |
+| `30 18 * * mon-fri` | At 18:30 from Monday to Friday |
+| `0 9 1 * *` | On the first of each month at 9:00 |
+| `0 */4 * * *` | Every four hours |
+| `@daily`, `@weekly`, `@monthly` | At midnight: each day, each Sunday, or on the first |
+
+- **The time zone** is UTC without `timeZone`, because the spec says so. Write `local` for the one that your computer has, or name one.
+- **When the clocks change,** 7:00 stays 7:00. A time that the clock skips that night comes an hour later, and one that it has twice comes once.
+- **After your computer was off or asleep,** each schedule that missed something runs once, however often it was missed. The same goes when the factory had mistakes at that time.
+- **One at a time.** When the last run is still going, waits for you, or has an open pull request, the next one is left out. The Automations page says so, and links to that task.
+- **A new schedule,** or one with other times, starts at its next time. Times that pass while it is paused or turned off are left out.
+- **`newTasksPerDay`** counts here too, with one task for each repository. Runs that you start with *Run now* don't count.
 
 ### Issues that tools write
 

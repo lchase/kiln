@@ -6,11 +6,14 @@ import { isFinal, kindKey, lastCommit, sinceAsked, type AddedFile, type Task } f
 import { judgedIn } from '../update.js'
 import { planOf } from '../run/plans.js'
 import { takeInPlans } from './plan-intake.js'
+import { Schedules } from './schedules.js'
 import { StatusUpdates } from './status-updates.js'
 import { isSameFinding } from './findings.js'
 import { findLoop, loopLabel, lookAtBlockers } from '../run/blockers.js'
 import { SourceDownError, type Blocker, type ReadyItem, type Source, type SourceItem } from './source.js'
 
+/** A time is due at a full minute, so this starts it soon after. */
+const SCHEDULES_EVERY_MS = 20_000
 const DAY_MS = 24 * 60 * 60 * 1000
 /** Looking at a skipped item takes a few questions, and sources limit how many Kiln may ask. */
 const LOOK_AGAIN_MS = 5 * 60_000
@@ -54,6 +57,8 @@ export interface IntakeOptions {
   sources: SourceSetup[]
   automated?: AutomatedSource[]
   checkEveryMs?: number
+  /** For tests of schedules. */
+  now?: () => Date
 }
 
 /** One kind of work from one source. */
@@ -82,10 +87,13 @@ interface Place {
 export class Intake {
   readonly #opts: IntakeOptions
   readonly #places: Place[]
+  readonly #schedules: Schedules
+  #scheduleTimer?: NodeJS.Timeout
   readonly #closed = new AbortController()
 
   constructor(opts: IntakeOptions) {
     this.#opts = opts
+    this.#schedules = new Schedules(opts)
     const names = [...opts.sources.map(({ source }) => source.name), ...(opts.automated ?? []).map(({ name }) => name)]
     this.#places = [...new Set(names)].map((name) => {
       const fixed = opts.sources.filter(({ source }) => source.name === name).map(watch)
@@ -104,10 +112,19 @@ export class Intake {
       place.updates?.start()
       void this.#keepChecking(place)
     }
+    this.#schedules.check()
+    // On its own, so a source that hangs holds up no schedule.
+    this.#scheduleTimer = setInterval(() => this.#schedules.check(), Math.min(this.#opts.checkEveryMs ?? SCHEDULES_EVERY_MS, SCHEDULES_EVERY_MS))
+  }
+
+  /** Starts a schedule now, whatever its times. Throws a `NotNowError` when it can't. */
+  runNow(automation: string): void {
+    this.#schedules.run(automation)
   }
 
   close(): void {
     this.#closed.abort()
+    clearInterval(this.#scheduleTimer)
     for (const { timer, updates } of this.#places) {
       clearTimeout(timer)
       updates?.close()
@@ -117,11 +134,13 @@ export class Intake {
   status(): SourceStatus[] {
     // What is sent back is the same for all kinds, so it is said once.
     const paused = this.#opts.store.pausedKinds()
-    return this.#places.flatMap(({ name, kinds, updates }) => kinds.map((kind, index) => ({ ...kind.status, pausedAt: paused.get(kindKey(name, kind.automation?.name)), ...this.#today(kind), ...(index === 0 ? { updates: updates?.status() } : {}) })))
+    const found = this.#places.flatMap(({ name, kinds, updates }): SourceStatus[] => kinds.map((kind, index) => ({ ...kind.status, pausedAt: paused.get(kindKey(name, kind.automation?.name)), ...this.#today(kind), ...(index === 0 ? { updates: updates?.status() } : {}) })))
+    return [...found, ...this.#schedules.status()]
   }
 
   /** Checks every source once. */
   async check(): Promise<void> {
+    this.#schedules.check()
     await Promise.all(this.#places.map((place) => this.#check(place)))
   }
 

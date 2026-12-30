@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SourceStatus, HistoryEntry, StageSummary, Task, TaskDetails, TaskSummary } from '../../src/task.js'
-import { limitLabel, costLabel, describeEntry, durationLabel, filesOf, isPicture, eventsOf, listLabel, mainLabel, openApproval, openQuestion, outputsOf, pathOf, roundsOf, pullRequestLabel, sizeLabel, sourceLabel, stepToShow, tabIn, totals, triesOf, visitLabel, waitLabel, whenLabel, whyClosed, openTicket, ranWith, historyLines, phaseLabel, reasonParts, groupTasks, workerOf, issueLabel, pauseLabel, taskLabel, windowLabel } from '../../ui/lib/task-view.js'
+import { limitLabel, costLabel, describeEntry, durationLabel, filesOf, isPicture, eventsOf, listLabel, mainLabel, openApproval, openQuestion, outputsOf, pathOf, roundsOf, pullRequestLabel, sizeLabel, sourceLabel, stepToShow, tabIn, TABS, firstTab, totals, triesOf, visitLabel, waitLabel, whenLabel, whyClosed, openTicket, ranWith, historyLines, phaseLabel, reasonParts, groupTasks, workerOf, issueLabel, pauseLabel, taskLabel, windowLabel } from '../../ui/lib/task-view.js'
 
 const NOW = new Date(2026, 11, 23, 14, 30)
 const at = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000).toISOString()
@@ -452,7 +452,18 @@ describe('the task page', () => {
   })
 
   it('reads the tab from the address', () => {
-    expect(['?tab=history', '?tab=nonsense', ''].map(tabIn)).toEqual(['history', undefined, undefined])
+    expect(['?tab=history', '?tab=nonsense', '?tab=constructor', ''].map(tabIn)).toEqual(['history', undefined, undefined, undefined])
+    expect(TABS).toEqual(['result', 'changes', 'stages', 'history'])
+  })
+
+  it('opens a link to a tab that is gone on the tab that shows it now', () => {
+    expect(['?tab=review', '?tab=review&part=findings', '?tab=review&part=changes', '?tab=pull-request', '?tab=ticket', '?tab=details'].map(tabIn)).toEqual(['result', 'result', 'changes', 'result', 'result', 'history'])
+  })
+
+  it('opens a finished task on its result, and a running one on what it does now', () => {
+    expect((['done', 'rejected', 'cancelled', 'in_review'] as const).map((state) => firstTab(state, false))).toEqual(['result', 'result', 'result', 'result'])
+    expect(firstTab('waiting', true)).toBe('result')
+    expect((['running', 'queued', 'blocked', 'waiting', 'failed', 'stuck'] as const).map((state) => firstTab(state, false))).toEqual(['stages', 'stages', 'stages', 'stages', 'stages', 'stages'])
   })
 })
 

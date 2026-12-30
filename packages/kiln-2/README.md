@@ -137,22 +137,21 @@ The bar beside a limit turns yellow once 75% of it is used, and red from 90%. Th
 - **A task's own page** has what needs you at the top, and these tabs below it. While Kiln runs [the
   repository's checks](FACTORY.md#what-each-repository-needs), a line above the tabs shows the command, such as "Check 2 of 3",
   with a clock. It says so when the command runs on the old code, to try the new tests there:
-  - *Review*: once files were changed, what you need to judge the work: the proof for each criterion, what reviews found,
-    the checks, [how risky it looks](FACTORY.md#the-risk-label), and every changed file. It opens first when
-    [finished work](FACTORY.md#reviewing-finished-work) waits for your approval.
-  - *Pull request*: once there is one, [what it still needs](#who-acts-next), the rounds, the comments and GitHub's checks. It
-    opens first from then on.
+  - *Result*: once files were changed, what you need to judge the work: the proof for each criterion, what reviews found,
+    the checks and [how risky it looks](FACTORY.md#the-risk-label). Once there is a pull request, its *On GitHub* part has
+    [what it still needs](#who-acts-next), the rounds, the comments and GitHub's checks. At the bottom, folded, is the ticket
+    that the agents work from. For a [review](#reviewing-a-pull-request) it is called *Description*, and has what the author
+    of the pull request wrote. A finished task opens here, and so does one whose
+    [finished work](FACTORY.md#reviewing-finished-work) waits for your approval or whose pull request is open.
+  - *Changes*: every changed file, with what reviews found on its lines.
   - *Stages*: each stage so far and the ones to come, and each time that
     [the foreman chose](FACTORY.md#when-the-foreman-decides) where the work goes. While one runs, you see [what its agent is
     doing](#watching-an-agent). Pick one to read what it produced, open its files and see how
     the repository's checks went, and whether [the new tests fail without the change](FACTORY.md#when-new-tests-show-nothing),
     as they should. An approval also names tests that the change
-    [removed or skipped](FACTORY.md#when-the-change-touches-the-tests).
-  - *Ticket*: the text that the agents work from. For a [review](#reviewing-a-pull-request) it is called
-    *Description*, and has what the author of the pull request wrote.
-  - *History*: everything that happened, with who did it and when.
-  - *Run details*: the models and tool versions that each stage really ran with, how many agents it started itself, the
-    branch, and the version of the factory.
+    [removed or skipped](FACTORY.md#when-the-change-touches-the-tests). A task that is at work, or asks you something, opens here.
+  - *History*: everything that happened, with who did it and when. Below it are the run's details: the models and tool
+    versions that each stage really ran with, how many agents it started itself, the branch, and the version of the factory.
 - **A plan's page** shows the tickets of a [folder](#adding-a-folder-of-tickets), what each waits for, and which files were left out.
 - **Automations** has each [kind of work that Kiln finds by itself](#taking-in-github-issues): when it last looked, how much of the daily
   limit is used, and what it skipped and why. You can pause one there.
@@ -358,7 +357,7 @@ at the pull request on GitHub, and puts what is new in the task's History:
 
 ### Who acts next
 
-The task's page, its *Pull request* tab and the list of tasks say who has to do something before the pull request can go on:
+The task's page, the *On GitHub* part of its *Result* tab and the list of tasks say who has to do something before the pull request can go on:
 
 | Next | When |
 | ---- | ---- |
@@ -447,7 +446,7 @@ out. It doesn't ask you first. The task's page shows which files conflicted.
 
 Kiln only adds commits. It never rebases or force-pushes, so nobody's copy of the branch breaks. It leaves a pull request alone
 whose base is another branch than the repository's main one, and one that [you took over](#when-checks-fail). A factory without a
-`round` doesn't do any of this. The *Pull request* tab then says that it is up to you.
+`round` doesn't do any of this. The *On GitHub* part of the *Result* tab then says that it is up to you.
 
 ### When a draft is ready
 
@@ -476,8 +475,8 @@ takes all of its comments together, along with the checks that failed:
 2. As in every round, the repository's checks run and another agent reviews the fixes and the answers. Then Kiln pushes.
 3. Kiln replies in each thread with the commit or the reason, and marks the thread as resolved.
 
-The replies are posted from your account, and each one says that it comes from Kiln. You can read them all on the *Pull request*
-tab, with the round that gave them.
+The replies are posted from your account, and each one says that it comes from Kiln. You can read them all under *On GitHub* on the
+*Result* tab, with the round that gave them.
 
 | What Kiln finds | What it does |
 | --------------- | ------------ |
@@ -714,6 +713,15 @@ Kiln can fix the small issues that Sonar finds, once they are GitHub issues. The
 - **Hiding a finding isn't a fix.** Kiln refuses a change to Sonar's settings, a disabled rule and a `NOSONAR` comment.
 - **Not every finding is worth a change.** An agent says why, and the task ends as "Not worth a change" only when you agree.
 
+## Work at set times
+
+A schedule starts a task by itself, for example each Monday at 7:00. You [write it in the factory](FACTORY.md#work-at-set-times), with its times, the stage
+where it begins and what to do.
+
+- **The Automations page** shows when each one runs next, in your time zone. *Run now* starts it at once, and changes nothing about its times.
+- **Kiln has to be running.** If your computer was off or asleep, a schedule runs once when Kiln is back, not once for every time it missed.
+- **It never runs twice at the same time.** When the last run isn't finished, the next one is left out, and the page says why.
+
 ## Adding a markdown file
 
 A ticket in a markdown file, such as those Matt Pocock's `to-tickets` skill writes, becomes a task from the New task page
@@ -776,7 +784,7 @@ and otherwise it is for the one you chose with `--repo`:
 - A ticket that you move to another repository while the plan runs is a new one, and the old one is taken out.
 - An agent can read the other repositories of its plan, for example to see what a new endpoint answers. It can only change its own: the others are
   read-only in its sandbox. They are as they were on their main branch when the task began, so they have everything that it waited for. The task's
-  **Run details** tab says which ones, and at which commit. A task whose plan has one repository sees no other. The check of tickets before the
+  **History** tab says which ones, and at which commit. A task whose plan has one repository sees no other. The check of tickets before the
   start doesn't see them either.
 - A merge isn't a release: if the web page needs the API to be deployed first, [say so in its ticket](#when-a-ticket-needs-a-release).
 
@@ -929,7 +937,7 @@ issue as completed, the task goes on by itself.
 ## What a pull request took
 
 When a pull request is merged or closed, Kiln saves how it ended, how many rounds it had, what the whole task cost, how long agents worked,
-and how long it took since it was opened and since the task was added. The task's *Pull request* tab shows it. A script finds it as `outcome`
+and how long it took since it was opened and since the task was added. The *On GitHub* part of the task's *Result* tab shows it. A script finds it as `outcome`
 in the last entries of the task's history, at `/api/tasks/1`. Kiln doesn't follow the pull request of a task that you ended, so there is nothing for those.
 
 ## Next to today's Kiln

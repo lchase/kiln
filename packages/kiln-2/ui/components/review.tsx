@@ -1,5 +1,9 @@
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
 import { useState, type ReactNode } from 'react'
 import { CheckIcon, CircleHelpIcon, TriangleAlertIcon, XIcon, type LucideIcon } from 'lucide-react'
+=======
+import type { ReactNode } from 'react'
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 import { nameLabel, type HistoryEntry, type TaskChanges, type TaskDetails } from '../../src/task.js'
 import { allStages, reviewOf, sourcesFor, type Criterion, type Finding, type Review } from '../../src/review.js'
 import { Changes } from '@/components/changes'
@@ -13,7 +17,6 @@ import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { fileUrl, useChanges, type Loaded } from '@/lib/api'
 import { isPicture, outputsOf, visitLabel, type Tone } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
@@ -45,7 +48,7 @@ export function ReviewGlance({ review, history, changes }: { review: Review; his
   )
 }
 
-interface ReviewTabProps {
+interface ReviewResultProps {
   details: TaskDetails
   /** The stage visit that asks for the approval, whose own output you approve too. */
   about?: string
@@ -54,12 +57,12 @@ interface ReviewTabProps {
   onPick?: (key: string) => void
 }
 
-/** Everything to judge the work by: what was asked and shown, how the ticket was read, the findings, the checks and the diff. */
-export function ReviewTab({ details, about, picked, onPick }: ReviewTabProps) {
+/** What to judge the work by, apart from the diff: what was asked and shown, how the ticket was read, the findings and the checks. */
+export function ReviewResult({ details, about, picked, onPick }: ReviewResultProps) {
   const { task, history } = details
   const review = reviewFor(details)
-  const changes = useChanges(task.id, task.position)
   const outputs = about === undefined ? [] : outputsOf(history, about)
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
   const open = review.findings.filter(({ isOpen }) => isOpen)
   const glance = glanceOf(review, history, changes.data)
   const toneOf = (...names: string[]) => glance.filter(({ name }) => names.includes(name)).map(({ tone }) => tone)
@@ -97,6 +100,32 @@ export function ReviewTab({ details, about, picked, onPick }: ReviewTabProps) {
       count: String(open.length),
       tones: toneOf('Findings'),
       content: (
+=======
+  return (
+    <>
+      {review.criteria.length > 0 && (
+        <Section title="Does it do what the ticket asked?" about={criteriaLabel(review)}>
+          <ul className="flex flex-col">
+            {review.criteria.map((criterion) => (
+              <CriterionRow key={criterion.id} taskId={task.id} criterion={criterion} visit={review.proofVisit} />
+            ))}
+          </ul>
+        </Section>
+      )}
+      {about !== undefined && outputs.length > 0 && (
+        <Section title="What you approve with it" about={`From ${visitLabel(about)}`}>
+          {outputs.map((output) => (
+            <StageOutput key={output.name} {...output} isAlone />
+          ))}
+        </Section>
+      )}
+      {review.reading && (
+        <Section title="How the ticket was read" about={`From ${visitLabel(review.reading.visit)}`}>
+          <OutputValue value={review.reading.value} />
+        </Section>
+      )}
+      {(review.findings.length > 0 || review.isReviewOld) && (
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
         <Section title="What the reviews found" about={findingsLabel(review)}>
           {review.isReviewOld && (
             <Alert variant="changes">
@@ -110,87 +139,30 @@ export function ReviewTab({ details, about, picked, onPick }: ReviewTabProps) {
             ))}
           </ul>
         </Section>
-      ),
-    })
-  }
-  parts.push(
-    {
-      name: 'checks',
-      title: 'Checks',
-      tones: toneOf('Checks', 'New tests', 'How it is tested'),
-      content: (
-        <Section title="How it was checked">
-          <ChecksForApproval history={history} />
-        </Section>
-      ),
-    },
-    {
-      name: 'changes',
-      title: 'Changes',
-      count: changes.data && String(changes.data.files.length),
-      tones: [],
-      content: (
-        <Section title="What changed" about="Open a file to see its lines">
-          {changes.error && (
-            <Alert variant="destructive">
-              <AlertTitle>The changes couldn't be loaded</AlertTitle>
-              <AlertDescription>{changes.error}</AlertDescription>
-            </Alert>
-          )}
-          {changes.data?.files.length === 0 && <p className="text-sm text-muted-foreground">Nothing is different from where the task started.</p>}
-          {changes.data && <Changes taskId={task.id} version={task.position} changes={changes.data} findings={open} />}
-        </Section>
-      ),
-    },
+      )}
+      <Section title="How it was checked">
+        <ChecksForApproval history={history} />
+      </Section>
+    </>
   )
-  return <Parts parts={parts} />
 }
 
-interface Part {
-  name: string
-  title: string
-  count?: string
-  /** How the things in it went. One that needs a look colors the tab. */
-  tones: Tone[]
-  content: ReactNode
-}
-
-/** One part of the review at a time, so that the page stays short. */
-function Parts({ parts }: { parts: Part[] }) {
-  const [chosen, setChosen] = useState(() => new URLSearchParams(location.search).get('part'))
-  const part = parts.find(({ name }) => name === chosen) ?? parts[0]!
-  // In the address, so that a reload or a shared link opens the same one.
-  const show = (name: string) => {
-    history.replaceState(null, '', `${location.pathname}?${new URLSearchParams({ tab: 'review', part: name })}`)
-    setChosen(name)
-  }
+/** Every changed file, with the open findings on its lines. */
+export function ReviewChanges({ details }: { details: TaskDetails }) {
+  const { task } = details
+  const changes = useChanges(task.id, task.position)
+  const open = reviewFor(details).findings.filter(({ isOpen }) => isOpen)
   return (
-    <Tabs value={part.name} onValueChange={show} className="gap-4">
-      <div className="overflow-x-auto">
-        <TabsList aria-label="Parts of the review">
-          {parts.map(({ name, title, count, tones }) => {
-            const tone = (['destructive', 'changes'] as const).find((candidate) => tones.includes(candidate))
-            return (
-              <TabsTrigger key={name} value={name}>
-                {title}
-                {count !== undefined && <Badge variant={tone} className="rounded-full tabular-nums">{count}</Badge>}
-                {count === undefined && tone && (
-                  <Badge variant={tone}>
-                    <TriangleAlertIcon aria-hidden className="size-4" />
-                    <span className="sr-only">needs a look</span>
-                  </Badge>
-                )}
-              </TabsTrigger>
-            )
-          })}
-        </TabsList>
-      </div>
-      {parts.map(({ name, content }) => (
-        <TabsContent key={name} value={name} className="flex min-w-0 flex-col gap-4">
-          {content}
-        </TabsContent>
-      ))}
-    </Tabs>
+    <Section title="What changed" about="Open a file to see its lines">
+      {changes.error && (
+        <Alert variant="destructive">
+          <AlertTitle>The changes couldn't be loaded</AlertTitle>
+          <AlertDescription>{changes.error}</AlertDescription>
+        </Alert>
+      )}
+      {changes.data?.files.length === 0 && <p className="text-sm text-muted-foreground">Nothing is different from where the task started.</p>}
+      {changes.data && <Changes taskId={task.id} version={task.position} changes={changes.data} findings={open} />}
+    </Section>
   )
 }
 

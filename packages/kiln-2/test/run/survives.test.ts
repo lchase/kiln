@@ -218,7 +218,11 @@ it('ends right wherever Kiln, or Kiln and its run, is killed', async () => {
     ...saved.map((at) => ({ at, withRun: true })),
   ]
   expect(await stopAtEach(STRAIGHT, points)).toEqual([])
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
 })
+=======
+}, 720_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
 it('ends right wherever it is killed from round two on', async () => {
   const { output } = await newKiln(LOOP).run()
@@ -232,7 +236,11 @@ it('ends right wherever it is killed from round two on', async () => {
   // With its run too only while round two is at work: a killed run always ends the task there.
   const working = [...range('before', roundTwo, roundTwo + 3), ...range('after', roundTwo, roundTwo + 3)]
   expect(await stopAtEach(LOOP, [...saved.map((at) => ({ at, withRun: false })), ...working.map((at) => ({ at, withRun: true }))])).toEqual([])
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
 })
+=======
+}, 720_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
 it('ends right wherever it is killed with two stages at the same time', async () => {
   const whole = newKiln(TOGETHER)
@@ -245,4 +253,8 @@ it('ends right wherever it is killed with two stages at the same time', async ()
 
   const points = [...range('before', 1, saves), ...range('after', 1, saves - 1), ...range('git', 1, gitCalls)]
   expect(await stopAtEach(TOGETHER, points.map((at) => ({ at, withRun: false })))).toEqual([])
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
 })
+=======
+}, 720_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf

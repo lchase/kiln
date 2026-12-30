@@ -1,10 +1,8 @@
 import path from 'node:path'
-import { render } from 'ink'
-import React from 'react'
 import { readJournal } from '../../engine/journal.js'
 import { defaultRunsDir, findLatestRunId, readRunWorkflow } from '../../engine/run.js'
 import { snapshotFromJournal, watchRun } from '../../engine/watch.js'
-import { WatchApp } from '../watch-ui.js'
+import { loadWatchApp } from '../watch-ui.js'
 
 export interface WatchCommandOptions {
   runsDir?: string
@@ -27,6 +25,7 @@ export async function watchCommand(runId: string | undefined, opts: WatchCommand
   }
 
   const initialEvents = await readJournal(runDir)
+  const [{ render }, { default: React }, WatchApp] = await Promise.all([import('ink'), import('react'), loadWatchApp()])
   const instance = render(React.createElement(WatchApp, { snapshot: snapshotFromJournal(workflow, initialEvents) }))
 
   await watchRun(runDir, workflow, (snapshot) => {

@@ -72,7 +72,11 @@ describe("a repository's setup", () => {
       expect(text).toContain('Kiln already ran these commands')
       expect(text).toContain('npm test')
     }
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
   })
+=======
+  }, 60_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
   it('that fails stops the stage before its agent, with the output, and can be tried again', async () => {
     const { k, id } = await run({ setup: ['echo first', 'echo "no such package" >&2; exit 7', 'touch never'] })
@@ -84,14 +88,22 @@ describe("a repository's setup", () => {
     k.runner.retry(id, { position: task.position, by: 'ann' })
     await k.runner.idle()
     expect(k.store.history(id).filter((entry) => entry.type === 'visit.failed')).toHaveLength(2)
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
   })
+=======
+  }, 60_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
   it('never runs outside the sandbox', async () => {
     const { k, id, visitFiles } = await run({ setup: ['touch here'] }, false)
     expect(k.store.get(id)?.state).toBe('waiting')
     expect(existsSync(path.join(k.worktree(id), 'here'))).toBe(false)
     expect(visitFiles().join()).not.toContain('"id":"setup"')
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
   })
+=======
+  }, 60_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
   it('keeps each command to itself', () => {
     const sh = (...commands: string[]) => {

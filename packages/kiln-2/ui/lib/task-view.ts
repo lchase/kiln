@@ -1,7 +1,7 @@
 // How tasks read on the page. No React in here, so tests can call it directly.
 import {
   FOREMAN, isDecision, NEXT_STAGE, NONE,
-  ANSWERED, checkLabel, openRound, isFinal, keyLabel, kindKey, nameLabel, needsYou, isPaused, ownFailures, pullRequestChecks, sinceAsked, TAKEN_OVER, type HistoryEntry, type MainNews, type PlanLimit, type PlanPause, type PlanWindow, type PullNews, type PullRequestCheck, type CurrentCheck, type SourceStatus, type StageFile, type StageSummary, type Task, type TestChanges, type TaskDetails, type TaskState, type TaskSummary,
+  ANSWERED, checkLabel, openRound, isFinal, keyLabel, kindKey, nameLabel, needsYou, SCHEDULE, isPaused, ownFailures, pullRequestChecks, sinceAsked, TAKEN_OVER, type HistoryEntry, type MainNews, type PlanLimit, type PlanPause, type PlanWindow, type PullNews, type PullRequestCheck, type CurrentCheck, type SourceStatus, type StageFile, type StageSummary, type Task, type TestChanges, type TaskDetails, type TaskState, type TaskSummary,
   type Usage, type VisitActivity,
   newTestsLabel,
 } from '../../src/task.js'
@@ -74,6 +74,7 @@ export function visitLabel(visit: string): string {
 export function sourceLabel({ source, dedupeKey, pull, others = [] }: Pick<Task, 'source' | 'dedupeKey' | 'pull' | 'others'>): string {
   if (pull) return `Pull request #${pull.number} by ${pull.author}`
   if (source === 'manual') return 'Added here'
+  if (source === SCHEDULE) return dedupeKey.includes(':now:') ? 'Started with “Run now”' : 'Started on schedule'
   if (source === 'markdown') return dedupeKey.replace(/^markdown:|#\w+$/g, '')
   const name = source === 'github' ? 'GitHub' : capitalize(source)
   return `${name} ${dedupeKey.replace(`${source}:`, '')}${others.length > 0 ? ` and ${others.length} more` : ''}`
@@ -185,6 +186,12 @@ export function resetLabel(iso: string, now: Date): string {
   if (at < inDays(2)) return soonLabel(iso, now)
   // A week from now has the same name as today.
   return at < inDays(7) ? `on ${at.toLocaleDateString([], { weekday: 'long' })} at ${clock(at)}` : `on ${at.toLocaleDateString([], { day: 'numeric', month: 'short' })} at ${clock(at)}`
+}
+
+/** A time that has passed, such as `at 07:00` today or `on 4 Jan at 07:00`. */
+export function dueLabel(iso: string, now: Date): string {
+  const at = new Date(iso)
+  return at.toDateString() === now.toDateString() ? `at ${clock(at)}` : `on ${at.toLocaleDateString([], { day: 'numeric', month: 'short' })} at ${clock(at)}`
 }
 
 const planLimitName = (limit: PlanLimit | undefined) => (limit ? `Claude's ${limit} limit` : "Claude's usage limit")
@@ -586,14 +593,28 @@ export function phaseLabel({ phase, lastAt }: VisitActivity, now: Date): string 
   return quiet < 60_000 ? 'The agent is at work.' : `The agent is at work, but nothing new has come from it for ${durationLabel(quiet)}. A long command can take a while.`
 }
 
-export const TABS = ['pull-request', 'review', 'stages', 'ticket', 'history', 'details'] as const
+export const TABS = ['result', 'changes', 'stages', 'history'] as const
 export type Tab = (typeof TABS)[number]
+
+/** Tabs that are gone, and the one that shows what they did now, so that an old link still opens it. */
+const MOVED_TABS = new Map<string, Tab>([
+  ['review', 'result'],
+  ['pull-request', 'result'],
+  ['ticket', 'result'],
+  ['details', 'history'],
+])
 
 /** The tab in a page's address, such as `?tab=history`. */
 export function tabIn(search: string): Tab | undefined {
-  const tab = new URLSearchParams(search).get('tab')
-  return TABS.find((name) => name === tab)
+  const params = new URLSearchParams(search)
+  const tab = params.get('tab') ?? ''
+  // The diff was one part of the Review tab.
+  if (tab === 'review' && params.get('part') === 'changes') return 'changes'
+  return TABS.find((name) => name === tab) ?? MOVED_TABS.get(tab)
 }
+
+/** A finished task opens on its result, like one whose work waits for your review. One at work opens on what it does now. */
+export const firstTab = (state: TaskState, isReview: boolean): Tab => (isReview || isFinal(state) || state === 'in_review' ? 'result' : 'stages')
 
 function stageStep(stage: StageSummary, visit: string, history: HistoryEntry[], task: Task, now: Date): PathStep {
   const step = { key: visit, name: stage.displayName ?? nameLabel(stage.name) }
@@ -707,7 +728,7 @@ export function workerOf(stages: StageSummary[], visit: string): string | undefi
 
 /** The item in its source, without the repository the page already shows: `#12` for `github:me/app#12`. */
 export function issueLabel(task: Pick<Task, 'source' | 'dedupeKey' | 'repo'>): string | undefined {
-  if (task.source === 'manual') return undefined
+  if (task.source === 'manual' || task.source === SCHEDULE) return undefined
   if (task.source === 'markdown') return sourceLabel(task)
   const key = task.dedupeKey.replace(`${task.source}:`, '')
   return key.startsWith(`${task.repo}#`) ? key.slice(task.repo.length) : key

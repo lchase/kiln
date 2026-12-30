@@ -148,7 +148,11 @@ describe('a round on the pull request', () => {
     await look()
     expect(found(id, 'pull_request.checked')).toHaveLength(2)
     expect(found(id, 'round.started', 'pull_request.pushed')).toHaveLength(1)
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
   })
+=======
+  }, 90_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
   it('waits until the last check has ended', async () => {
     const { id, commit } = await inReview()
@@ -174,7 +178,11 @@ describe('a round on the pull request', () => {
     await runner.idle()
     expect(promptOf(id, 'round#1/fix#1')).toMatch(/Bad style.*Leave them alone: test/s)
     expect(promptOf(id, 'round#1/fix#1')).not.toContain('expected 1 to be 2')
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
   })
+=======
+  }, 90_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
   it('looks further back on the main branch while its newest checks still run', async () => {
     const { id, commit, base } = await inReview()
@@ -198,7 +206,11 @@ describe('a round on the pull request', () => {
     expect(promptOf(id, 'round#1/fix#1')).toContain('The date is wrong.')
     expect(task(id).state).toBe('in_review')
     expect(onGitHub(branch)).not.toBe(commit)
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
   })
+=======
+  }, 90_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
   it('goes back to waiting when a check that you were told about passes after all', async () => {
     const { id, commit } = await inReview()
@@ -226,7 +238,11 @@ describe('a round on the pull request', () => {
     github.checks[other.commit] = [job(1, 'test'), job(2, 'lint', 'success')]
     await look()
     expect(task(other.id)).toMatchObject({ state: 'stuck', reason: expect.stringContaining('4 rounds, which is the limit') })
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
   })
+=======
+  }, 90_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
   it('stops at the limit that the factory gives, and goes on for as many rounds as you allow', async () => {
     // Another change each time, and another failure.
@@ -261,7 +277,11 @@ describe('a round on the pull request', () => {
     await look()
     expect(found(id, 'round.started')).toHaveLength(3)
     expect(task(id)).toMatchObject({ state: 'stuck', reason: expect.stringContaining('3 rounds, which is the limit') })
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
   })
+=======
+  }, 180_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
   it('comes to you when a pushed fix leaves the same failure', async () => {
     const { id, branch, commit } = await inReview()
@@ -275,7 +295,11 @@ describe('a round on the pull request', () => {
     expect(task(id)).toMatchObject({ state: 'stuck', reason: 'This check fails in the same way as before Kiln worked on it, so another round may not help: test' })
     expect(runner.helpFor(task(id))).toMatchObject({ canRetry: true, canAddRounds: false, startsRound: true })
     expect(found(id, 'round.finished')).toMatchObject([{ size: { files: 1, added: 1, removed: 0 } }])
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
   })
+=======
+  }, 90_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
   it('leaves the pull request alone while you have it, and goes on once you hand it back', async () => {
     const { id, commit, branch } = await inReview()
@@ -312,7 +336,11 @@ describe('a round on the pull request', () => {
     // Nothing of the round that was dropped.
     expect(github.git(REPO, 'ls-tree', '--name-only', branch).split('\n')).toEqual(expect.arrayContaining(['fixed.txt', 'maria.txt']))
     expect(github.git(REPO, 'ls-tree', '--name-only', branch)).not.toContain('half.txt')
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
   })
+=======
+  }, 90_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
   it('starts a round without what a dropped one committed', async () => {
     const { id, commit } = await inReview()
@@ -343,7 +371,11 @@ describe('a round on the pull request', () => {
     await runner.idle()
     expect(task(id)).toMatchObject({ state: 'stuck', reason: expect.stringContaining('The checks') })
     expect(onGitHub(branch)).toBe(commit)
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
   })
+=======
+  }, 90_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
   it('says when a round skips tests', async () => {
     beginAgain(['mkdir -p test && echo "it.skip(1)" > test/a.js'])
@@ -353,7 +385,11 @@ describe('a round on the pull request', () => {
     await look()
     await runner.idle()
     expect(found(id, 'round.finished')).toMatchObject([{ testChanges: { skipped: [{ file: 'test/a.js', line: 1 }] } }])
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
   })
+=======
+  }, 90_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
   it('stops a round when a person pushes, and goes on from their commit', async () => {
     const { id, commit, branch } = await inReview()
@@ -370,7 +406,11 @@ describe('a round on the pull request', () => {
     expect(found(id, 'round.finished', 'pull_request.pushed')).toMatchObject([{ result: 'stopped', commit }, { commit: theirs.commit, commits: 1, by: ['Maria'] }])
     expect(existsSync(path.join(k.worktree(id), 'maria.txt'))).toBe(true)
     expect(onGitHub(branch)).toBe(theirs.commit)
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
   })
+=======
+  }, 90_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
   it.each([['done', true], ['cancelled', false]] as const)('ends a round as %s when the pull request is over', async (state, merged) => {
     const { id, number, commit } = await inReview()
@@ -382,7 +422,11 @@ describe('a round on the pull request', () => {
     github.change(number, { state: 'closed', merged })
     await runner.follow()
     expect(task(id).state).toBe(state)
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
   })
+=======
+  }, 90_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
   it('never overwrites what a person pushed just before it', async () => {
     const script = path.join(mkdtempSync(path.join(tmpdir(), 'kiln2-push-')), 'push.sh')
@@ -398,7 +442,11 @@ describe('a round on the pull request', () => {
     expect(found(id, 'round.finished')).toMatchObject([{ result: 'stopped', commit }])
     await runner.follow()
     expect(found(id, 'pull_request.pushed')).toMatchObject([{ commit: person.commit, commits: 1 }])
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
   })
+=======
+  }, 90_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
   it('can push again after a stop, and only on top of the commit it knows', async () => {
     const { id, number, commit, branch } = await inReview()
@@ -428,7 +476,11 @@ describe('a round on the pull request', () => {
     github.git(REPO, 'update-ref', `refs/heads/${branch}`, pushed)
     await look()
     expect(found(id, 'pull_request.pushed')).toEqual([])
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
   })
+=======
+  }, 90_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
   describe('that is still a draft', () => {
     const asks = (id: number) => task(id).state === 'waiting' && task(id).reason === 'Is this pull request ready for review?'
@@ -455,7 +507,11 @@ describe('a round on the pull request', () => {
       await look()
       expect(task(id).state).toBe('in_review')
       expect(github.written.filter((what) => what.startsWith('ready'))).toHaveLength(1)
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
     })
+=======
+    }, 90_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
     it('takes the question back when a check starts again, and when you did it on GitHub', async () => {
       const { id, commit, number } = await inReview(true)
@@ -471,7 +527,11 @@ describe('a round on the pull request', () => {
       await look()
       expect(task(id).state).toBe('in_review')
       expect(found(id, 'pull_request.ready_answered')).toEqual([])
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
     })
+=======
+    }, 90_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
     it('asks again after a no only once there is another commit, and never for one you have not seen', async () => {
       const { id, commit, branch } = await inReview(true)
@@ -489,7 +549,11 @@ describe('a round on the pull request', () => {
       github.git(REPO, 'update-ref', `refs/heads/${branch}`, commit)
       await expect(runner.answerReady(id, { isReady: true, by: 'lawrence' })).rejects.toThrow(/new commit since/)
       expect(github.pulls[0]!.draft).toBe(true)
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
     })
+=======
+    }, 90_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
     it('starts a round from the question when a check fails after all', async () => {
       const { id, commit } = await inReview(true)
@@ -502,7 +566,11 @@ describe('a round on the pull request', () => {
       await runner.idle()
       expect(found(id, 'round.finished')).toMatchObject([{ result: 'pushed' }])
       expect(task(id).state).toBe('in_review')
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
     })
+=======
+    }, 90_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
   })
 
   describe('with comments of a bot', () => {
@@ -558,7 +626,11 @@ describe('a round on the pull request', () => {
       github.change(number, { lineComments: [...github.pulls[0]!.lineComments!, copilot(22, 'No test.')] })
       await look()
       expect(found(id, 'round.started')).toMatchObject([{ round: 1 }, { round: 2, commit: pushed, comments: [22] }])
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
     })
+=======
+    }, 180_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
     it('declines them all without a push, and does not come to you', async () => {
       beginAgain(['true'], undefined, undefined, [answer([11, true, 'Done.']), answer([11, false, 'It is right as it is.'])])
@@ -574,7 +646,11 @@ describe('a round on the pull request', () => {
       expect(repliesIn()).toMatchObject([{ in_reply_to_id: 11 }])
       expect(onGitHub(branch)).toBe(commit)
       expect(found(id, 'round.started')).toHaveLength(1)
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
     })
+=======
+    }, 90_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
     it('still comes to you when a check fails that it could not fix', async () => {
       beginAgain(['true'], undefined, undefined, [answer([11, false, 'It is right as it is.'])])
@@ -589,7 +665,11 @@ describe('a round on the pull request', () => {
       await look()
       expect(repliesIn()).toHaveLength(1)
       expect(task(id).state).toBe('stuck')
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
     })
+=======
+    }, 90_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
     it('says when GitHub refuses, and does not reply again once it can go on', async () => {
       beginAgain(['true'], undefined, undefined, [answer([11, false, 'It is right as it is.'])])
@@ -608,7 +688,11 @@ describe('a round on the pull request', () => {
       expect(repliesIn()).toHaveLength(1)
       expect(found(id, 'pull_request.replied')).toHaveLength(1)
       expect(github.pulls[0]!.resolved).toEqual([11])
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
     })
+=======
+    }, 90_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
     it('leaves them alone when you took over, resolved one, or wrote in its thread', async () => {
       beginAgain(undefined, undefined, undefined, [answer()])
@@ -621,7 +705,11 @@ describe('a round on the pull request', () => {
       expect(runner.handBack(id, 'lawrence')).toBe(true)
       await look()
       expect(found(id, 'round.started')).toMatchObject([{ comments: [15] }])
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
     })
+=======
+    }, 90_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
     it('comes to you at the limit, and goes on when you resolve the rest yourself', async () => {
       beginAgain(undefined, undefined, 1, [answer()])
@@ -635,7 +723,11 @@ describe('a round on the pull request', () => {
       github.change(number, { resolved: [11] })
       await look()
       expect(task(id).state).toBe('in_review')
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
     })
+=======
+    }, 90_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
   })
 
   describe('with comments of people', () => {
@@ -717,7 +809,11 @@ describe('a round on the pull request', () => {
       github.change(number, { resolved: [11] })
       await look()
       expect(turnOf(task(id), k.store.history(id))?.hasReturned).toBeUndefined()
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
     })
+=======
+    }, 180_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
     it('does the round again with your note, and only then asks again', async () => {
       beginWith(undefined, [answer([11, true, 'a'], [12, false, 'b'], [31, false, 'c']), answer([11, true, 'A better one.'], [12, false, 'b'], [31, false, 'c'])])
@@ -730,7 +826,11 @@ describe('a round on the pull request', () => {
       expect(task(id).state).toBe('waiting')
       expect(onGitHub(branch)).toBe(commit)
       expect(kilns()).toEqual([])
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
     })
+=======
+    }, 180_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
     it('sends only replies when nothing was changed, and posts nothing at all if you want that', async () => {
       beginWith(['true'], [answer([11, false, 'a'], [12, false, 'b'], [31, false, 'c'])])
@@ -743,7 +843,11 @@ describe('a round on the pull request', () => {
       expect(kilns()).toEqual([])
       expect(onGitHub(branch)).toBe(commit)
       expect(found(id, 'round.started')).toHaveLength(1)
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
     })
+=======
+    }, 180_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
     it('drops the round when someone pushes while it waits for you', async () => {
       beginWith(undefined, [answer([11, true, 'a'], [12, false, 'b'], [31, false, 'c'])])
@@ -754,7 +858,11 @@ describe('a round on the pull request', () => {
       expect(found(id, 'round.finished')).toMatchObject([{ result: 'stopped' }])
       expect(() => runner.answerRound(id, { asked, answer: 'approve', by: 'lawrence' })).toThrow(/doesn't ask this any more/)
       expect(kilns()).toEqual([])
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
     })
+=======
+    }, 180_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
     it('lets people finish writing, but fixes checks and answers bots at once without asking', async () => {
       beginWith(undefined, [answer([21, true, 'Done.'])], 60_000)
@@ -770,7 +878,11 @@ describe('a round on the pull request', () => {
       await runner.idle()
       expect(found(id, 'round.started')).toMatchObject([{ comments: [21] }])
       expect(found(id, 'round.finished')).toMatchObject([{ result: 'pushed' }])
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
     })
+=======
+    }, 180_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
     it('waits with new comments while GitHub does not say who may write', async () => {
       beginWith(undefined, [answer()])
@@ -786,7 +898,11 @@ describe('a round on the pull request', () => {
       await look()
       expect(runner.followInfo(task(id)).problem).toBeUndefined()
       expect(found(id, 'round.started')).toMatchObject([{ comments: [11], needsApproval: true }])
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
     })
+=======
+    }, 180_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
   })
 
   describe('when the main branch has moved', () => {
@@ -827,7 +943,11 @@ describe('a round on the pull request', () => {
       expect(task(id)).toMatchObject({ state: 'in_review', baseCommit: main })
       // It costs none of the rounds.
       expect(countRounds(k.store.history(id), 4)).toEqual({ count: 0, limit: 4 })
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
     })
+=======
+    }, 180_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
     it('gives a conflict to the builder, without waiting for checks', async () => {
       beginAgain([RESOLVES], ['true'])
@@ -855,7 +975,11 @@ describe('a round on the pull request', () => {
       github.change(number, { mergeable: true, mergeState: 'clean' })
       await look()
       expect(answered(id)).toHaveLength(2)
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
     })
+=======
+    }, 180_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
     it('stays with you at the limit until it is up to date', async () => {
       beginAgain([RESOLVES], ['true'], 1)
@@ -874,7 +998,11 @@ describe('a round on the pull request', () => {
       github.change(number, { mergeState: 'clean' })
       await look()
       expect(task(id).state).toBe('in_review')
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
     })
+=======
+    }, 180_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
     it('leaves it alone when the repository does not ask, or its base is another branch', async () => {
       const { id, number, commit, branch } = await inReview()
@@ -886,7 +1014,11 @@ describe('a round on the pull request', () => {
       await look()
       expect(answered(id)).toEqual([])
       expect(onGitHub(branch)).toBe(commit)
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
     })
+=======
+    }, 90_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
     it('tries only once when there is nothing to merge after all', async () => {
       const { id, number, commit } = await inReview()
@@ -905,7 +1037,11 @@ describe('a round on the pull request', () => {
       github.change(number, { mergeable: false, mergeState: 'dirty' })
       await runner.follow()
       expect(answered(id).at(-1)).toMatchObject({ round: 2, commit, update: 'conflicts' })
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
     })
+=======
+    }, 90_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
     it('comes to you at the limit, and merges again after a merge was dropped', async () => {
       beginAgain([RESOLVES], ['true'], 1)
@@ -930,7 +1066,11 @@ describe('a round on the pull request', () => {
       }
       expect(answered(id).at(-1)).toMatchObject({ result: 'pushed' })
       expect(found(id, 'main.merged')).toHaveLength(2)
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
     })
+=======
+    }, 180_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
   })
 
   it('tries again later when GitHub is down while it reads a log', async () => {
@@ -945,7 +1085,11 @@ describe('a round on the pull request', () => {
     await look()
     await runner.idle()
     expect(found(id, 'round.finished')).toMatchObject([{ result: 'pushed' }])
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
   })
+=======
+  }, 90_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 })
 
 it('reads a log without what comes after the error', () => {

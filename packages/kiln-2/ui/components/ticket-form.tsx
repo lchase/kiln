@@ -1,5 +1,5 @@
 import { useId, useState } from 'react'
-import type { HistoryEntry, Task } from '../../src/task.js'
+import { SCHEDULE, type HistoryEntry, type Task } from '../../src/task.js'
 import { CancelButton } from '@/components/cancel-button'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -44,7 +44,7 @@ export function TicketForm({ task, unready: { visit, missing }, canEnd, onAnswer
         ))}
       </ul>
       <p className="text-sm">
-        {task.source === 'manual' ? (
+        {task.source === 'manual' || task.source === SCHEDULE ? (
           'Write what is missing in the note, then send the ticket on.'
         ) : task.source === 'markdown' ? (
           `Change ${sourceLabel(task)}, then add it again as a new task, and Kiln checks it again. Or send it on as it is.`

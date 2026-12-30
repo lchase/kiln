@@ -124,7 +124,7 @@ describe('TaskStore', () => {
     store.record(id, { state: 'waiting', reason: 'Is this right?' })
     store.close()
     const db = new DatabaseSync(file)
-    db.exec('ALTER TABLE tasks DROP COLUMN automation; ALTER TABLE tasks DROP COLUMN pull; ALTER TABLE tasks DROP COLUMN reported_by; ALTER TABLE tasks DROP COLUMN others; ALTER TABLE tasks DROP COLUMN first_title; ALTER TABLE tasks DROP COLUMN outcome; DROP TABLE paused_kinds; ALTER TABLE tasks DROP COLUMN url; ALTER TABLE tasks DROP COLUMN progress_sent; ALTER TABLE tasks DROP COLUMN pull_request; DROP TABLE plan_limits; DROP TABLE ticket_plans; PRAGMA user_version = 2')
+    db.exec('ALTER TABLE tasks DROP COLUMN automation; ALTER TABLE tasks DROP COLUMN pull; ALTER TABLE tasks DROP COLUMN reported_by; DROP TABLE schedules; ALTER TABLE tasks DROP COLUMN others; ALTER TABLE tasks DROP COLUMN first_title; ALTER TABLE tasks DROP COLUMN outcome; DROP TABLE paused_kinds; ALTER TABLE tasks DROP COLUMN url; ALTER TABLE tasks DROP COLUMN progress_sent; ALTER TABLE tasks DROP COLUMN pull_request; DROP TABLE plan_limits; DROP TABLE ticket_plans; PRAGMA user_version = 2')
     db.close()
     store = open()
     expect(store.get(id)).toMatchObject({ state: 'queued' })
@@ -137,7 +137,7 @@ describe('TaskStore', () => {
     store.record(without, { state: 'done' })
     store.close()
     const db = new DatabaseSync(file)
-    db.exec('ALTER TABLE tasks DROP COLUMN automation; ALTER TABLE tasks DROP COLUMN pull; ALTER TABLE tasks DROP COLUMN reported_by; ALTER TABLE tasks DROP COLUMN others; ALTER TABLE tasks DROP COLUMN first_title; ALTER TABLE tasks DROP COLUMN outcome; DROP TABLE paused_kinds; DROP TABLE plan_limits; DROP TABLE ticket_plans; PRAGMA user_version = 7')
+    db.exec('ALTER TABLE tasks DROP COLUMN automation; ALTER TABLE tasks DROP COLUMN pull; ALTER TABLE tasks DROP COLUMN reported_by; DROP TABLE schedules; ALTER TABLE tasks DROP COLUMN others; ALTER TABLE tasks DROP COLUMN first_title; ALTER TABLE tasks DROP COLUMN outcome; DROP TABLE paused_kinds; DROP TABLE plan_limits; DROP TABLE ticket_plans; PRAGMA user_version = 7')
     db.close()
     store = open()
     expect([withOne, without].map((id) => store.get(id)?.state)).toEqual(['in_review', 'done'])
@@ -182,5 +182,9 @@ describe('TaskStore', () => {
       expect(changes.length).toBeGreaterThan(0)
       expect(changes.at(-1)).toMatchObject({ type: 'state', to: task?.state, position: task?.position })
     }
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
   })
+=======
+  }, 90_000)
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 })

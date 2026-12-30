@@ -12,6 +12,7 @@ import { readFolder } from './sources/read-folder.js'
 import { addIssueFile, blockersInFile, namesBlockers } from './sources/markdown.js'
 import { SourceDownError } from './sources/source.js'
 import type { Intake } from './sources/intake.js'
+import { NotNowError } from './sources/schedules.js'
 import { kindKey, MAX_ADDED_ROUNDS, type Answer, type TaskDetails, type TaskStore } from './store.js'
 
 const MAX_BODY_BYTES = 1024 * 1024
@@ -229,6 +230,7 @@ const PAUSE: JSONSchemaType<PauseBody> = {
   },
 }
 const isPause = new Ajv2020().compile(PAUSE)
+const isRunNow = new Ajv2020().compile<{ automation: string }>({ type: 'object', required: ['automation'], additionalProperties: false, properties: { automation: { type: 'string' } } })
 
 export interface ApiAnswer {
   status: number
@@ -263,6 +265,19 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
     if (!intake?.status().some((kind) => kind.name === source && kind.automation?.name === automation)) return error(404, 'There is no such kind of work any more')
     store.pauseKind(kindKey(source, automation), paused)
     runner?.wake()
+    return { status: 200, body: { sources: intake.status() } }
+  }
+  if (collection === 'automations' && idText === 'run' && action === undefined && req.method === 'POST') {
+    if (!isJson(req)) return error(415, 'Send JSON')
+    const body = await readJson(req)
+    if (!isRunNow(body)) return error(400, 'A run needs "automation", the name of a schedule')
+    if (!intake) return error(409, NOT_SET_UP)
+    try {
+      intake.runNow(body.automation)
+    } catch (err) {
+      if (err instanceof NotNowError) return error(409, err.message)
+      throw err
+    }
     return { status: 200, body: { sources: intake.status() } }
   }
   if (collection === 'setup' && idText === undefined && req.method === 'GET') return { status: 200, body: { problems: runner?.setupProblems ?? [] } }

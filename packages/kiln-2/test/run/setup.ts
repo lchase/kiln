@@ -70,7 +70,11 @@ export function setup(answers: Record<string, unknown[]> = {}, options: Partial<
   }
 }
 
+<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
 export async function until(check: () => boolean, ms = 120_000): Promise<void> {
+=======
+export async function until(check: () => boolean, ms = 30_000): Promise<void> {
+>>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
   const deadline = Date.now() + ms
   while (!check()) {
     if (Date.now() > deadline) throw new Error('waited too long')
