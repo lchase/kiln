@@ -14,7 +14,9 @@
           "criterion": { "description": "The id of the criterion.", "type": "string" },
           "status": { "enum": ["proven", "failed", "not_evidenced"] },
           "shows": { "description": "What can be seen in the files, or why there is nothing to see.", "type": "string", "minLength": 1 },
-          "files": { "type": "array", "items": { "type": "string" } }
+          "files": { "type": "array", "items": { "type": "string" } },
+          "how": { "description": "How it was shown, in a word or two, such as test, browser or command.", "type": "string", "minLength": 1 },
+          "caveat": { "description": "Only for a proven criterion: what a person should still check before merging. Leave it out when there is nothing.", "type": "string", "minLength": 1 }
         }
       }
     }

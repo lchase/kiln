@@ -12,7 +12,9 @@
         "properties": {
           "criterion": { "type": "string" },
           "shows": { "description": "Why this shows that the criterion is met.", "type": "string", "minLength": 1 },
-          "files": { "type": "array", "items": { "type": "string" } }
+          "files": { "type": "array", "items": { "type": "string" } },
+          "how": { "description": "How it was shown, in a word or two, such as test, browser or command.", "type": "string", "minLength": 1 },
+          "caveat": { "description": "Only for a proven criterion: what a person should still check before merging. Leave it out when there is nothing.", "type": "string", "minLength": 1 }
         }
       }
     }

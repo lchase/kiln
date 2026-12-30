@@ -5,7 +5,7 @@ import type { HistoryEntry, StageSummary, TaskDetails } from './task.js'
 export interface ReviewSources {
   /** The acceptance criteria, each with `id` and `text`. */
   criteria?: string
-  /** What shows that they are met, each with `criterion` and `shows`, and maybe `status` and `files`. */
+  /** What shows that they are met, each with `criterion` and `shows`, and maybe `status`, `files`, `how` and `caveat`. */
   proof?: string
   /** Why there is no proof, when a rule left it out. */
   noProof?: string
@@ -22,6 +22,10 @@ export interface Criterion {
   /** What the files show, or why there is no proof. */
   shows: string
   files: string[]
+  /** How it was shown, such as `test` or `browser`, when the proof says. */
+  how?: string
+  /** What to keep in mind although it is shown, when the proof says. */
+  caveat?: string
 }
 
 export interface Finding {
@@ -90,8 +94,9 @@ export function reviewOf(history: HistoryEntry[], sources: ReviewSources): Revie
     const proof = entries.find(({ criterion }) => criterion === item.id)
     if (!proof) return { id, text, status: 'unproven', shows: shown ? 'The proof leaves it out.' : 'No stage has shown it.', files: [] }
     const files = Array.isArray(proof.files) ? proof.files.map(String) : []
-    if (isProofOld) return { id, text, status: 'unproven', shows: `The code changed after this was shown: ${String(proof.shows)}`, files }
-    return { id, text, status: proof.status === undefined || proof.status === 'proven' ? 'proven' : proof.status === 'failed' ? 'failed' : 'unproven', shows: String(proof.shows), files }
+    const more = Object.fromEntries((['how', 'caveat'] as const).flatMap((name) => (typeof proof[name] === 'string' && proof[name] !== '' ? [[name, proof[name]]] : []))) as Pick<Criterion, 'how' | 'caveat'>
+    if (isProofOld) return { id, text, status: 'unproven', shows: `The code changed after this was shown: ${String(proof.shows)}`, files, ...more }
+    return { id, text, status: proof.status === undefined || proof.status === 'proven' ? 'proven' : proof.status === 'failed' ? 'failed' : 'unproven', shows: String(proof.shows), files, ...more }
   })
 
   const findings = (sources.findings ?? []).flatMap((field) => findingsAt(from(field), field))
