@@ -66,8 +66,9 @@ function NavItem({ href, icon: Icon, label, isActive, count = 0, tone, counted }
         </Link>
       </SidebarMenuButton>
       {count > 0 && (
-        <SidebarMenuBadge>
-          <Badge variant={tone} className="rounded-full">
+        // Folded, the count moves onto the corner of the icon.
+        <SidebarMenuBadge className="group-data-[collapsible=icon]:-top-1.5! group-data-[collapsible=icon]:-right-2 group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:p-0">
+          <Badge variant={tone} className="rounded-full group-data-[collapsible=icon]:h-4 group-data-[collapsible=icon]:min-w-4 group-data-[collapsible=icon]:bg-sidebar group-data-[collapsible=icon]:px-1 group-data-[collapsible=icon]:leading-none">
             {count} <span className="sr-only">{counted}</span>
           </Badge>
         </SidebarMenuBadge>
