@@ -3,7 +3,7 @@ import path from 'node:path'
 import { createRunId } from '@lchase/yak'
 import {
   expect, isOver, MAX_TIMES, orderOf, runsIn, whyLimited,
-  type Comparison, type ComparisonLimits, type ComparisonNow, type ComparisonPreview, type ComparisonRun, type Judgment, type Setup, type Took,
+  type Comparison, type ComparisonLimits, type ComparisonNow, type ComparisonPreview, type ComparisonRun, type Judgment, type Setup, type TakeOver, type Took,
 } from '../comparisons.js'
 import type { PastTask } from '../past-tasks.js'
 import { hasEnded, type Task, type TaskStore, type Usage } from '../store.js'
@@ -103,6 +103,40 @@ export class Comparisons {
     const isChanged = this.#change(id, ({ stopped, ...comparison }) => ({ ...comparison, ...(limits ? { limits } : {}), ...(stopped?.reason !== undefined ? { isTrusted: true as const } : {}) }))
     if (isChanged) this.#opts.own.wake()
     return isChanged
+  }
+
+  /** Has every task run this many times instead, also when all was done. False when there is no such comparison. */
+  runMore(id: number, times: number): boolean {
+    const { store, own, ownStore } = this.#opts
+    const comparison = store.comparisons().find((one) => one.id === id)
+    if (!comparison) return false
+    if (!Number.isInteger(times) || times <= comparison.times || times > MAX_TIMES) throw new SetRefusedError(`Each task ran ${comparison.times} times on each factory, so it can only be more, up to ${MAX_TIMES}`)
+    // Until it is over, a comparison keeps the code of its tasks. After that, only a set does.
+    const gone = comparison.endedAt === undefined ? [] : comparison.tasks.filter((task) => ownStore.setsWith(task.id).length === 0)
+    if (gone.length > 0) throw new SetRefusedError(`Add these tasks to a set again first, because Kiln no longer keeps their code: ${gone.map(({ title }) => title).join('; ')}`)
+    const { endedAt: _, stopped: __, ...rest } = comparison
+    store.changeComparison({ ...rest, times })
+    own.wake()
+    return true
+  }
+
+  /** What would change in your factory folder. Undefined when there is no such comparison. */
+  async lookAtTakeOver(id: number, index: 0 | 1): Promise<TakeOver | undefined> {
+    const { store, reruns } = this.#opts
+    const setup = store.comparisons().find((one) => one.id === id)?.setups[index]
+    if (!setup) return undefined
+    const { factory, folder } = await reruns.pick({})
+    const between = await reruns.runner.versionChange(factory.version, setup.version)
+    if (!between) throw new SetRefusedError(`Kiln has no copy of version ${setup.version} any more`)
+    return { setup, yours: { version: factory.version, folder }, ...between }
+  }
+
+  /** Puts it in your factory folder. */
+  async takeOver(id: number, index: 0 | 1, seen: string): Promise<boolean> {
+    const setup = this.#opts.store.comparisons().find((one) => one.id === id)?.setups[index]
+    if (!setup) return false
+    await this.#opts.reruns.takeOver(setup.version, seen)
+    return true
   }
 
   /** Judges what has ended, and starts what is missing, as far as there are places and nothing speaks against it. */

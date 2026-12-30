@@ -258,6 +258,8 @@ const isComparison = new Ajv2020().compile<NewComparison>({
   properties: { set: { type: 'integer' }, setups: FACTORIES, times: { type: 'integer', minimum: 1, maximum: MAX_TIMES }, limits: LIMITS },
 })
 const isGoOn = new Ajv2020().compile<{ limits?: ComparisonLimits }>({ type: 'object', additionalProperties: false, properties: { limits: LIMITS } })
+const isRunMore = new Ajv2020().compile<{ times: number }>({ type: 'object', required: ['times'], additionalProperties: false, properties: { times: { type: 'integer' } } })
+const isTakeOver = new Ajv2020().compile<{ setup: 0 | 1; seen: string }>({ type: 'object', required: ['setup', 'seen'], additionalProperties: false, properties: { setup: { enum: [0, 1] }, seen: { type: 'string' } } })
 const isRunNow = new Ajv2020().compile<{ automation: string }>({ type: 'object', required: ['automation'], additionalProperties: false, properties: { automation: { type: 'string' } } })
 
 export interface ApiAnswer {
@@ -610,6 +612,17 @@ async function handleComparisons(req: IncomingMessage, idText: string | undefine
     const found = await runner.versionDiff(query.get('from') ?? '', query.get('to') ?? '', file)
     return found ? { status: 200, body: found } : error(404, `${file} is the same in both`)
   }
+  const id = /^\d{1,15}$/.test(idText ?? '') ? Number(idText) : NaN
+  const missing = error(404, `There is no comparison ${idText}`)
+  if (action === 'take-over' && req.method === 'GET') {
+    try {
+      const found = await comparisons.lookAtTakeOver(id, query.get('setup') === '1' ? 1 : 0)
+      return found ? { status: 200, body: found } : missing
+    } catch (err) {
+      if (err instanceof SetRefusedError) return error(409, err.message)
+      throw err
+    }
+  }
   if (req.method !== 'POST') return error(405, 'Method not allowed')
   if (!isJson(req)) return error(415, 'Send JSON')
   const body = await readJson(req)
@@ -623,11 +636,18 @@ async function handleComparisons(req: IncomingMessage, idText: string | undefine
       if (!isPreview(body)) return error(400, 'Say in "set" which tasks, and in "setups" on which two factories')
       return { status: 200, body: await comparisons.preview(body.set, body.setups) }
     }
-    const id = /^\d{1,15}$/.test(idText) ? Number(idText) : NaN
-    if (action === 'stop') return comparisons.stop(id) ? answer() : error(404, `There is no comparison ${idText}`)
+    if (action === 'stop') return comparisons.stop(id) ? answer() : missing
     if (action === 'go-on') {
       if (!isGoOn(body)) return error(400, 'Say at most "limits", with "weekly" (above 0, up to 1) and maybe "usdPerDay"')
-      return comparisons.goOn(id, body.limits) ? answer() : error(404, `There is no comparison ${idText}`)
+      return comparisons.goOn(id, body.limits) ? answer() : missing
+    }
+    if (action === 'run-more') {
+      if (!isRunMore(body)) return error(400, 'Say in "times" how often each task is to run on each factory')
+      return comparisons.runMore(id, body.times) ? answer() : missing
+    }
+    if (action === 'take-over') {
+      if (!isTakeOver(body)) return error(400, 'Say in "setup" which of the two (0 or 1), and in "seen" the version of your factory that you compared it with')
+      return (await comparisons.takeOver(id, body.setup, body.seen)) ? answer() : missing
     }
   } catch (err) {
     if (err instanceof SetRefusedError) return error(409, err.message)

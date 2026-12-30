@@ -1,5 +1,7 @@
 // How comparisons read on the page. No React in here, so tests can call it directly.
+import type { Measured, TaskScore, Verdict } from '../../src/compare.js'
 import { isOver, isSuccess, runsIn, type ComparisonNow, type ComparisonRun, type Expected } from '../../src/comparisons.js'
+import type { Bar, Series } from '@/components/chart'
 import { costLabel, factoryLabel, stateLabel, waitLabel, type Tone } from '@/lib/task-view'
 
 export const STATUS: Record<ComparisonNow['status'], { label: string; tone: Tone }> = {
@@ -30,4 +32,60 @@ export function expectedLabel({ usd, ms, unknown }: Expected): string {
   const time = ms > 0 ? `, with ${waitLabel(ms)} of work` : ''
   const gaps = unknown === 0 ? '' : unknown === 1 ? '. The cost of 1 task is not known, so it counts as the average of the others' : `. The cost of ${unknown} tasks is not known, so they count as the average of the others`
   return `about ${costLabel({ usd, tokens: 0 })}${time}${gaps}`
+}
+
+export const SETUP_NAMES = ['First factory', 'Second factory'] as const
+
+export interface Measure {
+  id: 'success' | 'usd' | 'ms'
+  name: string
+  about: string
+  names?: Record<Series, string>
+  /** What the better one did, such as `had more good runs`. */
+  did: string
+  same: string
+  format: (value: number) => string
+}
+
+export const MEASURES: Measure[] = [
+  { id: 'success', name: 'Good runs', about: 'How many of the judged runs could have been merged as they are.', names: { usual: 'Good', notable: 'Failed or not good enough' }, did: 'had more good runs', same: 'Both had as many good runs', format: (value) => `${Math.round(value * 100)}%` },
+  { id: 'usd', name: 'Cost of a run', about: 'Half of the runs cost more than this. Failed ones count, and judging them doesn\'t.', did: 'cost less', same: 'Both cost as much', format: (usd) => costLabel({ usd, tokens: 0 }) },
+  { id: 'ms', name: 'Time of a run', about: 'Half of the runs took longer than this.', did: 'was faster', same: 'Both took as long', format: waitLabel },
+]
+
+export function barsOf({ id, format }: Measure, { values, counts }: Measured): Bar[] {
+  return SETUP_NAMES.map((name, index) => {
+    const [value, count] = [values[index]!, counts[index]!]
+    const good = Math.round(value * count)
+    return { key: name, name, value: id === 'success' ? `${format(value)} (${good} of ${count})` : `${format(value)} (${count === 1 ? '1 run' : `${count} runs`})`, usual: value, notable: id === 'success' ? 1 - value : 0 }
+  })
+}
+
+/** What a difference is worth, in one or two sentences. */
+export function measuredLabel({ did, same }: Measure, { better, isClear, timesNeeded }: Measured, times: number): string {
+  if (better === undefined) return `${same}.`
+  const what = `The ${better === 0 ? 'first' : 'second'} ${did}`
+  if (isClear) return `${what}. That is hardly chance.`
+  const more = timesNeeded === undefined ? 'Even with many more runs it would be hard to tell, so the difference is small or changes from run to run.' : `If it stays like this, ${timesNeeded - times} more ${timesNeeded - times === 1 ? 'run' : 'runs'} of each task on each factory would show it.`
+  return `${what}, but that may be chance. ${more}`
+}
+
+/** What to make of it all. */
+export function verdictLabel({ better, success, usd, tasks }: Verdict, isDone: boolean): string {
+  if (!success) return 'Nothing can be said before both factories have a judged run.'
+  const [name, other] = better === 0 ? ['first', 'second'] : ['second', 'first']
+  const start = isDone ? '' : 'So far: '
+  if (better !== undefined && success.isClear) return `${start}The ${name} factory did better.${usd?.isClear && usd.better !== better ? ' It costs more.' : ''}`
+  if (better !== undefined) return `${start}The ${name} factory costs less, and its results don't look worse than those of the ${other}.`
+  const same = tasks.length > 0 && tasks.every(({ always }) => always) ? ' Every task ended the same way on both, so harder or other tasks would tell more.' : ''
+  if (usd?.isClear) return `${start}The ${usd.better === 0 ? 'first' : 'second'} factory costs less, but it can't be said whether its results are as good.${same}`
+  return `${start}It can't be said which factory is better.${same}`
+}
+
+/** Such as `2 of 3 good`. */
+export const scoreLabel = ({ good, judged }: Pick<TaskScore, 'good' | 'judged'>, setup: 0 | 1): string => (judged[setup] === 0 ? 'No judged run yet' : `${good[setup]} of ${judged[setup]} good`)
+
+export const ALWAYS: Record<NonNullable<TaskScore['always']>, string> = {
+  good: 'Always good on both, so it says nothing about which one is better',
+  bad: 'Never good on either, so it says nothing about which one is better',
 }

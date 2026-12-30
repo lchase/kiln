@@ -199,8 +199,50 @@ describe('comparing two factories', () => {
       expect((await ask('/1/go-on', { limits: { weekly: 0.8, usdPerDay: 5 } })).body.comparisons).toMatchObject([{ id: 1, status: 'running', limits: { weekly: 0.8, usdPerDay: 5 } }])
       expect((await ask('/2/stop', {})).status).toBe(404)
       await reaches('done')
+      expect((await ask('/1/run-more', { times: 99 })).status).toBe(409)
+      const { body: found } = await ask('/1/take-over?setup=1')
+      expect(found.files).toMatchObject([{ name: 'factory.yaml' }])
+      expect((await ask(`/diff?from=${found.yours.version}&to=${found.setup.version}&file=factory.yaml`)).body.text).toContain('+# Another one')
+      expect((await ask('/1/take-over', { setup: 2, seen: 'x' })).status).toBe(400)
+      expect((await ask('/1/take-over', { setup: 1, seen: 'x' })).status).toBe(409)
+      expect((await ask('/1/take-over', { setup: 1, seen: found.yours.version })).status).toBe(200)
     } finally {
       await server.close()
     }
+  })
+
+  it('can run more after it was done, as long as the code is still there', async () => {
+    const set = await past(['One'])
+    await compare(set)
+    await reaches('done')
+    expect(() => reruns.comparisons.runMore(1, 1)).toThrow('it can only be more')
+    reruns.comparisons.runMore(1, 2)
+    expect((await reaches('done')).runs.map(({ setup, time }) => [setup, time])).toEqual([[0, 1], [1, 1], [0, 2], [1, 2]])
+    await k.runner.past.remove(set)
+    expect(() => reruns.comparisons.runMore(1, 3)).toThrow('Add these tasks to a set again first')
+  })
+
+  it('takes a factory over into your folder, only as you saw it', async () => {
+    writeFileSync(path.join(k.factoryDir, 'notes.txt'), 'Mine')
+    writeFileSync(path.join(other, 'workers', 'builder', 'worker.md'), readFileSync(path.join(other, 'workers', 'builder', 'worker.md'), 'utf8') + '\nBe quick.\n')
+    await compare(await past(['One']))
+    reruns.comparisons.stop(1)
+    const seen = (await reruns.comparisons.lookAtTakeOver(1, 1))!
+    expect(seen.files.map(({ name }) => name).sort()).toEqual(['factory.yaml', 'workers/builder/worker.md'])
+    const mine = readFileSync(path.join(k.factoryDir, 'factory.yaml'), 'utf8')
+
+    // You changed something in the meantime.
+    writeFileSync(path.join(k.factoryDir, 'factory.yaml'), `${mine}\n# Mine\n`)
+    await expect(reruns.comparisons.takeOver(1, 1, seen.yours.version)).rejects.toThrow('has changed since you looked')
+    expect(readFileSync(path.join(k.factoryDir, 'factory.yaml'), 'utf8')).toContain('# Mine')
+
+    const again = (await reruns.comparisons.lookAtTakeOver(1, 1))!
+    expect(await reruns.comparisons.takeOver(1, 1, again.yours.version)).toBe(true)
+    expect(readFileSync(path.join(k.factoryDir, 'workers', 'builder', 'worker.md'), 'utf8')).toContain('Be quick.')
+    expect(readFileSync(path.join(k.factoryDir, 'factory.yaml'), 'utf8')).toContain('# Another one')
+    expect(readFileSync(path.join(k.factoryDir, 'notes.txt'), 'utf8')).toBe('Mine')
+    expect((await reruns.comparisons.lookAtTakeOver(1, 1))!.files).toEqual([])
+    expect(await reruns.comparisons.takeOver(9, 1, 'x')).toBe(false)
+    await until(() => reruns.runner.atWork + reruns.comparisons.atWork === 0)
   })
 })
