@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import type { FactoryVersion, VersionChange } from '../../src/factory-versions.js'
 import type { AddedPlan, FolderFile, TicketPlanDetails, TicketPlanSummary } from '../../src/plan.js'
 import type { FinishedTask } from '../../src/results.js'
 import type { AddedFile, Answer, FactorySummary, FileDiff, FollowInfo, MainNews, PlanLimits, PullNews, SetupProblem, SourceStatus, Task, TaskChanges, TaskDetails, TaskSummary, VisitActivity } from '../../src/task.js'
@@ -122,7 +123,9 @@ function useLoaded<T>(target: string, version: number): Loaded<T> {
 const changesOf = (id: number, query: Record<string, string>, round?: number) => `tasks/${id}/changes?${new URLSearchParams({ ...query, ...(round !== undefined && { round: String(round) }) })}`
 /** With `round`, only what that round on the pull request changed. */
 export const useChanges = (id: number, version: number, round?: number) => useLoaded<TaskChanges>(changesOf(id, {}, round), version)
-export const useDiff = (id: number, file: string, version: number, round?: number) => useLoaded<FileDiff>(changesOf(id, { file }, round), version)
+/** Where the changed lines of one file of a task are, for `useDiff`. */
+export const diffOfTask = (id: number, file: string, round?: number) => changesOf(id, { file }, round)
+export const useDiff = (target: string, version: number) => useLoaded<FileDiff>(target, version)
 
 /** What new tasks run on, in full. */
 export const useWorkflow = () => useLoaded<WorkflowDetails>('workflow', 0)
@@ -179,6 +182,13 @@ export const useSetup = () => usePolled<{ problems: SetupProblem[] }>('setup')
 
 /** Every task that has ended or failed, with what it took. `version` changes with the tasks. */
 export const useFinished = (version: number) => useLoaded<{ tasks: FinishedTask[] }>('results', version)
+
+/** Every version of the factory, oldest first. */
+export const useVersions = (version: number) => useLoaded<{ versions: FactoryVersion[] }>('versions', version)
+export const nameVersion = (version: string, name: string) => post<{ versions: FactoryVersion[] }>('versions/name', { version, name })
+/** Where the changed lines of one file between two versions of the factory are, for `useDiff`. */
+export const diffOfVersions = (from: string, to: string, file: string) => `versions/change?${new URLSearchParams({ from, to, file })}`
+export const useVersionChange = (from: string, to: string) => useLoaded<VersionChange>(`versions/change?${new URLSearchParams({ from, to })}`, 0)
 
 /** `position` is the task's latest history entry. A new one loads it again. */
 export const useTask = (id: number, position: number) => useLoaded<TaskDetails>(`tasks/${id}`, position)

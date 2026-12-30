@@ -8,7 +8,7 @@ type Git = (args: string[]) => Promise<string>
 const MAX_DIFF = 400_000
 
 // No file in the repository may hide its changes or start a program.
-const DIFF = [...SAFE_GIT.args, 'diff', '--text', '--no-ext-diff', '--no-textconv', '--no-color', '--unified=3', '--ignore-submodules=all']
+export const DIFF = [...SAFE_GIT.args, 'diff', '--text', '--no-ext-diff', '--no-textconv', '--no-color', '--unified=3', '--ignore-submodules=all']
 const STATUS: Record<string, ChangedFile['status']> = { A: 'added', D: 'deleted', R: 'renamed' }
 
 /** Every file that differs between two commits, the code first and then its tests. */
@@ -59,7 +59,11 @@ export async function linesShown(git: Git, base: string, commit: string): Promis
 
 /** The changed lines of one of those files, with a few around them. */
 export async function diffOf(git: Git, base: string, commit: string, file: ChangedFile): Promise<FileDiff> {
-  const lines = file.isBinary ? '' : ((await linesIn(git, base, commit, file)) ?? '')
+  return shorten(file.isBinary ? '' : ((await linesIn(git, base, commit, file)) ?? ''))
+}
+
+/** Only as much as a page can show. */
+export function shorten(lines: string): FileDiff {
   if (lines.length <= MAX_DIFF) return { text: lines }
   return { text: lines.slice(0, lines.lastIndexOf('\n', MAX_DIFF)), isCut: true }
 }
@@ -67,7 +71,11 @@ export async function diffOf(git: Git, base: string, commit: string, file: Chang
 /** Undefined when it isn't text. */
 async function linesIn(git: Git, base: string, commit: string, { name, before }: ChangedFile): Promise<string | undefined> {
   const what = before === undefined ? [base, commit, '--', `:(top,literal)${name}`] : [`${base}:${before}`, `${commit}:${name}`]
-  const text = await git([...DIFF, ...what])
+  return onlyLines(await git([...DIFF, ...what]))
+}
+
+/** What git says about one file, without the names. Undefined when it isn't text. */
+export function onlyLines(text: string): string | undefined {
   if (text.includes('\0')) return undefined
   // What is before the first `@@` only repeats the names.
   const start = text.search(/^@@ /m)

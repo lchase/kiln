@@ -39,6 +39,32 @@ describe('/api/tasks', () => {
     expect(await call('/1/cancel', {})).toMatchObject({ status: 409, body: { error: 'Task 1 is already cancelled' } })
   })
 
+  it('lists the versions of the factory, what changed between two, and gives them names', async () => {
+    const versions = async (target = '', body?: unknown) => {
+      const init = body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }
+      const res = await fetch(`${server.url}/api/versions${target}`, init)
+      return { status: res.status, body: (await res.json()) as Record<string, any> }
+    }
+    await call('', { repo: REPO, title: 'Fix export', text: '' })
+    await kiln.runner.idle()
+    const file = path.join(kiln.factoryDir, 'factory.yaml')
+    writeFileSync(file, readFileSync(file, 'utf8').replace('model: sonnet', 'model: haiku'))
+
+    const [first, second] = (await versions()).body.versions
+    expect(first).toMatchObject({ unfinished: 1, since: kiln.store.history(1).find((entry) => entry.type === 'state')!.at })
+    expect(second).toMatchObject({ isCurrent: true, before: first.version, changes: [{ text: 'Plan: haiku instead of sonnet' }] })
+    const between = `/change?from=${first.version}&to=${second.version}`
+    expect((await versions(between)).body.files).toMatchObject([{ name: 'factory.yaml', added: 1, removed: 1 }])
+    expect((await versions(`${between}&file=factory.yaml`)).body.text).toContain('+  model: haiku')
+    expect((await versions(`${between}&file=stages/plan.md`)).status).toBe(404)
+    expect((await versions('/change?from=..&to=..')).status).toBe(404)
+
+    expect((await versions('/name', { version: first.version, name: ' Sonnet plans ' })).body.versions[0].name).toBe('Sonnet plans')
+    expect((await versions('/name', { version: first.version, name: '' })).body.versions[0]).not.toHaveProperty('name')
+    expect((await versions('/name', { version: 'x', name: 'y' })).status).toBe(404)
+    expect((await versions('/name', { version: first.version, name: 'x'.repeat(81) })).status).toBe(400)
+  })
+
   it('adds a markdown file once', async () => {
     const file = { name: '01-fix-export.md', text: '# 01: Fix export\n\n**Blocked by:** None\n' }
     expect(await call('', { repo: REPO, file })).toMatchObject({ status: 201, body: { result: 'added', task: { id: 1, title: '01: Fix export', source: 'markdown' } } })

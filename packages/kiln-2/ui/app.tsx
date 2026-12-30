@@ -19,6 +19,7 @@ import { PlanPage } from '@/pages/plan'
 import { ResultsPage } from '@/pages/results'
 import { TaskPage } from '@/pages/task'
 import { TasksPage } from '@/pages/tasks'
+import { CompareVersionsPage, VersionsPage } from '@/pages/versions'
 import { WorkflowPage } from '@/pages/workflow'
 
 export function App() {
@@ -79,7 +80,13 @@ function Page({ path, tasks, sources, plans, windows }: PageProps) {
   // It was called Sources before.
   if (path === '/automations' || path === '/sources') return <AutomationsPage {...sources} />
   if (path === '/workflow') return <WorkflowPage tasks={tasks ?? []} />
-  if (path === '/results') return tasks ? <ResultsPage version={tasks.reduce((sum, { state, position }) => (hasEnded(state) ? sum + position : sum), 0)} /> : <Loading />
+  if (path.startsWith('/results')) {
+    if (!tasks) return <Loading />
+    const ended = tasks.reduce((sum, { state, position }) => (hasEnded(state) ? sum + position : sum), 0)
+    if (path === '/results') return <ResultsPage version={ended} />
+    if (path === '/results/versions') return <VersionsPage version={ended} />
+    if (path === '/results/versions/compare') return <CompareVersionsPage version={ended} />
+  }
   if (path === '/tasks/new') return <NewTaskPage />
 
   const plan = Number(/^\/plans\/(\d+)$/.exec(path)?.[1])

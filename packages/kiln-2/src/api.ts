@@ -233,6 +233,9 @@ const PAUSE: JSONSchemaType<PauseBody> = {
   },
 }
 const isPause = new Ajv2020().compile(PAUSE)
+/** Long enough to say what a version is about. */
+const MAX_NAME = 80
+const isVersionName = new Ajv2020().compile<{ version: string; name: string }>({ type: 'object', required: ['version', 'name'], additionalProperties: false, properties: { version: { type: 'string' }, name: { type: 'string', maxLength: MAX_NAME } } })
 const isRunNow = new Ajv2020().compile<{ automation: string }>({ type: 'object', required: ['automation'], additionalProperties: false, properties: { automation: { type: 'string' } } })
 
 export interface ApiAnswer {
@@ -263,6 +266,7 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
   if (collection === 'factory' && idText === undefined && req.method === 'GET') return readFactory(runner, (at) => at.factory())
   if (collection === 'workflow' && idText === undefined && req.method === 'GET') return readFactory(runner, (at) => at.workflow())
   if (collection === 'results' && idText === undefined && req.method === 'GET') return { status: 200, body: { tasks: store.finished() } }
+  if (collection === 'versions' && action === undefined) return handleVersions(req, idText, { store, runner }, query)
   if (collection === 'sources' && idText === undefined && req.method === 'GET') return { status: 200, body: { sources: intake?.status() ?? [] } }
   if (collection === 'automations' && idText === 'pause' && action === undefined && req.method === 'POST') {
     if (!isJson(req)) return error(415, 'Send JSON')
@@ -474,6 +478,28 @@ function readFactory(runner: TaskRunner | undefined, read: (runner: TaskRunner) 
   } catch (err) {
     return error(422, err instanceof Error ? err.message : String(err))
   }
+}
+
+/** The versions of the factory: all of them, what changed between two, and what you call one. */
+async function handleVersions(req: IncomingMessage, what: string | undefined, { store, runner }: Pick<TaskApi, 'store' | 'runner'>, query: URLSearchParams): Promise<ApiAnswer> {
+  if (!runner) return error(409, NOT_SET_UP)
+  if (what === undefined && req.method === 'GET') return { status: 200, body: { versions: runner.versions() } }
+  if (what === 'change' && req.method === 'GET') {
+    const from = query.get('from') ?? ''
+    const to = query.get('to') ?? ''
+    const file = query.get('file')
+    const found = file === null ? await runner.versionChange(from, to) : await runner.versionDiff(from, to, file)
+    return found ? { status: 200, body: found } : error(404, file === null ? 'Kiln has no copy of one of these versions' : `${file} is the same in both versions`)
+  }
+  if (what === 'name' && req.method === 'POST') {
+    if (!isJson(req)) return error(415, 'Send JSON')
+    const body = await readJson(req)
+    if (!isVersionName(body)) return error(400, `A name needs "version" and "name", which has at most ${MAX_NAME} characters`)
+    if (!runner.versions().some(({ version }) => version === body.version)) return error(404, `There is no version ${body.version}`)
+    store.nameFactory(body.version, body.name.trim())
+    return { status: 200, body: { versions: runner.versions() } }
+  }
+  return error(404, 'Not found')
 }
 
 async function handlePlans(req: IncomingMessage, id: string | undefined, action: string | undefined, { store, runner, user, startFoldersUpTo }: TaskApi): Promise<ApiAnswer> {

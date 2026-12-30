@@ -4,6 +4,8 @@ import { createRunId, runDirFor, type AdapterId } from '@lchase/yak'
 import { ROUND } from '../factory/blueprint.js'
 import { enterBy } from '../factory/automations.js'
 import { FactoryLibrary } from '../factory/library.js'
+import { VersionHistory } from '../factory/versions.js'
+import type { FactoryVersion, VersionChange } from '../factory-versions.js'
 import { formatProblem } from '../factory/problem.js'
 import type { Automation, Factory, Group, WorkStage } from '../factory/types.js'
 import { GitHubApi } from '../github.js'
@@ -183,6 +185,7 @@ export class TaskRunner {
   readonly #opts: RunnerOptions
   readonly #store: TaskStore
   readonly #library: FactoryLibrary
+  readonly #versions: VersionHistory
   readonly #imports: Imports
   readonly #repositories: Repositories
   readonly #github: GitHubApi
@@ -209,6 +212,7 @@ export class TaskRunner {
     this.#store = opts.store
     this.#imports = new Imports(path.join(opts.home, 'imports'), opts.repos)
     this.#library = new FactoryLibrary(opts.home, this.#imports.find)
+    this.#versions = new VersionHistory(this.#library)
     this.#repositories = new Repositories(path.join(opts.home, 'repos'), opts.repos)
     this.#github = opts.github ?? new GitHubApi()
     this.#follower = new Follower({
@@ -264,6 +268,23 @@ export class TaskRunner {
   workflow(): WorkflowDetails {
     const { factory, problems } = this.#newest()
     return { ...drawWorkflow(factory), problems }
+  }
+
+  /** Every version of the factory that a task ran on, oldest first, and the newest. */
+  versions(): FactoryVersion[] {
+    this.#library.refresh(this.#opts.factoryDir)
+    return this.#versions.list(this.#store.factoryVersions(), this.#store.factoryNames())
+  }
+
+  /** What changed from one version to another. Undefined when Kiln has no copy of one of them. */
+  versionChange(from: string, to: string): Promise<VersionChange | undefined> {
+    return this.#versions.between(from, to)
+  }
+
+  /** The changed lines of one of its files. */
+  async versionDiff(from: string, to: string, file: string): Promise<FileDiff | undefined> {
+    const diff = await this.#versions.diffOf(from, to, file)
+    return diff && { ...diff, text: this.#store.clean(diff.text) }
   }
 
   /** The kinds of work that Kiln finds by itself. Throws when Kiln can't run the factory. */

@@ -42,10 +42,15 @@ export class FactoryLibrary {
 
   /** A saved version. Undefined when it was never saved, or its copy was changed since. */
   get(version: string): Factory | undefined {
+    return this.read(version)?.factory
+  }
+
+  /** The same, with the files that it was read from. */
+  read(version: string): { factory: Factory; files: Map<string, Buffer> } | undefined {
     const dir = this.folder(version)
     if (!/^[0-9a-f]{16}$/.test(version) || !existsSync(dir)) return undefined
     const result = readFactory(dir)
-    return result.ok && result.factory.version === version ? result.factory : undefined
+    return result.ok && result.factory.version === version ? { factory: result.factory, files: result.files } : undefined
   }
 
   /** Where a saved version's files are. */
