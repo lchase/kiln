@@ -262,6 +262,7 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
   const [, , collection, idText, action, ...rest] = pathname.split('/')
   if (collection === 'factory' && idText === undefined && req.method === 'GET') return readFactory(runner, (at) => at.factory())
   if (collection === 'workflow' && idText === undefined && req.method === 'GET') return readFactory(runner, (at) => at.workflow())
+  if (collection === 'results' && idText === undefined && req.method === 'GET') return { status: 200, body: { tasks: store.finished() } }
   if (collection === 'sources' && idText === undefined && req.method === 'GET') return { status: 200, body: { sources: intake?.status() ?? [] } }
   if (collection === 'automations' && idText === 'pause' && action === undefined && req.method === 'POST') {
     if (!isJson(req)) return error(415, 'Send JSON')

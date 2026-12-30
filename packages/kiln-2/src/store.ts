@@ -4,6 +4,7 @@ import type { NewTicketPlan, PlanLogEntry, TicketCheck, TicketPlan } from './pla
 import type { Redactor } from './redact.js'
 import { turnOf } from './open-pull-request.js'
 import { RECORD_FORMAT, recordOf } from './record.js'
+import { workOf, type FinishedTask } from './results.js'
 import { judgedIn } from './update.js'
 import type { KnownSuggestion, PickedSuggestions } from './suggested.js'
 import { hasEnded, isFinal, kindKey, placeOf, type HistoryEntry, type HistoryEvent, type NewTask, type PlanLimits, type Progress, type OtherIssue, type SkippedItem, type ReviewedPull, type CheckCounts, type CurrentCheck, type FollowInfo, lastCommit, type Task, type TaskEvent, type TaskRecord, type TaskState, type TaskSummary, type Usage } from './task.js'
@@ -452,6 +453,18 @@ export class TaskStore {
   recordOf(id: number): TaskRecord | undefined {
     const row = this.db.prepare('SELECT data FROM records WHERE task_id = ?').get(id)
     return row && (JSON.parse(row.data as string) as TaskRecord)
+  }
+
+  /** Every task that has ended or failed, oldest first. */
+  finished(): FinishedTask[] {
+    return this.db
+      .prepare('SELECT tasks.*, records.data AS record FROM records JOIN tasks ON tasks.id = task_id ORDER BY tasks.id')
+      .all()
+      .map((row) => {
+        const { id, title, repo, source, automation, pullRequest, outcome, factoryVersion, ...task } = toTask(row)
+        const record = JSON.parse(row.record as string) as TaskRecord
+        return { id, title, repo, source, automation, pullRequest, outcome, factoryVersion, work: workOf(task, record), record }
+      })
   }
 
   /** Brings the task's record up to date. Part of a transaction. */

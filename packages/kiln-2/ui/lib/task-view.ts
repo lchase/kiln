@@ -2,7 +2,7 @@
 import { endedDifferently, repeatedChecks, repeatedLabel, SUGGESTION } from '../../src/suggested.js'
 import {
   FOREMAN, isDecision, NEXT_STAGE, NONE,
-  ANSWERED, checkLabel, openRound, isFinal, keyLabel, kindKey, nameLabel, needsYou, SCHEDULE, isPaused, ownFailures, pullRequestChecks, sinceAsked, TAKEN_OVER, type HistoryEntry, type MainNews, type PlanLimit, type PlanPause, type PlanWindow, type PullNews, type PullRequestCheck, type CurrentCheck, type SourceStatus, type StageFile, type StageSummary, type Task, type TestChanges, type TaskDetails, type TaskRecord, type TaskState, type TaskSummary,
+  ANSWERED, checkLabel, openRound, isFinal, keyLabel, kindKey, nameLabel, needsYou, SCHEDULE, isPaused, ownFailures, pullRequestChecks, sinceAsked, TAKEN_OVER, type HistoryEntry, type MainNews, type PlanLimit, type PlanPause, type PlanWindow, type PullNews, type PullRequestCheck, type CurrentCheck, type SourceStatus, type StageFile, type StageSummary, type SteppedIn, type Task, type TestChanges, type TaskDetails, type TaskRecord, type TaskState, type TaskSummary,
   type Usage, type VisitActivity,
   newTestsLabel,
 } from '../../src/task.js'
@@ -221,19 +221,24 @@ export function durationLabel(ms: number): string {
 
 const timesLabel = (count: number) => (count === 0 ? 'never' : count === 1 ? 'once' : `${count} times`)
 
-/** What a task that has ended took, beside its time and cost. */
-export function recordFacts({ workMs, yourMs, unknownCosts, steppedIn: { approvals, questions, help, sentBack }, wentBack, rounds }: TaskRecord): [string, string][] {
-  const steps = [
+/** Such as `2 approvals, helped once`. */
+export const steppedInLabel = ({ approvals, questions, help, sentBack }: SteppedIn): string =>
+  [
     approvals > 0 && `${approvals} ${approvals === 1 ? 'approval' : 'approvals'}`,
     questions > 0 && `${questions} ${questions === 1 ? 'question' : 'questions'}`,
     help > 0 && `helped ${timesLabel(help)}`,
     sentBack > 0 && `sent it back ${timesLabel(sentBack)}`,
-  ].filter(Boolean)
+  ]
+    .filter(Boolean)
+    .join(', ') || 'never'
+
+/** What a task that has ended took, beside its time and cost. */
+export function recordFacts({ workMs, yourMs, unknownCosts, steppedIn, wentBack, rounds }: TaskRecord): [string, string][] {
   return [
     ...(unknownCosts > 0 ? [['Cost not known for', `${unknownCosts} ${unknownCosts === 1 ? 'stage' : 'stages'}`] as [string, string]] : []),
     ['Agents worked', durationLabel(workMs)],
     ['Waited for you', yourMs === 0 ? 'never' : waitLabel(yourMs)],
-    ['You stepped in', steps.join(', ') || 'never'],
+    ['You stepped in', steppedInLabel(steppedIn)],
     ['Work went back', timesLabel(wentBack)],
     ...(rounds > 0 ? [['Rounds', String(rounds)] as [string, string]] : []),
   ]

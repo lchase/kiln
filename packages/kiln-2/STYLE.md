@@ -62,12 +62,22 @@ Source Sans 3 for text. JetBrains Mono for code, paths, ids, costs and durations
   card. The block has a tint of the one color that fits (`bg-tint-human` and so on), and no tint when nothing stands out.
 - Radius: `rounded-md` for everything, `rounded-sm` for a block inside a card, `rounded-full` only for counts and thin bars. Status badges are rectangles.
 
+## Charts
+
+- Only on Results. `ui/components/chart.tsx` has columns over time and bars, so a new chart looks the same.
+- Two colors: `chart-usual` for most of it and `chart-notable` for the part worth a look. People who see red and green alike can tell them
+  apart in every theme. Never use them for a state.
+- Text is never in a chart color. A small square beside it is.
+- One scale in a chart, from zero. No pies, no second axis.
+- Each chart has a legend, and its tasks as a list to open, so nothing is only in the picture.
+
 ## Layout
 
 - A task page has the tabs Result, Changes, Stages and History. Result also shows GitHub checks and comments.
 - One level of tabs. If a tab needs tabs, use sections with headings and in-page links.
 - A page opens on what matters now: a running task on its activity, a finished one on its result.
-- No tile row for numbers. Put counts in one line under the page title, and leave out zeros.
+- No tile row for numbers, except on Results, where each number comes with its chart.
+- Put counts in one line under the page title, and leave out zeros.
 - Do not repeat in a column what the group heading already says.
 - The folded sidebar still shows its counts, on the corner of each icon.
 

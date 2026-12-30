@@ -154,6 +154,7 @@ The bar beside a limit turns yellow once 75% of it is used, and red from 90%. Th
     versions that each stage really ran with, how many agents it started itself, the branch, and the version of the factory.
 - **A plan's page** shows the tickets of a [folder](#adding-a-folder-of-tickets), what each waits for, and which files were left out.
 - **Workflow** draws [what tasks go through](#the-workflow-page), and where each task is now.
+- **Results** has [what the work really cost](#the-results-page), how much of it was merged and how often it needed you.
 - **Automations** has each [kind of work that Kiln finds by itself](#taking-in-github-issues): when it last looked, how much of the daily
   limit is used, and what it skipped and why. You can pause one there.
 
@@ -209,6 +210,29 @@ factory's files, and shows when you load the page again.
 
 The page draws the version that new tasks run on. A task keeps the version that it started with. When it is at a stage that is gone now, its name is
 below the drawing.
+
+### The Results page
+
+It answers whether Kiln's work is worth it, from [the record of each task that has ended](#what-a-task-took). You choose how far back it
+looks, and with more than one repository or kind of work, you can look at just one. Pick a number to see the tasks behind it. Next to
+each number is the same one for as long a time before. The charts have two colors: blue (green in Gruvbox) for the usual part, and orange for the part
+worth a look. Point at a column, tap it, or go through them with the arrow keys to read its numbers.
+
+- **Cost of a merged change** is what all changes cost together, divided by those that were merged. So the work that came to nothing is
+  in it too, and the line below says how much that was. The chart has what the changes cost by the day they ended, or by week for a longer time. These are the prices that Claude Code reports. With a Claude plan
+  you don't pay them, but they still compare one task with another.
+- **Merged** says how many changes were merged, of all that ended, with a chart of the same days.
+- **You stepped in** is how often you did something for a change, on average, and how many changes needed more than approvals.
+  The bars add up each kind for all of them.
+- **From ticket to merge** starts when Kiln got the ticket. It is the one in the middle, so a single task that took a week doesn't move it.
+  The bars are the six that took longest, and how much of that they waited for you.
+
+*Other work* has what isn't meant to end with a merge: reviews, dependency updates, and kinds of work that
+[end without a pull request](FACTORY.md#more-than-one-way-through), such as an investigation. Those never count as changes that failed. But Kiln can't
+tell what you cancelled or rejected halfway was going to be, so that counts as a change, except for reviews and updates.
+
+A task that ended before it started isn't counted, and a failed one counts once you end it. What the
+[checks of a plan's tickets](#checking-the-tickets-first) cost isn't in here, because they belong to no task. A script gets all of it from `/api/results`.
 
 ## Settings
 

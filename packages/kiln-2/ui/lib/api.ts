@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { AddedPlan, FolderFile, TicketPlanDetails, TicketPlanSummary } from '../../src/plan.js'
+import type { FinishedTask } from '../../src/results.js'
 import type { AddedFile, Answer, FactorySummary, FileDiff, FollowInfo, MainNews, PlanLimits, PullNews, SetupProblem, SourceStatus, Task, TaskChanges, TaskDetails, TaskSummary, VisitActivity } from '../../src/task.js'
 import type { WorkflowDetails } from '../../src/workflow.js'
 
@@ -175,6 +176,9 @@ export const useLimits = () => usePolled<PlanLimits>('limits')
 export const usePlans = () => usePolled<{ plans: TicketPlanSummary[] }>('plans', undefined, PLANS_CHANGED)
 export const usePlan = (id: number) => usePolled<TicketPlanDetails>(`plans/${id}`, undefined, PLANS_CHANGED)
 export const useSetup = () => usePolled<{ problems: SetupProblem[] }>('setup')
+
+/** Every task that has ended or failed, with what it took. `version` changes with the tasks. */
+export const useFinished = (version: number) => useLoaded<{ tasks: FinishedTask[] }>('results', version)
 
 /** `position` is the task's latest history entry. A new one loads it again. */
 export const useTask = (id: number, position: number) => useLoaded<TaskDetails>(`tasks/${id}`, position)

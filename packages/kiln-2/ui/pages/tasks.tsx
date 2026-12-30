@@ -1,16 +1,15 @@
-import { useId, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { CheckIcon, Columns3Icon, InboxIcon, ListIcon, ListTreeIcon, LoaderCircleIcon, PlusIcon, type LucideIcon } from 'lucide-react'
 import type { TicketPlanSummary } from '../../src/plan.js'
 import { isFinal, kindKey, type PlanWindow, type SourceStatus, type StageSummary, type TaskState, type TaskSummary } from '../../src/task.js'
 import { PageHeader } from '@/components/page-header'
+import { PickFilter } from '@/components/pick-filter'
 import { TaskBoard } from '@/components/task-board'
 import { CurrentCheckLine, IssueLink, PullRequestLink } from '@/components/task-links'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
-import { Field, FieldLabel } from '@/components/ui/field'
 import { LimitBar, limitTone } from '@/components/limit-bar'
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useFactory, useNow } from '@/lib/api'
@@ -26,9 +25,6 @@ const newTask = (
     </Link>
   </Button>
 )
-
-/** No kind has a name without a slash. */
-const ALL = 'all'
 
 export function TasksPage({ tasks: all, sources, plans: allPlans = [], windows = [] }: { tasks: TaskSummary[]; sources: SourceStatus[]; plans?: TicketPlanSummary[]; windows?: PlanWindow[] }) {
   const [wanted, setWanted] = useQuery('kind')
@@ -61,7 +57,7 @@ export function TasksPage({ tasks: all, sources, plans: allPlans = [], windows =
       ) : (
         <Tabs value={view} onValueChange={(next) => setView(next as TasksView)} className="gap-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            {(kinds.length > 1 || wanted !== undefined) && <KindFilter kinds={kinds} wanted={wanted} onChange={setWanted} />}
+            {(kinds.length > 1 || wanted !== undefined) && <PickFilter label="Kind of work" options={kinds} wanted={wanted} onChange={setWanted} />}
             <TabsList aria-label="View" className="sm:ml-auto">
               <TabsTrigger value="list">
                 <ListIcon aria-hidden /> List
@@ -82,30 +78,6 @@ export function TasksPage({ tasks: all, sources, plans: allPlans = [], windows =
         </Tabs>
       )}
     </>
-  )
-}
-
-function KindFilter({ kinds, wanted, onChange }: { kinds: [string, string][]; wanted?: string; onChange: (kind: string | undefined) => void }) {
-  const id = useId()
-  return (
-    <Field orientation="horizontal" className="w-auto items-center">
-      <FieldLabel htmlFor={id} className="flex-none self-center">Kind of work</FieldLabel>
-      <Select value={wanted ?? ALL} onValueChange={(kind) => onChange(kind === ALL ? undefined : kind)}>
-        <SelectTrigger id={id} className="w-52">
-          <SelectValue placeholder="Another kind" />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectGroup>
-            <SelectItem value={ALL}>All</SelectItem>
-            {kinds.map(([key, label]) => (
-              <SelectItem key={key} value={key}>
-                {label}
-              </SelectItem>
-            ))}
-          </SelectGroup>
-        </SelectContent>
-      </Select>
-    </Field>
   )
 }
 

@@ -44,6 +44,9 @@
   --color-pass: var(--pass);
   --color-changes: var(--changes);
   --color-human: var(--human);
+  /* The two parts of a chart. People who see red and green alike can tell them apart. */
+  --color-chart-usual: var(--chart-usual);
+  --color-chart-notable: var(--chart-notable);
 }
 
 /* shadcn/ui components use `dark:` for small adjustments. theme.ts sets the class from the theme's color-scheme. */
