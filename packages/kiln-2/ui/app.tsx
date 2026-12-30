@@ -1,4 +1,4 @@
-import { isForYou } from '../src/open-pull-request.js'
+import { inboxCount } from '../src/open-pull-request.js'
 import type { TicketPlanSummary } from '../src/plan.js'
 import type { PlanWindow } from '../src/task.js'
 import { AppSidebar } from '@/components/app-sidebar'
@@ -27,7 +27,7 @@ export function App() {
   const limits = useLimits()
   const plans = usePlans().data?.plans ?? []
   const troubled = sources.data?.sources.filter(hasProblem).length ?? 0
-  const waiting = (tasks?.filter(isForYou).length ?? 0) + plans.filter(({ asks }) => asks).length
+  const waiting = inboxCount(tasks ?? []) + plans.filter(({ asks }) => asks).length
 
   return (
     <SidebarProvider defaultOpen={wasOpen()}>

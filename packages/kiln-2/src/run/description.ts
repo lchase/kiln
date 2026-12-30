@@ -1,5 +1,6 @@
-import type { Group } from '../factory/types.js'
-import { checkLabel, checksOf, nameLabel, newTestsLabel, testChangesOf, type HistoryEntry, type Task, type TestLine } from '../task.js'
+import type { Group, WorkStage } from '../factory/types.js'
+import { checkLabel, checksOf, isDecision, nameLabel, newTestsLabel, testChangesOf, type HistoryEntry, type Task, type TestLine } from '../task.js'
+import { issuesOf } from '../grouped.js'
 import { newest } from './prompt.js'
 import type { PullRequestText } from './pull-request.js'
 
@@ -12,11 +13,13 @@ const OUTPUT_LENGTH = 12_000
  * What the other stages produced, such as test results and proof, can be opened below.
  */
 export function describePullRequest(task: Task, workflow: Group, history: HistoryEntry[]): PullRequestText {
-  const outputs = newest(history).flatMap((entry) => (entry.type === 'visit.finished' ? [entry] : []))
-  const summary = outputs.pop()
+  // Why the work went which way is for you, in the task's history.
+  const outputs = newest(history).flatMap((entry) => (entry.type === 'visit.finished' && !isDecision(entry.visit) ? [entry] : []))
+  const inPublic = publishedIn(workflow, history)
+  const summary = inPublic?.text ?? outputs.at(-1)?.output
   // First, so no text of an agent can swallow it.
-  let body = [linkTo(task), summary && show(summary.output), describeChecks(history), describeTestChanges(history)].filter(Boolean).join('\n\n')
-  for (const { visit, output } of outputs) {
+  let body = [linkTo(task, history), summary && show(summary), describeChecks(history), describeTestChanges(history)].filter(Boolean).join('\n\n')
+  for (const { visit, output } of inPublic ? [] : outputs.slice(0, -1)) {
     const section = `\n\n<details>\n<summary>${stageName(workflow, visit)}</summary>\n\n${show(output)}\n\n</details>`
     if (body.length + section.length > BODY_LENGTH) {
       body += '\n\nThe rest is too long to show here.'
@@ -25,8 +28,29 @@ export function describePullRequest(task: Task, workflow: Group, history: Histor
     body += section
   }
   const files = history.flatMap((entry) => (entry.type === 'visit.finished' ? (entry.files ?? []) : []))
-  if (files.length > 0) body += `\n\nKiln has ${files.length === 1 ? '1 file' : `${files.length} files`} from this task, such as screenshots, on its task page.`
-  return { title: task.title, body }
+  if (files.length > 0 && !inPublic) body += `\n\nKiln has ${files.length === 1 ? '1 file' : `${files.length} files`} from this task, such as screenshots, on its task page.`
+  return { title: inPublic?.title ?? task.title, body }
+}
+
+/** What a stage wrote for everyone. The rest stays with you then, because it could say how to attack what isn't fixed everywhere yet. */
+function publishedIn(workflow: Group, history: HistoryEntry[]): { title: string; text: Record<string, unknown> } | undefined {
+  for (const entry of history.toReversed()) {
+    const name = entry.type === 'visit.finished' ? stageAt(workflow, entry.visit)?.publishes : undefined
+    if (entry.type !== 'visit.finished' || name === undefined) continue
+    const { title, text } = entry.output[name] as { title: string; text: string }
+    return { title: title.replace(/\s+/g, ' ').trim(), text: { text } }
+  }
+  return undefined
+}
+
+function stageAt(workflow: Group, visit: string): WorkStage | undefined {
+  let group: Group | undefined = workflow
+  for (const part of visit.split('/')) {
+    const stage: Group['stages'][number] | undefined = group?.stages.find(({ name }) => name === part.split('#')[0])
+    if (stage?.kind === 'work') return stage
+    group = stage?.kind === 'group' ? stage.group : undefined
+  }
+  return undefined
 }
 
 function describeChecks(history: HistoryEntry[]): string | undefined {
@@ -63,8 +87,10 @@ function inCode(text: string): string {
 }
 
 /** GitHub shows the pull request on an issue that it closes. */
-function linkTo({ source, dedupeKey, url }: Task): string | undefined {
-  if (source === 'github') return `Closes ${dedupeKey.slice('github:'.length)}`
+function linkTo(task: Task, history: HistoryEntry[]): string | undefined {
+  const { source, url } = task
+  // What isn't worth a change stays open. GitHub needs the word before each.
+  if (source === 'github') return issuesOf(task, history).flatMap(({ name, decision }) => (decision?.worth === false ? [] : [`Closes ${name}`])).join('\n')
   return url && `Ticket: ${url}`
 }
 

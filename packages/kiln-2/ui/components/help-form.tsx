@@ -1,5 +1,5 @@
 import { useId, useState } from 'react'
-import { MAX_ADDED_ROUNDS, type TaskDetails } from '../../src/task.js'
+import { isDecision, MAX_ADDED_ROUNDS, type TaskDetails } from '../../src/task.js'
 import { CancelButton } from '@/components/cancel-button'
 import { Reason } from '@/components/reason'
 import { RoundList } from '@/components/rounds'
@@ -47,7 +47,7 @@ export function HelpForm({ details, hideTries = false, onHelped }: HelpFormProps
   const count = Number(rounds)
   const isCount = Number.isInteger(count) && count >= 1 && count <= MAX_ADDED_ROUNDS
   // The page says above what went wrong last.
-  const tries = (help.visit ? triesOf(history, help.visit) : []).filter((attempt) => !('failure' in attempt && attempt.failure === task.reason))
+  const tries = (help.visit && !isDecision(help.visit) ? triesOf(history, help.visit) : []).filter((attempt) => !('failure' in attempt && attempt.failure === task.reason))
 
   return (
     <div className="flex flex-col gap-5">
@@ -108,7 +108,7 @@ export function HelpForm({ details, hideTries = false, onHelped }: HelpFormProps
           {task.pullRequest && <TakeOverButton id={task.id} onDone={onHelped} />}
           {help.canRetry && (
             <Button variant={help.canAddRounds ? 'outline' : 'default'} disabled={sending} onClick={() => void send()}>
-              {help.startsAnyway ? 'Start it anyway' : help.startsRound ? 'Start a round' : stage ? `Run ${stage} again` : help.hasNextAgent ? 'Try again' : 'Try the pull request again'}
+              {help.startsAnyway ? 'Start it anyway' : help.startsRound ? 'Start a round' : help.visit && isDecision(help.visit) ? 'Have it decide again' : stage ? `Run ${stage} again` : help.hasNextAgent || task.pull ? 'Try again' : 'Try the pull request again'}
             </Button>
           )}
           {help.canAddRounds && (

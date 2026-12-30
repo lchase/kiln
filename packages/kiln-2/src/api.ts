@@ -12,7 +12,7 @@ import { readFolder } from './sources/read-folder.js'
 import { addIssueFile, blockersInFile, namesBlockers } from './sources/markdown.js'
 import { SourceDownError } from './sources/source.js'
 import type { Intake } from './sources/intake.js'
-import { kindKey, MAX_ADDED_ROUNDS, type Answer, type CurrentCheck, type TaskDetails, type TaskStore } from './store.js'
+import { kindKey, MAX_ADDED_ROUNDS, type Answer, type TaskDetails, type TaskStore } from './store.js'
 
 const MAX_BODY_BYTES = 1024 * 1024
 /** For a whole folder of tickets. */
@@ -315,6 +315,11 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
     if (!runner) return error(409, NOT_SET_UP)
     if (await runner.cancel(task.id)) return { status: 200, body: { task: store.get(task.id) } }
     return error(409, `Task ${task.id} is already ${store.get(task.id)?.state}`)
+  }
+  if (action === 'put-aside' && req.method === 'POST') {
+    if (!runner) return error(409, NOT_SET_UP)
+    if (runner.putAside(task.id, user)) return { status: 200, body: { task: store.get(task.id) } }
+    return error(409, `Task ${task.id} doesn't wait with a verdict on an update`)
   }
   if (action === 'take-over' && req.method === 'POST') {
     if (!runner) return error(409, NOT_SET_UP)
@@ -638,17 +643,17 @@ async function addTask(body: unknown, { store, runner, intake }: TaskApi): Promi
 export function streamTasks(res: ServerResponse, store: TaskStore): void {
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
   let position = 0
-  let checksSent = new Map<number, CurrentCheck>()
+  let liveSent = new Map<number, unknown>()
   const send = () => {
     const changed = store.changedSince(position)
     position = changed.at(-1)?.position ?? position
-    // A command that starts or ends isn't in the history, so it doesn't move the position.
-    const checks = new Map(store.currentChecks())
-    for (const id of new Set([...checksSent.keys(), ...checks.keys()])) {
-      const task = checks.get(id) !== checksSent.get(id) && !changed.some((other) => other.id === id) ? store.get(id) : undefined
+    // Checks that start or end aren't in the history, so they don't move the position.
+    const live = new Map(store.liveTasks())
+    for (const id of new Set([...liveSent.keys(), ...live.keys()])) {
+      const task = live.get(id) !== liveSent.get(id) && !changed.some((other) => other.id === id) ? store.get(id) : undefined
       if (task) changed.push(task)
     }
-    checksSent = checks
+    liveSent = live
     res.write(`data: ${JSON.stringify(changed.map((task) => store.summary(task)))}\n\n`)
   }
   send()

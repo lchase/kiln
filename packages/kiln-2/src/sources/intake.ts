@@ -2,10 +2,12 @@ import type { Automation } from '../factory/types.js'
 import { postedIn } from '../posted-review.js'
 import type { TaskRunner } from '../run/runner.js'
 import type { SkippedItem, SourceStatus, TaskStore } from '../store.js'
-import { isFinal, kindKey, type AddedFile, type Task } from '../task.js'
+import { isFinal, kindKey, lastCommit, sinceAsked, type AddedFile, type Task } from '../task.js'
+import { judgedIn } from '../update.js'
 import { planOf } from '../run/plans.js'
 import { takeInPlans } from './plan-intake.js'
 import { StatusUpdates } from './status-updates.js'
+import { isSameFinding } from './findings.js'
 import { findLoop, loopLabel, lookAtBlockers } from '../run/blockers.js'
 import { SourceDownError, type Blocker, type ReadyItem, type Source, type SourceItem } from './source.js'
 
@@ -14,6 +16,7 @@ const DAY_MS = 24 * 60 * 60 * 1000
 const LOOK_AGAIN_MS = 5 * 60_000
 /** Following a longer trail than this isn't worth the requests. */
 const MOST_BLOCKERS = 50
+const NEW_COMMITS = 'It has new commits, so Kiln starts again with those'
 
 export interface SourceSetup {
   source: Source
@@ -21,6 +24,8 @@ export interface SourceSetup {
   newTasksPerDay: number
   /** Set when an automation of the factory asks for this. */
   automation?: Automation
+  /** What it leaves to other automations. */
+  leftTo?: object[]
   /** Why nothing can come in, when that is known before asking the source. */
   mistake?: string
 }
@@ -45,7 +50,7 @@ export interface AutomatedSource {
 
 export interface IntakeOptions {
   store: TaskStore
-  runner: Pick<TaskRunner, 'factory' | 'factoryFor' | 'automations' | 'wake' | 'waitingForTicket' | 'changeTicket' | 'waitingForOthers' | 'changeBlockers' | 'cancel'>
+  runner: Pick<TaskRunner, 'factory' | 'factoryFor' | 'automations' | 'wake' | 'waitingForTicket' | 'changeTicket' | 'waitingForOthers' | 'changeBlockers' | 'cancel' | 'end'>
   sources: SourceSetup[]
   automated?: AutomatedSource[]
   checkEveryMs?: number
@@ -131,8 +136,8 @@ export class Intake {
       // With mistakes in the factory nothing comes in, and each check says so.
       return
     }
-    const known = new Map(kinds.map((kind) => [JSON.stringify(kind.automation), kind]))
-    place.kinds = [...automated.setupsFor(automations).map((setup) => known.get(JSON.stringify(setup.automation)) ?? watch(setup)), ...fixed]
+    const known = new Map(kinds.map((kind) => [idOf(kind), kind]))
+    place.kinds = [...automated.setupsFor(automations).map((setup) => known.get(idOf(setup)) ?? watch(setup)), ...fixed]
   }
 
   async #keepChecking(place: Place): Promise<void> {
@@ -181,7 +186,7 @@ export class Intake {
         const isPosted = postedIn(store.history(task.id)) !== undefined
         const reason = await automated.whyOver(isPosted && task.pull ? { ...task, pull: { ...task.pull, byHand: true } } : task, signal)
         if (signal.aborted) return
-        if (reason) await runner.cancel(task.id, reason)
+        if (reason) await runner.end(task.id, reason)
       } catch (err) {
         if (signal.aborted) return
         // The next check tries again. When the whole source is down, its kinds say so already.
@@ -252,7 +257,7 @@ export class Intake {
     const problems = [...(mistake ? [mistake] : []), ...listProblems, ...plans.problems, ...(await this.#lookForChanges(watched, items)), ...(await this.#lookAtWaiting(watched))]
     const planned = new Set(store.plans().flatMap(({ tickets, next }) => [...tickets, ...(next?.tickets ?? [])]).map(({ key }) => key.toLowerCase()))
     const fresh = signal.aborted ? [] : ready.filter(({ key, isPlan }) => !store.byKey(keyOf(source, key)) && !planned.has(keyOf(source, key).toLowerCase()) && !(isPlan && source.readPlan))
-    const again = signal.aborted ? [] : await this.#askedAgain(source, ready, problems)
+    const again = signal.aborted ? [] : await this.#askedAgain(source, ready, problems, isPaused)
     for (const key of skipped.keys()) if (![...fresh, ...again].some((item) => item.key === key)) skipped.delete(key)
 
     let held = 0
@@ -284,6 +289,11 @@ export class Intake {
         continue
       }
       const { key } = listed
+      // It went into a group with one before it.
+      if (automation?.sameRule && store.byKey(keyOf(source, key))) {
+        skipped.delete(key)
+        continue
+      }
       if (Date.now() - (skipped.get(key)?.at ?? 0) < LOOK_AGAIN_MS) continue
       if (this.#today(watched).nextAt !== undefined) {
         // Not looked at now, so it still counts as skipped if it was.
@@ -291,9 +301,9 @@ export class Intake {
         continue
       }
       try {
-        const reason = await this.#add(watched, kinds, listed, repositories)
+        const reason = await this.#add(watched, kinds, listed, repositories, fresh)
         if (signal.aborted) break
-        if (reason) skipped.set(key, { key, title: listed.title, url: listed.url, reason, at: Date.now() })
+        if (reason) skipped.set(key, { key, title: listed.title, url: listed.url, ...(typeof reason === 'string' ? { reason } : reason), at: Date.now() })
         else skipped.delete(key)
       } catch (err) {
         if (err instanceof SourceDownError) throw err
@@ -303,17 +313,33 @@ export class Intake {
     return { problems, held, skipped: [...plans.skipped, ...[...skipped.values()].map(({ at: _, ...item }) => item)] }
   }
 
-  /** The items whose task has ended, and that somebody asked for since. */
-  async #askedAgain(source: Source, items: ReadyItem[], problems: string[]): Promise<(ReadyItem & { id: number })[]> {
-    const { store } = this.#opts
+  /** The items whose task has to start again. One that is still at work on what is gone ends first, but not while its kind is paused. */
+  async #askedAgain(source: Source, items: ReadyItem[], problems: string[], isPaused: boolean): Promise<(ReadyItem & { id: number })[]> {
+    const { runner, store } = this.#opts
     const again: (ReadyItem & { id: number })[] = []
     if (!source.isAskedAgain) return again
     for (const item of items) {
       const task = store.byKey(keyOf(source, item.key))
-      if (!task || !isFinal(task.state)) continue
-      const ended = store.history(task.id).findLast(({ type }) => type === 'state')
+      if (!task || (!isFinal(task.state) && (!source.replaces || isPaused))) continue
+      const history = store.history(task.id)
+      const at = history.findLast(({ type }) => type === 'state')?.at
+      const known = { ...item, id: task.id }
       try {
-        if (ended && (await source.isAskedAgain(item.key, ended.at, this.#closed.signal))) again.push({ ...item, id: task.id })
+        if (source.replaces && task.state === 'cancelled') {
+          // Kiln gives a reason when it ends one, and you don't. Yours stay ended.
+          if (task.reason !== undefined) again.push(known)
+          continue
+        }
+        // Closed without a merge, and open again.
+        if (source.replaces && task.state === 'done' && judgedIn(history) && !sinceAsked(history).some(({ type }) => type === 'update.put_aside')) {
+          again.push(known)
+          continue
+        }
+        const commit = lastCommit(sinceAsked(history), {})
+        if (!at || !(await source.isAskedAgain(item.key, { at, commit }, this.#closed.signal))) continue
+        if (this.#closed.signal.aborted) break
+        await runner.cancel(task.id, NEW_COMMITS)
+        if (isFinal(store.get(task.id)!.state)) again.push(known)
       } catch (err) {
         if (err instanceof SourceDownError) throw err
         problems.push(`${item.key}: ${messageOf(err)}`)
@@ -349,7 +375,7 @@ export class Intake {
   }
 
   /** Adds the item as a task, or gives the reason why not. */
-  async #add({ source, automation: kindOfWork }: Watched, kinds: Watched[], { key }: ReadyItem, repositories: string[]): Promise<string | undefined> {
+  async #add({ source, automation: kindOfWork }: Watched, kinds: Watched[], { key }: ReadyItem, repositories: string[], fresh: ReadyItem[]): Promise<string | Pick<SkippedItem, 'reason' | 'taskId'> | undefined> {
     const { store, runner } = this.#opts
     const automation = kindOfWork?.name
     const item = await source.read(key, this.#closed.signal)
@@ -357,15 +383,13 @@ export class Intake {
     if (item.skip) return item.skip
     // It got parts just now, so the next check reads it as a plan.
     if (item.isPlan && source.readPlan) return undefined
-    // The whole can be another kind of work than this part of it.
-    for (const kind of kinds) {
-      if (kind.automation?.enabled === false) continue
-      const parent = await kind.source.parentOf?.(key, this.#closed.signal)
-      if (this.#closed.signal.aborted) return undefined
-      if (parent && !store.byKey(keyOf(source, parent))) return `It is part of ${parent}, which is handed over as a whole. To build it alone, take the label off that one`
-    }
-    const { repo, title, text, url, pull } = item
+    const whole = await this.#wholeOf(source, kinds, key)
+    if (this.#closed.signal.aborted) return undefined
+    if (whole) return `It is part of ${whole}, which is handed over as a whole. To build it alone, take the label off that one`
+    const { repo, title, text, url, pull, reportedBy } = item
     if (!repositories.includes(repo)) return `The factory doesn't list its repository, ${repo}. Add it to factory.yaml, or take the label off`
+    const same = reportedBy === undefined ? undefined : this.#sameAs(source, item)
+    if (same) return { reason: `It reports the same as ${same.dedupeKey.slice(source.name.length + 1)}, which has a task already. If it means something else, open an issue of your own that says so`, taskId: same.id }
 
     const blockers = item.blockedBy.map((blocker) => ({ ...blocker, key: keyOf(source, blocker.key) }))
     const missing = blockers.find((blocker) => blocker.state === 'missing' && !store.byKey(blocker.key))
@@ -377,10 +401,53 @@ export class Intake {
 
     const workflow = runner.factoryFor(repo, automation).name
     const { blockedBy = [], ...change } = lookAtBlockers(blockers, (other) => store.byKey(other))
-    const { task, created } = store.add({ source: source.name, dedupeKey: keyOf(source, key), repo, title, text, url, pull, workflow, automation, blockedBy })
+    const others = kindOfWork?.sameRule && item.rule && item.blockedBy.length === 0 ? await this.#withSameRule(source, kinds, item, fresh, kindOfWork.sameRule - 1) : []
+    if (this.#closed.signal.aborted) return undefined
+    const group = others.length > 0 ? { title: `Fix ${others.length + 1} issues of ${item.rule}`, firstTitle: title, others: others.map((other) => ({ key: keyOf(source, other.key), title: other.title, text: other.text, url: other.url })) } : { title }
+    const { task, created } = store.add({ source: source.name, dedupeKey: keyOf(source, key), repo, ...group, text, url, pull, reportedBy, workflow, automation, blockedBy })
     if (created && blockedBy.length > 0) store.record(task.id, change)
     runner.wake()
     return undefined
+  }
+
+  /** The plan that this item is a part of, when Kiln has no task for that. The whole can be another kind of work than its part. */
+  async #wholeOf(source: Source, kinds: Watched[], key: string): Promise<string | undefined> {
+    for (const kind of kinds) {
+      if (kind.automation?.enabled === false) continue
+      const parent = await kind.source.parentOf?.(key, this.#closed.signal)
+      if (this.#closed.signal.aborted) return undefined
+      if (parent && !this.#opts.store.byKey(keyOf(source, parent))) return parent
+    }
+    return undefined
+  }
+
+  /** Other new items that the same change can fix: of the same rule, in the same repository, and free to start. The rest get their own look. */
+  async #withSameRule(source: Source, kinds: Watched[], first: SourceItem, fresh: ReadyItem[], most: number): Promise<SourceItem[]> {
+    const { signal } = this.#closed
+    const found: SourceItem[] = []
+    for (const { key, rule, isPlan } of fresh) {
+      if (found.length >= most) break
+      if (key === first.key || rule !== first.rule || isPlan || !key.startsWith(`${first.repo}#`) || this.#opts.store.byKey(keyOf(source, key))) continue
+      const item = await source.read(key, signal)
+      if (signal.aborted) break
+      if (!item || item.skip || item.isPlan || item.rule !== first.rule || item.reportedBy !== first.reportedBy || item.blockedBy.length > 0) continue
+      if (item.reportedBy !== undefined && (this.#sameAs(source, item) || [first, ...found].some((other) => isSameFinding(other, item)))) continue
+      if (await this.#wholeOf(source, kinds, key)) continue
+      found.push(item)
+    }
+    return found
+  }
+
+  /** The task about the same finding. A finding that is reported again after its fix was merged is a new one. */
+  #sameAs({ name }: Source, item: SourceItem): Task | undefined {
+    const { store } = this.#opts
+    return store.list().map(({ id }) => store.get(id)!).find((task) => {
+      if (task.source !== name || task.reportedBy === undefined || task.repo !== item.repo) return false
+      const { reportedBy, others = [], firstTitle = task.title } = task
+      if (![{ title: firstTitle, text: task.text }, ...others].some((one) => isSameFinding({ ...one, reportedBy }, item))) return false
+      const merged = store.history(task.id).findLast(({ type }) => type === 'pull_request.merged')
+      return !merged || item.createdAt === undefined || Date.parse(item.createdAt) <= Date.parse(merged.at)
+    })
   }
 
   /** Looks again at what tasks of this kind wait for. Gives what went wrong. */
@@ -452,5 +519,6 @@ function watch(setup: SourceSetup): Watched {
   return { ...setup, status: { name, ...(kind ? { automation: kind } : {}), title, ready, newTasksPerDay, addedToday: 0, problems: [], held: 0, skipped: [] }, skipped: new Map(), read: new Map() }
 }
 
+const idOf = ({ automation, leftTo }: SourceSetup) => JSON.stringify([automation, leftTo])
 const keyOf = (source: Source, key: string) => `${source.name}:${key}`
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err))

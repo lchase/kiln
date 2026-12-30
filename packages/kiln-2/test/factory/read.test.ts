@@ -4,7 +4,8 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { describeFactory } from '../../src/factory/describe.js'
 import type { GroupStage, WorkStage } from '../../src/factory/types.js'
-import { copyExample, copyRunnableDelivery } from './helpers.js'
+import { exampleWithoutSkills } from '../run/example.js'
+import { copyExample } from './helpers.js'
 
 describe('the example factories', () => {
   it('loads a straight workflow that Kiln can run', () => {
@@ -39,14 +40,10 @@ describe('the example factories', () => {
   })
 
   it('names what it cannot run yet, with the line', () => {
-    const { notYet } = copyExample('delivery').load()
-    expect(notYet).toContainEqual({
-      file: 'factory.yaml',
-      line: 80,
-      message: expect.stringContaining("can't let the foreman choose a route yet"),
-    })
-    expect(notYet).toHaveLength(1)
-    expect(copyRunnableDelivery().load().notYet).toEqual([])
+    const factory = copyExample('delivery')
+    expect(factory.load().notYet).toEqual([])
+    factory.replace('factory.yaml', '          prompt: Is this ready to become a pull request?\n', '          prompt: Is this ready to become a pull request?\n          when: The change is large.\n')
+    expect(factory.load().notYet).toEqual([{ file: 'factory.yaml', line: expect.any(Number), message: expect.stringContaining("can't ask for an approval only sometimes yet") }])
   })
 })
 
@@ -165,6 +162,36 @@ describe('the ticket check', () => {
   })
 })
 
+describe('a stage for a vulnerability', () => {
+  it('has Kiln look into the versions and places in its answer', () => {
+    const stage = exampleWithoutSkills().load().workflow!.stages.find(({ name }) => name === 'vulnerability')
+    expect(stage).toMatchObject({ vulnerability: 'assessment', checks: [{ kind: 'installed', field: { text: 'assessment.packages.name' }, versions: 'installed' }, { kind: 'exists', field: { text: 'assessment.places.file' }, line: 'line' }] })
+  })
+
+  it.each([
+    ['schemas/assessment.json', '"fixedIn": {', '"fixed_in": {', /x-kiln\.vulnerability: assessment\.packages doesn't define "fixedIn"/],
+    ['factory.yaml', 'vulnerability: assessment', 'vulnerability: found', /x-kiln\.vulnerability: this stage never produces "found"/],
+    ['schemas/announcement.json', '"text": {', '"body": {', /x-kiln\.publishes: announcement doesn't define "text"/],
+    ['factory.yaml', 'versions: repair.updates.installed', 'versions: repair.files', /repair\.files must be beside repair\.updates\.name/],
+    ['factory.yaml', 'versions: repair.updates.installed', 'versions: repair.updates.now', /repair\.updates doesn't define "now"/],
+  ])('refuses %s with another %s', (file, from, to, expected) => {
+    const factory = copyExample('ticket-to-pr')
+    factory.replace(file, from, to)
+    expect(factory.problems().join('\n')).toMatch(expected)
+  })
+})
+
+describe('a stage for small fixes', () => {
+  it.each([
+    ['schemas/decisions.json', '"why": {', '"reason": {', /x-kiln\.perIssue: decisions\.issues doesn't define "why"/],
+    ['factory.yaml', 'keepsBehavior: true', 'keepsBehavior: true\n            runChecks: false', /x-kiln\.keepsBehavior: needs the repository's checks after this stage/],
+  ])('refuses %s with another %s', (file, from, to, expected) => {
+    const factory = copyExample('ticket-to-pr')
+    factory.replace(file, from, to)
+    expect(factory.problems().join('\n')).toMatch(expected)
+  })
+})
+
 describe('mistakes in groups and routes', () => {
   it.each([
     ['a misspelled Kiln key', 'maxVisits: 3', 'maxVisit: 3', /^factory\.yaml:46: .*maxVisit: isn't a known key/],
@@ -217,12 +244,12 @@ describe('mistakes in groups and routes', () => {
   })
 
   it.each([
-    ['a missing part', 'start: { to: fix }\n', '\n', /x-kiln\.round: is missing "start"/],
-    ['a shape that the spec does not have', '    start: { to: fix }\n', '    start: { to: fix }\n    begin: fix\n', /x-kiln\.round\.begin: isn't a known key/],
-    ['a stage that is not there', 'start: { to: fix }', 'start: { to: fixes }', /x-kiln\.round\.start\.to: "fixes" isn't a stage/],
-    ['a Kiln key where it does nothing', '    start: { to: fix }\n', '    start: { to: fix, x-kiln: { if: a } }\n', /x-kiln\.round\.start\.x-kiln/],
+    ['a missing part', '    worker: lead\n    start: { to: fix }\n', '    worker: lead\n', /x-kiln\.round: is missing "start"/],
+    ['a shape that the spec does not have', '    worker: lead\n    start: { to: fix }\n', '    worker: lead\n    start: { to: fix }\n    begin: fix\n', /x-kiln\.round\.begin: isn't a known key/],
+    ['a stage that is not there', '    worker: lead\n    start: { to: fix }', '    worker: lead\n    start: { to: fixes }', /x-kiln\.round\.start\.to: "fixes" isn't a stage/],
+    ['a Kiln key where it does nothing', '    worker: lead\n    start: { to: fix }\n', '    worker: lead\n    start: { to: fix, x-kiln: { if: a } }\n', /x-kiln\.round\.start\.x-kiln/],
     ['a name that rounds need', '    finish:\n      displayName', '    round: { worker: lead, prompt: Hi., to: end }\n    finish:\n      displayName', /blueprint\.stages\.round: needs another name/],
-    ['a rule on a reason that rounds never have', 'start: { to: fix }', "start: { to: [{ stage: fix, when: New., x-kiln: { if: entry.reason == 'new' } }] }", /entry\.reason is never "new"/],
+    ['a rule on a reason that rounds never have', '    worker: lead\n    start: { to: fix }', "    worker: lead\n    start: { to: [{ stage: fix, when: New., x-kiln: { if: entry.reason == 'new' } }] }", /entry\.reason is never "new"/],
   ])('finds %s in a round', (_, from, to, expected) => {
     const factory = copyExample('ticket-to-pr')
     factory.replace('factory.yaml', from, to)

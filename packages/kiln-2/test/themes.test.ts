@@ -51,6 +51,22 @@ describe.each(THEMES)('theme %s', (theme) => {
   })
 })
 
+/** `share` of one color on another, as CSS's color-mix makes it. */
+function mix(color = '', behind = '', share: number): string {
+  const part = (hex: string, i: number) => Number.parseInt(hex.slice(i, i + 2), 16)
+  return `#${[1, 3, 5].map((i) => Math.round(part(color, i) * share + part(behind, i) * (1 - share)).toString(16).padStart(2, '0')).join('')}`
+}
+
+// On the board, a card's status sits on a little of its own color.
+describe.each(THEMES)('the tints of theme %s', (theme) => {
+  it.each(['human', 'live', 'pass', 'changes', 'destructive'])('leave text on %s readable', (tone) => {
+    const v = values(theme)
+    const tint = mix(v[tone], v.background, Number.parseFloat(v.tint ?? '') / 100)
+    expect(contrast(v[tone], tint)).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(v.foreground, tint)).toBeGreaterThanOrEqual(4.5)
+  })
+})
+
 // A selected or hovered control is told apart by its accent background alone.
 it.each(THEMES)('theme %s has an accent that stands out from the background', (theme) => {
   const v = values(theme)

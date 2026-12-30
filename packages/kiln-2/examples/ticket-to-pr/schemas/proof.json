@@ -3,7 +3,7 @@
   "required": ["verdict", "entries"],
   "additionalProperties": false,
   "properties": {
-    "verdict": { "description": "\"failed\" sends the work back to be fixed.", "enum": ["passed", "failed"] },
+    "verdict": { "description": "Where the work goes next. \"backend\" and \"frontend\" send it back to be fixed there.", "enum": ["passed", "backend", "frontend"] },
     "entries": {
       "type": "array",
       "items": {

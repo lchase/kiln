@@ -3,6 +3,8 @@
 import type { Turn } from './open-pull-request.js'
 import type { PostSources } from './posted-review.js'
 import type { ReviewSources } from './review.js'
+import type { UpdateTest, UpdateVerdict } from './update.js'
+import type { BotPull } from './vulnerability.js'
 
 export type TaskState =
   | 'queued'
@@ -39,6 +41,17 @@ export interface ReviewedPull {
   team?: string
   /** You handed it over by its link. */
   byHand?: true
+  /** A bot opened it to update a dependency, so Kiln tests it. */
+  isUpdate?: true
+}
+
+/** An issue that a task handles beside its own, because one change fixes both. */
+export interface OtherIssue {
+  /** Like `dedupeKey`. */
+  key: string
+  title: string
+  text: string
+  url?: string
 }
 
 export interface NewTask {
@@ -57,6 +70,12 @@ export interface NewTask {
   automation?: string
   /** The pull request that it is about, when Kiln reads somebody's change and makes none itself. */
   pull?: ReviewedPull
+  /** The bot that wrote its text, by its name on GitHub. So the text is a report to check, and orders nothing. */
+  reportedBy?: string
+  /** More issues of the same kind, which one pull request handles too. `title` is then about all of them. */
+  others?: OtherIssue[]
+  /** What the first issue is called, when there are `others`. */
+  firstTitle?: string
   /** The keys of what this one waits for, written like `dedupeKey`. Kiln may have no task for some. */
   blockedBy?: string[]
 }
@@ -194,6 +213,8 @@ export interface CheckResult {
   exitCode: number
   /** The end of what it printed. */
   output: string
+  /** It is the repository's setup, which failed, so no check could run. */
+  isSetup?: true
 }
 
 /** The command that Kiln runs now while it checks a task. Never saved, because yak's own files have it after a restart. */
@@ -206,6 +227,8 @@ export interface CurrentCheck {
   startedAt: string
   /** It runs on the code from before the task, where the new tests should fail. */
   onOldCode?: true
+  /** It tests a dependency update, on the code with it or without it. */
+  update?: 'with' | 'without'
 }
 
 /** The name a rule reads it by, such as `newTests.result == 'unproven'`. */
@@ -374,6 +397,13 @@ export interface FollowInfo {
   checks?: { commit: string; all: RunningCheck[] }
 }
 
+/** How far GitHub's checks on a pull request are. Skipped ones don't count. */
+export interface CheckCounts {
+  passed: number
+  failed: number
+  running: number
+}
+
 /** Without `result`, it is still running. */
 export type RunningCheck = Pick<PullRequestCheck, 'name' | 'url'> & Partial<Pick<PullRequestCheck, 'result'>>
 
@@ -390,7 +420,9 @@ export type TaskEvent =
   | { type: 'visit.started'; visit: string; runId: string; because?: string; versions?: ToolVersions }
   /** From here on, agents of this task can read this other repository of its plan, as it was at this commit. */
   | { type: 'repo.readable'; repo: string; commit: string }
-  | { type: 'visit.finished'; visit: string; output: Record<string, unknown>; usage?: Usage; agent?: AgentInfo; commit?: string; files?: StageFile[]; testChanges?: TestChanges }
+  | { type: 'visit.finished'; visit: string; output: Record<string, unknown>; usage?: Usage; agent?: AgentInfo; commit?: string; files?: StageFile[]; testChanges?: TestChanges
+      /** The name of the output that has a decision about each issue. */
+      decides?: string }
   /** It ended with an answer that isn't true. The stage goes on from there, with the reason. */
   | { type: 'visit.refused'; visit: string; reason: string; output: Record<string, unknown>; usage?: Usage; agent?: AgentInfo }
   | { type: 'visit.failed'; visit: string; reason: string; usage?: Usage; agent?: AgentInfo }
@@ -430,8 +462,21 @@ export type TaskEvent =
   | { type: 'pull_request.pushed'; commit: string; commits?: number; by: string[] }
   /** Kiln got the code of the pull request that the task is about, as it was then. */
   | { type: 'pull_request.fetched'; commit: string }
-  /** The task had ended, and the author asked for your review again, or you did by its link. Its stages start from the first one. */
-  | { type: 'review.asked'; byHand?: true }
+  /** The task had ended, and the author asked for your review again, or you did by its link. Its stages start from the first one.
+   * `isUpdate`: a dependency update has other commits now, or is open again. */
+  | { type: 'review.asked'; byHand?: true; isUpdate?: true }
+  /** Kiln runs the repository's checks on a dependency update. `commit` is the update's own, `main` the code without it, and
+   * `tested` the two together. */
+  | { type: 'update.testing'; runId: string; commit: string; main: string; tested: string; hasConflicts?: true }
+  | { type: 'update.tested'; test: UpdateTest }
+  /** The stages are done. It waits for you until its pull request is merged or closed, or you put it aside. */
+  | { type: 'update.judged'; verdict: UpdateVerdict }
+  | { type: 'update.put_aside'; by: string }
+  /** The repository's checks passed on the code as it was, before a stage that has to keep its behavior. */
+  | { type: 'behavior.checked'; results: CheckResult[] }
+  /** Before an agent finds out whether a vulnerability affects the repository, Kiln looked for pull requests of bots that may
+   * fix it. `output` has the agent's answer once the visit is over. `problem` says why Kiln couldn't look. */
+  | { type: 'vulnerability.looked'; visit: string; output: string; pulls: BotPull[]; problem?: string }
   /** Kiln read what you said about the pull request before. */
   | { type: 'review.read'; earlier: EarlierReview }
   /** What GitHub says about the pull request itself. `author` is who opened it there, which is you. `conflicts`: with the main
@@ -488,6 +533,10 @@ export interface TaskSummary extends Omit<Task, 'text'> {
   turn?: Turn
   /** Only while Kiln runs the repository's checks. */
   currentCheck?: CurrentCheck
+  /** For a dependency update that waits for you to merge or close it. */
+  verdict?: Pick<UpdateVerdict, 'verdict' | 'why'>
+  /** Only while its pull request is open and GitHub's checks on the newest commit are known. */
+  checkCounts?: CheckCounts
 }
 
 /** A stage of the task's workflow, whether it has run or not. */
@@ -581,6 +630,8 @@ export interface SkippedItem {
   title: string
   url?: string
   reason: string
+  /** The task that is about the same finding. */
+  taskId?: number
 }
 
 /** How a source is doing, as of its last check. */
@@ -666,6 +717,15 @@ export function openRound(history: HistoryEntry[]): RoundStarted | undefined {
   const last = history.findLast((entry) => entry.type === 'round.started' || entry.type === 'round.finished')
   return last?.type === 'round.started' ? last : undefined
 }
+
+/** The name of the visits in which the lead of a group chooses where the work goes next. No stage can have it. */
+export const FOREMAN = 'foreman'
+/** Whether it is such a visit. */
+export const isDecision = (visit: string): boolean => new RegExp(`(^|/)${FOREMAN}#\\d+$`).test(visit)
+/** The output of such a visit, with `to` and `reason`. */
+export const NEXT_STAGE = 'next_stage'
+/** Its `to` when no route clearly applies. */
+export const NONE = 'none'
 
 /** What happened since the author last asked for your review. All of it for any other task. */
 export const sinceAsked = (history: HistoryEntry[]): HistoryEntry[] => history.slice(history.findLastIndex(({ type }) => type === 'review.asked') + 1)

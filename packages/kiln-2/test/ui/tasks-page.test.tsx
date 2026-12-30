@@ -118,15 +118,21 @@ describe('the Tasks page', () => {
     expect(header).toContain('6 of 15 new from GitHub issues in 24h')
     expect(header).toContain('aria-label="Daily limit of GitHub issues"')
     expect(header).not.toContain('<span>Limit reached')
-    expect(limited({ addedToday: 15, nextAt: '2026-12-21T10:00:00.000Z' })).toContain('<span>Limit reached')
+    expect(header).not.toMatch(/bg-changes|(bg|text)-destructive/)
+    expect(limited({ addedToday: 12 })).toContain('bg-changes')
+    const reached = limited({ addedToday: 15, nextAt: '2026-12-21T10:00:00.000Z' })
+    expect(reached).toContain('<span>Limit reached')
+    expect(reached).toContain('text-destructive')
   })
 
   it('shows how full the limits of the Claude plan are, and nothing without them', () => {
     const window = { limit: '5-hour', used: 0.42, resetsAt: '2026-12-21T10:00:00.000Z' } as const
     const shown = (windows?: PlanWindow[]) => renderToStaticMarkup(<TasksPage tasks={[]} sources={[]} windows={windows} />)
     expect(shown([window])).toContain('5-hour limit: 42% used, resets')
-    expect(shown([window])).not.toContain('text-changes')
-    expect(shown([{ ...window, used: 0.93 }])).toContain('text-changes')
+    const bar = (used: number) => /bg-(muted-foreground|changes|destructive)/.exec(shown([{ ...window, used }]))?.[1]
+    expect([0.42, 0.74, 0.75, 0.89, 0.9, 1].map(bar)).toEqual(['muted-foreground', 'muted-foreground', 'changes', 'changes', 'destructive', 'destructive'])
+    expect(shown([{ ...window, used: 0.8 }])).not.toContain('text-destructive')
+    expect(shown([{ ...window, used: 0.93 }])).toContain('text-destructive')
     expect(shown()).not.toContain('Claude')
   })
 

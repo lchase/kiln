@@ -101,6 +101,25 @@
                   "self",
                   "none"
                 ]
+              },
+              "authors": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/names"
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "in"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "in": {
+                        "$ref": "#/$defs/names"
+                      }
+                    }
+                  }
+                ]
               }
             }
           }

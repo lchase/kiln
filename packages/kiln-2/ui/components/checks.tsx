@@ -19,6 +19,7 @@ export function CheckInProgress({ check, now }: { check: CurrentCheck; now: Date
           <span className="font-mono text-xs text-muted-foreground tabular-nums">{durationLabel(now.getTime() - Date.parse(check.startedAt))}</span>
         </p>
         {check.onOldCode && <p className="text-muted-foreground">The checks have passed. Now Kiln looks whether the new tests fail without the change, as they should.</p>}
+        {check.update === 'without' && <p className="text-muted-foreground">Something failed with the update. Now Kiln looks whether it fails without the update too.</p>}
       </div>
     </section>
   )

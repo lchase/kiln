@@ -1,0 +1,22 @@
+{
+  "type": "object",
+  "required": ["any", "issues"],
+  "additionalProperties": false,
+  "properties": {
+    "any": { "description": "Whether at least one issue is worth a change.", "type": "boolean" },
+    "issues": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["issue", "worth", "why"],
+        "additionalProperties": false,
+        "properties": {
+          "issue": { "description": "Its name, such as \"owner/repo#12\".", "type": "string", "minLength": 1 },
+          "worth": { "description": "Whether it is worth a change.", "type": "boolean" },
+          "why": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

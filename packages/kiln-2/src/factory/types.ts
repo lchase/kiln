@@ -32,18 +32,25 @@ export interface Automation {
   name: string
   /** When false, nothing new starts. What started goes on. */
   enabled: boolean
-  /** What it looks for, in the spec's words: open issues with a label, or pull requests that ask for your review. */
-  event: 'issue_labeled' | 'pull_request_review_requested'
+  /** What it looks for, in the spec's words: open issues with a label, pull requests that ask for your review, or those that
+   * a bot opened to update a dependency. */
+  event: 'issue_labeled' | 'pull_request_review_requested' | 'pull_request_opened'
   /** The stage at the top of the blueprint where its tasks begin. Without it, where all others do. */
   stage?: string
   /** An open issue with any of these is ready. */
   labels: string[]
   /** For review requests: the teams whose requests count too, besides those that name you. */
   teams?: string[]
+  /** For issues: the bots whose issues are taken in too. */
+  trustedBots?: string[]
+  /** For dependency updates: the bots that open them. */
+  authors?: string[]
   /** By `owner/name`. Without it, every one in the factory. */
   repositories?: string[]
   /** The most tasks it may add in any 24 hours. */
   newTasksPerDay?: number
+  /** For issues: up to this many that name the same Sonar rule, in the same repository, become one task. */
+  sameRule?: number
   /** What its agents are told about this kind of work. */
   prompt: string
 }
@@ -115,6 +122,16 @@ export interface WorkStage extends StageBase {
   checks: Check[]
   /** For a stage that checks the ticket: where its answer has the acceptance criteria, and what is missing. */
   ticket?: { criteria: Field; missing: Field }
+  /** For a stage that judges a dependency update: the output with its verdict. */
+  verdict?: string
+  /** For a stage that finds out whether a vulnerability affects the repository: the output with its answer. */
+  vulnerability?: string
+  /** The output with a decision about each issue of the task. */
+  perIssue?: string
+  /** The checks have to pass before it as well, and it may change no test and silence no tool. */
+  keepsBehavior?: true
+  /** The output with the title and text of the pull request, which then shows nothing else that agents wrote. */
+  publishes?: string
   /** Which files it hands over besides that, in words. Without this, none. */
   files?: string
   /** The skill that starts it, as if you had typed its name. */
@@ -123,6 +140,8 @@ export interface WorkStage extends StageBase {
   skills: Skill[]
   /** How many questions its agents may ask in one task. */
   maxQuestions: number
+  /** Kiln's own: the lead of the group chooses where the work goes next. It isn't in the blueprint. */
+  decides?: true
   /** The repository's checks may fail after this stage. */
   skipsChecks?: boolean
 }
@@ -158,7 +177,7 @@ export interface Artifact {
   schema: JsonSchema
 }
 
-/** One possible next stage. With neither `rule` nor `otherwise`, `when` is for the foreman to judge. */
+/** One possible next stage. With neither `rule` nor `otherwise`, `when` is for the lead of the group to judge. */
 export interface Route {
   /** A stage in the same group, or `end`. */
   to: string

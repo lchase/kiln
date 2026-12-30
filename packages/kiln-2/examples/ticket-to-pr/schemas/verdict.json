@@ -1,0 +1,41 @@
+{
+  "type": "object",
+  "required": ["verdict", "why", "packages", "places"],
+  "additionalProperties": false,
+  "properties": {
+    "verdict": { "description": "\"fix\": this repository's own code has to change first.", "enum": ["safe", "fix", "hold"] },
+    "why": { "description": "What decided it, in one to three sentences.", "type": "string", "minLength": 1 },
+    "packages": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "from", "to", "notes", "changes", "use", "needsAttention"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "from": { "description": "The version before. Empty for a new package.", "type": "string" },
+          "to": { "description": "The version after.", "type": "string" },
+          "notes": { "description": "Where the release notes were read. Empty when none were found.", "type": "string" },
+          "changes": { "description": "What in the release notes matters here. Empty without them.", "type": "string" },
+          "use": { "description": "How this repository uses the package.", "type": "string", "minLength": 1 },
+          "needsAttention": { "description": "Whether somebody should look at this package before a merge.", "type": "boolean" }
+        }
+      }
+    },
+    "places": {
+      "description": "The places in this repository to change. Only for \"fix\".",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["file", "line", "change"],
+        "additionalProperties": false,
+        "properties": {
+          "file": { "description": "From the top of the repository.", "type": "string", "minLength": 1 },
+          "line": { "type": "integer" },
+          "change": { "description": "What to change there, in one sentence.", "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

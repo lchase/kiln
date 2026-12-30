@@ -3,7 +3,7 @@
   "required": ["verdict", "users_notice", "users_notice_why", "findings", "report"],
   "additionalProperties": false,
   "properties": {
-    "verdict": { "description": "\"changes\" sends the work back to be fixed.", "enum": ["pass", "changes"] },
+    "verdict": { "description": "Where the work goes next. \"backend\" and \"frontend\" send it back to be fixed there.", "enum": ["pass", "backend", "frontend"] },
     "users_notice": { "description": "Whether anyone who uses the software could notice this change.", "type": "boolean" },
     "users_notice_why": { "description": "One sentence on why. Without a visible change, nothing is proven later, and this is the reason shown.", "type": "string", "minLength": 1 },
     "findings": {

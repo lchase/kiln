@@ -1,10 +1,19 @@
+import { isDeepStrictEqual } from 'node:util'
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import type { NewTicketPlan, PlanLogEntry, TicketCheck, TicketPlan } from './plan.js'
 import type { Redactor } from './redact.js'
 import { turnOf } from './open-pull-request.js'
-import { isFinal, kindKey, type HistoryEntry, type HistoryEvent, type NewTask, type PlanLimits, type Progress, type ReviewedPull, type CurrentCheck, type Task, type TaskEvent, type TaskState, type TaskSummary, type Usage } from './task.js'
+import { judgedIn } from './update.js'
+import { isFinal, kindKey, type HistoryEntry, type HistoryEvent, type NewTask, type PlanLimits, type Progress, type OtherIssue, type ReviewedPull, type CheckCounts, type CurrentCheck, type FollowInfo, lastCommit, type Task, type TaskEvent, type TaskState, type TaskSummary, type Usage } from './task.js'
 
 export * from './task.js'
+
+interface Live {
+  currentCheck?: CurrentCheck
+  pullRequest?: { commit: string; counts: CheckCounts }
+}
+
+const definedIn = (live: Live) => Object.fromEntries(Object.entries(live).filter(([, value]) => value !== undefined))
 
 export interface TaskChange {
   events?: TaskEvent[]
@@ -113,6 +122,14 @@ const MIGRATIONS = [
   `
   ALTER TABLE tasks ADD COLUMN pull TEXT;
   `,
+  `
+  ALTER TABLE tasks ADD COLUMN reported_by TEXT;
+  `,
+  // The other issues that a task handles, as JSON.
+  `
+  ALTER TABLE tasks ADD COLUMN others TEXT;
+  ALTER TABLE tasks ADD COLUMN first_title TEXT;
+  `,
 ]
 
 /** What a task's source should be told. A task that ended without a result takes its last status back. */
@@ -141,6 +158,9 @@ function toTask(row: Row): Task {
     ...(row.outcome !== null ? { outcome: row.outcome as string } : {}),
     ...(row.automation !== null ? { automation: row.automation as string } : {}),
     ...(row.pull !== null ? { pull: JSON.parse(row.pull as string) as ReviewedPull } : {}),
+    ...(row.reported_by !== null ? { reportedBy: row.reported_by as string } : {}),
+    ...(row.others !== null ? { others: JSON.parse(row.others as string) as OtherIssue[] } : {}),
+    ...(row.first_title !== null ? { firstTitle: row.first_title as string } : {}),
     blockedBy: JSON.parse(row.blocked_by as string) as string[],
     state: row.state as TaskState,
     ...(row.reason !== null ? { reason: row.reason as string } : {}),
@@ -177,7 +197,8 @@ const isUniqueViolation = (err: unknown) => (err as { errcode?: number }).errcod
 export class TaskStore {
   private readonly db: DatabaseSync
   private readonly listeners = new Set<() => void>()
-  private readonly checking = new Map<number, CurrentCheck>()
+  /** By task. Only kept in memory, and no part of the history. Every change makes a new object. */
+  private readonly live = new Map<number, Live>()
 
   constructor(
     file: string,
@@ -220,18 +241,19 @@ export class TaskStore {
     const at = new Date().toISOString()
     const { lastInsertRowid } = this.db
       .prepare(
-        `INSERT INTO tasks (source, dedupe_key, repo, title, text, url, workflow, automation, pull, blocked_by, state, created_at, updated_at, position)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+        `INSERT INTO tasks (source, dedupe_key, repo, title, text, url, workflow, automation, pull, reported_by, others, first_title, blocked_by, state, created_at, updated_at, position)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
       )
-      .run(task.source, task.dedupeKey, task.repo, task.title, task.text, task.url ?? null, task.workflow, task.automation ?? null, task.pull ? JSON.stringify(task.pull) : null, JSON.stringify(task.blockedBy), task.blockedBy.length > 0 ? 'blocked' : 'queued', at, at)
+      .run(task.source, task.dedupeKey, task.repo, task.title, task.text, task.url ?? null, task.workflow, task.automation ?? null, task.pull ? JSON.stringify(task.pull) : null, task.reportedBy ?? null, task.others ? JSON.stringify(task.others) : null, task.firstTitle ?? null, JSON.stringify(task.blockedBy), task.blockedBy.length > 0 ? 'blocked' : 'queued', at, at)
     const id = Number(lastInsertRowid)
     this.append(id, at, { type: 'added' })
     return { task: this.require(id), created: true }
   }
 
-  /** The task for this key. Ignores case, as repository names and issue keys do. */
+  /** The task for this key, also when it is one of several issues in it. Ignores case, as repository names and issue keys do. */
   byKey(dedupeKey: string): Task | undefined {
-    const row = this.db.prepare('SELECT * FROM tasks WHERE dedupe_key = ? COLLATE NOCASE').get(this.redactor.text(dedupeKey))
+    const row = this.db.prepare(`SELECT * FROM tasks WHERE dedupe_key = ?1 COLLATE NOCASE
+         OR (others IS NOT NULL AND EXISTS (SELECT 1 FROM json_each(others) WHERE value ->> '$.key' = ?1 COLLATE NOCASE)) ORDER BY id LIMIT 1`).get(this.redactor.text(dedupeKey))
     return row && toTask(row)
   }
 
@@ -264,11 +286,11 @@ export class TaskStore {
   }
 
   /** The tasks whose source doesn't know their newest status. No `progress` means to take the last one back. */
-  unsentProgress(source: string): { id: number; dedupeKey: string; progress?: Progress }[] {
+  unsentProgress(source: string): { id: number; keys: string[]; progress?: Progress }[] {
     return this.db
-      .prepare(`SELECT id, dedupe_key, ${PROGRESS_NOW} AS progress FROM tasks WHERE source = ? AND progress_sent <> ${PROGRESS_NOW} ORDER BY id`)
+      .prepare(`SELECT id, dedupe_key, others, ${PROGRESS_NOW} AS progress FROM tasks WHERE source = ? AND progress_sent <> ${PROGRESS_NOW} ORDER BY id`)
       .all(source)
-      .map((row) => ({ id: row.id as number, dedupeKey: row.dedupe_key as string, progress: (row.progress as Progress | '') || undefined }))
+      .map((row) => ({ id: row.id as number, keys: [row.dedupe_key as string, ...(row.others === null ? [] : (JSON.parse(row.others as string) as OtherIssue[]).map(({ key }) => key))], progress: (row.progress as Progress | '') || undefined }))
   }
 
   progressOf(id: number): Progress | undefined {
@@ -287,8 +309,8 @@ export class TaskStore {
       const { state } = this.require(id)
       if (!isFinal(state)) throw new Error(`task ${id} is still ${state}`)
       const at = new Date().toISOString()
-      this.db.prepare(`UPDATE tasks SET state = 'queued', reason = NULL, title = ?, text = ?, pull = ? WHERE id = ?`).run(title, text, JSON.stringify(pull), id)
-      this.append(id, at, { type: 'review.asked', ...(pull?.byHand ? { byHand: true } : {}) })
+      this.db.prepare(`UPDATE tasks SET state = 'queued', reason = NULL, outcome = NULL, title = ?, text = ?, pull = ? WHERE id = ?`).run(title, text, JSON.stringify(pull), id)
+      this.append(id, at, { type: 'review.asked', ...(pull?.byHand ? { byHand: true } : {}), ...(pull?.isUpdate ? { isUpdate: true } : {}) })
       this.append(id, at, { type: 'state', from: state, to: 'queued' })
       return this.require(id)
     })
@@ -322,16 +344,30 @@ export class TaskStore {
     return task
   }
 
-  /** Shows which command checks the task now, or that none does. Only kept in memory, and no part of the history. */
+  /** Shows which command checks the task now, or that none does. */
   setCurrentCheck(id: number, check: CurrentCheck | undefined): void {
-    if (check) this.checking.set(id, this.redactor.json(check))
-    else if (!this.checking.delete(id)) return
+    this.setLive(id, { currentCheck: check && this.redactor.json(check) })
+  }
+
+  /** Shows how far GitHub's checks on the task's pull request are, as of the last look. */
+  setPullRequestChecks(id: number, checks: FollowInfo['checks']): void {
+    const count = (result: 'passed' | 'failed' | undefined) => checks!.all.filter((check) => check.result === result).length
+    this.setLive(id, { pullRequest: checks && { commit: checks.commit, counts: { passed: count('passed'), failed: count('failed'), running: count(undefined) } } })
+  }
+
+  private setLive(id: number, change: Live): void {
+    const before = this.live.get(id) ?? {}
+    const after = { ...before, ...change }
+    // Most looks at GitHub find nothing new.
+    if (isDeepStrictEqual(definedIn(before), definedIn(after))) return
+    if (Object.keys(definedIn(after)).length > 0) this.live.set(id, after)
+    else this.live.delete(id)
     this.changed()
   }
 
-  /** By task. A new command is a new object. */
-  currentChecks(): ReadonlyMap<number, CurrentCheck> {
-    return this.checking
+  /** What a page shows of a task and no history has, by task. */
+  liveTasks(): ReadonlyMap<number, unknown> {
+    return this.live
   }
 
   get(id: number): Task | undefined {
@@ -363,14 +399,20 @@ export class TaskStore {
          ORDER BY EXISTS (SELECT 1 FROM history WHERE task_id = started.task_id AND visit = started.visit AND type <> 'visit.started'), position DESC LIMIT 1`,
       )
       .get(task.id)
-    const currentCheck = this.checking.get(task.id)
-    const turn = turnOf({ ...task, text }, task.pullRequest ? this.history(task.id) : [])
+    const { currentCheck, pullRequest } = this.live.get(task.id) ?? {}
+    const history = task.pullRequest || task.pull?.isUpdate ? this.history(task.id) : []
+    const turn = turnOf({ ...task, text }, history)
+    // Until the next look, what is known can be about an older commit.
+    const checkCounts = turn && pullRequest?.commit === lastCommit(history, task) ? pullRequest?.counts : undefined
+    const verdict = task.pull?.isUpdate && task.state === 'waiting' ? judgedIn(history) : undefined
     return {
       ...task,
       ...(turn ? { turn } : {}),
       ...(this.isKindPaused(task) ? { isHeld: true as const } : {}),
       ...(currentCheck ? { currentCheck } : {}),
+      ...(checkCounts ? { checkCounts } : {}),
       ...(last ? { visit: last.visit as string } : {}),
+      ...(verdict ? { verdict: { verdict: verdict.verdict, why: verdict.why } } : {}),
       usage: this.usageOf(task.id),
     }
   }

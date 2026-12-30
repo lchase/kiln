@@ -1,5 +1,6 @@
 // How tasks read on the page. No React in here, so tests can call it directly.
 import {
+  FOREMAN, isDecision, NEXT_STAGE, NONE,
   ANSWERED, checkLabel, openRound, isFinal, keyLabel, kindKey, nameLabel, needsYou, isPaused, ownFailures, pullRequestChecks, sinceAsked, TAKEN_OVER, type HistoryEntry, type MainNews, type PlanLimit, type PlanPause, type PlanWindow, type PullNews, type PullRequestCheck, type CurrentCheck, type SourceStatus, type StageFile, type StageSummary, type Task, type TestChanges, type TaskDetails, type TaskState, type TaskSummary,
   type Usage, type VisitActivity,
   newTestsLabel,
@@ -7,6 +8,7 @@ import {
 import { unreadyIn, type PlannedTicket, type PlanStep, type PlanTasks, type TicketPlan } from '../../src/plan.js'
 import type { Actor, Thread } from '../../src/open-pull-request.js'
 import { findComment, isForYou, isRoundAsked } from '../../src/open-pull-request.js'
+import { VERDICT_LABELS } from '../../src/update.js'
 
 export type Tone = 'outline' | 'live' | 'pass' | 'changes' | 'human' | 'destructive'
 
@@ -62,17 +64,19 @@ export function visitLabel(visit: string): string {
     .map((part) => {
       const [id = '', count] = part.split('#')
       const name = id.replaceAll('_', ' ')
+      // Each of these is another choice, and no new try at the last one.
+      if (id === FOREMAN) return name
       return Number(count ?? 1) > 1 ? `${name}, try ${count}` : name
     })
     .join(' / ')
 }
 
-export function sourceLabel({ source, dedupeKey, pull }: Pick<Task, 'source' | 'dedupeKey' | 'pull'>): string {
+export function sourceLabel({ source, dedupeKey, pull, others = [] }: Pick<Task, 'source' | 'dedupeKey' | 'pull' | 'others'>): string {
   if (pull) return `Pull request #${pull.number} by ${pull.author}`
   if (source === 'manual') return 'Added here'
   if (source === 'markdown') return dedupeKey.replace(/^markdown:|#\w+$/g, '')
   const name = source === 'github' ? 'GitHub' : capitalize(source)
-  return `${name} ${dedupeKey.replace(`${source}:`, '')}`
+  return `${name} ${dedupeKey.replace(`${source}:`, '')}${others.length > 0 ? ` and ${others.length} more` : ''}`
 }
 
 /** `https://github.com/me/app/pull/12` is `Pull request #12`. */
@@ -208,8 +212,9 @@ export function durationLabel(ms: number): string {
 export const waitLabel = (ms: number) => (ms < 60_000 ? 'under a minute' : durationLabel(ms).replace(/ \d+s$/, ''))
 
 /** What Kiln checks at the moment, such as `Check 2 of 3`. The command and its time come after it. */
-export function currentCheckLabel({ place, onOldCode }: CurrentCheck): string {
+export function currentCheckLabel({ place, onOldCode, update }: CurrentCheck): string {
   const what = place ? `Check ${place.number} of ${place.of}` : 'Setup for the checks'
+  if (update) return `${what} ${update} the update`
   return onOldCode ? `${what} on the old code` : what
 }
 
@@ -504,7 +509,9 @@ export function pathOf({ stages, round, history, task }: TaskDetails, now: Date)
   const stepAt = (place: Place, visit: string) =>
     'stage' in place ? stageStep(place.stage, visit, history, task, now) : approvalStep(place.approval, visit, history, task)
 
-  const been = history.flatMap((entry) => (entry.type === 'visit.started' || entry.type === 'approval.opened' ? [entry.visit] : []))
+  const all = history.flatMap((entry) => (entry.type === 'visit.started' || entry.type === 'approval.opened' ? [entry.visit] : []))
+  // Choices of the foreman are no place in the workflow, so what lies ahead doesn't depend on them.
+  const been = all.filter((visit) => !isDecision(visit))
   // What was cut off in an earlier review never goes on.
   const reviews = history.filter(({ type }) => type === 'review.asked')
   const reviewOf = (visit: string) => {
@@ -530,7 +537,12 @@ export function pathOf({ stages, round, history, task }: TaskDetails, now: Date)
   const inRound = (step: PathStep, number: number | string | undefined) => (number === undefined ? step : { ...step, name: `Round ${number}: ${step.name}` })
   const inReview = (step: PathStep, number: number) => (reviews.length === 0 ? step : { ...step, name: `Review ${number}: ${step.name}` })
   return [
-    ...been.flatMap((visit) => {
+    ...all.flatMap((visit) => {
+      if (isDecision(visit)) {
+        const chooses = { name: FOREMAN, displayName: 'Choose what comes next', worker: workerOf(round ? [...stages, round] : stages, visit) ?? FOREMAN, approvals: [] }
+        const step = inReview(inRound(stageStep(chooses, visit, history, task, now), IN_ROUND.exec(visit)?.[1]), reviewOf(visit))
+        return [step.state === 'now' && reviewOf(visit) <= reviews.length ? { ...step, detail: 'stopped', state: 'failed' as const } : step]
+      }
       const place = places[placeOf(visit)]
       if (!place) return []
       const number = IN_ROUND.exec(visit)?.[1]
@@ -682,7 +694,10 @@ export function workerOf(stages: StageSummary[], visit: string): string | undefi
   let worker: string | undefined
   let inside: StageSummary[] | undefined = stages
   for (const part of visit.split('/')) {
-    const stage: StageSummary | undefined = inside?.find(({ name }) => name === part.replace(/#\d+$/, ''))
+    const name = part.replace(/#\d+$/, '')
+    const stage: StageSummary | undefined = inside?.find((each) => each.name === name)
+    // The lead of the group, which has no worker here when it is the whole workflow.
+    if (name === FOREMAN) return worker ?? FOREMAN
     if (!stage) break
     worker = stage.worker
     inside = stage.stages
@@ -708,6 +723,10 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
     case 'repo.readable':
       return { who: 'Kiln', text: `Agents can read ${entry.repo} from now on, at commit ${entry.commit.slice(0, 7)}.` }
     case 'visit.finished':
+      if (isDecision(entry.visit)) {
+        const { to, reason } = entry.output[NEXT_STAGE] as { to: string; reason: string }
+        return { who: visitLabel(entry.visit), text: `${to === NONE ? 'Chose none of the ways on.' : to === 'end' ? 'Chose to end this part of the work.' : `Chose ${nameLabel(to)} as the next stage.`} ${reason}` }
+      }
       return { who: visitLabel(entry.visit), text: `Finished. Produced ${Object.keys(entry.output).join(', ')}.${entry.commit ? ` Its changes are commit ${entry.commit.slice(0, 7)}.` : ''}` }
     case 'visit.failed':
       return { who: visitLabel(entry.visit), text: `Failed. ${entry.reason}` }
@@ -756,7 +775,27 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
     case 'pull_request.fetched':
       return { who: 'Kiln', text: `Got the code of the pull request, at commit ${entry.commit.slice(0, 7)}.` }
     case 'review.asked':
+      if (entry.isUpdate) return { who: 'Kiln', text: 'The update changed or is open again, so Kiln tests it again.' }
       return entry.byHand ? { who: 'You', text: 'Asked for another review, by the link.' } : { who: 'GitHub', text: 'Your review was asked for again.' }
+    case 'update.testing':
+      return { who: 'Kiln', text: `Runs the repository's checks on the update, at commit ${entry.commit.slice(0, 7)}.${entry.hasConflicts ? ' It conflicts with the branch that it goes into.' : ''}` }
+    case 'update.tested':
+      // The end of the task says what came of it.
+      return undefined
+    case 'update.judged': {
+      const { verdict, why, packages } = entry.verdict
+      const attention = packages.filter(({ needsAttention }) => needsAttention).map(({ name }) => name)
+      return { who: 'Kiln', text: `The verdict on the update: ${VERDICT_LABELS[verdict].toLowerCase()}. ${why}${attention.length > 0 ? ` To look at: ${listLabel(attention)}.` : ''}` }
+    }
+    case 'behavior.checked':
+      return { who: 'Kiln', text: `Ran the repository's checks before the change, and all of them pass: ${entry.results.map(({ command }) => command).join(', ')}.` }
+    case 'vulnerability.looked': {
+      const { pulls, problem } = entry
+      if (problem !== undefined) return { who: 'Kiln', text: `Couldn't look for pull requests of bots that may fix it already. ${problem}` }
+      return { who: 'Kiln', text: pulls.length === 0 ? 'Looked for pull requests of bots that may fix it already. There are none.' : `Gave the agent the open pull requests of bots, which may fix it already: ${listLabel(pulls.map(({ number }) => `#${number}`))}.` }
+    }
+    case 'update.put_aside':
+      return { who: entry.by, text: 'Put the update aside.' }
     case 'review.read': {
       const { comments, isRewritten } = entry.earlier
       if (comments.length === 0 && !isRewritten) return undefined
@@ -842,7 +881,7 @@ export const roundsLabel = (rounds: number) => (rounds === 1 ? '1 more round' : 
 export const kindLabel = ({ automation, title }: SourceStatus) => (automation ? nameLabel(automation.name) : title)
 
 /** Work that no automation found, by where it came from. */
-const SOURCES: Record<string, string> = { manual: 'Added by you', markdown: 'Markdown files', github: 'GitHub issues', review: 'Review requests' }
+const SOURCES: Record<string, string> = { manual: 'Added by you', markdown: 'Markdown files', github: 'GitHub issues', review: 'Review requests', update: 'Dependency updates' }
 
 export const commentsLabel = (count: number) => (count === 0 ? 'no comments on lines' : count === 1 ? '1 comment' : `${count} comments`)
 
@@ -853,8 +892,11 @@ export function pullNewsLabel({ commits, ended }: PullNews): { title: string; te
   return { title, text: 'These comments are about the code before that. Look again has Kiln read the newest code. You can also post them as they are.' }
 }
 
+/** Its items are pull requests of others, so Kiln never sends a status back. */
+export const readsPulls = (source: string) => source === 'review' || source === 'update'
+
 /** What one item of a source is called. */
-export const itemsLabel = (source: string, count: number) => `${count} ${source === 'review' ? 'pull request' : 'issue'}${count === 1 ? '' : 's'}`
+export const itemsLabel = (source: string, count: number) => `${count} ${readsPulls(source) ? 'pull request' : 'issue'}${count === 1 ? '' : 's'}`
 
 export const kindOf = ({ source, automation }: Pick<Task, 'source' | 'automation'>) => ({ key: kindKey(source, automation), label: automation ? nameLabel(automation) : (SOURCES[source] ?? nameLabel(source)) })
 

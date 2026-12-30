@@ -5,7 +5,8 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { isAlive } from '../../src/run/process-tree.js'
 import { Repositories } from '../../src/run/repos.js'
-import { copyExample, copyRunnableDelivery, EXAMPLES } from '../factory/helpers.js'
+import { describePullRequest } from '../../src/run/description.js'
+import { copyExample, EXAMPLES } from '../factory/helpers.js'
 import { FAKE_YAK, REPO, setup, until } from './setup.js'
 
 const PLAN = { steps: ['Do it'] }
@@ -187,7 +188,7 @@ describe('TaskRunner with loops', () => {
   const REVIEW = { verdict: 'pass', findings: [] }
   const answers = {
     check_ticket: [{ criteria: [{ id: 'saves', text: 'use {{ braces }}', test: 'The export page' }], missing: [] }], build: [{ change: { summary: 'Built it.', files: [] }, reading: { understood: 'Exports fail.', gaps: [] } }], test: [tests(1)], 'test-2': [tests(0)],
-    correctness: [REVIEW], security: [REVIEW], proof: [{ entries: [{ criterion: 'saves', shows: 'It did.', files: [] }] }], finish: ['Export works.'],
+    correctness: [REVIEW], security: [REVIEW], foreman: [{ to: 'none', reason: 'The export page changed.' }] as unknown[], proof: [{ entries: [{ criterion: 'saves', shows: 'It did.', files: [] }] }], finish: ['Export works.'],
   }
   const promptOf = (k: ReturnType<typeof setup>, id: number, visit: string) => {
     const started = k.store.history(id).find((e) => e.type === 'visit.started' && e.visit === visit)
@@ -197,14 +198,14 @@ describe('TaskRunner with loops', () => {
   const visits = (k: ReturnType<typeof setup>, id: number) => k.store.history(id).flatMap((e) => (e.type === 'visit.started' ? [e.visit] : []))
 
   it('runs the delivery example: failed tests go back to Build, and so do you', async () => {
-    const k = kiln(answers, {}, copyRunnableDelivery().root)
+    const k = kiln(answers, {}, copyExample('delivery').root)
     const id = k.add()
     k.runner.wake()
     await k.runner.idle()
     expect(k.store.get(id)).toMatchObject({ state: 'waiting', reason: 'Is this ready to become a pull request?' })
     expect(visits(k, id)).toEqual([
       'check_ticket#1', 'delivery#1/build#1', 'delivery#1/test#1', 'delivery#1/build#2', 'delivery#1/test#2',
-      'delivery#1/reviews#1/correctness#1', 'delivery#1/reviews#1/security#1', 'delivery#1/proof#1', 'finish#1',
+      'delivery#1/reviews#1/correctness#1', 'delivery#1/reviews#1/security#1', 'delivery#1/foreman#1', 'delivery#1/proof#1', 'finish#1',
     ])
     expect(promptOf(k, id, 'delivery#1/build#2')).toContain('Any test fails.')
     expect(promptOf(k, id, 'delivery#1/build#2')).toContain('export.test.ts: expected a file')
@@ -214,9 +215,34 @@ describe('TaskRunner with loops', () => {
     expect(promptOf(k, id, 'delivery#2/build#1')).toContain('Use the old file name.')
   })
 
+  it('lets the lead choose a route that no rule decides, and keeps the choice out of the pull request', async () => {
+    const k = kiln({ ...answers, foreman: [{ to: 'end', reason: 'Only the names inside changed.' }] }, {}, copyExample('delivery').root)
+    const id = k.add()
+    k.runner.wake()
+    await k.runner.idle()
+    expect(k.store.get(id)).toMatchObject({ state: 'waiting', reason: 'Is this ready to become a pull request?' })
+    expect(visits(k, id).slice(-2)).toEqual(['delivery#1/foreman#1', 'finish#1'])
+    expect(k.store.history(id)).toContainEqual(expect.objectContaining({ type: 'visit.finished', visit: 'delivery#1/foreman#1', output: { next_stage: { to: 'end', reason: 'Only the names inside changed.' } } }))
+    const prompt = promptOf(k, id, 'delivery#1/foreman#1')
+    expect(prompt).toContain('Nothing changes for users, so there is nothing to show.')
+    expect(prompt).not.toContain('The correctness review asks for changes.')
+    expect(prompt).toContain('Only your answer counts.')
+    const { workflow } = copyExample('delivery').load()
+    expect(describePullRequest(k.store.get(id)!, workflow!, k.store.history(id)).body).not.toContain('Only the names inside changed.')
+  }, 20_000)
+
+  it('takes no route that the factory does not list', async () => {
+    const k = kiln({ ...answers, foreman: [{ to: 'build', reason: 'I would like more tests.' }] }, {}, copyExample('delivery').root)
+    const id = k.add()
+    k.runner.wake()
+    await k.runner.idle()
+    expect(k.store.get(id)?.state).toBe('failed')
+    expect(visits(k, id).at(-1)).toBe('delivery#1/foreman#1')
+  }, 20_000)
+
   it('stops as stuck at the limit, and stays so after a restart', async () => {
     const failing = (output: string) => [{ failed: 2, output }]
-    const k = kiln({ ...answers, 'test-2': failing('b'), 'test-3': failing('c'), 'test-4': failing('d') }, {}, copyRunnableDelivery().root)
+    const k = kiln({ ...answers, 'test-2': failing('b'), 'test-3': failing('c'), 'test-4': failing('d') }, {}, copyExample('delivery').root)
     const id = k.add()
     k.runner.wake()
     await k.runner.idle()
@@ -231,7 +257,7 @@ describe('TaskRunner with loops', () => {
   })
 
   it('stops earlier when the same failure comes back, until you allow another round', async () => {
-    const k = kiln({ ...answers, 'test-2': [tests(2)] }, {}, copyRunnableDelivery().root)
+    const k = kiln({ ...answers, 'test-2': [tests(2)] }, {}, copyExample('delivery').root)
     const id = k.add()
     k.runner.wake()
     await k.runner.idle()
@@ -247,7 +273,7 @@ describe('TaskRunner with loops', () => {
 
 describe('TaskRunner with several outputs and files', () => {
   const twoOutputs = () => {
-    const factory = copyRunnableDelivery()
+    const factory = copyExample('delivery')
     factory.replace('factory.yaml', 'start: { to: check_ticket }', 'start: { to: delivery }')
     return factory.root
   }
@@ -303,7 +329,7 @@ describe('TaskRunner with claims to check', () => {
   const reading = { understood: 'Exports fail.', gaps: [] }
   const saying = (...files: string[]) => ({ change: { summary: 'Built it.', files }, reading })
   const start = async (answers: Record<string, unknown[]>) => {
-    const factory = copyRunnableDelivery()
+    const factory = copyExample('delivery')
     factory.replace('factory.yaml', 'start: { to: check_ticket }', 'start: { to: delivery }')
     const k = kiln(answers, {}, factory.root)
     const id = k.add()
@@ -334,7 +360,7 @@ describe('TaskRunner with claims to check', () => {
 describe('TaskRunner with a ticket that is not ready', () => {
   const ticket = (missing: string[], ...criteria: string[]) => ({ criteria: criteria.map((text) => ({ id: text, text, test: '' })), missing })
   const start = async (answers: Record<string, unknown[]>) => {
-    const k = kiln(answers, {}, copyRunnableDelivery().root)
+    const k = kiln(answers, {}, copyExample('delivery').root)
     const id = k.add()
     k.runner.wake()
     await k.runner.idle()
@@ -365,7 +391,7 @@ describe('TaskRunner with a ticket that is not ready', () => {
   })
 
   it('checks a markdown file again when it was changed and added again', async () => {
-    const k = kiln({ check_ticket: [ticket(['Say where.'])] }, {}, copyRunnableDelivery().root)
+    const k = kiln({ check_ticket: [ticket(['Say where.'])] }, {}, copyExample('delivery').root)
     const add = (text: string) => addIssueFile(REPO, { name: '01-export.md', text }, k)
     const { task, result } = add('# Export')
     expect(result).toBe('added')

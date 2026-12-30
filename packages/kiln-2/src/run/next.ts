@@ -1,9 +1,10 @@
 import type { Group, Route, Stage, WorkStage } from '../factory/types.js'
 import type { Rule, RuleValue } from '../factory/rules.js'
 import { ROUND } from '../factory/blueprint.js'
-import { checkLabel, checksOf, NEW_TESTS, openRound, type HistoryEntry, type NewTests } from '../task.js'
+import { checkLabel, checksOf, FOREMAN, isDecision, NEW_TESTS, NEXT_STAGE, NONE, openRound, type HistoryEntry, type NewTests } from '../task.js'
 import { missingIn } from './facts.js'
 import { failureId } from './same-failure.js'
+import { choiceStage, isJudged, optionsIn } from './foreman.js'
 
 /** A question the task waits on. */
 export interface Approval {
@@ -144,12 +145,39 @@ function walk(group: Group, prefix: string, round: number, history: HistoryEntry
   const order = stagesInOrder(group).map(({ name }) => name)
   let arrival = entered
 
-  const begin = () => choose(group.start, { entry: { reason: why ?? (entered.sentBack?.from === MAIN ? 'main_moved' : round === 1 ? 'new' : 'changes_requested') } }, taken, 'start', ['entry'])
+  let decisions = lastVisit(`${prefix}${FOREMAN}`, mode.before)
+  /** Takes the next route. When only judgment can tell which one, the lead of the group is asked first. */
+  const goOn = (routes: Route[], outputs: Outputs, from: string, decided: string[], addNow?: number): Choice | { steps: NextStep[] } => {
+    const isOpen = routes.length > 1 && routes.some(isJudged) && !routes.some(({ rule }) => rule && holds(rule, outputs))
+    if (!isOpen) return choose(routes, outputs, taken, from, decided, addNow)
+    const asked = choiceStage(group.worker, from, routes, (route) => taken.get(route)?.count ?? 0)
+    let why: Arrival = {}
+    for (;;) {
+      const visit = `${prefix}${FOREMAN}#${++decisions}`
+      const working = visitStage(asked, visit, decisions, history, why, { ...mode, aside: true })
+      if (working.length > 0) return { steps: working.map((step) => (isWork(step) ? { ...step, aside: true as const } : step)) }
+      const retried = history.find((entry) => entry.type === 'retried' && entry.visit === visit)
+      if (retried?.type === 'retried') {
+        why = { retryOf: { visit, reason: failureOf(visit, history) }, note: retried.note }
+        continue
+      }
+      if (history.some((entry) => entry.type === 'visit.paused' && entry.visit === visit)) {
+        why = { ...why, wasPaused: true }
+        continue
+      }
+      const { to, reason } = outputsOf(visit, history)[NEXT_STAGE] as { to: string; reason: string }
+      const picked = to === NONE ? routes.find(({ otherwise }) => otherwise) : optionsIn(routes).find(({ id }) => id === to)?.route
+      if (!picked) return { stuck: `The ${FOREMAN} couldn't tell where the work goes after "${from}": ${reason}`, atLimit: false, visit }
+      return choose(routes, outputs, taken, from, decided, addNow, { route: picked, reason })
+    }
+  }
+  const begin = () => goOn(group.start, { entry: { reason: why ?? (entered.sentBack?.from === MAIN ? 'main_moved' : round === 1 ? 'new' : 'changes_requested') } }, 'start', ['entry'])
   let next = begin()
   let from: string | undefined
   let timesAgain = 0
   for (;;) {
-    if ('stuck' in next) return [{ type: 'stuck', reason: next.stuck, visit: from, atLimit: next.atLimit }]
+    if ('steps' in next) return next.steps
+    if ('stuck' in next) return [{ type: 'stuck', reason: next.stuck, visit: next.visit ?? from, atLimit: next.atLimit }]
     const { to } = next
     if (to === 'end' && timesAgain < again.length) {
       // You decide each time, so every limit inside starts from zero.
@@ -275,10 +303,10 @@ function walk(group: Group, prefix: string, round: number, history: HistoryEntry
     // Without a route for it, the same stage does it again. You decide each time, so that has no limit.
     const added = roundsAdded(visit, history)
     const hasRoute = stage.to.some(({ rule }) => rule?.output === sentBackBy)
-    next = sentBackBy && !hasRoute ? { to: stage.name } : choose(stage.to, outputs, taken, stage.name, stage.gates.map(({ name }) => name), added?.rounds)
+    next = sentBackBy && !hasRoute ? { to: stage.name } : goOn(stage.to, outputs, stage.name, stage.gates.map(({ name }) => name), added?.rounds)
     if (added?.note) arrival.note = added.note
     // On round two the stages after this one were visited before too, but for them the work moves on.
-    if ('to' in next && visits.has(next.to) && order.indexOf(next.to) <= order.indexOf(stage.name)) arrival.sentBack = { from: sentBackFrom, reason: note ?? next.when ?? '' }
+    if ('to' in next && visits.has(next.to) && order.indexOf(next.to) <= order.indexOf(stage.name)) arrival.sentBack = { from: sentBackFrom, reason: note ?? next.why ?? next.when ?? '' }
   }
 }
 
@@ -381,12 +409,14 @@ function newTestsAt(visit: string, history: HistoryEntry[]): NewTests['result'] 
 function outputsOf(visit: string, history: HistoryEntry[]): Outputs {
   const outputs: Outputs = {}
   for (const entry of history) {
-    if (entry.type === 'visit.finished' && (entry.visit === visit || entry.visit.startsWith(`${visit}/`))) Object.assign(outputs, entry.output)
+    if (entry.type === 'visit.finished' && (entry.visit === visit || (entry.visit.startsWith(`${visit}/`) && !isDecision(entry.visit)))) Object.assign(outputs, entry.output)
   }
   return outputs
 }
 
-type Choice = { to: string; when?: string; pullRequest?: false; outcome?: string } | { stuck: string; atLimit: boolean }
+type Choice =
+  | { to: string; when?: string; /** The foreman's own words, when it chose this. */ why?: string; pullRequest?: false; outcome?: string }
+  | { stuck: string; atLimit: boolean; /** The visit to do again, when it isn't the last stage's. */ visit?: string }
 
 interface Use {
   count: number
@@ -406,10 +436,11 @@ const lastVisit = (place: string, history: HistoryEntry[] = []) =>
 type Taken = Map<Route, Use>
 
 /** Takes the first route that applies. One that is used up never gives way to the next. `decided` names what isn't an
- * agent's output, such as your answers. */
-function choose(routes: Route[], outputs: Outputs, taken: Taken, from: string, decided: string[], addNow = 0): Choice {
-  const isPlain = routes.length === 1 && routes[0]?.when === undefined
-  const route = isPlain ? routes[0] : routes.find(({ rule, otherwise }) => (rule ? holds(rule, outputs) : otherwise))
+ * agent's output, such as your answers. `picked` is what the foreman chose, which has the same limits. */
+function choose(routes: Route[], outputs: Outputs, taken: Taken, from: string, decided: string[], addNow = 0, picked?: { route: Route; reason: string }): Choice {
+  // With only one way on, there is nothing to judge.
+  const isPlain = routes.length === 1 && !routes[0]!.rule
+  const route = picked ? picked.route : isPlain ? routes[0] : routes.find(({ rule, otherwise }) => (rule ? holds(rule, outputs) : otherwise))
   if (!route) return { stuck: `None of the routes from "${from}" applies`, atLimit: false }
 
   const { rule, maxVisits } = route
@@ -418,7 +449,7 @@ function choose(routes: Route[], outputs: Outputs, taken: Taken, from: string, d
   const free = freeBefore + addNow
   if (maxVisits !== undefined && count >= maxVisits + added) {
     const times = count === 1 ? 'once' : `${count} times`
-    const stuck = `"${from}" already sent the work to "${route.to}" ${times}, which is the limit, and would again: ${route.when}`
+    const stuck = `"${from}" already sent the work to "${route.to}" ${times}, which is the limit, and would again: ${picked?.reason ?? route.when}`
     return { stuck, atLimit: true }
   }
   // Only a loop has a limit. Without one, the route leads on.
@@ -431,7 +462,7 @@ function choose(routes: Route[], outputs: Outputs, taken: Taken, from: string, d
     if (use) use.failure = undefined
   }
   taken.set(route, { count: count + 1, added, free: Math.max(0, free - 1), failure })
-  return { to: route.to, when: route.when, pullRequest: route.pullRequest, outcome: route.outcome }
+  return { to: route.to, when: route.when, why: picked?.reason, pullRequest: route.pullRequest, outcome: route.outcome }
 }
 
 function holds({ output, field, operator, value }: Rule, outputs: Outputs): boolean {

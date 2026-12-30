@@ -34,6 +34,19 @@ describe('automations', () => {
     expect(describeFactory(factory)).toContain('later (turned off): issues labeled later, from the start')
   })
 
+  it('can name the bots whose issues count, by names that only bots can have', () => {
+    const trust = (bots: string, filter = '') => `${issues('[scan]', filter)}\nx-kiln: { trustedBots: ${bots} }`
+    const factory = factoryWith({ bugs: text(trust('["scanner[bot]"]')) }).load()
+    expect(factory.automations[0]).toMatchObject({ trustedBots: ['scanner[bot]'] })
+    expect(describeFactory(factory)).toContain('issues labeled scan, also those by scanner[bot], from the start')
+    expect(problemsOf(trust('[scanner]'))).toEqual([expect.stringContaining('"scanner" must end with "[bot]"')])
+    expect(problemsOf(trust('["scanner[bot]"]', ', skip_bots: all'))).toEqual([expect.stringContaining('would leave out the bots that "trustedBots" names')])
+    expect(problemsOf(`triggers:\n  - { provider: github, event: pull_request_review_requested }\nx-kiln: { trustedBots: ["scanner[bot]"] }`)).toEqual([expect.stringContaining('only works for issues')])
+    expect(notYetOf(issues('[scan]', ', skip_bots: none'))).toEqual([expect.stringContaining('Name those that you trust under x-kiln.trustedBots')])
+    // The first one leaves the bot's issues to the second, so both have something to do.
+    expect(factoryWith({ a: text(issues('[scan]')), b: text(trust('["scanner[bot]"]')) }).load().automations).toHaveLength(2)
+  })
+
   it('can look for review requests, by your name or also that of a team', () => {
     const reviews = (filter = '') => text(`stage: build\ntriggers:\n  - provider: github\n    event: pull_request_review_requested\n    filter: { ${filter} }`, '')
     const factory = factoryWith({ bugs: text(issues()), core: reviews('reviewer_teams: [core], skip_bots: all') }).load()
@@ -96,6 +109,31 @@ describe('automations', () => {
     const fine = factoryWith({ bugs: text(`stage: check_ticket\n${issues()}`) }, 'ticket-to-pr').problems()
     // Its skills aren't fetched in tests.
     expect(fine.filter((problem) => !problem.startsWith('imports/'))).toEqual([])
+  })
+
+  describe('for dependency updates', () => {
+    const updates = (filter = 'authors: [dependabot]') => `triggers:\n  - provider: github\n    event: pull_request_opened\n    filter: { ${filter} }`
+    const withChecks = (settings: string) => {
+      const factory = factoryWith({ bugs: text(settings) })
+      factory.replace('factory.yaml', '  - { owner: your-name, name: your-repo }', '  - { owner: your-name, name: your-repo, x-kiln: { checks: [npm test] } }')
+      return factory
+    }
+
+    it('name the bots, and go through no stage unless they name one', () => {
+      const factory = withChecks(updates('authors: { in: [dependabot] }, skip_bots: none')).load()
+      expect(factory.notYet).toEqual([])
+      expect(factory.automations).toMatchObject([{ event: 'pull_request_opened', authors: ['dependabot'], labels: [] }])
+      expect(enterBy(factory, 'bugs').workflow).toMatchObject({ stages: [], start: [{ to: 'end' }] })
+      expect(describeFactory(factory)).toContain('bugs: dependency updates by dependabot, to run the checks on them')
+    })
+
+    it('need bots, and checks to run', () => {
+      expect(withChecks(updates('repos: [your-name/your-repo]')).problems()).toEqual([expect.stringContaining('needs "authors"')])
+      expect(withChecks(updates('authors: [x], skip_bots: all')).problems()).toEqual([expect.stringContaining('would leave out the bots')])
+      expect(problemsOf(updates())).toEqual([expect.stringMatching(/:3: .*your-name\/your-repo has no x-kiln\.checks/)])
+      expect(problemsOf(`enabled: false\n${updates()}`)).toEqual([])
+      expect(withChecks(`stage: build\n${updates()}`).problems()).toEqual([expect.stringContaining('no stage from "build" on has x-kiln.verdict')])
+    })
   })
 
   it('need a folder each, with the file in it', () => {

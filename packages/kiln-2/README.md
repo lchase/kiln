@@ -119,6 +119,9 @@ The Tasks page shows how full each limit is and when it resets, once an agent ha
 last answer an agent got, looked up once a minute, so your own use of Claude in between can be missing. `/api/limits`
 gives the same to a script. With an API key there are no such limits, and nothing of this is shown.
 
+The bar beside a limit turns yellow once 75% of it is used, and red from 90%. The bars of the
+[daily limits](#taking-in-github-issues) do the same.
+
 ## The pages
 
 - **Inbox** has everything that waits for you: approvals, questions from agents, tickets that lack something, drafts that
@@ -129,7 +132,8 @@ gives the same to a script. With an API key there are no such limits, and nothin
   finished ones, each with its pull request or how else it ended. With more than one kind of work, you can look at just one. It also shows what each has cost so far, and how many of the issues that Kiln may take in
   within 24 hours it has [already taken](#taking-in-github-issues), and how full the
   [limits of your Claude plan](#when-a-limit-of-your-claude-plan-is-reached) are. While Kiln runs a repository's checks, the
-  task's row names the command, its place in the list and how long it has run. You add a task here.
+  task's row names the command, its place in the list and how long it has run. You add a task here. *Board* shows the same
+  tasks [as cards](#the-board).
 - **A task's own page** has what needs you at the top, and these tabs below it. While Kiln runs [the
   repository's checks](FACTORY.md#what-each-repository-needs), a line above the tabs shows the command, such as "Check 2 of 3",
   with a clock. It says so when the command runs on the old code, to try the new tests there:
@@ -138,7 +142,8 @@ gives the same to a script. With an API key there are no such limits, and nothin
     [finished work](FACTORY.md#reviewing-finished-work) waits for your approval.
   - *Pull request*: once there is one, [what it still needs](#who-acts-next), the rounds, the comments and GitHub's checks. It
     opens first from then on.
-  - *Stages*: each stage so far and the ones to come. While one runs, you see [what its agent is
+  - *Stages*: each stage so far and the ones to come, and each time that
+    [the foreman chose](FACTORY.md#when-the-foreman-decides) where the work goes. While one runs, you see [what its agent is
     doing](#watching-an-agent). Pick one to read what it produced, open its files and see how
     the repository's checks went, and whether [the new tests fail without the change](FACTORY.md#when-new-tests-show-nothing),
     as they should. An approval also names tests that the change
@@ -162,6 +167,28 @@ command, but it can also mean that the agent hangs. **Cancel task** stops it.
 Once the stage has ended, the same list is under "What the agent did". It holds the newest 500 lines. The whole record
 is in `tasks/<number>/runs/` in [Kiln's home folder](#kilns-home-folder). Passwords and tokens are taken out of what the
 page shows, but not out of that record.
+
+### The board
+
+*List* and *Board* at the top of the Tasks page show the same tasks in two ways. The page opens with the one that you picked last in
+this browser. On the board, each task is a card in one of five columns:
+
+| Column | What is in it |
+| ------ | ------------- |
+| Needs you | The same as in your Inbox, the longest wait first. This includes plans |
+| Not started | Tasks that are queued, paused or blocked, with what starts next on top, and plans that you put aside |
+| Running | Tasks that an agent works on, or that wait for their next stage |
+| In review | Tasks with an open pull request, with [who acts next](#who-acts-next). While GitHub's checks run, it counts them |
+| Finished | The five that ended last. A button shows the others |
+
+- **The colored part of a card** says where the task is. Orange waits for you, and red is stuck, failed, or an update to hold. The color of the *Running*
+  heading means that an agent or Kiln is at work. Green can be merged, and yellow is a pull request that is yours to look at. Without a color, nothing
+  is asked of you. These are the colors of the dark theme.
+- **A dependency update** that waits for you shows [its verdict](#the-verdict) and the reason, each on its own card, also the safe ones.
+- **A plan's name on a card** picks out its tasks and dims all others. The line above the board then says how far the plan is, and links to
+  it. Press the name again, or *Clear*, to go back.
+- **Kiln moves the cards**, so you can't drag them.
+- **On a phone**, swipe sideways to get to the next column.
 
 ## Settings
 
@@ -541,7 +568,9 @@ The Automations page shows whether that works, how many issues wait because `new
 skipped, why, and what you can do about it:
 
 - The author can't write to the repository. An issue tells an agent what to do, so it must come from someone who could
-  change the code anyway. This also skips issues that a bot wrote.
+  change the code anyway. Issues that a bot wrote are skipped too, unless an automation
+  [names that bot](FACTORY.md#issues-that-tools-write).
+- A tool reported the same finding before. The reason links to the task that is about it.
 - It says "Blocked by #12", and there is no such issue.
 - It is part of issues that wait for each other. The reason names the whole loop.
 
@@ -612,6 +641,78 @@ page shows for each comment on a line whether it was dealt with or is still open
 When the history was rewritten, for example by a rebase, nothing shows what is new. Kiln then reviews all of it.
 
 Another review follows the factory as it is now. It doesn't count towards the daily limit, and a paused kind of work starts none.
+
+## Testing dependency updates
+
+Kiln can test the pull requests that a bot such as Dependabot or Renovate opens. It runs the repository's own checks with the
+update, and shows what the update itself breaks. Turn it on with an
+[automation that names the bot](FACTORY.md#testing-dependency-updates).
+
+1. Kiln merges the update with the newest code of the branch that it goes into, in its own copy. It then runs the repository's `setup` and `checks`.
+2. When something fails, Kiln runs the same without the update.
+
+| The task's page says | What it means |
+| -------------------- | ------------- |
+| Passes | It passes with the update. |
+| Broken by the update | It fails with the update, and passes without it. |
+| Fails without it too | It was broken already, so the update isn't blamed. |
+| Can't tell why it fails | It fails with the update. Without it, the repository's setup fails, so there is nothing to compare with. |
+
+- **Everything runs in the sandbox**, with only the websites that you allowed for the repository. That includes the install scripts
+  of the new version.
+- **New commits** start the checks again in the same task. When they come while the checks run, those stop first. An update that you ended
+  yourself stays ended.
+- **When the bot replaces an update** with a newer one, it closes the old pull request. That ends the old task, and the new pull request gets its own.
+- **An update that conflicts** is compared with the older code that it was made for, and the page says so.
+- **A check that sometimes fails** can be blamed on the update. The page shows what it printed both times.
+- A draft waits until it is ready.
+
+Kiln only reports. It never merges, closes or pushes to these pull requests, and writes nothing on GitHub. The checks need no agent, so they
+go on while a limit of your Claude plan is reached. Testing again doesn't count towards the daily limit.
+
+### The verdict
+
+When the automation has a [`stage`](FACTORY.md#testing-dependency-updates), an agent then reads the release notes and looks at how your code uses each
+package. The task waits in your Inbox with one verdict for the whole pull request, however many packages it updates:
+
+| Verdict | What it means | What you get |
+| ------- | ------------- | ------------ |
+| Safe to merge | It can be merged as it is. | All of these together are one entry in the Inbox. |
+| Needs a fix | Your own code has to change first. | The places to change, and a prompt to copy for your own coding agent. |
+| Hold | It shouldn't be merged now, or nobody can tell. | The reason. |
+
+- **The checks have the last word.** An update that breaks a check is never called safe, whatever the agent says. The same goes for one that conflicts, and
+  for one with a failing check that can't be explained.
+- **Missing release notes** are shown as missing. Kiln refuses an answer that says what they have but not where they are. It can't tell whether an agent
+  read them correctly.
+- **You merge or close it on GitHub.** Kiln notices within about a minute, and the task leaves the Inbox.
+- **Put aside** takes it out of the Inbox without that. New commits bring it back with a new verdict.
+
+## Vulnerability reports
+
+Kiln can take in the issues that your scanner files, and find out first whether your code is affected at all. The [ticket-to-pr](examples/ticket-to-pr) example has
+[the stages for it](FACTORY.md#vulnerability-reports). It ends in one of three ways:
+
+| How it ends | What you get |
+| ----------- | ------------ |
+| Not affected | The installed version or the code that shows it. A second agent has tried to prove it wrong, and the task ends only when you agree. |
+| Fixed by another pull request | A link to the pull request in which a bot fixes it already, also once you agree. |
+| A draft pull request | For a package, the smallest update that fixes it. For your own code, a fix with a test that fails without it. |
+
+- **The task's page and the Inbox** show the answer, with the installed versions, the first version with the fix and the places in your code.
+- **Installed versions are checked twice.** Kiln compares what an agent says with your lock files, before the fix and after it.
+- **The pull request doesn't say how to attack the old version.** It has a title and a text of its own, which you approve first. What the agents found out stays in Kiln.
+
+## Sonar issues
+
+Kiln can fix the small issues that Sonar finds, once they are GitHub issues. The [ticket-to-pr](examples/ticket-to-pr) example has
+[the stages for it](FACTORY.md#sonar-issues).
+
+- **One draft pull request can fix several issues,** when they are about the same rule in the same repository. You choose how many. The task's page shows for
+  each issue whether it was fixed and in which pull request.
+- **Your checks have to pass before and after.** When they fail already, Kiln changes nothing and says so. It refuses a fix that changes a test.
+- **Hiding a finding isn't a fix.** Kiln refuses a change to Sonar's settings, a disabled rule and a `NOSONAR` comment.
+- **Not every finding is worth a change.** An agent says why, and the task ends as "Not worth a change" only when you agree.
 
 ## Adding a markdown file
 

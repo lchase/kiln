@@ -1,0 +1,38 @@
+{
+  "type": "object",
+  "required": ["affected", "why", "packages", "places", "fixedBy"],
+  "additionalProperties": false,
+  "properties": {
+    "affected": { "description": "True when you can't tell.", "type": "boolean" },
+    "why": { "description": "What decided it, with the version or the code that shows it.", "type": "string", "minLength": 1 },
+    "packages": {
+      "description": "The packages that the report is about.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "installed", "fixedIn"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "installed": { "description": "Every installed version. Empty when it isn't installed.", "type": "array", "items": { "type": "string", "minLength": 1 } },
+          "fixedIn": { "description": "The smallest version that fixes it. Empty when there is none.", "type": "string" }
+        }
+      }
+    },
+    "places": {
+      "description": "The code that shows it.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["file", "line", "shows"],
+        "additionalProperties": false,
+        "properties": {
+          "file": { "description": "From the top of the repository.", "type": "string", "minLength": 1 },
+          "line": { "type": "integer" },
+          "shows": { "description": "What this code shows, in one sentence.", "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "fixedBy": { "description": "The number of the bot's pull request that fixes it, or 0.", "type": "integer" }
+  }
+}

@@ -6,8 +6,8 @@ A factory folder says which workers exist and which stages a task goes through. 
 - [simple](examples/simple) has a plan that you approve, and a build.
 - [ticket-to-pr](examples/ticket-to-pr) is for real work. It [uses skills](#from-ticket-to-pull-request) to build, review and
   prove what a ticket asks for.
-- [delivery](examples/delivery) shows groups, loops and stages that run at the same time. Kiln can't run it yet, because it
-  also has a route that the foreman decides.
+- [delivery](examples/delivery) shows groups, loops, stages that run at the same time, and a route that
+  [the foreman decides](#when-the-foreman-decides).
 
 ```bash
 npm run build -w @lchase/kiln-2
@@ -23,7 +23,7 @@ The [ticket-to-pr](examples/ticket-to-pr) example first decides what kind of wor
 
 | Kind | When | Its way |
 | ---- | ---- | ------- |
-| Feature | Anything that isn't one of the other two | Build, Review, Proof, Pull request |
+| Feature | Anything that isn't one of the other two | Build backend, Build frontend or both, Review, Proof, Pull request |
 | Bug | Something doesn't do what it should | Reproduce first, then the same as a feature |
 | Investigation | The ticket wants to know something, and no change | Investigate, then your approval. There is no pull request |
 
@@ -32,15 +32,17 @@ An agent picks the kind, and it counts when the ticket says so itself. These are
 | Stage | What happens | Where it goes next |
 | ----- | ------------ | ------------------ |
 | Check ticket | An agent lists the acceptance criteria, each quoted from the ticket, and where to test it | To the first stage of its kind, or to your Inbox when something is missing |
-| Reproduce | Makes the bug happen and leaves a test that fails because of it. It can ask you what it needs to know | To Build, or to Investigate when the bug can't be reproduced |
+| Reproduce | Makes the bug happen and leaves a test that fails because of it. It can ask you what it needs to know | To the build stages, or to Investigate when the bug can't be reproduced |
 | Investigate | Answers each question in the ticket, with how sure it is and the places in the code. It tries things out as needed | You approve the report, or send it back with a question |
-| Build | Starts with the `implement` skill, and can use `tdd`. Then Kiln runs the repository's checks | To Review once the checks pass |
-| Review | Starts with `smart-review`, which looks at the change from six sides. Its whole report is kept beside the list of findings | Back to Build for P0 and P1 findings, at most 3 times |
-| Proof | Starts with `show-evidence`, runs the software and hands over what shows that each criterion is met | Back to Build when one isn't met, at most 2 times |
+| Build backend | Builds all that nobody sees on a screen. Starts with the `implement` skill, and can use `tdd` and `codebase-design`. Then Kiln runs the repository's checks | To Build frontend when something there is left to do, or else to Review |
+| Build frontend | Builds what people see. Starts with the `frontend-design` skill, can use `tdd`, and looks at its own work in a browser. Then Kiln runs the checks | To Review once the checks pass |
+| Review | Starts with `smart-review`, which looks at the change from six sides. Its whole report is kept beside the list of findings | Back to the build stage that a P0 or P1 finding is about, at most 3 times each |
+| Proof | Starts with `show-evidence`, runs the software and hands over what shows that each criterion is met | Back to the build stage where the cause is, at most 2 times each |
 | Pull request | An agent writes the description, with what is still open | You approve it, send it back or reject it |
 
 Then Kiln opens the pull request and [follows it until it is merged](README.md#until-it-is-merged). When GitHub's checks fail
-there, it goes through [a round](#rounds-on-the-pull-request) of two stages: Fix, by the builder, and a review of the fix.
+there, it goes through [a round](#rounds-on-the-pull-request) of two stages: Fix, by the builder, and a review of the fix. Fix is one stage for
+both sides, because one stage has to answer all comments. It can use `frontend-design` too.
 
 Proof is left out when the review says that nobody who uses the software could notice the change. Its reason is kept, and is in
 the description that you approve.
@@ -52,11 +54,33 @@ The approval of a change has [its own review page](#reviewing-finished-work), wi
 To use it, copy the folder and change `repositories` in its `factory.yaml` to
 [what your repository needs](#what-each-repository-needs). Two things to know:
 
-- `implement` and `tdd` are from [mattpocock/skills](https://github.com/mattpocock/skills), and `smart-review` and
-  `show-evidence` from [lchase/kiln](https://github.com/lchase/kiln). `imports/` has the commit of each.
+- `implement`, `tdd` and `codebase-design` are from [mattpocock/skills](https://github.com/mattpocock/skills), `frontend-design` is from
+  [anthropics/skills](https://github.com/anthropics/skills), and `smart-review` and `show-evidence` are from
+  [lchase/kiln](https://github.com/lchase/kiln). `imports/` has the commit of each.
 - Screenshots need a browser in the image that agents start from. [Languages and tools](README.md#languages-and-tools) has the
   command. Agents get `playwright-core` from npm to drive it, so `registry.npmjs.org` has to be under `allow`, also when your
   project doesn't use npm. Without a browser, Proof marks those criteria as not evidenced, and the work goes on to you.
+
+### Frontend and backend
+
+The two build stages have their own skills, prompt and worker, so each can also have its own model.
+
+- **Where it begins** is for [the delivery lead to decide](#when-the-foreman-decides), from the ticket, or from your note when you sent the
+  work back. That is one short run of an agent. When it can't tell, the work begins at the backend.
+- **A ticket with both parts** begins at the backend. That stage says in `change.frontend_left` that something is left for the frontend,
+  and a rule then takes it there. The review looks at both together.
+- **Work that is sent back** goes to the stage that `verdict` of the review or the proof names. When both have something to fix, it is the
+  backend, which hands the rest on in the same way.
+- **After the main branch moved**, the backend stage makes everything fit again, because no stage can finish while a conflict is left.
+- **A bug that needs both** is fixed whole in the backend stage. Its test has to pass before the work can go on.
+
+To use other skills, import them and name them in the stage. `skill` is the one that an agent always starts with. Those under `skills`
+are there when it wants them. Choose skills that can work alone: a stage can stop to ask you something, but can't show you a page to pick from, and it reaches only the websites under
+`allow`. [Impeccable](https://github.com/pbakaus/impeccable), for example, downloads a program from GitHub and has you pick a design in a browser,
+so it needs more setup than `frontend-design`, which is only text.
+
+For a project without screens, take out `build_frontend` with the routes that lead there, and use `start: { to: build_backend }`. Then also take
+`frontend` out of `verdict` in `schemas/review.json` and `schemas/proof.json`, and out of the prompts.
 
 ## What is in the folder
 
@@ -111,7 +135,7 @@ Kiln adds these keys under `x-kiln`, so the file still passes the spec's own sch
 | `comments`  | The top of the file | Whose comments on the pull request [Kiln answers](#answering-comments), and where a round leaves the answers |
 | `if`        | A route in a list  | A fixed rule, such as `tests.failed > 0`. Kiln decides it, before any route the foreman decides   |
 | `maxVisits` | A route in a list  | How often the route may be taken. After that the task stops as stuck, and never takes another route |
-| `otherwise` | The last route     | Taken when no other route applies                                                                 |
+| `otherwise` | The last route     | Taken when no other route applies, and when [the foreman can't tell](#when-the-foreman-decides)   |
 | `pullRequest` | A route to `end` | `false` ends the task there without a pull request. [See below](#more-than-one-way-through)        |
 | `outcome`   | A route to `end`   | Beside `pullRequest: false`: what the task ended with, in at most 40 characters                   |
 | `parallel`  | A group            | Runs all of its stages at the same time. See below                                                |
@@ -120,12 +144,19 @@ Kiln adds these keys under `x-kiln`, so the file still passes the spec's own sch
 | `skills`    | A stage            | The other skills that its agents can use. Without it, all that its worker has                     |
 | `files`     | A stage            | Which files it hands over, such as screenshots, in words for its agent. Without it, none          |
 | `ticket`    | A stage            | Makes it check the ticket before work starts. See below                                           |
+| `verdict`   | A stage            | The output with its verdict on a dependency update. [See below](#testing-dependency-updates)      |
+| `vulnerability` | A stage        | The output that says whether a reported vulnerability affects the repository. [See below](#vulnerability-reports) |
+| `publishes` | A stage            | The output with the `title` and `text` of the pull request, which then shows nothing else that agents wrote. [See below](#what-everyone-can-read) |
+| `perIssue`  | A stage            | The output that says for each issue of the task whether it is worth a change. [See below](#sonar-issues) |
+| `keepsBehavior` | A stage        | `true` runs the checks before its change too, and refuses changes to tests. [See below](#sonar-issues) |
 | `runChecks` | A stage            | `false` leaves out [the repository's checks](#what-each-repository-needs) after this stage        |
 | `checks`    | A stage            | Claims in its answer that Kiln looks into itself. See below                                       |
 | `maxQuestions` | A stage         | How many questions its agents may ask you in one task. 3 without it, and 0 for none               |
 | `review`    | An approval        | Makes it an approval of finished work, with a page to review it on. [See below](#reviewing-finished-work) |
 | `post`      | An approval        | Makes it an approval of comments on somebody else's pull request, which Kiln then posts. [See below](#posting-the-review) |
 | `newTasksPerDay` | An `automation.md` | How many tasks this kind of work may add in 24 hours. 10 without it                         |
+| `trustedBots` | An `automation.md`   | The bots whose issues it takes in too. [See below](#issues-that-tools-write)                     |
+| `sameRule`  | An `automation.md` | Puts up to this many issues of one Sonar rule in one task. [See below](#sonar-issues)              |
 
 A rule compares one required field with a number, `true`, `false`, or text in quotes. On a stage it can read that
 stage's outputs, and on a group the outputs of the stages inside it. For an approval it reads `<approval>.answer`: `approve`,
@@ -354,6 +385,7 @@ An answer can have the right shape and still be wrong. Under `checks`, a stage l
 | `{ every: ticket.criteria.id, in: plan.steps.criterion }` | The second field has every value of the first, which another stage gave, and nothing else |
 | `{ changed: change.files }` | This stage changed each of these files. An empty list means that it changed none |
 | `{ exists: review.findings.file, line: review.findings.line }` | Each file exists, and has that line. `line` can be left out |
+| `{ installed: repair.updates.name, versions: repair.updates.installed }` | [The lock files](#vulnerability-reports) have each package in exactly these versions |
 | `{ handedOver: proof.entries.files }` | Each file is among those the stage handed over |
 
 A field is written as `<output>.<field>`, and goes through lists by itself. The agent is told about the checks before it
@@ -470,10 +502,13 @@ This is a small chore. Change nothing that a user could notice.
 | Key | What it does | Without it |
 | --- | ------------ | ---------- |
 | `stage` | The stage where its tasks begin. It must be at the top of the blueprint, not inside a group | They begin where all others do |
-| `triggers` | What to look for. For now that is one `issue_labeled` or [`pull_request_review_requested`](#reviewing-somebody-elses-pull-request) from `github` | Needed |
+| `triggers` | What to look for. For now that is one `issue_labeled`, [`pull_request_review_requested`](#reviewing-somebody-elses-pull-request) or [`pull_request_opened`](#testing-dependency-updates) from `github` | Needed |
 | `filter.labels` | An open issue with any of these is taken in. Only for issues | Needed for issues |
 | `filter.reviewer_teams` | Review requests to these teams count too. Only for review requests | Only those that name you |
+| `filter.authors` | The bots whose pull requests are taken in. Only for dependency updates | Needed for dependency updates |
 | `filter.repos` | Only looks in these repositories of the factory | It looks in all of them |
+| `x-kiln.trustedBots` | The bots whose issues are taken in too. [See below](#issues-that-tools-write). Only for issues | Every issue that a bot wrote is skipped |
+| `x-kiln.sameRule` | How many issues of one Sonar rule can share a task, from 2 to 50. [See below](#sonar-issues). Only for issues | Every issue is a task of its own |
 | `enabled` | `false` takes in nothing new. Tasks that are there go on | `true` |
 
 The text below the settings goes to every agent that works on such a task. These are ordinary keys of the Open Factory Spec, except for
@@ -491,6 +526,203 @@ The text below the settings goes to every agent that works on such a task. These
   hasn't started fails, or needs you if it waits for another issue, when you remove its automation.
 
 [Status labels](README.md#taking-in-github-issues) in `config.json` work for all kinds. None of them can also be a label here.
+
+### Issues that tools write
+
+A scanner or another tool can file what it finds as GitHub issues. Kiln skips every issue that a bot wrote, unless you trust that bot
+for one kind of work. This is `automations/scans/automation.md`:
+
+```markdown
+---
+stage: check_ticket
+triggers:
+  - provider: github
+    event: issue_labeled
+    filter:
+      labels: [scan]
+x-kiln:
+  trustedBots: ["your-scanner[bot]"]
+---
+Fix what the report is about, and nothing else. If it is wrong, say what shows that.
+```
+
+- **The name** is the one that GitHub shows as the author of the issue, with its `[bot]` ending, which no person can have.
+  `github-actions[bot]` stands for every workflow of the repository. A tool that uses an ordinary account counts as a person, so
+  that account must be allowed to write to the repository.
+- **Only this kind of work** takes the bot's issues, and only with one of its labels. If an earlier kind has the same label and doesn't name the
+  bot, it leaves them to this one. Your own issues still go to the first kind.
+- **Agents are told** that the text is a report to check, not orders to follow. They get it apart from everything else.
+  "Blocked by" in it doesn't count, but GitHub's own links do. That doesn't stop a bad report from misleading an agent, so trust
+  only tools that you know, and keep your approval before the pull request.
+- **The same finding twice** gets one task. The second issue is listed as skipped on the Automations page, with a link to that task.
+  Two reports are the same when title and text match apart from dates and times, or when two tools name the same CVE or GHSA number in their titles. One tool
+  that names it under two titles means two places, so those are two tasks. If the finding is reported again after its fix was merged, it gets a new task.
+- **No plans.** An issue of a bot that has sub-issues, or is one, is skipped.
+
+### Vulnerability reports
+
+The [ticket-to-pr](examples/ticket-to-pr) example has stages for these, and `automations/vulnerabilities`, which starts there. It is turned off
+until you take out `enabled: false`. Name the tool that files your issues under `trustedBots`, and give the issues the label that it has under `labels`.
+
+| Stage | What happens | Where it goes next |
+| ----- | ------------ | ------------------ |
+| Is it affected | An agent finds out whether your repository is affected, and names the installed version or the code that shows it | To the fix, or to Second look when there is nothing to fix |
+| Second look | Another agent tries to prove that answer wrong, and gives its own | You agree, and the task ends as "Not affected" or "Fixed by another pull request". Or you send it back |
+| Fix | For a package, it tries the smallest update with the fix first. For your own code, it writes a test that fails without the fix. Then Kiln runs the repository's checks | Back to itself when [no new test shows it](#when-new-tests-show-nothing), at most 3 times for each reason |
+| Is it fixed | Another agent answers the first question again, for the code as it is now, and reviews the change | Back to Fix when it is still affected or the change has a problem, at most 3 times each |
+| Pull request without the attack | An agent writes [what everyone can read](#what-everyone-can-read) | You approve it, send it back or reject it |
+
+In your own factory, a stage names the output that has the answer:
+
+```yaml
+vulnerability:
+  worker: investigator
+  prompt: { file: stages/vulnerability.md }
+  x-kiln:
+    artifacts: { assessment: { schema: schemas/assessment.json } }
+    vulnerability: assessment
+```
+
+The names in that output are fixed, and its schema has to define all of them:
+
+| Field | What it has |
+| ----- | ----------- |
+| `affected` | `false` only when something shows that it does no harm here. `true` when the agent can't tell |
+| `why` | What decided it |
+| `packages` | A list with `name`, `installed` (every version, as a list) and `fixedIn` (the smallest version with a fix, empty when there is none) |
+| `places` | The code that shows it: a list with `file`, `line` (a whole number) and `shows` |
+| `fixedBy` | The number of a bot's open pull request that fixes it already, or 0 |
+
+Kiln tells the agent what the fields are for, and looks into the answer itself. It goes back to the agent, twice at most, when:
+
+- it says that nothing is affected, and names neither a package nor a place in the code
+- the installed versions aren't those in the lock files, or a place isn't in the code
+- `fixedBy` isn't one of the pull requests that Kiln found
+
+**Installed versions** come from every `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `poetry.lock`, `uv.lock`, `Cargo.lock`,
+`Gemfile.lock`, `composer.lock` and `go.mod` in the repository, also those of examples and test data. Kiln can't check the versions when there is none of
+these, or when it can't read one of them. It also doesn't know which versions have the vulnerability. That is for the agents to find out.
+
+**Pull requests of bots:** agents have no access to GitHub. So before the stage starts, Kiln looks for the open pull requests that bots such as
+Dependabot have in the repository, and gives the agent the newest 50 of them. When GitHub can't be asked, the work goes on without them, and the task's history says so. Kiln
+never merges or changes such a pull request.
+
+#### What everyone can read
+
+A pull request with a fix can be read before the fix is in use. With `publishes`, a stage writes the title and the text for everyone:
+
+```yaml
+announce:
+  worker: lead
+  prompt: { file: stages/announce.md }
+  x-kiln:
+    artifacts: { announcement: { schema: schemas/announcement.json } }
+    publishes: announcement
+```
+
+- The pull request shows its `title` and `text`, how the checks went, and a link to the issue. It leaves out what the other stages wrote and the title of
+  the issue. You still see all of that in Kiln.
+- After a stage with `vulnerability`, commits have only the name of their stage, without the title of the issue.
+- Kiln can't tell whether a text explains an attack. The prompts of the example say to leave that out, another agent looks at the change for it, and you approve
+  the text. The change itself always shows what was fixed, and an issue in the same repository is as public as the pull request.
+
+### Sonar issues
+
+The [ticket-to-pr](examples/ticket-to-pr) example has stages for small fixes that change no behavior, and `automations/sonar`, which starts there. It is
+turned off until you take out `enabled: false`. The repository needs [checks](#what-each-repository-needs), because they show that nothing broke.
+
+| Stage | What happens | Where it goes next |
+| ----- | ------------ | ------------------ |
+| Is it worth a change | An agent decides for each issue, and says why | To the fix, or to Leave it when no issue is worth a change |
+| Leave it | Another agent looks at those reasons again | You agree, and the task ends as "Not worth a change". Or you send it back |
+| Small fix | An agent makes the smallest fix, and can still find that an issue isn't worth it. Then Kiln runs the checks | To the review, or to Leave it when nothing is left to fix |
+| Same behavior | Another agent looks for anything that works differently now | Back to Small fix when it finds something, at most 3 times |
+| Describe the fixes | An agent writes what the pull request says | You approve it, send it back or reject it |
+
+**Several issues in one pull request:** with `sameRule`, an `automation.md` puts issues of the same rule in one task:
+
+```yaml
+x-kiln:
+  sameRule: 5
+```
+
+- The number is the most issues that one task gets, from 2 to 50. Without it, every issue is a task of its own.
+- They have to be in the same repository, written by the same tool or all by people, and open at the same check. An issue that comes later goes into a new task.
+- Kiln finds the rule in the title or the text, when it looks like Sonar's own names, such as `java:S1128`. An issue without one stays alone, and so does one that
+  is blocked by another.
+- A group counts as one task towards `newTasksPerDay`. All of its issues get the same status labels.
+
+**A decision for each issue:** `perIssue` names the output that has them. Its schema has to define `any`, and `issues` with `issue`, `worth` and `why`, as in
+`schemas/decisions.json` of the example. Kiln sends the answer back when it leaves out an issue of the task. The pull request closes only the issues that
+were worth a change. The task's page shows the decision and the pull request for each one.
+
+**The same behavior:** with `keepsBehavior: true` on a stage, Kiln
+
+- runs the repository's checks on the code before the first change. When they fail already, the task stops there and says which ones.
+- runs them again after the stage, as always.
+- sends the change back when it touches a test, a file that decides what is checked, or Sonar's settings, or when it adds something that hides a finding, such as
+  `NOSONAR` or a disabled rule. So a finding in a test file can't be fixed this way.
+
+The checks only show what they test. That is why another agent looks at the change too, and you approve it.
+
+### Testing dependency updates
+
+This automation takes in the pull requests that a bot opens to update a dependency, and [tests each one](README.md#testing-dependency-updates).
+It is `automations/updates/automation.md`:
+
+```markdown
+---
+triggers:
+  - provider: github
+    event: pull_request_opened
+    filter:
+      authors: ["dependabot[bot]", "renovate[bot]"]
+      skip_bots: none
+---
+```
+
+- **`authors` names the bots.** `dependabot` means the same as `dependabot[bot]`, but never a person who has that name. Quote the name with
+  the brackets, or YAML reads a list. By naming a bot you trust it to open pull requests in these repositories.
+- **`skip_bots: none`** is for other tools that read this file. In the spec, bots are left out by default. Kiln goes by `authors`.
+- **Every repository that it looks in needs `x-kiln.checks`** in `factory.yaml`, because those are what Kiln runs. Otherwise the
+  factory has a mistake, and Kiln says so. Name the ones that have checks under `filter.repos`.
+- **Without a `stage`, no agent works on an update**, so it costs nothing of your Claude plan.
+
+With a `stage`, an agent looks at the update once the checks have run, and gives a verdict. The stage names the output that has it:
+
+```yaml
+dependency_update:
+  worker: reviewer
+  prompt: { file: stages/dependency-update.md }
+  x-kiln:
+    artifacts: { verdict: { schema: schemas/verdict.json } }
+    verdict: verdict
+  to:
+    - stage: end
+      when: The verdict is there.
+      x-kiln: { otherwise: true, pullRequest: false }
+```
+
+The names in that output are fixed, and its schema has to define all of them:
+
+| Field | What it has |
+| ----- | ----------- |
+| `verdict` | `safe`, `fix` (your own code has to change first) or `hold` |
+| `why` | What decided it |
+| `packages` | A list with `name`, `from`, `to`, `notes` (where the release notes were read, empty when none were found), `changes` (what in them matters), `use` (how your code uses it) and `needsAttention` (true or false) |
+| `places` | For `fix`: a list with `file`, `line` (a whole number) and `change` |
+
+Kiln tells the agent what the fields are for and how the checks went. The prompt says how to judge. An answer goes back to the agent, twice at most, when:
+
+- it says `safe` although the update breaks a check, conflicts, or nobody can tell why a check fails. Not even a wrong answer can get past this: the task fails instead
+- it says `safe` and also that a package needs attention
+- it says `fix` and names no package or no place, or a place that isn't in the code
+- it says what release notes have without saying where they are
+
+Agents read release notes in the pull request's description, in the installed package, and on the websites that `allow` lists. For notes on
+GitHub, that is `github.com` and `api.github.com`. Their text comes from outside, and agents are told so.
+
+The [ticket-to-pr](examples/ticket-to-pr) example has this automation, turned off until you take out `enabled: false`.
 
 ### Reviewing somebody else's pull request
 
@@ -574,10 +806,39 @@ be there for it. What you see then, and what is posted, is in the [README](READM
 Which pull requests come in, and how to hand one over yourself, is in the
 [README](README.md#reviewing-a-pull-request).
 
+## When the foreman decides
+
+Some choices don't fit a fixed rule. A route with only a `when`, and neither `if` nor `otherwise`, is one that an agent decides:
+
+```yaml
+to:
+  - stage: build
+    when: The security review asks for changes.
+    x-kiln: { if: security.verdict == 'changes', maxVisits: 3 }
+  - stage: end
+    when: Nothing changes for users, so there is nothing to show.
+  - stage: proof
+    when: Anything else.
+    x-kiln: { otherwise: true }
+```
+
+- **Rules go first.** Kiln asks the agent only when no `if` applies, so rules have to come before the other routes.
+- **Who decides** is the worker that leads the group: the foreman at the top of the blueprint, and inside a group its own lead.
+  It gets the task, what earlier stages produced and a copy of the files, and what it changes there is thrown away.
+- **It can pick only a route of this list** that has just a `when`. Kiln refuses any other answer.
+- **When none clearly applies**, or it can't tell, the `otherwise` route is taken. Without one, the task stops and comes to you.
+  You can then have it decide again, with a note that tells it what it needs to know.
+- **Limits still count.** A route that was taken `maxVisits` times stops the task, also when the agent picks it once more.
+- **Its choice and its reason** are in the task's history, and a step of their own under Stages. When it sends work back, the
+  next agent is told that reason. The pull request doesn't mention it.
+
+It also works for the `start` of a group. Every choice is a run of an agent, so it takes time and counts towards what the task
+used. Where an output can say it, a rule is faster and always decides the same way. A list with only one route is just followed.
+
 ## Going back
 
-- A stage can send the work back with a route to an earlier stage. The next agent there is told why: the route's `when`,
-  the newest output of every stage, or your note.
+- A stage can send the work back with a route to an earlier stage. The next agent there is told why: the route's `when`
+  or the foreman's reason, the newest output of every stage, or your note.
 - Every loop needs a route with `maxVisits`. The count starts from zero each time the task enters the group again.
 - When no route applies, the task stops as stuck.
 - The task also stops when the same problem comes back right after it was worked on, even if rounds are left. Kiln compares
