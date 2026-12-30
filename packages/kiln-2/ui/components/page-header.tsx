@@ -16,11 +16,12 @@ export function PageHeader({ title, above, children, actions }: { title: string;
   )
 }
 
-export function BackLink() {
+/** To the tasks, or to the page that this one belongs to. */
+export function BackLink({ href = '/', label = 'Tasks' }: { href?: string; label?: string }) {
   return (
     <Button asChild variant="ghost" size="sm" className="-ml-2.5 self-start">
-      <Link href="/">
-        <ArrowLeftIcon aria-hidden /> Tasks
+      <Link href={href}>
+        <ArrowLeftIcon aria-hidden /> {label}
       </Link>
     </Button>
   )

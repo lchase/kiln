@@ -19,7 +19,16 @@ export function ResultsPage({ version }: { version: number }) {
   const { data, error } = useFinished(version)
   return (
     <>
-      <PageHeader title="Results">What came of the work that has ended, and what it cost.</PageHeader>
+      <PageHeader
+        title="Results"
+        actions={
+          <Button asChild variant="outline" size="sm">
+            <Link href="/results/versions">Compare versions of the factory</Link>
+          </Button>
+        }
+      >
+        What came of the work that has ended, and what it cost.
+      </PageHeader>
       {error && (
         <Alert variant="destructive">
           <AlertTitle>The results couldn't be loaded</AlertTitle>

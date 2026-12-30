@@ -64,7 +64,7 @@ Source Sans 3 for text. JetBrains Mono for code, paths, ids, costs and durations
 
 ## Charts
 
-- Only on Results. `ui/components/chart.tsx` has columns over time and bars, so a new chart looks the same.
+- Only on Results and the pages below it. `ui/components/chart.tsx` has columns over time and bars, so a new chart looks the same.
 - Two colors: `chart-usual` for most of it and `chart-notable` for the part worth a look. People who see red and green alike can tell them
   apart in every theme. Never use them for a state.
 - Text is never in a chart color. A small square beside it is.

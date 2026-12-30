@@ -234,6 +234,23 @@ tell what you cancelled or rejected halfway was going to be, so that counts as a
 A task that ended before it started isn't counted, and a failed one counts once you end it. What the
 [checks of a plan's tickets](#checking-the-tickets-first) cost isn't in here, because they belong to no task. A script gets all of it from `/api/results`.
 
+### Comparing versions of your factory
+
+Did the change to your factory do any good? *Compare versions of the factory* on the Results page has the same numbers for each version. Kiln
+makes a new version whenever a file of [your factory](FACTORY.md) changes, and keeps a copy of each in `factories/` in its home folder. A task stays on the version
+that it started with.
+
+- Each version has the date of its first task, and what changed since the one before, such as "Review: opus instead of sonnet". You can
+  give it a name, which is easier to remember than its code.
+- Each number says how many tasks it comes from. With only a few, a difference can be chance, or one hard ticket.
+- Adding a repository or changing its setup doesn't change how agents work. So versions that differ only in that, or only in the comments of
+  `factory.yaml`, count as one. Untick the box to see them apart.
+- A newer Claude Code or a newer version of a model can change the results too. When one came along under the same version, the page says so,
+  with the date and the number of tasks.
+- *Compare with* shows two versions side by side, and the changed lines file by file. There you can pick any other two.
+
+A script gets the versions from `/api/versions`.
+
 ## Settings
 
 They are in `config.json` in [Kiln's home folder](#kilns-home-folder). Restart Kiln after a change. A name that it doesn't

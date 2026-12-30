@@ -6,22 +6,37 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { useDiff } from '@/lib/api'
+import { diffOfTask, useDiff } from '@/lib/api'
 import { linesOf, type DiffLine } from '@/lib/diff-view'
 import { cn } from '@/lib/utils'
 
-/** Every changed file, to open one at a time. Its lines are loaded only then, so a big change stays quick. */
+/** Every changed file of a task, to open one at a time. */
 export function Changes({ taskId, version, changes, findings, round }: { taskId: number; version: number; changes: TaskChanges; findings: Finding[]; /** Only what this round changed. */ round?: number }) {
+  return <FileChanges files={changes.files} diffOf={(file) => diffOfTask(taskId, file, round)} version={version} findings={findings} rest="The branch has all of it." />
+}
+
+interface FileChangesProps {
+  files: ChangedFile[]
+  /** Where Kiln has the lines of one. They are loaded only when it is opened, so a big change stays quick. */
+  diffOf: (file: string) => string
+  /** Another one loads them again. */
+  version: number
+  findings?: Finding[]
+  /** Where the lines are that are too many to show. */
+  rest: string
+}
+
+export function FileChanges({ files, diffOf, version, findings = [], rest }: FileChangesProps) {
   return (
     <ul className="flex flex-col gap-2">
-      {changes.files.map((file, index) => (
-        <FileChange key={file.name} taskId={taskId} round={round} version={version} file={file} startsOpen={index === 0} findings={findings.filter((finding) => finding.file === file.name)} />
+      {files.map((file, index) => (
+        <FileChange key={file.name} diff={diffOf(file.name)} version={version} file={file} startsOpen={index === 0} findings={findings.filter((finding) => finding.file === file.name)} rest={rest} />
       ))}
     </ul>
   )
 }
 
-function FileChange({ taskId, version, file, startsOpen, findings, round }: { round?: number; taskId: number; version: number; file: ChangedFile; startsOpen: boolean; findings: Finding[] }) {
+function FileChange({ diff, version, file, startsOpen, findings, rest }: { diff: string; version: number; file: ChangedFile; startsOpen: boolean; findings: Finding[]; rest: string }) {
   return (
     <li className="min-w-0">
       <Fold
@@ -42,7 +57,7 @@ function FileChange({ taskId, version, file, startsOpen, findings, round }: { ro
           </>
         }
       >
-        <Lines round={round} isBinary={file.isBinary} taskId={taskId} version={version} name={file.name} findings={findings} />
+        <Lines isBinary={file.isBinary} diff={diff} version={version} name={file.name} findings={findings} rest={rest} />
       </Fold>
     </li>
   )
@@ -52,8 +67,8 @@ function FileChange({ taskId, version, file, startsOpen, findings, round }: { ro
 const AT_FIRST = 400
 const COLORS: Record<DiffLine['kind'], string> = { hunk: 'text-live', added: 'bg-pass/10 text-pass', removed: 'bg-destructive/10 text-destructive', same: '' }
 
-function Lines({ taskId, version, name, isBinary, findings, round }: { round?: number; isBinary?: boolean; taskId: number; version: number; name: string; findings: Finding[] }) {
-  const { data, error } = useDiff(taskId, name, version, round)
+function Lines({ diff, version, name, isBinary, findings, rest }: { diff: string; isBinary?: boolean; version: number; name: string; findings: Finding[]; rest: string }) {
+  const { data, error } = useDiff(diff, version)
   const [showsAll, setShowsAll] = useState(false)
   const lines = useMemo(() => linesOf(data?.text ?? ''), [data])
   if (error) {
@@ -102,7 +117,7 @@ function Lines({ taskId, version, name, isBinary, findings, round }: { round?: n
           </Button>
         </div>
       )}
-      {data.isCut && <p className="border-t px-3 py-2 text-sm text-muted-foreground">The rest is too long to show here. The branch has all of it.</p>}
+      {data.isCut && <p className="border-t px-3 py-2 text-sm text-muted-foreground">The rest is too long to show here. {rest}</p>}
     </div>
   )
 }

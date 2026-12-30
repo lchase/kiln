@@ -54,7 +54,7 @@ export function stretchesOf(tasks: FinishedTask[], weeks: number | undefined, no
 }
 
 const DAY_MS = 24 * 60 * 60_000
-const dayLabel = (day: Date) => day.toLocaleDateString([], { month: 'short', day: 'numeric' })
+export const dayLabel = (day: Date) => day.toLocaleDateString([], { month: 'short', day: 'numeric' })
 
 /** What a chart is drawn with: dollars, or tokens as long as no agent has given a price. */
 export function amountOf(tasks: FinishedTask[]): { of: (some: FinishedTask[]) => number; format: (value: number) => string } {
@@ -95,11 +95,11 @@ export interface Measure {
   each: (task: FinishedTask) => string
 }
 
-const changes = (count: number) => (count === 1 ? '1 change' : `${count} changes`)
+export const changes = (count: number) => (count === 1 ? '1 change' : `${count} changes`)
 const cost = (task: FinishedTask) => costLabel(task.record.usage)
 const by = (tasks: FinishedTask[], value: (task: FinishedTask) => number) => tasks.toSorted((a, b) => value(b) - value(a))
 const byCost = (tasks: FinishedTask[]) => by(tasks, ({ record: { usage } }) => usage.usd ?? 0)
-const oneDecimal = (value: number) => String(Math.round(value * 10) / 10)
+export const oneDecimal = (value: number) => String(Math.round(value * 10) / 10)
 
 /** The numbers about changes. Empty when none has ended. */
 export function changeMeasures(tasks: FinishedTask[], earlier: FinishedTask[] = []): Measure[] {

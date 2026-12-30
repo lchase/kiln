@@ -147,6 +147,10 @@ const MIGRATIONS = [
     data    TEXT NOT NULL
   ) STRICT;
   `,
+  // What you call a version of the factory.
+  `
+  CREATE TABLE factory_names (version TEXT PRIMARY KEY, name TEXT NOT NULL) STRICT;
+  `,
 ]
 
 /** What a task's source should be told. A task that ended without a result takes its last status back. */
@@ -465,6 +469,32 @@ export class TaskStore {
         const record = JSON.parse(row.record as string) as TaskRecord
         return { id, title, repo, source, automation, pullRequest, outcome, factoryVersion, work: workOf(task, record), record }
       })
+  }
+
+  /** Each version of the factory that a task ran on, oldest first, with when its first one started and how many haven't ended. */
+  factoryVersions(): { version: string; since: string; unfinished: number }[] {
+    // A review that you asked for again runs on the newest version then, so only what came after that counts.
+    return this.db
+      .prepare(
+        `SELECT factory_version AS version, SUM(state NOT IN ('done', 'rejected', 'cancelled')) AS unfinished, MIN(COALESCE((
+           SELECT MIN(at) FROM history WHERE task_id = tasks.id AND type = 'state' AND data ->> '$.to' = 'running'
+             AND position > COALESCE((SELECT MAX(position) FROM history WHERE task_id = tasks.id AND type = 'review.asked'), 0)
+         ), created_at)) AS since
+         FROM tasks WHERE factory_version IS NOT NULL GROUP BY factory_version ORDER BY since, MIN(id)`,
+      )
+      .all()
+      .map(({ version, since, unfinished }) => ({ version: version as string, since: since as string, unfinished: Number(unfinished) }))
+  }
+
+  /** What you call them, by version. */
+  factoryNames(): Map<string, string> {
+    return new Map(this.db.prepare('SELECT version, name FROM factory_names').all().map((row) => [row.version as string, row.name as string]))
+  }
+
+  /** An empty name takes it away. */
+  nameFactory(version: string, name: string): void {
+    if (name === '') this.db.prepare('DELETE FROM factory_names WHERE version = ?').run(version)
+    else this.db.prepare('INSERT INTO factory_names (version, name) VALUES (?1, ?2) ON CONFLICT (version) DO UPDATE SET name = ?2').run(version, this.redactor.text(name))
   }
 
   /** Brings the task's record up to date. Part of a transaction. */

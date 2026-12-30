@@ -9,7 +9,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
-import { answerReview, useChanges, useDiff, usePullNews } from '@/lib/api'
+import { answerReview, diffOfTask, useChanges, useDiff, usePullNews } from '@/lib/api'
 import { around, linesOf } from '@/lib/diff-view'
 import { commentsLabel, pullNewsLabel } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
@@ -202,7 +202,7 @@ function Comment({ taskId, version, comment: { file, line, kind }, text, onText,
 
 /** The line that the comment is about, with a few of the diff around it. */
 function Code({ taskId, version, file, line }: { taskId: number; version: number; file: string; line: number }) {
-  const { data, error } = useDiff(taskId, file, version)
+  const { data, error } = useDiff(diffOfTask(taskId, file), version)
   const lines = useMemo(() => around(linesOf(data?.text ?? ''), line), [data, line])
   if (error) return <p className="text-destructive">The code couldn't be loaded. {error}</p>
   if (!data) return <Skeleton className="h-16 w-full" />
