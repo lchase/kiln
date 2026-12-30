@@ -3,6 +3,8 @@ import { PencilIcon, PlusIcon } from 'lucide-react'
 import type { AddedPastTasks, PastTaskSetNow } from '../../src/past-tasks.js'
 import type { FinishedTask } from '../../src/results.js'
 import { Fold } from '@/components/fold'
+import { RerunList } from '@/components/rerun-list'
+import { RunAgain } from '@/components/run-again'
 import { Loading } from '@/components/loading'
 import { Markdown } from '@/components/markdown'
 import { BackLink, PageHeader } from '@/components/page-header'
@@ -17,7 +19,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/u
 import { Field, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
-import { addToSet, createSet, removeSet, renameSet, takeOutOfSet, useFinished, useNow, useSets } from '@/lib/api'
+import { addToSet, createSet, removeSet, renameSet, takeOutOfSet, useFinished, useNow, useReruns, useSets } from '@/lib/api'
 import { Link, navigate } from '@/lib/router'
 import { pullRequestLabel, taskCount, undoneLabel, visitLabel, whenLabel } from '@/lib/task-view'
 
@@ -48,8 +50,16 @@ export function SetsPage() {
           }}
         />
       )}
+      <Reruns />
     </>
   )
+}
+
+/** Those of these tasks, or all. */
+function Reruns({ of }: { of?: number[] }) {
+  const { data, error } = useReruns()
+  if (error) return <p className="text-sm text-destructive">The reruns couldn't be loaded. {error}</p>
+  return data && <RerunList reruns={data.reruns.filter(({ rerun }) => of === undefined || of.includes(rerun!.of))} />
 }
 
 export function SetList({ sets }: { sets: PastTaskSetNow[] }) {
@@ -129,6 +139,7 @@ export function SetPage({ id }: { id: number }) {
       )}
       {error && <Failed error={error} />}
       <PastTaskList set={set} />
+      <Reruns of={set.tasks.map((task) => task.id)} />
     </>
   )
 }
@@ -173,9 +184,12 @@ export function PastTaskList({ set }: { set: PastTaskSetNow }) {
                   </span>
                 </span>
               </div>
-              <Button variant="ghost" size="sm" className="max-sm:-ml-3" aria-label={`Take “${task.title}” out of the set`} onClick={() => void takeOut(task.id)}>
-                Take out
-              </Button>
+              <div className="flex gap-1 max-sm:-ml-3">
+                {!task.problem && <RunAgain set={set.id} task={task} />}
+                <Button variant="ghost" size="sm" aria-label={`Take “${task.title}” out of the set`} onClick={() => void takeOut(task.id)}>
+                  Take out
+                </Button>
+              </div>
             </div>
             {task.problem && <p className="text-destructive">It can't be run now. {task.problem}.</p>}
             {task.undone && <p className="text-changes">It may be no good example. {undoneLabel(task.undone)}</p>}

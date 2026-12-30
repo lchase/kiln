@@ -269,7 +269,7 @@ A script gets the versions from `/api/versions`.
 ### Sets of past tasks
 
 To find out whether another model or another prompt does better, it has to do the same work as before. So you can keep finished tasks in a set, under
-a name of yours. Running them again comes next. For now Kiln only collects what that needs. Press *Add to a set* on the page of a finished task, or *Add tasks* on the page
+a name of yours, and [run them again](#running-a-past-task-again). Press *Add to a set* on the page of a finished task, or *Add tasks* on the page
 of a set, under *Task sets*. For each task Kiln keeps
 
 - the ticket, as the agents had it at the end, with what you added to it on the way;
@@ -281,6 +281,30 @@ Only work whose pull request was merged can be in a set, because another run is 
 because your factory no longer has its repository, the set says why. It also says so when the work was [undone later](#work-that-is-undone-later), since that is seldom a good example.
 
 Deleting a set, or taking a task out of it, changes nothing about the tasks themselves. A script gets all sets from `/api/sets`.
+
+### Running a past task again
+
+Press *Run again* beside a task of a set. It goes through the whole workflow once more, from the commit that it started from then. You choose on which factory:
+
+- yours as it is now,
+- an earlier [version](#comparing-versions-of-your-factory) of it,
+- another folder. Copy your factory folder, change in the copy what you want to try, and give its path.
+
+A rerun is no task of yours. It is listed under *Task sets*, has a page like any task, and ends with a change that you can look at there.
+
+- **Nothing of it leaves your computer**, apart from what agents send to Claude and to the websites you allow. Kiln pushes nothing, opens no pull request, and writes nothing to the
+  issue, the Jira ticket or the ticket's file. That is also so after Kiln was stopped in the middle.
+- **Agents can't see how it ended.** The copy of the repository that they get has no commit newer than the starting one, and no other branches. They can't reach GitHub either, also when
+  your factory allows it, because the merged change can be read there.
+- **It doesn't wait for you.** Agents get the answers that you gave the first time. When one asks something else, Kiln tells it to decide itself, and the list shows how often
+  that happened. Kiln approves whatever a stage asks approval for.
+- **It fails instead of getting stuck.** Where a task of yours would ask you for help, a rerun ends and says why.
+- **It counts nowhere else**: not towards your daily limits, not in the Inbox, not in the [results](#the-results-page). It does use your Claude plan.
+- **Your own tasks go first.** Reruns count towards `tasksAtOnce`, but leave one place free, unless there is only one. When you have more work than places, they wait.
+
+If you allow agents to install packages from a website, one could in theory find a newer release of your own package there. Kiln doesn't prevent that.
+
+Every rerun keeps its own copy of the repository's commits, so that you can still open its change later. Kiln doesn't delete reruns yet. A script gets them from `/api/reruns`.
 
 ## Settings
 
@@ -336,6 +360,7 @@ Start each with `node packages/kiln-2/dist/cli.js`:
 | `factories/` | A copy of each version of your factory, so that a task can finish on the one it started with |
 | `imports/` | Skills from other repositories, by commit |
 | `repos/` | Kiln's own copies of your repositories, with the code of the tasks in your sets |
+| `reruns/` | The past tasks that [ran again](#running-a-past-task-again), with a `kiln.db` and folders of their own |
 | `tasks/<id>/` | One task: its git worktree, its runs, the files that its stages handed over, and copies of its plan's other repositories to read |
 
 Secrets are removed from what goes into the history. Kiln doesn't delete old tasks yet.

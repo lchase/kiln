@@ -70,10 +70,32 @@ export interface RunnerOptions {
   checkEveryMs?: number
   /** How long people get to finish their comments on a pull request before a round starts on them. */
   quietMs?: number
+  /** Makes this the runner of reruns. */
+  reruns?: RerunOptions
   /** Runs a repository's own commands on this computer beside the mock agent, which has no sandbox. Only tests set it. */
   commandsHere?: boolean
   /** Starts yak. Only tests set it. */
   command?: [string, ...string[]]
+}
+
+/** What a runner of reruns gets from the one that runs your own tasks. */
+export interface RerunOptions {
+  /** Has what is known about the limits of your Claude plan. */
+  limits: TaskStore
+  /** Whether another one may start now. */
+  hasRoom: () => boolean
+  /** Puts a repository in this folder that has the code up to this commit, and nothing newer. */
+  copyCode: (repo: string, commit: string, folder: string, signal: AbortSignal) => Promise<void>
+  /** Called when one has ended, or stopped for now. */
+  onEnded: () => void
+}
+
+/** Whoever else uses the places of this runner. */
+export interface PlaceSharer {
+  /** How many it uses now. */
+  readonly atWork: number
+  /** Called when places may be free that no task of this runner needs. */
+  wake: () => void
 }
 
 /** What you do with a review of somebody else's pull request. */
@@ -174,6 +196,10 @@ export class ApprovalClosedError extends Error {
 /** How long GitHub gets to say what is new on a pull request. */
 const NEWS_MS = 30_000
 
+/** Who answers for you in a rerun. */
+const KILN = 'Kiln'
+const DECIDE_YOURSELF = 'Decide this yourself. Go with what you would have recommended, and say in your result what you chose.'
+
 const CANCELLED: TaskChange = { state: 'cancelled' }
 
 /** How often a stage may correct an answer that isn't true. A wrong shape gets as many tries from yak. */
@@ -190,12 +216,16 @@ export class TaskRunner {
   readonly #versions: VersionHistory
   readonly #imports: Imports
   readonly #repositories: Repositories
+  /** By rerun. */
+  readonly #rerunCode = new Map<number, Repositories>()
   readonly #github: GitHubApi
   readonly #follower: Follower
   readonly #lookBack: LookBack
   /** The finished tasks that you keep in sets. */
   readonly past: PastTasks
   readonly #limit: number
+  readonly #limits: TaskStore
+  #sharer: PlaceSharer | undefined
   readonly #tickets: TicketChecker
   /** `end` is what to save when it is cancelled. */
   readonly #active = new Map<number, { cancel: AbortController; ended: Promise<void>; end: TaskChange }>()
@@ -236,6 +266,7 @@ export class TaskRunner {
     this.#lookBack = new LookBack({ store: opts.store, repositories: this.#repositories, names: () => repositoryNames(this.#newest().factory) })
     this.past = new PastTasks({ store: opts.store, repositories: this.#repositories, names: () => repositoryNames(this.#newest().factory) })
     this.#limit = opts.tasksAtOnce ?? 3
+    this.#limits = opts.reruns?.limits ?? opts.store
     this.#tickets = new TicketChecker({
       store: opts.store,
       repositories: this.#repositories,
@@ -283,6 +314,11 @@ export class TaskRunner {
     return this.#versions.list(this.#store.factoryVersions(), this.#store.factoryNames())
   }
 
+  /** Where the files of a version are. Undefined when Kiln has no copy of it. */
+  folderOf(version: string): string | undefined {
+    return this.#library.get(version) && this.#library.folder(version)
+  }
+
   /** What changed from one version to another. Undefined when Kiln has no copy of one of them. */
   versionChange(from: string, to: string): Promise<VersionChange | undefined> {
     return this.#versions.between(from, to)
@@ -327,7 +363,7 @@ export class TaskRunner {
   /** What the task changed so far, or only what one round on its pull request did. */
   async changesOf(task: Task, round?: number): Promise<TaskChanges> {
     const range = this.#rangeOf(task, round)
-    const files = range ? await this.#repositories.filesBetween(task.repo, ...range) : []
+    const files = range ? await this.#codeOf(task).filesBetween(task.repo, ...range) : []
     return { files, risk: riskOf(files) }
   }
 
@@ -335,9 +371,9 @@ export class TaskRunner {
   async diffOf(task: Task, name: string, round?: number): Promise<FileDiff | undefined> {
     const range = this.#rangeOf(task, round)
     if (!range) return undefined
-    const file = (await this.#repositories.filesBetween(task.repo, ...range)).find((changed) => changed.name === name)
+    const file = (await this.#codeOf(task).filesBetween(task.repo, ...range)).find((changed) => changed.name === name)
     if (!file) return undefined
-    const diff = await this.#repositories.diffOf(task.repo, ...range, file)
+    const diff = await this.#codeOf(task).diffOf(task.repo, ...range, file)
     return { ...diff, text: this.#store.clean(diff.text) }
   }
 
@@ -379,10 +415,13 @@ export class TaskRunner {
   /** Picks up everything that Kiln left when it stopped, then checks again now and then in case a change was missed. */
   start(): void {
     // Starts to fetch the skills that the factory takes from elsewhere, before a task needs them.
-    this.#library.refresh(this.#opts.factoryDir)
+    if (!this.#opts.reruns) this.#library.refresh(this.#opts.factoryDir)
     this.wake()
-    this.#follower.start()
-    this.#lookBack.start()
+    // Nothing of a rerun is on GitHub.
+    if (!this.#opts.reruns) {
+      this.#follower.start()
+      this.#lookBack.start()
+    }
     this.#timer = setInterval(() => {
       // Fixed in the meantime, perhaps.
       if (this.#setup?.length) this.#setup = undefined
@@ -423,11 +462,26 @@ export class TaskRunner {
     // What others ask of you comes after your own work.
     const isAsked = ({ pull }: Task) => pull !== undefined && !pull.byHand
     for (const task of [...queued.filter((t) => !fresh.includes(t)), ...fresh.filter((t) => !isAsked(t)), ...fresh.filter(isAsked)]) {
-      if (this.#active.size + this.#tickets.size >= this.#limit) break
+      if (!(this.#opts.reruns?.hasRoom() ?? this.freePlaces > 0)) break
       if (!this.#active.has(task.id)) this.#begin(task)
     }
     // Reading tickets for a plan that hasn't started comes last.
-    this.#tickets.wake(isPaused ? 0 : this.#limit - this.#active.size - this.#tickets.size)
+    this.#tickets.wake(isPaused ? 0 : this.freePlaces)
+    this.#sharer?.wake()
+  }
+
+  /** Lets something else use the places that your own tasks don't need. */
+  share(sharer: PlaceSharer): void {
+    this.#sharer = sharer
+  }
+
+  /** How many tasks it works on now. */
+  get atWork(): number {
+    return this.#active.size + this.#tickets.size
+  }
+
+  get freePlaces(): number {
+    return this.#limit - this.atWork - (this.#sharer?.atWork ?? 0)
   }
 
   /** Kiln first runs the repository's checks on an update, so no limit of your Claude plan matters yet. */
@@ -514,7 +568,7 @@ export class TaskRunner {
 
   /** The limits of your Claude plan, as far as agents reported them and they still hold. */
   planLimits(): PlanLimits {
-    return limitsAt(this.#store.planLimits(), new Date())
+    return limitsAt(this.#limits.planLimits(), new Date())
   }
 
   /** Goes on although a limit was hit, for example because you have more now. False when nothing is paused. */
@@ -522,19 +576,19 @@ export class TaskRunner {
     const { pause, windows } = this.planLimits()
     if (!pause) return false
     // It would only say again how full it was.
-    this.#store.savePlanLimits({ windows: windows.filter(({ limit }) => limit !== pause.limit) })
+    this.#limits.savePlanLimits({ windows: windows.filter(({ limit }) => limit !== pause.limit) })
     this.wake()
     return true
   }
 
   #noteLimits(windows: PlanLimits['windows'], hit?: PlanLimits['pause']): void {
-    if (windows.length > 0 || hit) this.#store.savePlanLimits(mergeLimits(this.planLimits(), windows, hit))
+    if (windows.length > 0 || hit) this.#limits.savePlanLimits(mergeLimits(this.planLimits(), windows, hit))
   }
 
   /** Takes over what a visit says once it has ended. */
   #learnLimits({ windows, hit }: SessionLimits, status: string): void {
     // An agent that did its work and heard of no limits has an API key.
-    if (status === 'finished' && windows.length === 0 && this.#store.planLimits().windows.length > 0) this.#store.savePlanLimits({ windows: [] })
+    if (status === 'finished' && windows.length === 0 && this.#limits.planLimits().windows.length > 0) this.#limits.savePlanLimits({ windows: [] })
     // One that got over the limit, by waiting or with extra usage, is no reason to stop the others.
     this.#noteLimits(windows, status === 'paused' ? hit : undefined)
   }
@@ -826,7 +880,7 @@ export class TaskRunner {
 
   /** What can be done for a stuck or failed task. */
   helpFor(task: Task): Help | undefined {
-    if (!needsHelp(task.state)) return undefined
+    if (!needsHelp(task.state) || task.rerun) return undefined
     if (isHeldUp(task)) return { canRetry: true, hasNextAgent: true, canAddRounds: false, startsAnyway: true }
     const history = this.#store.history(task.id)
     if (task.pullRequest && !openRound(history)) {
@@ -928,7 +982,8 @@ export class TaskRunner {
       .then(
         () => {
           this.#active.delete(task.id)
-          this.wake()
+          if (this.#opts.reruns) this.#opts.reruns.onEnded()
+          else this.wake()
         },
         // Only a broken database gets here. The task keeps its last saved state, and the backup check tries again.
         (err: unknown) => {
@@ -1030,9 +1085,32 @@ export class TaskRunner {
         this.#store.record(id, { state: 'queued', reason: hold })
         return
       }
+      if (task.rerun && this.#decideItself(task, steps)) continue
       await this.#settle(task, workflow, history, steps, signal)
       return
     }
+  }
+
+  /** Answers what a rerun would ask you, because nobody waits for it. False when it asks nothing now. */
+  #decideItself({ id, rerun }: Task, steps: NextStep[]): boolean {
+    const [next] = steps
+    if (steps.some(({ type }) => type === 'failed')) return false
+    const by = KILN
+    if (next?.type === 'waiting') {
+      const { approval, opened } = next
+      this.#store.record(id, { events: [...(opened ? [] : [{ type: 'approval.opened' as const, ...approval }]), { type: 'approval.answered', visit: approval.visit, answer: 'approve', by }] })
+      return true
+    }
+    if (next?.type === 'asking') {
+      this.#store.record(id, { events: [{ type: 'question.answered', visit: next.visit, answer: DECIDE_YOURSELF, by }] })
+      return true
+    }
+    if (next?.type === 'unready') {
+      const { visit, missing, opened } = next
+      this.#store.record(id, { events: [...(opened ? [] : [{ type: 'ticket.unready' as const, visit, missing }]), { type: 'ticket.accepted', visit, by, note: rerun?.accepted?.note }] })
+      return true
+    }
+    return false
   }
 
   /** Saves that these visits start, before their runs exist, so a crash right here can't lose or repeat one. */
@@ -1041,7 +1119,7 @@ export class TaskRunner {
     const events = named.flatMap(([{ type, visit, retryOf, corrects, sentBack }, runId]): TaskEvent[] =>
       type === 'start' ? [{ type: 'visit.started', visit, runId, because: retryOf || corrects ? undefined : sentBack?.reason, versions: toolVersions() }] : [],
     )
-    if (steps.some(({ type, aside }) => type === 'start' && !aside)) this.#repositories.restore(task.repo, worktree)
+    if (steps.some(({ type, aside }) => type === 'start' && !aside)) this.#codeOf(task).restore(task.repo, worktree)
     if (events.length > 0) this.#store.record(task.id, { events })
     return named
   }
@@ -1077,6 +1155,11 @@ export class TaskRunner {
           this.#store.record(id, { state: 'done', outcome: next.outcome, reason: 'It ends without a pull request, as the factory says for this kind of work.' })
           return
         }
+        if (task.rerun) {
+          const hasChanged = lastCommit(history, task) !== task.baseCommit
+          this.#store.record(id, { state: 'done', reason: hasChanged ? 'It ended with a change for you to look at. Nothing of it is on GitHub.' : 'It ended without changing a file.' })
+          return
+        }
         const change = await this.#publish(task, workflow, history, signal)
         if (!this.#closed) this.#store.record(id, { state: change.pullRequest ? 'in_review' : 'done', ...change })
         return
@@ -1100,7 +1183,8 @@ export class TaskRunner {
         this.#store.record(id, { state: 'waiting', reason: next.question })
         return
       case 'stuck':
-        this.#store.record(id, { state: 'stuck', reason: next.reason })
+        // Nobody helps a rerun, so this is how it ended.
+        this.#store.record(id, { state: task.rerun ? 'failed' : 'stuck', reason: next.reason })
     }
   }
 
@@ -1113,7 +1197,7 @@ export class TaskRunner {
 
     // One for all tries at this stage in one visit to its group. Nothing is committed in the meantime.
     const worktree = aside ? path.join(taskDir, 'copies', visit.replace(/#\d+$/, '').replaceAll('/', '.')) : shared
-    if (aside) await this.#repositories.createCopy(repo, worktree, lastCommit(history, task) ?? 'HEAD', signal)
+    if (aside) await this.#codeOf(task).createCopy(repo, worktree, lastCommit(history, task) ?? 'HEAD', signal)
     if (this.#closed) return undefined
 
     if (stage.keepsBehavior && !history.some(({ type }) => type === 'behavior.checked')) {
@@ -1142,7 +1226,8 @@ export class TaskRunner {
 
     let looked = lookedAt(history, visit)
     if (stage.vulnerability !== undefined && !looked) {
-      const found = await findBotPulls(this.#github, repo, signal)
+      // What is open there now says nothing about then.
+      const found = task.rerun ? { pulls: [] } : await findBotPulls(this.#github, repo, signal)
       if (this.#closed) return undefined
       if (signal.aborted) return 'cancelled'
       this.#store.record(id, { events: [{ type: 'vulnerability.looked', visit, output: stage.vulnerability, ...found }] })
@@ -1163,13 +1248,14 @@ export class TaskRunner {
       round: roundOf(stage.name, visit, history),
       mayAsk,
       runId,
-      prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, corrects, recheckOf, answered, wasPaused, note }, mayAsk, aside, told, factory.comments, releasesFor(planOf(task, this.#store.plans()), task.dedupeKey, this.#store), readable, factory.automations.find(({ name, schedule }) => name === task.automation && !schedule)?.prompt, looked, { known, repeated }),
+      prompt: stagePrompt(task, worker, stage, history, { sentBack, retryOf, corrects, recheckOf, answered, wasPaused, note }, mayAsk, aside, told, factory.comments, task.rerun ? task.rerun.releases : releasesFor(planOf(task, this.#store.plans()), task.dedupeKey, this.#store), readable, factory.automations.find(({ name, schedule }) => name === task.automation && !schedule)?.prompt, looked, { known, repeated }),
       model: worker.model,
       worktree,
       readDirs: readable.map(({ dir }) => dir),
       taskDir,
       adapter: this.#opts.adapter ?? 'claude-code',
       sandbox: sandboxFor(repository, this.#opts.sandbox),
+      hidesGitHub: task.rerun !== undefined,
       setup: existsSync(setUp) ? [] : told?.setup,
       commandsHere: this.#opts.commandsHere,
       command: this.#opts.command,
@@ -1192,11 +1278,11 @@ export class TaskRunner {
           ticket: `${task.title}\n${task.text}`,
           worktree,
           // Compared with the commit before this visit, so it is the same after a stop during the commit.
-          changed: () => this.#repositories.changes(repo, worktree, lastCommit(history, task) ?? 'HEAD'),
-          inChange: task.pull && task.baseCommit ? () => this.#repositories.linesShown(repo, task.baseCommit!, lastCommit(history, task)!) : undefined,
+          changed: () => this.#codeOf(task).changes(repo, worktree, lastCommit(history, task) ?? 'HEAD'),
+          inChange: task.pull && task.baseCommit ? () => this.#codeOf(task).linesShown(repo, task.baseCommit!, lastCommit(history, task)!) : undefined,
           earlier: earlierReview(history)?.comments.map(({ id: comment }) => comment),
           handedOver: () => handedOver(worktree, filesDir(taskDir, runId)),
-          misplaced: () => this.#repositories.misplaced(repo, worktree),
+          misplaced: () => this.#codeOf(task).misplaced(repo, worktree),
           history,
         })
         if (!aside) wrong.push(...leftConflicts(worktree, history))
@@ -1206,12 +1292,12 @@ export class TaskRunner {
         if (stage.suggests !== undefined) wrong.push(...wrongSuggestions(stage.suggests, result.output[stage.suggests] as Suggestions, known, repeated))
         if (stage.keepsBehavior) {
           const base = task.baseCommit ?? 'HEAD'
-          wrong.push(...(await unfairChanges(await this.#repositories.changes(repo, worktree, base), worktree, (name) => this.#repositories.fileAt(repo, base, name))))
+          wrong.push(...(await unfairChanges(await this.#codeOf(task).changes(repo, worktree, base), worktree, (name) => this.#codeOf(task).fileAt(repo, base, name))))
         }
         const open = openRound(history)
         if (open && factory.comments && factory.comments.answers.output in result.output) {
           const last = lastCommit(history, task) ?? 'HEAD'
-          const hasChanged = last !== open.commit || (await this.#repositories.changes(repo, worktree, last)).length > 0
+          const hasChanged = last !== open.commit || (await this.#codeOf(task).changes(repo, worktree, last)).length > 0
           wrong.push(...wrongAnswers(factory.comments, result.output, open.comments ?? [], hasChanged))
         }
         if (this.#closed) return undefined
@@ -1226,8 +1312,8 @@ export class TaskRunner {
         }
         files = collectFiles(worktree, filesDir(taskDir, runId), (text) => this.#store.clean(text))
         // Done again after a stop right here, it finds nothing left to commit.
-        if (task.pull && !aside) await this.#repositories.reset(repo, worktree, lastCommit(history, task)!)
-        else if (!aside) commit = await this.#repositories.commit(repo, worktree, commitMessage(stage, task, history))
+        if (task.pull && !aside) await this.#codeOf(task).reset(repo, worktree, lastCommit(history, task)!)
+        else if (!aside) commit = await this.#codeOf(task).commit(repo, worktree, commitMessage(stage, task, history))
       } catch (err) {
         result = { status: 'failed', usage: result.usage, agent: result.agent, reason: `${stage.name}: ${err instanceof Error ? err.message : String(err)}` }
       }
@@ -1250,7 +1336,7 @@ export class TaskRunner {
     } else {
       const { output, usage, agent } = result
       const changed = commit !== lastCommit(history, task) ? commit : undefined
-      const testChanges = changed && task.baseCommit ? await this.#repositories.testChanges(repo, task.baseCommit, changed, this.#commandsFor(task)) : undefined
+      const testChanges = changed && task.baseCommit ? await this.#codeOf(task).testChanges(repo, task.baseCommit, changed, this.#commandsFor(task)) : undefined
       if (this.#closed) return undefined
       this.#store.record(id, { events: [{ type: 'visit.finished', visit, output, usage, agent, commit: changed, files: files.length > 0 ? files : undefined, testChanges, decides: stage.perIssue, suggests: stage.suggests }] })
       if (aside) rmSync(worktree, { recursive: true, force: true })
@@ -1263,7 +1349,7 @@ export class TaskRunner {
     const { id, repo, baseCommit } = task
     const ours = lastCommit(history, task)
     if (!baseCommit || !ours) throw new Error('the commit that this task started from is unknown')
-    const merged = await this.#repositories.mergeMain(repo, worktree, baseCommit, ours, signal).catch((err: unknown) => {
+    const merged = await this.#codeOf(task).mergeMain(repo, worktree, baseCommit, ours, signal).catch((err: unknown) => {
       if (signal.aborted) return 'cancelled' as const
       throw new Error(`Kiln couldn't look whether the main branch moved: ${err instanceof Error ? err.message : String(err)}`)
     })
@@ -1305,7 +1391,7 @@ export class TaskRunner {
     const clear = () => [folder, oldFolder].forEach((each) => rmSync(each, { recursive: true, force: true }))
     let end: TaskEvent
     try {
-      await this.#repositories.createCopy(repo, folder, lastCommit(history, task) ?? 'HEAD', signal)
+      await this.#codeOf(task).createCopy(repo, folder, lastCommit(history, task) ?? 'HEAD', signal)
       if (this.#closed) return undefined
       const options = {
         runId,
@@ -1386,7 +1472,7 @@ export class TaskRunner {
     const runId = createRunId()
     const folder = path.join(taskDir, 'copies', `before.${runId}`)
     try {
-      await this.#repositories.createCopy(repo, folder, baseCommit, signal)
+      await this.#codeOf(task).createCopy(repo, folder, baseCommit, signal)
       if (this.#closed) return undefined
       const results = await runChecks({
         runId, visit, setup, checks: Array.from({ length: times }, () => checks).flat(), folder, taskDir, signal,
@@ -1475,12 +1561,13 @@ export class TaskRunner {
   }
 
   /** Runs the tests on the old code, now that they pass on the new one. Not being able to is no reason to stop the task. */
-  async #tryNewTests({ repo, baseCommit }: Task, history: HistoryEntry[], options: ChecksOptions, newCode: Pick<ChecksOptions, 'folder' | 'onCheck'>, isResumed: boolean): Promise<NewTests | 'cancelled' | undefined> {
+  async #tryNewTests(task: Task, history: HistoryEntry[], options: ChecksOptions, newCode: Pick<ChecksOptions, 'folder' | 'onCheck'>, isResumed: boolean): Promise<NewTests | 'cancelled' | undefined> {
+    const { repo, baseCommit } = task
     const { checks, setup, folder, taskDir, runId, signal } = options
     const commit = lastCommit(history, { baseCommit })
     if (!baseCommit || !commit || commit === baseCommit) return undefined
     try {
-      const old = await this.#repositories.oldCode(repo, baseCommit, commit)
+      const old = await this.#codeOf(task).oldCode(repo, baseCommit, commit)
       if (!old || 'result' in old) return old
       const last = checks.findLastIndex(runsTests)
       if (last === -1) return { result: 'unknown', reason: "None of the repository's checks looks like it runs tests." }
@@ -1489,10 +1576,10 @@ export class TaskRunner {
       const onOldCode = async (name: string, these: string[]) => {
         const dir = path.join(taskDir, name)
         const isStarted = existsSync(runDirFor({ cwd: folder, runId, runsDir: path.join(dir, 'runs') }))
-        if (!isStarted) await this.#repositories.createOldCopy(repo, folder, commit, baseCommit, old, signal)
+        if (!isStarted) await this.#codeOf(task).createOldCopy(repo, folder, commit, baseCommit, old, signal)
         return this.#closed ? undefined : runChecks({ ...options, checks: these, taskDir: dir })
       }
-      const few = await this.#fewerTests(repo, commit, old, whole, { ...options, ...newCode })
+      const few = await this.#fewerTests(task, commit, old, whole, { ...options, ...newCode })
       if (few === 'cancelled' || this.#closed) return few === 'cancelled' ? few : undefined
       if (few) {
         const results = await onOldCode('old-code', few)
@@ -1516,8 +1603,8 @@ export class TaskRunner {
    * Otherwise a failure on the old code could come from how Kiln named the files. One that doesn't pass stays whole.
    * Undefined when this leaves nothing out.
    */
-  async #fewerTests(repo: string, commit: string, { tests }: OldCode, whole: string[], options: ChecksOptions): Promise<string[] | 'cancelled' | undefined> {
-    const narrowed = await this.#repositories.narrow(repo, commit, whole.filter(runsTests), tests)
+  async #fewerTests(task: Task, commit: string, { tests }: OldCode, whole: string[], options: ChecksOptions): Promise<string[] | 'cancelled' | undefined> {
+    const narrowed = await this.#codeOf(task).narrow(task.repo, commit, whole.filter(runsTests), tests)
     const isUseful = () => narrowed.some((each) => each && each.files.length > 0)
     if (!isUseful()) return undefined
     // This copy is set up already.
@@ -1588,6 +1675,23 @@ export class TaskRunner {
     if (isPushed && given?.length) void this.#follower.look()
   }
 
+  /** Kiln's copy of the code. A rerun has its own, or its agents could find what was merged, and what other reruns did. */
+  #codeOf({ id, repo, rerun }: Task): Repositories {
+    if (!rerun) return this.#repositories
+    let code = this.#rerunCode.get(id)
+    if (!code) {
+      const repos = [repo, ...(rerun.readable ?? []).map((other) => other.repo)]
+      code = new Repositories(path.join(this.#opts.home, 'tasks', String(id), 'repos'), Object.fromEntries(repos.map((name) => [name, this.#originOf({ id }, name)])))
+      this.#rerunCode.set(id, code)
+    }
+    return code
+  }
+
+  /** Stands in for GitHub. */
+  #originOf({ id }: Pick<Task, 'id'>, repo: string): string {
+    return path.join(this.#opts.home, 'tasks', String(id), 'origins', `${repo}.git`)
+  }
+
   /** What the repository names to set it up and check it. */
   #commandsFor(task: Task): string[] {
     const { setup = [], checks = [] } = repositoryIn(this.#factoryOf(task), task.repo) ?? {}
@@ -1598,12 +1702,12 @@ export class TaskRunner {
   async #prepareReading(task: Task, taskDir: string, signal: AbortSignal): Promise<void> {
     const history = this.#store.history(task.id)
     const known = new Map(readableIn(history, taskDir).map((each) => [each.repo, each]))
-    for (const { repo, dir, commit } of known.values()) if (!existsSync(dir)) await this.#repositories.createCopy(repo, dir, commit, signal)
+    for (const { repo, dir, commit } of known.values()) if (!existsSync(dir)) await this.#codeOf(task).createCopy(repo, dir, commit, signal)
     const plan = planOf(task, this.#store.plans())
-    for (const repo of plan ? reposOf(plan) : []) {
+    for (const repo of task.rerun ? (task.rerun.readable ?? []).map((other) => other.repo) : plan ? reposOf(plan) : []) {
       if (repo === task.repo || known.has(repo)) continue
       // Blockers can have been merged a moment ago.
-      const commit = await this.#repositories.createReading(repo, readingDir(taskDir, repo), signal, 0)
+      const commit = await this.#codeOf(task).createReading(repo, readingDir(taskDir, repo), signal, 0)
       if (this.#closed) return
       this.#store.record(task.id, { events: [{ type: 'repo.readable', repo, commit }] })
     }
@@ -1618,6 +1722,12 @@ export class TaskRunner {
   }
 
   async #prepare(task: Task, worktree: string, signal: AbortSignal): Promise<Task> {
+    if (task.rerun) {
+      const { start, readable = [], factory } = task.rerun
+      for (const { repo, commit } of [{ repo: task.repo, commit: start }, ...readable]) await this.#opts.reruns!.copyCode(repo, commit, this.#originOf(task, repo), signal)
+      const { branch, base } = await this.#codeOf(task).createWorktree(task.repo, task.id, worktree, signal)
+      return this.#store.record(task.id, { factoryVersion: factory.version, branch, baseCommit: base })
+    }
     // The first look starts to fetch what is new.
     this.#library.refresh(this.#opts.factoryDir)
     await this.#imports.settled()
@@ -1629,7 +1739,7 @@ export class TaskRunner {
       if (isThere) rmSync(setUpFile(path.dirname(worktree), worktree), { force: true })
       return this.#store.record(task.id, { factoryVersion: factory.version, baseCommit: base, events: [{ type: 'pull_request.fetched', commit }] })
     }
-    const { branch, base } = await this.#repositories.createWorktree(task.repo, task.id, worktree, signal)
+    const { branch, base } = await this.#codeOf(task).createWorktree(task.repo, task.id, worktree, signal)
     return this.#store.record(task.id, { factoryVersion: factory.version, branch, baseCommit: base })
   }
 }

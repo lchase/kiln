@@ -41,7 +41,8 @@ const sendText = (res: ServerResponse, status: number, text: string) =>
   send(res, status, 'text/plain; charset=utf-8', text)
 
 /** An agent made this file, so it must never act as a page of Kiln's own, which could approve things. */
-function sendFile(res: ServerResponse, query: URLSearchParams, { store, runner }: TaskApi): void {
+function sendFile(res: ServerResponse, query: URLSearchParams, api: TaskApi): void {
+  const { store, runner } = query.has('rerun') ? (api.reruns ?? api) : api
   const [id, visit, name] = ['task', 'visit', 'name'].map((key) => query.get(key) ?? '') as [string, string, string]
   const task = /^\d{1,15}$/.test(id) ? store.get(Number(id)) : undefined
   const file = task && runner?.readFile(task, visit, name)

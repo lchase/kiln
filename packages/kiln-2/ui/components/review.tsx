@@ -13,7 +13,7 @@ import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
-import { fileUrl, useChanges, type Loaded } from '@/lib/api'
+import { useChanges, useShown, type Loaded } from '@/lib/api'
 import { isPicture, outputsOf, visitLabel } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
 import { findingPlace, findingsLabel, glanceOf, verdictOf } from '@/lib/review-view'
@@ -170,6 +170,7 @@ const rowId = (criterion: string) => `criterion-${criterion.replace(/[^\w-]/g, '
 
 function CriterionRow({ taskId, criterion: { id, text, status, how, caveat, shows, files }, visit }: { taskId: number; criterion: Criterion; visit?: string }) {
   const { label, icon: Icon, color } = RESULTS[status]
+  const { fileUrl } = useShown()
   return (
     <li id={rowId(id)} className="scroll-mt-4 px-3 py-2">
       <Fold

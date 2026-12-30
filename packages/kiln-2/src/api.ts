@@ -5,6 +5,7 @@ import { ApprovalClosedError, NewCommitsError, ReasonNeededError, RetryRefusedEr
 import { waitsFor } from './run/blockers.js'
 import type { AddedPastTasks } from './past-tasks.js'
 import { SetRefusedError } from './run/past.js'
+import type { Reruns } from './run/reruns.js'
 import { answerLost, changesOf, leaveChanges, lostIn, releasesIn, answerRelease, takeOverChanges } from './run/plan-changes.js'
 import { decideStart, startAlone } from './run/start-alone.js'
 import { approvePlan, endPlan, limitPlan, pausePlan, planEvents, planOf, resumePlan } from './run/plans.js'
@@ -240,6 +241,10 @@ const MAX_NAME = 80
 const isVersionName = new Ajv2020().compile<{ version: string; name: string }>({ type: 'object', required: ['version', 'name'], additionalProperties: false, properties: { version: { type: 'string' }, name: { type: 'string', maxLength: MAX_NAME } } })
 const isSetName = new Ajv2020().compile<{ name: string }>({ type: 'object', required: ['name'], additionalProperties: false, properties: { name: { type: 'string' } } })
 const areTasks = new Ajv2020().compile<{ tasks: number[] }>({ type: 'object', required: ['tasks'], additionalProperties: false, properties: { tasks: { type: 'array', minItems: 1, maxItems: 100, items: { type: 'integer' } } } })
+const isRerun = new Ajv2020().compile<{ set: number; task: number; folder?: string; version?: string }>({
+  type: 'object', required: ['set', 'task'], additionalProperties: false, maxProperties: 3,
+  properties: { set: { type: 'integer' }, task: { type: 'integer' }, folder: { type: 'string', minLength: 1 }, version: { type: 'string', minLength: 1 } },
+})
 const isRunNow = new Ajv2020().compile<{ automation: string }>({ type: 'object', required: ['automation'], additionalProperties: false, properties: { automation: { type: 'string' } } })
 
 export interface ApiAnswer {
@@ -251,6 +256,8 @@ export interface TaskApi {
   store: TaskStore
   /** Missing until a factory is set up. */
   runner?: TaskRunner
+  /** Past tasks that run again. Missing until a factory is set up. */
+  reruns?: Reruns
   /** Missing until a factory is set up. */
   intake?: Intake
   /** The most tickets of a folder that starts without your approval. Without this, every one asks. */
@@ -265,13 +272,20 @@ const error = (status: number, message: string): ApiAnswer => ({ status, body: {
 const isJson = (req: IncomingMessage) => /^application\/json\b/i.test(req.headers['content-type'] ?? '')
 
 /** Answers a request under `/api/`. */
-export async function handleApi(req: IncomingMessage, pathname: string, { store, runner, intake, user, startFoldersUpTo }: TaskApi, query = new URLSearchParams()): Promise<ApiAnswer> {
+export async function handleApi(req: IncomingMessage, pathname: string, { store, runner, reruns, intake, user, startFoldersUpTo }: TaskApi, query = new URLSearchParams()): Promise<ApiAnswer> {
   const [, , collection, idText, action, ...rest] = pathname.split('/')
   if (collection === 'factory' && idText === undefined && req.method === 'GET') return readFactory(runner, (at) => at.factory())
   if (collection === 'workflow' && idText === undefined && req.method === 'GET') return readFactory(runner, (at) => at.workflow())
   if (collection === 'results' && idText === undefined && req.method === 'GET') return { status: 200, body: { tasks: store.finished() } }
   if (collection === 'versions' && action === undefined) return handleVersions(req, idText, { store, runner }, query)
   if (collection === 'sets' && rest.length === 0) return handleSets(req, idText, action, { store, runner })
+  if (collection === 'reruns') {
+    if (!reruns) return error(409, NOT_SET_UP)
+    if (idText === undefined) return handleReruns(req, reruns)
+    // You can look at one as at any task, and stop it. All else would wait for you, or be about GitHub.
+    if (action !== undefined && action !== 'changes' && action !== 'activity' && action !== 'cancel') return error(404, 'Not found')
+    return handleApi(req, pathname.replace('/reruns/', '/tasks/'), { store: reruns.store, runner: reruns.runner, user }, query)
+  }
   if (collection === 'sources' && idText === undefined && req.method === 'GET') return { status: 200, body: { sources: intake?.status() ?? [] } }
   if (collection === 'automations' && idText === 'pause' && action === undefined && req.method === 'POST') {
     if (!isJson(req)) return error(415, 'Send JSON')
@@ -554,6 +568,23 @@ async function handleSets(req: IncomingMessage, idText: string | undefined, acti
     throw err
   }
   return error(404, 'Not found')
+}
+
+/** The past tasks that ran again, and has one do so. */
+async function handleReruns(req: IncomingMessage, reruns: Reruns): Promise<ApiAnswer> {
+  if (req.method === 'GET') return { status: 200, body: { reruns: reruns.list() } }
+  if (req.method !== 'POST') return error(405, 'Method not allowed')
+  if (!isJson(req)) return error(415, 'Send JSON')
+  const body = await readJson(req)
+  if (body instanceof BadBody) return body.answer
+  if (!isRerun(body)) return error(400, 'Say in "set" and "task" what to run, by their numbers, and maybe on which factory: its "folder" or a "version" of yours')
+  try {
+    const { id } = await reruns.add(body.set, body.task, body)
+    return { status: 201, body: { id } }
+  } catch (err) {
+    if (err instanceof SetRefusedError) return error(409, err.message)
+    throw err
+  }
 }
 
 async function handlePlans(req: IncomingMessage, id: string | undefined, action: string | undefined, { store, runner, user, startFoldersUpTo }: TaskApi): Promise<ApiAnswer> {

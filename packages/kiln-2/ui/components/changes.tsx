@@ -6,13 +6,14 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { diffOfTask, useDiff } from '@/lib/api'
+import { useDiff, useShown } from '@/lib/api'
 import { linesOf, type DiffLine } from '@/lib/diff-view'
 import { cn } from '@/lib/utils'
 
 /** Every changed file of a task, to open one at a time. */
 export function Changes({ taskId, version, changes, findings, round }: { taskId: number; version: number; changes: TaskChanges; findings: Finding[]; /** Only what this round changed. */ round?: number }) {
-  return <FileChanges files={changes.files} diffOf={(file) => diffOfTask(taskId, file, round)} version={version} findings={findings} rest="The branch has all of it." />
+  const { diffOf } = useShown()
+  return <FileChanges files={changes.files} diffOf={(file) => diffOf(taskId, file, round)} version={version} findings={findings} rest="The branch has all of it." />
 }
 
 interface FileChangesProps {

@@ -46,6 +46,11 @@ export class PastTasks {
     }))
   }
 
+  /** Gives a rerun the code that it starts from. */
+  copyCode(repo: string, commit: string, folder: string, signal: AbortSignal): Promise<void> {
+    return this.opts.repositories.copyCode(repo, commit, folder, signal)
+  }
+
   /** Makes an empty set, and gives its number. */
   create(name: string): number {
     return this.opts.store.addSet(this.#freeName(name))

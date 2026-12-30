@@ -282,6 +282,18 @@ export class Repositories {
     })
   }
 
+  /** Makes a repository in `folder` that has the code up to this commit, and nothing that came later. One that has it already is kept. */
+  async copyCode(repo: string, commit: string, folder: string, signal?: AbortSignal): Promise<void> {
+    return this.#inTurn(repo, async () => {
+      const main = 'refs/heads/main'
+      if (existsSync(folder) && (await runGit(folder, ['rev-parse', '--verify', '--quiet', main], signal).catch(() => signal?.throwIfAborted())) === commit) return
+      rmSync(folder, { recursive: true, force: true })
+      mkdirSync(folder, { recursive: true })
+      await runGit(folder, ['init', '--quiet', '--bare', '--initial-branch=main'], signal)
+      await runGit(this.#copyOf(repo), [...SAFE_GIT.args, 'push', '--quiet', folder, `${commit}:${main}`], signal, SAFE_GIT.env)
+    })
+  }
+
   /** Lets git clean up what `keepPast` kept. */
   async forgetPast(repo: string, task: number): Promise<void> {
     await this.#inTurn(repo, async () => {

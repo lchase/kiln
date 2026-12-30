@@ -1,4 +1,5 @@
 // How tasks read on the page. No React in here, so tests can call it directly.
+import type { Rerun } from '../../src/past-tasks.js'
 import { endedDifferently, repeatedChecks, repeatedLabel, SUGGESTION } from '../../src/suggested.js'
 import {
   FOREMAN, isDecision, NEXT_STAGE, NONE,
@@ -236,13 +237,20 @@ export const steppedInLabel = ({ approvals, questions, help, sentBack }: Stepped
 export const undoneLabel = (undone: Undone): string =>
   undone.how === 'reverted' ? `${undone.by} reverted it on ${new Date(undone.at).toLocaleDateString([], { day: 'numeric', month: 'long' })}, with commit ${undone.commit.slice(0, 7)}.` : 'Most of its lines were gone 30 days after the merge.'
 
+/** The factory of a rerun, by its folder or as one of the versions that Kiln keeps. */
+export function factoryLabel({ factory: { version, folder } }: Rerun): string {
+  const code = version.slice(0, 7)
+  return folder.endsWith(`/factories/${version}`) ? `version ${code} of your factory` : `${folder}, version ${code}`
+}
+
 /** What a task that has ended took, beside its time and cost. */
-export function recordFacts({ workMs, yourMs, unknownCosts, steppedIn, wentBack, rounds }: TaskRecord): [string, string][] {
+export function recordFacts({ workMs, yourMs, unknownCosts, steppedIn, wentBack, rounds }: TaskRecord, isRerun = false): [string, string][] {
   return [
     ...(unknownCosts > 0 ? [['Cost not known for', `${unknownCosts} ${unknownCosts === 1 ? 'stage' : 'stages'}`] as [string, string]] : []),
     ['Agents worked', durationLabel(workMs)],
-    ['Waited for you', yourMs === 0 ? 'never' : waitLabel(yourMs)],
-    ['You stepped in', steppedInLabel(steppedIn)],
+    ...(isRerun
+      ? [['Kiln answered itself', steppedInLabel(steppedIn)] as [string, string]]
+      : [['Waited for you', yourMs === 0 ? 'never' : waitLabel(yourMs)] as [string, string], ['You stepped in', steppedInLabel(steppedIn)] as [string, string]]),
     ['Work went back', timesLabel(wentBack)],
     ...(rounds > 0 ? [['Rounds', String(rounds)] as [string, string]] : []),
   ]

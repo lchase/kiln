@@ -4,7 +4,7 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import { cancelTask } from '@/lib/api'
+import { useShown } from '@/lib/api'
 
 interface CancelButtonProps {
   id: number
@@ -17,6 +17,7 @@ interface CancelButtonProps {
 
 /** Stopping can't be undone, so it asks once more. */
 export function CancelButton({ id, label = 'Cancel task', isInReview = false, onCancelled }: CancelButtonProps) {
+  const shown = useShown()
   const [isOpen, setOpen] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [problem, setProblem] = useState<string>()
@@ -27,7 +28,7 @@ export function CancelButton({ id, label = 'Cancel task', isInReview = false, on
     setStopping(true)
     setProblem(undefined)
     try {
-      await cancelTask(id)
+      await shown.cancel(id)
       setOpen(false)
       onCancelled?.()
     } catch (err) {

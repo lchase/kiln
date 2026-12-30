@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import type { NewTicketPlan, PlanLogEntry, TicketCheck, TicketPlan } from './plan.js'
 import type { Redactor } from './redact.js'
-import type { PastTask, PastTaskSet } from './past-tasks.js'
+import type { PastTask, PastTaskSet, Rerun } from './past-tasks.js'
 import { turnOf } from './open-pull-request.js'
 import { RECORD_FORMAT, recordOf } from './record.js'
 import { workOf, type FinishedTask } from './results.js'
@@ -163,6 +163,10 @@ const MIGRATIONS = [
     UNIQUE (set_id, task_id)
   ) STRICT;
   `,
+  // What a rerun repeats, as JSON. Always NULL in the database of your own tasks.
+  `
+  ALTER TABLE tasks ADD COLUMN rerun TEXT;
+  `,
 ]
 
 /** What a task's source should be told. A task that ended without a result takes its last status back. */
@@ -204,6 +208,7 @@ function toTask(row: Row): Task {
     ...(row.pull !== null ? { pull: JSON.parse(row.pull as string) as ReviewedPull } : {}),
     ...(row.reported_by !== null ? { reportedBy: row.reported_by as string } : {}),
     ...(row.others !== null ? { others: JSON.parse(row.others as string) as OtherIssue[] } : {}),
+    ...(row.rerun !== null ? { rerun: JSON.parse(row.rerun as string) as Rerun } : {}),
     ...(row.first_title !== null ? { firstTitle: row.first_title as string } : {}),
     blockedBy: JSON.parse(row.blocked_by as string) as string[],
     state: row.state as TaskState,
@@ -286,10 +291,10 @@ export class TaskStore {
     const at = new Date().toISOString()
     const { lastInsertRowid } = this.db
       .prepare(
-        `INSERT INTO tasks (source, dedupe_key, repo, title, text, url, workflow, automation, pull, reported_by, others, first_title, blocked_by, state, created_at, updated_at, position)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+        `INSERT INTO tasks (source, dedupe_key, repo, title, text, url, workflow, automation, pull, reported_by, others, first_title, rerun, blocked_by, state, created_at, updated_at, position)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
       )
-      .run(task.source, task.dedupeKey, task.repo, task.title, task.text, task.url ?? null, task.workflow, task.automation ?? null, task.pull ? JSON.stringify(task.pull) : null, task.reportedBy ?? null, task.others ? JSON.stringify(task.others) : null, task.firstTitle ?? null, JSON.stringify(task.blockedBy), task.blockedBy.length > 0 ? 'blocked' : 'queued', at, at)
+      .run(task.source, task.dedupeKey, task.repo, task.title, task.text, task.url ?? null, task.workflow, task.automation ?? null, task.pull ? JSON.stringify(task.pull) : null, task.reportedBy ?? null, task.others ? JSON.stringify(task.others) : null, task.firstTitle ?? null, task.rerun ? JSON.stringify(task.rerun) : null, JSON.stringify(task.blockedBy), task.blockedBy.length > 0 ? 'blocked' : 'queued', at, at)
     const id = Number(lastInsertRowid)
     this.append(id, at, { type: 'added' })
     return { task: this.require(id), created: true }

@@ -9,7 +9,7 @@ import { copyExample } from '../factory/helpers.js'
 import type { FakeIssue, startFakeGitHub } from '../sources/fake-github.js'
 import { REPO, setup, until } from './setup.js'
 
-const YAK = path.resolve(import.meta.dirname, '../../../yak/dist/index.js')
+export const YAK = path.resolve(import.meta.dirname, '../../../yak/dist/index.js')
 
 /** Files that a stage changes, by its name in the fixtures, such as `fix-2`. */
 export type Changes = Record<string, Record<string, string>>

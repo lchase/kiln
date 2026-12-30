@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useState } from 'react'
 import type { FactoryVersion, VersionChange } from '../../src/factory-versions.js'
 import type { AddedPlan, FolderFile, TicketPlanDetails, TicketPlanSummary } from '../../src/plan.js'
-import type { AddedPastTasks } from '../../src/past-tasks.js'
+import type { AddedPastTasks, RerunSummary } from '../../src/past-tasks.js'
 import type { FinishedTask } from '../../src/results.js'
 import type { AddedFile, Answer, FactorySummary, FileDiff, FollowInfo, MainNews, PlanLimits, PullNews, SetupProblem, SourceStatus, Task, TaskChanges, TaskDetails, TaskSummary, VisitActivity } from '../../src/task.js'
 import type { WorkflowDetails } from '../../src/workflow.js'
@@ -53,9 +53,7 @@ export const seenPlan = (id: number) => changePlan(id, 'seen')
 export const answerApproval = (id: number, answer: { approval: string; answer: Answer; note: string; picked?: string[] }) => post(`tasks/${id}/answer`, answer)
 export const replyToQuestion = (id: number, reply: { question: string; answer: string }) => post(`tasks/${id}/reply`, reply)
 export const acceptTicket = (id: number, ticket: { visit: string; note: string }) => post(`tasks/${id}/accept-ticket`, ticket)
-export const fileUrl = (task: number, visit: string, name: string) => `/api/files?${new URLSearchParams({ task: String(task), visit, name })}`
 export const retryTask = (id: number, how: { position: number; note: string; rounds?: number }) => post(`tasks/${id}/retry`, how)
-export const cancelTask = (id: number) => post(`tasks/${id}/cancel`, {})
 export const putAside = (id: number) => post(`tasks/${id}/put-aside`, {})
 export const takeOver = (id: number) => post(`tasks/${id}/take-over`, {})
 export const answerReady = (id: number, ready: boolean) => post(`tasks/${id}/ready`, { ready })
@@ -122,12 +120,25 @@ function useLoaded<T>(target: string, version: number): Loaded<T> {
   return state
 }
 
+/** Whether a page shows one of your own tasks or a rerun of one. They have numbers of their own, so the same number can be both. */
+export type TaskKind = 'tasks' | 'reruns'
+export const ShownKind = createContext<TaskKind>('tasks')
+/** For what a page does with its own task beside loading it. */
+export function useShown() {
+  const kind = useContext(ShownKind)
+  return {
+    /** Where the changed lines of one file are, for `useDiff`. */
+    diffOf: (id: number, file: string, round?: number) => changesOf(kind, id, { file }, round),
+    /** A file that a stage handed over. */
+    fileUrl: (id: number, visit: string, name: string) => `/api/files?${new URLSearchParams({ task: String(id), visit, name, ...(kind === 'reruns' ? { rerun: 'yes' } : {}) })}`,
+    cancel: (id: number) => post(`${kind}/${id}/cancel`, {}),
+  }
+}
+
 /** `version` is the task's latest history entry, as for `useTask`. */
-const changesOf = (id: number, query: Record<string, string>, round?: number) => `tasks/${id}/changes?${new URLSearchParams({ ...query, ...(round !== undefined && { round: String(round) }) })}`
+const changesOf = (kind: TaskKind, id: number, query: Record<string, string>, round?: number) => `${kind}/${id}/changes?${new URLSearchParams({ ...query, ...(round !== undefined && { round: String(round) }) })}`
 /** With `round`, only what that round on the pull request changed. */
-export const useChanges = (id: number, version: number, round?: number) => useLoaded<TaskChanges>(changesOf(id, {}, round), version)
-/** Where the changed lines of one file of a task are, for `useDiff`. */
-export const diffOfTask = (id: number, file: string, round?: number) => changesOf(id, { file }, round)
+export const useChanges = (id: number, version: number, round?: number) => useLoaded<TaskChanges>(changesOf(useContext(ShownKind), id, {}, round), version)
 export const useDiff = (target: string, version: number) => useLoaded<FileDiff>(target, version)
 
 /** What new tasks run on, in full. */
@@ -151,11 +162,11 @@ function usePolled<T>(target: string, everyMs = 10_000, changedBy?: string): Loa
   return useLoaded(target, version)
 }
 
-const activity = (id: number, visit: string) => `tasks/${id}/activity?${new URLSearchParams({ visit })}`
+const activity = (kind: TaskKind, id: number, visit: string) => `${kind}/${id}/activity?${new URLSearchParams({ visit })}`
 /** What the agent of a visit does, while it is at work. */
-export const useLiveActivity = (id: number, visit: string) => usePolled<VisitActivity>(activity(id, visit), 3000)
+export const useLiveActivity = (id: number, visit: string) => usePolled<VisitActivity>(activity(useContext(ShownKind), id, visit), 3000)
 /** The same once it has ended, when nothing changes any more. */
-export const useActivity = (id: number, visit: string) => useLoaded<VisitActivity>(activity(id, visit), 0)
+export const useActivity = (id: number, visit: string) => useLoaded<VisitActivity>(activity(useContext(ShownKind), id, visit), 0)
 
 /** What is new on the main branch, for a task that waits. */
 export const useMainNews = (id: number) => usePolled<{ news?: MainNews }>(`tasks/${id}/main`)
@@ -200,6 +211,14 @@ export const createSet = (name: string) => changeSets('sets', { name })
 export const renameSet = (id: number, name: string) => changeSets(`sets/${id}/name`, { name })
 export const removeSet = (id: number) => changeSets(`sets/${id}/remove`, {})
 export const addToSet = (id: number, tasks: number[]) => changeSets(`sets/${id}/add`, { tasks })
+/** The past tasks that ran again, newest first. */
+export const useReruns = () => usePolled<{ reruns: RerunSummary[] }>('reruns', 5_000, SETS_CHANGED)
+/** Without a folder or a version, on your factory as it is now. */
+export async function runAgain(set: number, task: number, factory: { folder?: string; version?: string }): Promise<{ id: number }> {
+  const answer = await post<{ id: number }>('reruns', { set, task, ...factory })
+  window.dispatchEvent(new Event(SETS_CHANGED))
+  return answer
+}
 export const takeOutOfSet = (id: number, task: number) => changeSets(`sets/${id}/take-out`, { tasks: [task] })
 
 /** Every version of the factory, oldest first. */
@@ -210,7 +229,7 @@ export const diffOfVersions = (from: string, to: string, file: string) => `versi
 export const useVersionChange = (from: string, to: string) => useLoaded<VersionChange>(`versions/change?${new URLSearchParams({ from, to })}`, 0)
 
 /** `position` is the task's latest history entry. A new one loads it again. */
-export const useTask = (id: number, position: number) => useLoaded<TaskDetails>(`tasks/${id}`, position)
+export const useTask = (id: number, position: number) => useLoaded<TaskDetails>(`${useContext(ShownKind)}/${id}`, position)
 
 /** The time, for durations that are still running. */
 export function useNow(everyMs = 1000): Date {
