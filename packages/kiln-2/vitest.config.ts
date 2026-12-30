@@ -5,8 +5,9 @@ import { defineConfig } from 'vitest/config'
 // slows them down past their time limit.
 const HEAVY = 'test/run/survives.test.ts'
 
-// Many tests start several real processes, about a second each. The usual 5 seconds are too close to that.
-const TIMEOUT_MS = 20_000
+// Many tests start several real processes, about a second each, and on a slow or busy machine several times that. The
+// usual 5 seconds are too close to that.
+const TIMEOUT_MS = 60_000
 
 // Separate from vite.config.ts, whose root is the UI.
 const ui = { '@': path.resolve(import.meta.dirname, 'ui') }

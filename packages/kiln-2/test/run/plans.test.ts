@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRedactor } from '../../src/redact.js'
-import { asksOf, stepsOf, type FolderFile } from '../../src/plan.js'
+import { asksOf, stepsOf, type FolderFile, type TicketPlan } from '../../src/plan.js'
 import { approvePlan, endPlan, limitPlan, pausePlan, planEvents, resumePlan } from '../../src/run/plans.js'
 import type { TaskRunner } from '../../src/run/runner.js'
 import { addTicketFolder } from '../../src/sources/folder.js'
@@ -30,6 +30,13 @@ describe('approving a plan', () => {
   const approve = (id: number) => approvePlan(id, { seen: store.plan(id)!.updatedAt, by: 'lawrence' }, { store, runner })
   const steps = (id: number) => stepsOf(store.plan(id)!, Object.fromEntries(store.list().map((task) => [task.dedupeKey, task]))).map(({ tickets, outside }) => [...tickets.map((ticket) => ticket.file), ...outside])
   const outside = () => store.add({ source: 'github', dedupeKey: 'github:me/app#5', repo: REPO, title: 'Before', text: '', workflow: 'w' }).task
+
+  it('puts what the plan did before what its tasks did at the same moment', () => {
+    const at = '2026-01-01T00:00:00.000Z'
+    const plan = { tickets: [{ key: 'k' }], log: [{ at, by: 'lawrence', what: 'was approved' }] } as unknown as TicketPlan
+    const tasks = { byKey: () => ({ id: 1, title: 'A' }), history: () => [{ type: 'state', to: 'running', at }] } as unknown as TaskStore
+    expect(planEvents(plan, tasks).map(({ text }) => text)).toEqual(['Started', 'The plan was approved'])
+  })
 
   it('makes the tasks in the order they can start', () => {
     const { id } = add(file('01-last.md', 'Blocked by: 02, 03'), file('02-middle.md', 'Blocked by: 03'), file('03-first.md', 'Blocked by: none'))

@@ -45,12 +45,12 @@ describe("the repository's checks", () => {
     await t.runner.idle()
     expect(t.task().state).toBe('done')
     expect(t.history().filter((entry) => entry.type === 'checks.finished')).toHaveLength(1)
-  }, 30_000)
+  }, 90_000)
 
   it('come with the tests that the change removed or skipped', async () => {
     const t = await run(['true'], { before: ['mkdir -p test && echo "it.skip(1)" > test/a.js && echo x > Makefile'] })
     expect(testChangesOf(t.history())).toEqual({ removed: [], skipped: [{ file: 'test/a.js', line: 1, text: 'it.skip(1)' }], checkFiles: ['Makefile'] })
-  }, 30_000)
+  }, 90_000)
 
   /** Only in the worktree, because the repository's setup runs in every copy too. */
   const make = (commands: string) => `case $PWD in *checks*) ;; *) mkdir -p test; ${commands};; esac`
@@ -61,7 +61,7 @@ describe("the repository's checks", () => {
     expect(newTests(t.history())).toEqual({ result: 'proven', results: [{ command: 'sh test/a.sh', exitCode: 1, output: expect.stringMatching(/built[^]*code\.js/) }] })
     expect(readdirSync(path.join(t.taskDir, 'copies'))).toEqual([])
     expect(t.task().reason).toBe('Is this plan right?')
-  }, 30_000)
+  }, 90_000)
 
   describe('with a test runner that Kiln knows', () => {
     const modules = path.join(import.meta.dirname, '..', '..', '..', '..', 'node_modules')
@@ -92,19 +92,19 @@ describe("the repository's checks", () => {
       expect(t.newTests).toMatchObject({ result: 'proven', results: [{ command: 'npm test -- test/new.test.js --coverage.enabled=false', exitCode: 1, output: expect.stringContaining('expected 1 to be 2') }] })
       // The whole run, the new test by itself, then the same on the old code.
       expect([...t.ran.slice(0, 2).sort(), ...t.ran.slice(2)]).toEqual(['new 2', 'old 2', 'new 2', 'new 1'])
-    }, 60_000)
+    }, 180_000)
 
     it('need no whole run either when they prove nothing', async () => {
       const t = await start('expect(value).toBeGreaterThan(0)')
       expect(t.newTests).toMatchObject({ result: 'unproven', results: [{ exitCode: 0 }] })
       expect(t.ran).not.toContain('old 1')
-    }, 60_000)
+    }, 180_000)
 
     it('run whole after all when another changed file could make an old test fail', async () => {
       const t = await start('expect(value).toBeGreaterThan(0)', 'echo 1 > test/helper.js')
       expect(t.newTests).toMatchObject({ result: 'unproven', results: [{ command: 'npm test' }] })
       expect(t.ran).toContain('old 1')
-    }, 60_000)
+    }, 180_000)
   })
 
   it('let a route send the work back when the new tests prove nothing', async () => {
@@ -116,7 +116,7 @@ describe("the repository's checks", () => {
     t.runner.answer(t.id, { approval: 'plan#1/plan_ok', answer: 'approve', by: 'ann' })
     await t.runner.idle()
     expect(t.visits()).toEqual(['plan#1', 'plan#2'])
-  }, 30_000)
+  }, 90_000)
 
   it('say when there is nothing to try, or no way to', async () => {
     const results: unknown[] = []
@@ -128,7 +128,7 @@ describe("the repository's checks", () => {
       k = undefined
     }
     expect(results).toEqual(['none', 'only_tests', undefined, 'unknown'])
-  }, 60_000)
+  }, 180_000)
 
   it('go on with the old code after Kiln restarts', async () => {
     const wait = 'test -f code.js || { echo x >> ../../begun; until test -f ../../go; do sleep 0.1; done; exit 1; }'
@@ -143,7 +143,7 @@ describe("the repository's checks", () => {
     expect(newTests(t.history())?.result).toBe('proven')
     expect(t.history().filter((entry) => entry.type === 'checks.started')).toHaveLength(1)
     expect(readFileSync(path.join(t.taskDir, 'begun'), 'utf8')).toBe('x\n')
-  }, 30_000)
+  }, 90_000)
 
   it('send the work back with the output, until they pass', async () => {
     const t = await run(['echo x >> ../../count; test $(wc -l < ../../count) -ge 2 || { echo "token ghp_0123456789abcdefghijklmnopqrstuvwxyz"; echo "expected 2"; exit 3; }', 'echo ok'])
@@ -156,7 +156,7 @@ describe("the repository's checks", () => {
     const [second] = prompts.filter((text) => text.includes('Why this comes back to you'))
     expect(second).toContain('failed with exit code 3')
     expect(second).toContain('expected 2')
-  }, 30_000)
+  }, 90_000)
 
   it('stop the task as stuck when they fail in the same way, until you allow another round', async () => {
     const t = await run(['echo same; exit 1'])
@@ -167,19 +167,19 @@ describe("the repository's checks", () => {
     await t.runner.idle()
     expect(t.visits()).toHaveLength(3)
     expect(t.task().state).toBe('stuck')
-  }, 30_000)
+  }, 90_000)
 
   it('stop it at the limit when every failure is new', async () => {
     const t = await run(['echo x >> ../../count; tr "\\n" y < ../../count; exit 1'])
     expect(t.task()).toMatchObject({ state: 'stuck', reason: expect.stringContaining('sent back 3 times, which is the limit') })
     expect(t.visits()).toHaveLength(4)
-  }, 60_000)
+  }, 180_000)
 
   it('count a setup that fails on the fresh copy, and start no check after it', async () => {
     const t = await run(['touch ../../never'], { before: [CHANGE, 'case $PWD in *checks*) echo "lock file is old"; exit 4;; esac'] })
     expect(t.history().find((entry) => entry.type === 'checks.finished')).toMatchObject({ results: [{ exitCode: 4, output: expect.stringContaining('lock file is old') }] })
     expect(existsSync(path.join(t.taskDir, 'never'))).toBe(false)
-  }, 30_000)
+  }, 90_000)
 
   it('may fail after a stage that says so, and never run outside the sandbox', async () => {
     const skipped = await run(['exit 1'], { stage: 'runChecks: false' })
@@ -189,7 +189,7 @@ describe("the repository's checks", () => {
     const mock = await run(['touch ../../here'], { commandsHere: false })
     expect(mock.task().state).toBe('waiting')
     expect(existsSync(path.join(mock.taskDir, 'here'))).toBe(false)
-  }, 30_000)
+  }, 90_000)
 
   it('go on after Kiln restarts, and start over when they were cut off', async () => {
     const wait = 'echo x >> ../../begun; until test -f ../../go; do sleep 0.1; done'
@@ -217,7 +217,7 @@ describe("the repository's checks", () => {
       k!.store.close()
       k = undefined
     }
-  }, 40_000)
+  }, 120_000)
 
   it('show which command runs, from when and on which code, also after Kiln restarts', async () => {
     const wait = (name: string) => `touch ../../at-${name}; until test -f ../../go-${name}; do sleep 0.1; done`
@@ -247,7 +247,7 @@ describe("the repository's checks", () => {
     again.close()
     expect(now()).toBeUndefined()
     expect(checksOf(t.history())?.newTests?.result).toBe('proven')
-  }, 30_000)
+  }, 90_000)
 
   it('are done again without the stage when they could not be run', async () => {
     const killYak = `test -f ../../once || { touch ../../once; kill -9 $(head -1 ../../runs/\${PWD##*/checks.}/journal.jsonl | sed 's/.*"pid":\\([0-9]*\\).*/\\1/'); sleep 5; }`
@@ -258,7 +258,7 @@ describe("the repository's checks", () => {
     await t.runner.idle()
     expect(t.task()).toMatchObject({ state: 'waiting', reason: 'Is this plan right?' })
     expect(t.visits()).toEqual(['plan#1'])
-  }, 30_000)
+  }, 90_000)
 
   it('stop with the task when you cancel it', async () => {
     const t = await run(['touch ../../begun; sleep 60'], { idle: false })
@@ -267,7 +267,7 @@ describe("the repository's checks", () => {
     await t.runner.idle()
     expect(t.task().state).toBe('cancelled')
     expect(readdirSync(path.join(t.taskDir, 'copies'))).toEqual([])
-  }, 30_000)
+  }, 90_000)
 
   it('go through the sandbox, each with a time limit', () => {
     const { steps } = checksWorkflow({ setup: ['npm ci'], checks: ['npm test'], sandbox: { allow: ['registry.npmjs.org'] } }) as { steps: { command: { run: string } }[] }

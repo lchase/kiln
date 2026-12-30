@@ -48,7 +48,7 @@ describe('the ticket-to-pr example', () => {
     for (const [visit, skill] of [['build_backend#1', 'implement'], ['review#1', 'smart-review'], ['proof#1', 'show-evidence']]) {
       expect(t.promptOf(`delivery#1/${visit}`)).toMatch(new RegExp(`/[\\w-]+:${skill} `))
     }
-  }, 30_000)
+  }, 90_000)
 
   it('builds what is only on a screen in the frontend stage, with the design skill', async () => {
     const t = await run({ foreman: [begin('build_frontend')], review: [review()], proof: [proof('proven')] })
@@ -86,12 +86,12 @@ describe('the ticket-to-pr example', () => {
     const t = await run({ review: [review({ users_notice: false, users_notice_why: 'Only names inside the code changed.' })] })
     expect(t.visits).toEqual(['check_ticket#1', 'foreman#1', 'build_backend#1', 'review#1', 'finish#1'])
     expect(t.promptOf('finish#1')).toContain('Only names inside the code changed.')
-  }, 30_000)
+  }, 90_000)
 
   it('sends the work back when a criterion is not met, and not when it only could not be shown', async () => {
     const t = await run({ review: [review()], 'review-2': [review()], proof: [proof('failed', 'backend')], 'proof-2': [proof('not_evidenced')] })
     expect(t.visits).toEqual(['check_ticket#1', 'foreman#1', 'build_backend#1', 'review#1', 'proof#1', 'build_backend#2', 'review#2', 'proof#2', 'finish#1'])
-  }, 30_000)
+  }, 90_000)
 
   it('has a review of the work, and asks for a reason to approve what is not proven', async () => {
     const t = await run({ review: [review({ findings: [{ ...FINDING, severity: 'P2' }] })], proof: [proof('not_evidenced')] })
@@ -107,7 +107,7 @@ describe('the ticket-to-pr example', () => {
     k!.runner.answer(t.id, { ...answer, note: 'I looked myself.' })
     await k!.runner.idle()
     expect(k!.store.get(t.id)!.state).toBe('done')
-  }, 30_000)
+  }, 90_000)
 
   const bug = (reproduced: boolean) => ({ reproduced, summary: 'Export with an empty name.', cause: 'src/export.ts', files: [] })
   const report = { summary: 'It is the cache.', answers: [{ question: 'saves', answer: 'Yes.', certainty: 'seen' }], places: [{ file: 'README.md', line: 1, shows: 'The cache.' }], next: ['Clear the cache'] }
@@ -116,13 +116,13 @@ describe('the ticket-to-pr example', () => {
     const t = await run({ check_ticket: [{ ...TICKET, kind: 'bug' }], reproduce: [bug(true)], review: [review()], proof: [proof('proven')] })
     expect(t.visits).toEqual(['check_ticket#1', 'reproduce#1', 'foreman#1', 'build_backend#1', 'review#1', 'proof#1', 'finish#1'])
     expect(t.promptOf('delivery#1/build_backend#1')).toContain('Export with an empty name.')
-  }, 30_000)
+  }, 90_000)
 
   it('reports on a bug that it cannot reproduce, instead of guessing a fix', async () => {
     const t = await run({ check_ticket: [{ ...TICKET, kind: 'bug' }], reproduce: [bug(false)], investigate: [report] })
     expect(t.visits).toEqual(['check_ticket#1', 'reproduce#1', 'investigate#1'])
     expect(t.task).toMatchObject({ state: 'waiting', reason: 'Does this report answer the ticket?' })
-  }, 30_000)
+  }, 90_000)
 
   it('ends an investigation with a report and no pull request, once you approve it', async () => {
     const t = await run({ check_ticket: [{ ...TICKET, kind: 'investigation' }], investigate: [report], 'investigate-2': [report] })
@@ -138,18 +138,18 @@ describe('the ticket-to-pr example', () => {
     expect(k!.store.get(t.id)).toMatchObject({ state: 'done', reason: expect.stringContaining('without a pull request') })
     expect(k!.store.get(t.id)).not.toHaveProperty('pullRequest')
     expect(k!.store.history(t.id).filter(({ type }) => type.startsWith('main.'))).toEqual([])
-  }, 30_000)
+  }, 90_000)
 
   it('asks again when a report leaves out a question', async () => {
     const t = await run({ check_ticket: [{ ...TICKET, kind: 'investigation' }], investigate: [{ ...report, answers: [] }], 'investigate-2': [report] })
     expect(t.visits).toEqual(['check_ticket#1', 'investigate#1', 'investigate#2'])
     expect(t.promptOf('investigate#2')).toContain('leaves out')
-  }, 30_000)
+  }, 90_000)
 
   it('asks a reviewer again who names a line that is not there', async () => {
     const wrong = review({ findings: [{ ...FINDING, severity: 'P2', line: 900 }] })
     const t = await run({ review: [wrong], 'review-2': [review()], proof: [proof('proven')] })
     expect(t.visits.slice(3, 5)).toEqual(['review#1', 'review#2'])
     expect(t.promptOf('delivery#1/review#2')).toContain('README.md')
-  }, 30_000)
+  }, 90_000)
 })

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, readdirSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { draftOf, postFor } from '../../src/posted-review.js'
@@ -67,8 +67,9 @@ describe('posting a review', () => {
   const reviews = () => (github.pulls[0]!.reviews ?? []) as { body: string; commit_id: string; event: string; comments: object[] }[]
   const answer = (more: Partial<ReviewAnswer> = {}) => runner.answerReview(task().id, { approval: OPEN, answer: 'post', by: 'ann', opening: 'Thanks!', comments: LOOK.comments.map(({ text }, index) => ({ index, text })), ...more })
   const lastTold = () => {
-    const visits = path.join(k.home, 'tasks', String(task().id), 'visits')
-    return readFileSync(path.join(visits, readdirSync(visits).at(-1)!), 'utf8')
+    // Run ids only count whole seconds, so their names don't tell which of two visits came last.
+    const started = k.store.history(task().id).filter((entry) => entry.type === 'visit.started').at(-1) as { runId: string }
+    return readFileSync(path.join(k.home, 'tasks', String(task().id), 'visits', `${started.runId}.json`), 'utf8')
   }
   const start = async (looks: object[] = [LOOK]) => {
     const sha = push(looks, { 'code.txt': LINES.replace('line 10\n', 'LINE 10\n'), 'added.txt': 'new\n' })

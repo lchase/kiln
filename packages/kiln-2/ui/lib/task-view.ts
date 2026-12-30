@@ -586,14 +586,28 @@ export function phaseLabel({ phase, lastAt }: VisitActivity, now: Date): string 
   return quiet < 60_000 ? 'The agent is at work.' : `The agent is at work, but nothing new has come from it for ${durationLabel(quiet)}. A long command can take a while.`
 }
 
-export const TABS = ['pull-request', 'review', 'stages', 'ticket', 'history', 'details'] as const
+export const TABS = ['result', 'changes', 'stages', 'history'] as const
 export type Tab = (typeof TABS)[number]
+
+/** Tabs that are gone, and the one that shows what they did now, so that an old link still opens it. */
+const MOVED_TABS = new Map<string, Tab>([
+  ['review', 'result'],
+  ['pull-request', 'result'],
+  ['ticket', 'result'],
+  ['details', 'history'],
+])
 
 /** The tab in a page's address, such as `?tab=history`. */
 export function tabIn(search: string): Tab | undefined {
-  const tab = new URLSearchParams(search).get('tab')
-  return TABS.find((name) => name === tab)
+  const params = new URLSearchParams(search)
+  const tab = params.get('tab') ?? ''
+  // The diff was one part of the Review tab.
+  if (tab === 'review' && params.get('part') === 'changes') return 'changes'
+  return TABS.find((name) => name === tab) ?? MOVED_TABS.get(tab)
 }
+
+/** A finished task opens on its result, like one whose work waits for your review. One at work opens on what it does now. */
+export const firstTab = (state: TaskState, isReview: boolean): Tab => (isReview || isFinal(state) || state === 'in_review' ? 'result' : 'stages')
 
 function stageStep(stage: StageSummary, visit: string, history: HistoryEntry[], task: Task, now: Date): PathStep {
   const step = { key: visit, name: stage.displayName ?? nameLabel(stage.name) }
