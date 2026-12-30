@@ -29,6 +29,8 @@ interface StageKeys {
   publishes?: string
   perIssue?: string
   keepsBehavior?: true
+  suggests?: string
+  repeatChecks?: number
 }
 
 const END = 'end'
@@ -262,6 +264,13 @@ class BlueprintReader {
         this.#checkField({ text: `${kiln.perIssue}.${part}`, output: kiln.perIssue, path: part.split('.') }, [type], own, [...at, 'x-kiln', 'perIssue'])
       }
     }
+    if (kiln?.repeatChecks !== undefined && kiln.suggests === undefined) this.#problem([...at, 'x-kiln', 'repeatChecks'], 'only works on a stage with "suggests"')
+    if (kiln?.suggests !== undefined) {
+      const own = new Map(artifacts.map(({ name, schema }) => [name, [schema]]))
+      const parts = [['any', 'boolean'], ['items.id', 'string'], ['items.title', 'string'], ['items.text', 'string'], ...(kiln.repeatChecks === undefined ? [] : [['items.check', 'string'], ['items.test', 'string']])] as [string, string][]
+      for (const [part, type] of parts) this.#checkField({ text: `${kiln.suggests}.${part}`, output: kiln.suggests, path: part.split('.') }, [type], own, [...at, 'x-kiln', 'suggests'])
+      if (gates.length !== 1) this.#problem([...at, 'x-kiln', 'suggests'], 'needs exactly one approval under "gates", where you tick what becomes a task')
+    }
     if (kiln?.keepsBehavior && kiln.runChecks === false) this.#problem([...at, 'x-kiln', 'keepsBehavior'], "needs the repository's checks after this stage, so take out \"runChecks: false\"")
     if (kiln?.publishes !== undefined) {
       const own = new Map(artifacts.map(({ name, schema }) => [name, [schema]]))
@@ -269,7 +278,7 @@ class BlueprintReader {
     }
     // What a ticket lacks comes to you as a list, not as one question after the other.
     const maxQuestions = kiln?.maxQuestions ?? (ticket ? 0 : MAX_QUESTIONS)
-    return { ...base, kind: 'work', worker, prompt, artifacts, checks, ticket, verdict: kiln?.verdict, vulnerability: kiln?.vulnerability, publishes: kiln?.publishes, perIssue: kiln?.perIssue, keepsBehavior: kiln?.keepsBehavior, files: kiln?.files, lead, skills, maxQuestions, skipsChecks: kiln?.runChecks === false || undefined, to: routes() }
+    return { ...base, kind: 'work', worker, prompt, artifacts, checks, ticket, verdict: kiln?.verdict, vulnerability: kiln?.vulnerability, publishes: kiln?.publishes, perIssue: kiln?.perIssue, keepsBehavior: kiln?.keepsBehavior, suggests: kiln?.suggests, repeatChecks: kiln?.repeatChecks, files: kiln?.files, lead, skills, maxQuestions, skipsChecks: kiln?.runChecks === false || undefined, to: routes() }
   }
 
   #routes(raw: RawEdges, at: Path, siblings: string[], canEnd: boolean, outputs: Map<string, JsonSchema[]>, leaves = false): Route[] {

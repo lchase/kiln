@@ -13,6 +13,7 @@ import { Fold } from '@/components/fold'
 import { HelpForm } from '@/components/help-form'
 import { Markdown } from '@/components/markdown'
 import { Loading } from '@/components/loading'
+import { asksToPick, SuggestionsCard, SuggestionsForm } from '@/components/suggestions'
 import { asksToPost, PostReviewForm } from '@/components/post-review-form'
 import { BackLink, PageHeader } from '@/components/page-header'
 import { InReview, OnGitHub } from '@/components/pull-request'
@@ -98,6 +99,7 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
       {data && <VerdictCard details={data} />}
       {data && <AssessmentCard details={data} />}
       {data && <IssuesCard details={data} />}
+      {data && <SuggestionsCard details={data} />}
       {tested && <UpdateResult test={tested} into={data.task.pull!.into} />}
       {data?.waitsFor && <WaitsForCard waitsFor={data.waitsFor} isHeldUp={data.help !== undefined} />}
       {data?.task.state === 'in_review' && <InReview task={data.task} history={data.history} now={now} />}
@@ -110,7 +112,9 @@ export function TaskPage({ summary }: { summary: TaskSummary }) {
             <CardDescription>{asksToPost(data, approval.visit) ? 'Nothing is on GitHub yet.' : 'Waiting for your answer. Nothing runs until you give it.'}</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-5">
-            {asksToPost(data, approval.visit) ? (
+            {asksToPick(data, approval.about) ? (
+              <SuggestionsForm key={approval.visit} details={data} approval={approval} />
+            ) : asksToPost(data, approval.visit) ? (
               <PostReviewForm key={approval.visit} details={data} approval={approval} />
             ) : (
               <>

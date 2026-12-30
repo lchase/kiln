@@ -2,6 +2,7 @@ import type { Group, Route, Stage, WorkStage } from '../factory/types.js'
 import type { Rule, RuleValue } from '../factory/rules.js'
 import { ROUND } from '../factory/blueprint.js'
 import { checkLabel, checksOf, FOREMAN, isDecision, NEW_TESTS, NEXT_STAGE, NONE, openRound, type HistoryEntry, type NewTests } from '../task.js'
+import type { Suggestions } from '../suggested.js'
 import { missingIn } from './facts.js'
 import { failureId } from './same-failure.js'
 import { choiceStage, isJudged, optionsIn } from './foreman.js'
@@ -270,7 +271,9 @@ function walk(group: Group, prefix: string, round: number, history: HistoryEntry
     let sentBackBy: string | undefined
     // What is never pushed doesn't have to fit the main branch.
     const skipsMain = aside || mode.readsOnly || stage.to.every(({ pullRequest }) => pullRequest === false)
-    for (const gate of stage.gates) {
+    // An empty list needs no answer.
+    const gates = stage.kind === 'work' && stage.suggests !== undefined && (outputs[stage.suggests] as Suggestions | undefined)?.any === false ? [] : stage.gates
+    for (const gate of gates) {
       const approval = { visit: `${visit}/${gate.name}`, about: visit, question: gate.prompt }
       const answered = history.find((entry) => entry.type === 'approval.answered' && entry.visit === approval.visit)
       if (answered?.type !== 'approval.answered') {
@@ -287,7 +290,7 @@ function walk(group: Group, prefix: string, round: number, history: HistoryEntry
     }
 
     let sentBackFrom = visit
-    const lastGate = stage.gates.at(-1)
+    const lastGate = gates.at(-1)
     if (lastGate && sentBackBy === undefined && !skipsMain) {
       const news = lookAtMain(`${visit}/${lastGate.name}`, history, hasChecks)
       if (news && 'step' in news) return [news.step]

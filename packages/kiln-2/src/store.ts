@@ -4,7 +4,8 @@ import type { NewTicketPlan, PlanLogEntry, TicketCheck, TicketPlan } from './pla
 import type { Redactor } from './redact.js'
 import { turnOf } from './open-pull-request.js'
 import { judgedIn } from './update.js'
-import { isFinal, kindKey, type HistoryEntry, type HistoryEvent, type NewTask, type PlanLimits, type Progress, type OtherIssue, type SkippedItem, type ReviewedPull, type CheckCounts, type CurrentCheck, type FollowInfo, lastCommit, type Task, type TaskEvent, type TaskState, type TaskSummary, type Usage } from './task.js'
+import type { KnownSuggestion, PickedSuggestions } from './suggested.js'
+import { isFinal, kindKey, placeOf, type HistoryEntry, type HistoryEvent, type NewTask, type PlanLimits, type Progress, type OtherIssue, type SkippedItem, type ReviewedPull, type CheckCounts, type CurrentCheck, type FollowInfo, lastCommit, type Task, type TaskEvent, type TaskState, type TaskSummary, type Usage } from './task.js'
 
 export * from './task.js'
 
@@ -16,6 +17,8 @@ interface Live {
 const definedIn = (live: Live) => Object.fromEntries(Object.entries(live).filter(([, value]) => value !== undefined))
 
 export interface TaskChange {
+  /** New tasks that come of it, saved together with the rest. */
+  adds?: NewTask[]
   events?: TaskEvent[]
   state?: TaskState
   reason?: string
@@ -334,9 +337,10 @@ export class TaskStore {
   }
 
   record(id: number, change: TaskChange): Task {
-    const { events = [], state, reason, factoryVersion, branch, baseCommit, pullRequest, outcome, title, text, blockedBy } = this.redactor.json(change)
+    const { events = [], state, reason, factoryVersion, branch, baseCommit, pullRequest, outcome, title, text, blockedBy, adds = [] } = this.redactor.json(change)
     const task = this.transaction(() => {
       const before = this.require(id)
+      for (const added of adds) this.insert(added)
       const at = new Date().toISOString()
       this.db
         .prepare(
@@ -465,6 +469,22 @@ export class TaskStore {
   isKindPaused({ state, factoryVersion, source, automation, dedupeKey }: Pick<Task, 'state' | 'factoryVersion' | 'source' | 'automation' | 'dedupeKey'>): boolean {
     if (state !== 'queued' || factoryVersion !== undefined || !this.pausedKinds().has(kindKey(source, automation))) return false
     return !this.plans().some(({ approved, tickets }) => approved && tickets.some(({ key }) => key === dedupeKey))
+  }
+
+  /** What a stage suggested for this repository before and shouldn't again: what you turned down, also later as a task, and what is still at work. */
+  knownSuggestions(repo: string, place: string): KnownSuggestion[] {
+    const rows = this.db.prepare("SELECT visit, data FROM history JOIN tasks ON tasks.id = task_id WHERE type = 'approval.answered' AND repo = ? AND data ->> '$.suggested' IS NOT NULL ORDER BY history.position").all(repo)
+    const newest = new Map<string, KnownSuggestion | undefined>()
+    for (const { visit, data } of rows) {
+      if (placeOf(String(visit).slice(0, String(visit).lastIndexOf('/'))) !== place) continue
+      const { picked, turnedDown } = (JSON.parse(String(data)) as { suggested: PickedSuggestions }).suggested
+      for (const { id, title } of turnedDown) newest.set(id.toLowerCase(), { id, title, why: 'turned down' })
+      for (const { id, title, key } of picked) {
+        const state = this.byKey(key)?.state
+        newest.set(id.toLowerCase(), state === 'rejected' || state === 'cancelled' ? { id, title, why: 'turned down' } : state !== undefined && state !== 'done' ? { id, title, why: 'has a task' } : undefined)
+      }
+    }
+    return [...newest.values()].filter((known) => known !== undefined)
   }
 
   /** What was saved last about the limits of your Claude plan. Some of it can have been reset since. */

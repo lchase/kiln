@@ -130,6 +130,10 @@ export interface WorkStage extends StageBase {
   vulnerability?: string
   /** The output with a decision about each issue of the task. */
   perIssue?: string
+  /** The output with a list for you to tick. Each ticked one becomes a task. */
+  suggests?: string
+  /** How often Kiln runs the checks on the same code first, to see which end differently. */
+  repeatChecks?: number
   /** The checks have to pass before it as well, and it may change no test and silence no tool. */
   keepsBehavior?: true
   /** The output with the title and text of the pull request, which then shows nothing else that agents wrote. */

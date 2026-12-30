@@ -97,6 +97,7 @@ interface AnswerBody {
   approval: string
   answer: Answer
   note?: string
+  picked?: string[]
 }
 
 const ANSWER: JSONSchemaType<AnswerBody> = {
@@ -107,6 +108,7 @@ const ANSWER: JSONSchemaType<AnswerBody> = {
     approval: { type: 'string', minLength: 1 },
     answer: { type: 'string', enum: ['approve', 'revise', 'reject'] },
     note: { type: 'string', nullable: true },
+    picked: { type: 'array', nullable: true, items: { type: 'string' } },
   },
 }
 const isAnswer = new Ajv2020().compile(ANSWER)
@@ -303,6 +305,8 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
   if (action === undefined && req.method === 'GET') {
     const plan = planOf(task, store.plans())
     const details: TaskDetails = { task, history: store.history(task.id), stages: runner?.stagesOf(task) ?? [], round: runner?.roundOf(task), help: runner?.helpFor(task), waitsFor: waitsFor(task, (key) => store.byKey(key), plan && missingReleases(plan, task.dedupeKey)) }
+    const picked = details.history.flatMap((entry) => (entry.type === 'approval.answered' ? (entry.suggested?.picked ?? []) : []))
+    if (picked.length > 0) details.taskIds = Object.fromEntries(picked.flatMap(({ key }) => { const made = store.byKey(key); return made ? [[key, made.id]] : [] }))
     return { status: 200, body: details }
   }
   if (action === 'changes' && req.method === 'GET') {
@@ -406,7 +410,7 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
     if (body.answer !== 'approve' && !note) return error(400, 'Say why in "note" when you reject or send back')
     if (!runner) return error(409, NOT_SET_UP)
     try {
-      runner.answer(task.id, { approval: body.approval, answer: body.answer, by: user, note })
+      runner.answer(task.id, { approval: body.approval, answer: body.answer, by: user, note, picked: body.picked ?? undefined })
     } catch (err) {
       if (err instanceof ReasonNeededError) return error(400, err.message)
       if (err instanceof ApprovalClosedError) return error(409, err.message)

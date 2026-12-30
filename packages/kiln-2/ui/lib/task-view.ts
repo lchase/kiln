@@ -1,4 +1,5 @@
 // How tasks read on the page. No React in here, so tests can call it directly.
+import { endedDifferently, repeatedChecks, repeatedLabel, SUGGESTION } from '../../src/suggested.js'
 import {
   FOREMAN, isDecision, NEXT_STAGE, NONE,
   ANSWERED, checkLabel, openRound, isFinal, keyLabel, kindKey, nameLabel, needsYou, SCHEDULE, isPaused, ownFailures, pullRequestChecks, sinceAsked, TAKEN_OVER, type HistoryEntry, type MainNews, type PlanLimit, type PlanPause, type PlanWindow, type PullNews, type PullRequestCheck, type CurrentCheck, type SourceStatus, type StageFile, type StageSummary, type Task, type TestChanges, type TaskDetails, type TaskState, type TaskSummary,
@@ -74,6 +75,7 @@ export function visitLabel(visit: string): string {
 export function sourceLabel({ source, dedupeKey, pull, others = [] }: Pick<Task, 'source' | 'dedupeKey' | 'pull' | 'others'>): string {
   if (pull) return `Pull request #${pull.number} by ${pull.author}`
   if (source === 'manual') return 'Added here'
+  if (source === SUGGESTION) return `Suggested in task #${/^suggestion:(\d+)/.exec(dedupeKey)?.[1] ?? ''}`
   if (source === SCHEDULE) return dedupeKey.includes(':now:') ? 'Started with “Run now”' : 'Started on schedule'
   if (source === 'markdown') return dedupeKey.replace(/^markdown:|#\w+$/g, '')
   const name = source === 'github' ? 'GitHub' : capitalize(source)
@@ -95,6 +97,8 @@ const clock = (at: Date) => at.toLocaleTimeString([], { hour: '2-digit', minute:
 
 /** The time for today, and the day for anything older. */
 export const ticketCount = (count: number): string => (count === 1 ? '1 ticket' : `${count} tickets`)
+
+export const taskCount = (count: number): string => (count === 1 ? '1 task' : `${count} tasks`)
 
 /** How the agents that read a plan's tickets are doing. Undefined when none was asked to. */
 export function ticketCheckLabel(plan: TicketPlan): string | undefined {
@@ -728,7 +732,7 @@ export function workerOf(stages: StageSummary[], visit: string): string | undefi
 
 /** The item in its source, without the repository the page already shows: `#12` for `github:me/app#12`. */
 export function issueLabel(task: Pick<Task, 'source' | 'dedupeKey' | 'repo'>): string | undefined {
-  if (task.source === 'manual' || task.source === SCHEDULE) return undefined
+  if (task.source === 'manual' || task.source === SCHEDULE || task.source === SUGGESTION) return undefined
   if (task.source === 'markdown') return sourceLabel(task)
   const key = task.dedupeKey.replace(`${task.source}:`, '')
   return key.startsWith(`${task.repo}#`) ? key.slice(task.repo.length) : key
@@ -768,6 +772,7 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
     case 'approval.opened':
       return { who: visitLabel(entry.visit), text: `Asked: ${entry.question}` }
     case 'approval.answered':
+      if (entry.suggested) return { who: entry.by, text: `Made ${taskCount(entry.suggested.picked.length)} of the list, and turned down ${entry.suggested.turnedDown.length}.` }
       if (entry.posted) return { who: entry.by, text: `Posted the review on GitHub, with ${commentsLabel(entry.posted.comments.length)}.` }
       return { who: entry.by, text: `${capitalize(ANSWERED[entry.answer])}.${entry.note ? ` ${entry.note}` : ''}` }
     case 'checks.started':
@@ -807,6 +812,10 @@ export function describeEntry(entry: HistoryEntry): { who: string; text: string 
       const { verdict, why, packages } = entry.verdict
       const attention = packages.filter(({ needsAttention }) => needsAttention).map(({ name }) => name)
       return { who: 'Kiln', text: `The verdict on the update: ${VERDICT_LABELS[verdict].toLowerCase()}. ${why}${attention.length > 0 ? ` To look at: ${listLabel(attention)}.` : ''}` }
+    }
+    case 'checks.repeated': {
+      const mixed = repeatedChecks(entry.results).filter(endedDifferently)
+      return { who: 'Kiln', text: `Ran the repository's checks several times on the same code. ${mixed.length === 0 ? 'Each ended the same way every time.' : `${mixed.map(repeatedLabel).join(', ')}.`}` }
     }
     case 'behavior.checked':
       return { who: 'Kiln', text: `Ran the repository's checks before the change, and all of them pass: ${entry.results.map(({ command }) => command).join(', ')}.` }
@@ -902,7 +911,7 @@ export const roundsLabel = (rounds: number) => (rounds === 1 ? '1 more round' : 
 export const kindLabel = ({ automation, title }: SourceStatus) => (automation ? nameLabel(automation.name) : title)
 
 /** Work that no automation found, by where it came from. */
-const SOURCES: Record<string, string> = { manual: 'Added by you', markdown: 'Markdown files', github: 'GitHub issues', review: 'Review requests', update: 'Dependency updates' }
+const SOURCES: Record<string, string> = { manual: 'Added by you', markdown: 'Markdown files', github: 'GitHub issues', review: 'Review requests', update: 'Dependency updates', suggestion: 'From your lists' }
 
 export const commentsLabel = (count: number) => (count === 0 ? 'no comments on lines' : count === 1 ? '1 comment' : `${count} comments`)
 

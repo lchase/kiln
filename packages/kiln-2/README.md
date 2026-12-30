@@ -722,6 +722,16 @@ where it begins and what to do.
 - **Kiln has to be running.** If your computer was off or asleep, a schedule runs once when Kiln is back, not once for every time it missed.
 - **It never runs twice at the same time.** When the last run isn't finished, the next one is left out, and the page says why.
 
+## Upkeep jobs
+
+Kiln can look for work by itself: flaky tests, code that nothing uses, and docs that are no longer true. The [ticket-to-pr](examples/ticket-to-pr) example has
+[a job for each](FACTORY.md#upkeep-jobs), turned off until you want it.
+
+- **Each job ends in a list.** You tick what is worth doing, and each ticked item becomes a task.
+- **What you leave unticked** isn't suggested again.
+- **A job that finds nothing** doesn't come to your Inbox.
+- **Flaky tests are shown by runs, not by an opinion.** Kiln runs your checks five times on the same code. Only a check that ended differently counts.
+
 ## Adding a markdown file
 
 A ticket in a markdown file, such as those Matt Pocock's `to-tickets` skill writes, becomes a task from the New task page

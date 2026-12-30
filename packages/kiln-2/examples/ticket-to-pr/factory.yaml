@@ -344,6 +344,80 @@ blueprint:
           when: You approved it.
           x-kiln: { otherwise: true }
 
+    # Only for automations/flaky-tests, automations/dead-code and automations/old-docs. Each makes a list, and you tick what becomes a task.
+    # A list with nothing in it doesn't come to you.
+    flaky_tests:
+      displayName: Look for flaky tests
+      worker: investigator
+      prompt: { file: stages/flaky-tests.md }
+      x-kiln:
+        skills: []
+        runChecks: false
+        maxQuestions: 0
+        artifacts: { suggestions: { schema: schemas/flaky-tests.json } }
+        suggests: suggestions
+        # Kiln runs the repository's checks this often on the same code. Only one that ends differently shows a flaky test.
+        repeatChecks: 5
+      gates:
+        picked:
+          prompt: Which of these flaky tests should be fixed?
+          outputs: Tick what becomes a task, or say what to look at again.
+      to:
+        - stage: end
+          when: It found nothing.
+          x-kiln: { if: suggestions.any == false, pullRequest: false, outcome: Nothing found }
+        - stage: end
+          when: You went through the list.
+          x-kiln: { otherwise: true, pullRequest: false, outcome: List gone through }
+
+    dead_code:
+      displayName: Look for dead code
+      worker: investigator
+      prompt: { file: stages/dead-code.md }
+      x-kiln:
+        skills: []
+        runChecks: false
+        maxQuestions: 0
+        artifacts: { suggestions: { schema: schemas/suggestions.json } }
+        suggests: suggestions
+        checks:
+          - { exists: suggestions.items.file, line: suggestions.items.line }
+      gates:
+        picked:
+          prompt: Which of this code should go?
+          outputs: Tick what becomes a task, or say what to look at again.
+      to:
+        - stage: end
+          when: It found nothing.
+          x-kiln: { if: suggestions.any == false, pullRequest: false, outcome: Nothing found }
+        - stage: end
+          when: You went through the list.
+          x-kiln: { otherwise: true, pullRequest: false, outcome: List gone through }
+
+    old_docs:
+      displayName: Look for old docs
+      worker: investigator
+      prompt: { file: stages/old-docs.md }
+      x-kiln:
+        skills: []
+        runChecks: false
+        maxQuestions: 0
+        artifacts: { suggestions: { schema: schemas/suggestions.json } }
+        suggests: suggestions
+        checks:
+          - { exists: suggestions.items.file, line: suggestions.items.line }
+      gates:
+        picked:
+          prompt: Which of these docs should be corrected?
+          outputs: Tick what becomes a task, or say what to look at again.
+      to:
+        - stage: end
+          when: It found nothing.
+          x-kiln: { if: suggestions.any == false, pullRequest: false, outcome: Nothing found }
+        - stage: end
+          when: You went through the list.
+          x-kiln: { otherwise: true, pullRequest: false, outcome: List gone through }
+
     delivery:
       worker: delivery-lead
       # The delivery lead reads the ticket, or your note, and says where to begin. Work that has both parts begins at the backend, which hands it on.
