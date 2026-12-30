@@ -84,11 +84,7 @@ describe('a task that waits for another one', () => {
     expect(existsSync(path.join(k.worktree(waiting().id), 'export.txt'))).toBe(true)
     const merged = k.store.history(id).find(({ type }) => type === 'pull_request.merged')
     expect(merged).toMatchObject({ outcome: { rounds: 0, usage: { tokens: 50, usd: 0.5 }, workMs: expect.any(Number), openMs: expect.any(Number), totalMs: expect.any(Number) } })
-<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
-  })
-=======
   }, 90_000)
->>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
   it('comes to you when the pull request is closed, and starts when you say so', async () => {
     const { id } = await blockerInReview()
@@ -104,11 +100,7 @@ describe('a task that waits for another one', () => {
     runner.retry(held.id, { position: held.position, by: 'lawrence' })
     await runner.idle()
     expect(waiting()).toMatchObject({ state: 'waiting', blockedBy: [] })
-<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
-  })
-=======
   }, 90_000)
->>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
   it('waits for an issue that Kiln has no task for', async () => {
     await intake.check()
@@ -122,11 +114,7 @@ describe('a task that waits for another one', () => {
     await intake.check()
     await runner.idle()
     expect(waiting()).toMatchObject({ state: 'waiting', text: 'New text' })
-<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
-  })
-=======
   }, 90_000)
->>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
   it('comes to you when a loop appears later or the label goes, and goes on once that is undone', async () => {
     await intake.check()
@@ -143,11 +131,7 @@ describe('a task that waits for another one', () => {
     await intake.check()
     await runner.idle()
     expect(waiting().state).toBe('waiting')
-<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
-  })
-=======
   }, 90_000)
->>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 
   it('comes to you when the other task is cancelled, and a chain waits link by link', async () => {
     change(1, { labels: ['ready'], blockedBy: [`${REPO}#3`] })

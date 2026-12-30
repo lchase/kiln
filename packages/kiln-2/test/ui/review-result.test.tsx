@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { ReviewResult } from '@/components/review'
+import { ResultVerdict } from '@/components/review'
 import type { Criterion, Finding, Review } from '../../src/review.js'
 
 const criterion = (id: string, status: Criterion['status'], more: Partial<Criterion> = {}): Criterion => ({ id, text: `It does ${id}`, status, shows: `${id} is shown`, files: [], ...more })
@@ -8,7 +8,7 @@ const finding = (problem: string, isOpen = true): Finding => ({ key: problem, vi
 const review = (criteria: Criterion[], findings: Finding[] = []): Review => ({
   criteria, findings, proofVisit: 'proof#1', isReviewOld: false, unproven: criteria.filter(({ status }) => status !== 'proven'),
 })
-const html = (of: Review) => renderToStaticMarkup(<ReviewResult taskId={1} review={of} />)
+const html = (of: Review) => renderToStaticMarkup(<ResultVerdict taskId={1} review={of} />)
 
 /** Each criterion's row, by its id. */
 function rows(markup: string): Map<string, string> {
@@ -45,6 +45,13 @@ describe('the result', () => {
     for (const row of rows(html(review([criterion('C1', 'proven'), criterion('C2', 'failed')]))).values()) {
       expect(row).toMatch(/<button type="button"(?: aria-controls="[^"]+")? aria-expanded="(true|false)"[^>]*focus-visible:ring/)
     }
+  })
+
+  it('points to a row whose criterion id has spaces or a #', () => {
+    const page = html(review([criterion('AC #1', 'failed')]))
+    const target = /href="#([^"]+)"/.exec(page)?.[1]
+    expect(target).toMatch(/^[\w-]+$/)
+    expect(page).toContain(`id="${target}"`)
   })
 
   it('shows the result of a task without criteria', () => {

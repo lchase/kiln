@@ -182,9 +182,5 @@ describe('TaskStore', () => {
       expect(changes.length).toBeGreaterThan(0)
       expect(changes.at(-1)).toMatchObject({ type: 'state', to: task?.state, position: task?.position })
     }
-<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
-  })
-=======
   }, 90_000)
->>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
 })

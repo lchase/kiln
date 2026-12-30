@@ -1,14 +1,10 @@
-<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
-import { useState, type ReactNode } from 'react'
-import { CheckIcon, CircleHelpIcon, TriangleAlertIcon, XIcon, type LucideIcon } from 'lucide-react'
-=======
 import type { ReactNode } from 'react'
->>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
+import { CheckIcon, CircleHelpIcon, XIcon, type LucideIcon } from 'lucide-react'
 import { nameLabel, type HistoryEntry, type TaskChanges, type TaskDetails } from '../../src/task.js'
 import { allStages, reviewOf, sourcesFor, type Criterion, type Finding, type Review } from '../../src/review.js'
 import { Changes } from '@/components/changes'
-import { Fold } from '@/components/fold'
 import { ChecksForApproval } from '@/components/checks'
+import { Fold } from '@/components/fold'
 import { Markdown } from '@/components/markdown'
 import { OutputValue } from '@/components/output-value'
 import { StageOutput } from '@/components/stage-output'
@@ -18,7 +14,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { fileUrl, useChanges, type Loaded } from '@/lib/api'
-import { isPicture, outputsOf, visitLabel, type Tone } from '@/lib/task-view'
+import { isPicture, outputsOf, visitLabel } from '@/lib/task-view'
 import { cn } from '@/lib/utils'
 import { findingPlace, findingsLabel, glanceOf, verdictOf } from '@/lib/review-view'
 
@@ -62,56 +58,9 @@ export function ReviewResult({ details, about, picked, onPick }: ReviewResultPro
   const { task, history } = details
   const review = reviewFor(details)
   const outputs = about === undefined ? [] : outputsOf(history, about)
-<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
-  const open = review.findings.filter(({ isOpen }) => isOpen)
-  const glance = glanceOf(review, history, changes.data)
-  const toneOf = (...names: string[]) => glance.filter(({ name }) => names.includes(name)).map(({ tone }) => tone)
-
-  const parts: Part[] = [
-    {
-      name: 'result',
-      title: 'Result',
-      // The numbers are read out in full inside the part.
-      count: review.criteria.length > 0 ? `${review.criteria.filter(({ status }) => status === 'proven').length}/${review.criteria.length}` : undefined,
-      tones: toneOf('Criteria'),
-      content: (
-        <>
-          <ReviewResult taskId={task.id} review={review} />
-          {about !== undefined && outputs.length > 0 && (
-            <Section title="What you approve with it" about={`From ${visitLabel(about)}`}>
-              {outputs.map((output) => (
-                <StageOutput key={output.name} {...output} isAlone />
-              ))}
-            </Section>
-          )}
-          {review.reading && (
-            <Section title="How the ticket was read" about={`From ${visitLabel(review.reading.visit)}`}>
-              <OutputValue value={review.reading.value} />
-            </Section>
-          )}
-        </>
-      ),
-    },
-  ]
-  if (review.findings.length > 0 || review.isReviewOld) {
-    parts.push({
-      name: 'findings',
-      title: 'Findings',
-      count: String(open.length),
-      tones: toneOf('Findings'),
-      content: (
-=======
   return (
     <>
-      {review.criteria.length > 0 && (
-        <Section title="Does it do what the ticket asked?" about={criteriaLabel(review)}>
-          <ul className="flex flex-col">
-            {review.criteria.map((criterion) => (
-              <CriterionRow key={criterion.id} taskId={task.id} criterion={criterion} visit={review.proofVisit} />
-            ))}
-          </ul>
-        </Section>
-      )}
+      <ResultVerdict taskId={task.id} review={review} />
       {about !== undefined && outputs.length > 0 && (
         <Section title="What you approve with it" about={`From ${visitLabel(about)}`}>
           {outputs.map((output) => (
@@ -125,7 +74,6 @@ export function ReviewResult({ details, about, picked, onPick }: ReviewResultPro
         </Section>
       )}
       {(review.findings.length > 0 || review.isReviewOld) && (
->>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
         <Section title="What the reviews found" about={findingsLabel(review)}>
           {review.isReviewOld && (
             <Alert variant="changes">
@@ -185,18 +133,18 @@ const RESULTS: Record<Criterion['status'], { label: string; icon: LucideIcon; co
 }
 
 /** The verdict first, then what needs checking, then a row for each criterion. */
-export function ReviewResult({ taskId, review }: { taskId: number; review: Review }) {
+export function ResultVerdict({ taskId, review }: { taskId: number; review: Review }) {
   const { sentence, toCheck } = verdictOf(review)
   return (
     <section className="flex min-w-0 flex-col gap-4">
       <p className="max-w-[70ch] text-[15px] leading-6 font-semibold">{sentence}</p>
       {toCheck.length > 0 && (
         <ul aria-label="To check" className="flex max-w-[70ch] list-disc flex-col gap-1 pl-5 text-sm">
-          {toCheck.map(({ text, place, criterion }) => (
-            <li key={`${place} ${text}`} className="wrap-anywhere">
+          {toCheck.map(({ text, place, criterion }, index) => (
+            <li key={index} className="wrap-anywhere">
               {text}{' '}
               {criterion ? (
-                <a href={`#criterion-${criterion}`} className="font-mono text-xs text-muted-foreground underline underline-offset-4">
+                <a href={`#${rowId(criterion)}`} className="font-mono text-xs text-muted-foreground underline underline-offset-4">
                   {place}
                 </a>
               ) : (
@@ -217,10 +165,13 @@ export function ReviewResult({ taskId, review }: { taskId: number; review: Revie
   )
 }
 
+/** The id of a criterion's row, which a link can point to whatever the ticket named it. */
+const rowId = (criterion: string) => `criterion-${criterion.replace(/[^\w-]/g, '-')}`
+
 function CriterionRow({ taskId, criterion: { id, text, status, how, caveat, shows, files }, visit }: { taskId: number; criterion: Criterion; visit?: string }) {
   const { label, icon: Icon, color } = RESULTS[status]
   return (
-    <li id={`criterion-${id}`} className="scroll-mt-4 px-3 py-2">
+    <li id={rowId(id)} className="scroll-mt-4 px-3 py-2">
       <Fold
         startsOpen={status !== 'proven'}
         title={

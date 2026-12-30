@@ -124,12 +124,8 @@ export function planEvents(plan: TicketPlan, store: TaskStore): PlanEvent[] {
       return entry.to === 'cancelled' ? event('Cancelled') : []
     })
   })
-<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
-  // Newest first. In the same millisecond, what the plan did comes before what it made its tasks do, such as starting.
-=======
   // Newest first. What the plan did comes before what its tasks did at the same moment, so it
   // goes last among them.
->>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
   return [...ofTasks, ...own].sort((a, b) => b.at.localeCompare(a.at))
 }
 

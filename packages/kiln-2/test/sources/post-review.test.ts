@@ -66,17 +66,10 @@ describe('posting a review', () => {
   const task = () => k.store.byKey(`review:${REPO}#1`)!
   const reviews = () => (github.pulls[0]!.reviews ?? []) as { body: string; commit_id: string; event: string; comments: object[] }[]
   const answer = (more: Partial<ReviewAnswer> = {}) => runner.answerReview(task().id, { approval: OPEN, answer: 'post', by: 'ann', opening: 'Thanks!', comments: LOOK.comments.map(({ text }, index) => ({ index, text })), ...more })
-  /** What the last visit was told. Run ids only count seconds, so the history says which one is last, not their names. */
   const lastTold = () => {
-<<<<<<< 3d23801ab107da0d4258d8793767e8e60ef6a13d
-    const started = k.store.history(task().id).filter((entry) => entry.type === 'visit.started')
-    const { runId } = started.at(-1) as { runId: string }
-    return readFileSync(path.join(k.home, 'tasks', String(task().id), 'visits', `${runId}.json`), 'utf8')
-=======
     // Run ids only count whole seconds, so their names don't tell which of two visits came last.
     const started = k.store.history(task().id).filter((entry) => entry.type === 'visit.started').at(-1) as { runId: string }
     return readFileSync(path.join(k.home, 'tasks', String(task().id), 'visits', `${started.runId}.json`), 'utf8')
->>>>>>> 6c95a07bc005054ae4917f46ccceb9a6504ea2cf
   }
   const start = async (looks: object[] = [LOOK]) => {
     const sha = push(looks, { 'code.txt': LINES.replace('line 10\n', 'LINE 10\n'), 'added.txt': 'new\n' })
