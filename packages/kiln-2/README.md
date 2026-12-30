@@ -155,6 +155,7 @@ The bar beside a limit turns yellow once 75% of it is used, and red from 90%. Th
 - **A plan's page** shows the tickets of a [folder](#adding-a-folder-of-tickets), what each waits for, and which files were left out.
 - **Workflow** draws [what tasks go through](#the-workflow-page), and where each task is now.
 - **Results** has [what the work really cost](#the-results-page), how much of it was merged and how often it needed you.
+- **Task sets** has [finished tasks that you keep](#sets-of-past-tasks), to do them again.
 - **Automations** has each [kind of work that Kiln finds by itself](#taking-in-github-issues): when it last looked, how much of the daily
   limit is used, and what it skipped and why. You can pause one there.
 
@@ -265,6 +266,22 @@ that it started with.
 
 A script gets the versions from `/api/versions`.
 
+### Sets of past tasks
+
+To find out whether another model or another prompt does better, it has to do the same work as before. So you can keep finished tasks in a set, under
+a name of yours. Running them again comes next. For now Kiln only collects what that needs. Press *Add to a set* on the page of a finished task, or *Add tasks* on the page
+of a set, under *Task sets*. For each task Kiln keeps
+
+- the ticket, as the agents had it at the end, with what you added to it on the way;
+- your answers to what agents asked before there was a pull request, so another run doesn't stop for the same questions. Later answers are left out,
+  because they can tell what the finished change looks like;
+- the commit that it started from, and the change that you merged. They stay in Kiln's own copy of the repository, so the branch on GitHub can be deleted.
+
+Only work whose pull request was merged can be in a set, because another run is compared with what you merged. When a task can't be run any more, for example
+because your factory no longer has its repository, the set says why. It also says so when the work was [undone later](#work-that-is-undone-later), since that is seldom a good example.
+
+Deleting a set, or taking a task out of it, changes nothing about the tasks themselves. A script gets all sets from `/api/sets`.
+
 ## Settings
 
 They are in `config.json` in [Kiln's home folder](#kilns-home-folder). Restart Kiln after a change. A name that it doesn't
@@ -315,10 +332,10 @@ Start each with `node packages/kiln-2/dist/cli.js`:
 | In it | What it is |
 | ----- | ---------- |
 | `config.json` | Your [settings](#settings). The only file here that you write |
-| `kiln.db` | All tasks and their history, and your plans |
+| `kiln.db` | All tasks and their history, your plans, and your [sets of past tasks](#sets-of-past-tasks) |
 | `factories/` | A copy of each version of your factory, so that a task can finish on the one it started with |
 | `imports/` | Skills from other repositories, by commit |
-| `repos/` | Kiln's own copies of your repositories |
+| `repos/` | Kiln's own copies of your repositories, with the code of the tasks in your sets |
 | `tasks/<id>/` | One task: its git worktree, its runs, the files that its stages handed over, and copies of its plan's other repositories to read |
 
 Secrets are removed from what goes into the history. Kiln doesn't delete old tasks yet.

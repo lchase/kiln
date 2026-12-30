@@ -17,6 +17,7 @@ import { InboxPage } from '@/pages/inbox'
 import { NewTaskPage } from '@/pages/new-task'
 import { PlanPage } from '@/pages/plan'
 import { ResultsPage } from '@/pages/results'
+import { SetPage, SetsPage } from '@/pages/sets'
 import { TaskPage } from '@/pages/task'
 import { TasksPage } from '@/pages/tasks'
 import { CompareVersionsPage, VersionsPage } from '@/pages/versions'
@@ -87,6 +88,9 @@ function Page({ path, tasks, sources, plans, windows }: PageProps) {
     if (path === '/results/versions') return <VersionsPage version={ended} />
     if (path === '/results/versions/compare') return <CompareVersionsPage version={ended} />
   }
+  if (path === '/sets') return <SetsPage />
+  const set = Number(/^\/sets\/(\d+)$/.exec(path)?.[1])
+  if (set) return <SetPage key={set} id={set} />
   if (path === '/tasks/new') return <NewTaskPage />
 
   const plan = Number(/^\/plans\/(\d+)$/.exec(path)?.[1])

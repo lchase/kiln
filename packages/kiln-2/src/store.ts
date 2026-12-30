@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import type { NewTicketPlan, PlanLogEntry, TicketCheck, TicketPlan } from './plan.js'
 import type { Redactor } from './redact.js'
+import type { PastTask, PastTaskSet } from './past-tasks.js'
 import { turnOf } from './open-pull-request.js'
 import { RECORD_FORMAT, recordOf } from './record.js'
 import { workOf, type FinishedTask } from './results.js'
@@ -150,6 +151,17 @@ const MIGRATIONS = [
   // What you call a version of the factory.
   `
   CREATE TABLE factory_names (version TEXT PRIMARY KEY, name TEXT NOT NULL) STRICT;
+  `,
+  // Finished tasks that you keep in sets, each as JSON with all that another run needs.
+  `
+  CREATE TABLE task_sets (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, created_at TEXT NOT NULL) STRICT;
+  CREATE TABLE past_tasks (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    set_id  INTEGER NOT NULL REFERENCES task_sets (id) ON DELETE CASCADE,
+    task_id INTEGER NOT NULL REFERENCES tasks (id),
+    data    TEXT NOT NULL,
+    UNIQUE (set_id, task_id)
+  ) STRICT;
   `,
 ]
 
@@ -495,6 +507,49 @@ export class TaskStore {
   nameFactory(version: string, name: string): void {
     if (name === '') this.db.prepare('DELETE FROM factory_names WHERE version = ?').run(version)
     else this.db.prepare('INSERT INTO factory_names (version, name) VALUES (?1, ?2) ON CONFLICT (version) DO UPDATE SET name = ?2').run(version, this.redactor.text(name))
+  }
+
+  /** Your sets of finished tasks, oldest first. */
+  sets(): PastTaskSet[] {
+    const tasks = this.db.prepare('SELECT set_id, data FROM past_tasks ORDER BY id').all()
+    return this.db
+      .prepare('SELECT * FROM task_sets ORDER BY id')
+      .all()
+      .map(({ id, name, created_at: createdAt }) => ({
+        id: id as number,
+        name: name as string,
+        createdAt: createdAt as string,
+        tasks: tasks.filter((row) => row.set_id === id).map((row) => JSON.parse(row.data as string) as PastTask),
+      }))
+  }
+
+  /** The sets that a task is in. */
+  setsWith(id: number): number[] {
+    return this.db.prepare('SELECT set_id FROM past_tasks WHERE task_id = ? ORDER BY set_id').all(id).map((row) => row.set_id as number)
+  }
+
+  addSet(name: string): number {
+    return Number(this.db.prepare('INSERT INTO task_sets (name, created_at) VALUES (?, ?)').run(this.redactor.text(name), new Date().toISOString()).lastInsertRowid)
+  }
+
+  renameSet(id: number, name: string): void {
+    this.db.prepare('UPDATE task_sets SET name = ? WHERE id = ?').run(this.redactor.text(name), id)
+  }
+
+  removeSet(id: number): void {
+    this.db.prepare('DELETE FROM task_sets WHERE id = ?').run(id)
+  }
+
+  /** False when there is no such set. */
+  keepTask(set: number, task: PastTask): boolean {
+    const { changes } = this.db
+      .prepare('INSERT INTO past_tasks (set_id, task_id, data) SELECT id, ?2, ?3 FROM task_sets WHERE id = ?1 ON CONFLICT (set_id, task_id) DO UPDATE SET data = excluded.data')
+      .run(set, task.id, JSON.stringify(this.redactor.json(task)))
+    return changes > 0
+  }
+
+  takeOut(set: number, task: number): void {
+    this.db.prepare('DELETE FROM past_tasks WHERE set_id = ? AND task_id = ?').run(set, task)
   }
 
   /** Brings the task's record up to date. Part of a transaction. */

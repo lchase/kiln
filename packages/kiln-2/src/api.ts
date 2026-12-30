@@ -3,6 +3,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Ajv2020, type JSONSchemaType } from 'ajv/dist/2020.js'
 import { ApprovalClosedError, NewCommitsError, ReasonNeededError, RetryRefusedError, WrongReplyError, type TaskRunner } from './run/runner.js'
 import { waitsFor } from './run/blockers.js'
+import type { AddedPastTasks } from './past-tasks.js'
+import { SetRefusedError } from './run/past.js'
 import { answerLost, changesOf, leaveChanges, lostIn, releasesIn, answerRelease, takeOverChanges } from './run/plan-changes.js'
 import { decideStart, startAlone } from './run/start-alone.js'
 import { approvePlan, endPlan, limitPlan, pausePlan, planEvents, planOf, resumePlan } from './run/plans.js'
@@ -236,6 +238,8 @@ const isPause = new Ajv2020().compile(PAUSE)
 /** Long enough to say what a version is about. */
 const MAX_NAME = 80
 const isVersionName = new Ajv2020().compile<{ version: string; name: string }>({ type: 'object', required: ['version', 'name'], additionalProperties: false, properties: { version: { type: 'string' }, name: { type: 'string', maxLength: MAX_NAME } } })
+const isSetName = new Ajv2020().compile<{ name: string }>({ type: 'object', required: ['name'], additionalProperties: false, properties: { name: { type: 'string' } } })
+const areTasks = new Ajv2020().compile<{ tasks: number[] }>({ type: 'object', required: ['tasks'], additionalProperties: false, properties: { tasks: { type: 'array', minItems: 1, maxItems: 100, items: { type: 'integer' } } } })
 const isRunNow = new Ajv2020().compile<{ automation: string }>({ type: 'object', required: ['automation'], additionalProperties: false, properties: { automation: { type: 'string' } } })
 
 export interface ApiAnswer {
@@ -267,6 +271,7 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
   if (collection === 'workflow' && idText === undefined && req.method === 'GET') return readFactory(runner, (at) => at.workflow())
   if (collection === 'results' && idText === undefined && req.method === 'GET') return { status: 200, body: { tasks: store.finished() } }
   if (collection === 'versions' && action === undefined) return handleVersions(req, idText, { store, runner }, query)
+  if (collection === 'sets' && rest.length === 0) return handleSets(req, idText, action, { store, runner })
   if (collection === 'sources' && idText === undefined && req.method === 'GET') return { status: 200, body: { sources: intake?.status() ?? [] } }
   if (collection === 'automations' && idText === 'pause' && action === undefined && req.method === 'POST') {
     if (!isJson(req)) return error(415, 'Send JSON')
@@ -507,6 +512,46 @@ async function handleVersions(req: IncomingMessage, what: string | undefined, { 
     if (!runner.versions().some(({ version }) => version === body.version)) return error(404, `There is no version ${body.version}`)
     store.nameFactory(body.version, body.name.trim())
     return { status: 200, body: { versions: runner.versions() } }
+  }
+  return error(404, 'Not found')
+}
+
+/** Your sets of finished tasks. Every answer has all of them, as they are then. */
+async function handleSets(req: IncomingMessage, idText: string | undefined, action: string | undefined, { store, runner }: Pick<TaskApi, 'store' | 'runner'>): Promise<ApiAnswer> {
+  if (!runner) return error(409, NOT_SET_UP)
+  const { past } = runner
+  const answer = async (refused: AddedPastTasks['refused'] = []): Promise<ApiAnswer> => ({ status: 200, body: { sets: await past.list(), refused } satisfies AddedPastTasks })
+  if (idText === undefined && req.method === 'GET') return answer()
+  if (req.method !== 'POST') return error(405, 'Method not allowed')
+  if (!isJson(req)) return error(415, 'Send JSON')
+  const body = await readJson(req)
+  if (body instanceof BadBody) return body.answer
+  try {
+    if (idText === undefined) {
+      if (!isSetName(body)) return error(400, 'A set needs "name"')
+      past.create(body.name)
+      return await answer()
+    }
+    const id = /^\d{1,15}$/.test(idText) ? Number(idText) : NaN
+    if (!store.sets().some((set) => set.id === id)) return error(404, `There is no set ${idText}`)
+    if (action === 'name') {
+      if (!isSetName(body)) return error(400, 'A set needs "name"')
+      past.rename(id, body.name)
+      return await answer()
+    }
+    if (action === 'add' || action === 'take-out') {
+      if (!areTasks(body)) return error(400, 'Say in "tasks" which ones, by their numbers, at most 100 at once')
+      if (action === 'add') return await answer(await past.add(id, body.tasks))
+      for (const task of body.tasks) await past.takeOut(id, task)
+      return await answer()
+    }
+    if (action === 'remove') {
+      await past.remove(id)
+      return await answer()
+    }
+  } catch (err) {
+    if (err instanceof SetRefusedError) return error(409, err.message)
+    throw err
   }
   return error(404, 'Not found')
 }
