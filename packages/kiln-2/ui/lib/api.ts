@@ -231,6 +231,8 @@ export const makeTicket = (id: number, ticket: { title: string; text: string }) 
 export const useWaitingSuggestions = () => usePolled<{ waiting: WaitingSuggestion[] }>('improvements', undefined, PROBLEMS_CHANGED)
 /** `seen` are the two versions whose difference you looked at. */
 export const takeOverImprovement = (id: number, seen: { from: string; to: string }) => changeProblems<ImprovementDetails>(`${id}/take-over`, seen, 'improvements')
+/** The same for taking it out again. */
+export const takeOutImprovement = (id: number, seen: { from: string; to: string }) => changeProblems<ImprovementDetails>(`${id}/take-out`, seen, 'improvements')
 export const declineImprovement = (id: number, reason: string) => changeProblems<ImprovementDetails>(`${id}/decline`, { reason }, 'improvements')
 /** What a suggestion can be tried on. */
 export const useTestPlan = (id: number) => useLoaded<TestPlan>(`improvements/${id}/test`, 0)

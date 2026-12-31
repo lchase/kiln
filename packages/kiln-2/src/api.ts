@@ -585,13 +585,14 @@ async function handleScores(req: IncomingMessage, idText: string | undefined, { 
 /** What goes wrong again and again. Every answer to a change has all problems as they are then. */
 async function handleProblems(req: IncomingMessage, idText: string | undefined, action: string | undefined, { runner, user }: Pick<TaskApi, 'runner' | 'user'>): Promise<ApiAnswer> {
   if (!runner) return error(409, NOT_SET_UP)
-  const { grouping } = runner
-  if (idText === undefined && req.method === 'GET') return { status: 200, body: grouping.now() }
+  const { grouping, improving } = runner
+  const now = () => ({ ...grouping.now(), taken: improving.taken() })
+  if (idText === undefined && req.method === 'GET') return { status: 200, body: now() }
   const id = idText !== undefined && /^\d{1,15}$/.test(idText) ? Number(idText) : NaN
   if (idText !== undefined && action === undefined && req.method === 'GET') {
     const details = grouping.details(id)
-    const improvement = await runner.improving.of(id)
-    return details ? { status: 200, body: { ...details, ...(improvement ? { improvement } : {}) } } : error(404, `There is no problem ${idText}`)
+    const improvement = await improving.of(id)
+    return details ? { status: 200, body: { ...details, ...(improvement ? { improvement, earlier: await improving.earlier(id) } : {}) } } : error(404, `There is no problem ${idText}`)
   }
   if (idText === undefined || req.method !== 'POST') return error(405, 'Method not allowed')
   if (!isJson(req)) return error(415, 'Send JSON')
@@ -600,26 +601,26 @@ async function handleProblems(req: IncomingMessage, idText: string | undefined, 
   try {
     if (idText === 'group' && action === undefined) {
       grouping.start(user)
-      return { status: 200, body: grouping.now() }
+      return { status: 200, body: now() }
     }
     if (grouping.details(id) === undefined) return error(404, `There is no problem ${idText}`)
     if (action === 'name') {
       if (!isSetName(body)) return error(400, 'A problem needs "name"')
       grouping.rename(id, body.name)
-      return { status: 200, body: grouping.now() }
+      return { status: 200, body: now() }
     }
     if (action === 'none') {
       if (!isNoProblem(body)) return error(400, 'Say in "isNone", with true or false, whether it is no problem')
       grouping.setNone(id, body.isNone, user)
-      return { status: 200, body: grouping.now() }
+      return { status: 200, body: now() }
     }
     if (action === 'move') {
       if (!isMove(body)) return error(400, 'A move needs "findings", their keys, and "to", the number of a problem or the name of a new one')
-      return { status: 200, body: { to: grouping.move(id, body.findings, body.to, user), ...grouping.now() } }
+      return { status: 200, body: { to: grouping.move(id, body.findings, body.to, user), ...now() } }
     }
     if (action === 'suggest') {
-      runner.improving.start(id, user)
-      return { status: 200, body: grouping.now() }
+      improving.start(id, user)
+      return { status: 200, body: now() }
     }
     return error(404, 'Not found')
   } catch (err) {
@@ -663,6 +664,12 @@ async function handleImprovements(req: IncomingMessage, idText: string | undefin
       if (!isSeen(body)) return error(400, 'Say in "from" and "to" which difference you looked at')
       await improving.takeOver(id, body, user)
       reruns?.tests.stop(id)
+      runner.wake()
+      return { status: 200, body: await improving.of(improvement.problem) }
+    }
+    if (action === 'take-out') {
+      if (!isSeen(body)) return error(400, 'Say in "from" and "to" which difference you looked at')
+      await improving.takeOut(id, body, user)
       runner.wake()
       return { status: 200, body: await improving.of(improvement.problem) }
     }

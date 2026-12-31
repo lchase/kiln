@@ -1,5 +1,6 @@
 import { useId, useState } from 'react'
 import { outcomeOf, verdictOf } from '../../src/compare.js'
+import type { TakenChange } from '../../src/effect.js'
 import type { Decision, ImprovementDetails } from '../../src/improvements.js'
 import { TASKS_FOR_PATTERN, type ShownProblem } from '../../src/problems.js'
 import { FileChanges } from '@/components/changes'
@@ -9,9 +10,9 @@ import { Button } from '@/components/ui/button'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import { declineImprovement, diffOfImprovement, editImprovement, makeTicket, suggestImprovement, takeOverImprovement, useComparisons } from '@/lib/api'
+import { declineImprovement, diffOfImprovement, editImprovement, makeTicket, suggestImprovement, takeOutImprovement, takeOverImprovement, useComparisons } from '@/lib/api'
 import { progressLabel, STATUS, testLabel, testNumbers } from '@/lib/comparisons-view'
-import { aboutImprovement } from '@/lib/problems-view'
+import { aboutImprovement, effectLabel, ungroupedLabel } from '@/lib/problems-view'
 import { Link } from '@/lib/router'
 import { stageLabel } from '@/lib/setbacks-view'
 import { whenLabel } from '@/lib/task-view'
@@ -102,7 +103,7 @@ export function Answer({ details, now }: { details: ImprovementDetails; now: Dat
         </>
       )}
       {ticket && (!decision || ticket.task !== undefined) && <Ticket id={improvement.id} ticket={ticket} />}
-      {decision ? <Decided decision={decision} now={now} /> : (state === 'ready' || (ticket && ticket.task === undefined)) && <Decide details={details} />}
+      {decision?.what === 'declined' ? <Declined decision={decision} now={now} /> : details.taken ? <Took details={details} taken={details.taken} now={now} /> : (state === 'ready' || (ticket && ticket.task === undefined)) && <Decide details={details} />}
     </>
   )
 }
@@ -202,16 +203,56 @@ function Decide({ details: { improvement: { id, version }, change, misfit, isIn 
   )
 }
 
-function Decided({ decision, now }: { decision: Decision; now: Date }) {
+function Declined({ decision: { at, reason }, now }: { decision: Extract<Decision, { what: 'declined' }>; now: Date }) {
   return (
     <Alert>
-      <AlertTitle>
-        You {decision.what === 'taken' ? 'took it over' : 'turned it down'}, {whenLabel(decision.at, now)}
-      </AlertTitle>
-      <AlertDescription className="whitespace-pre-line wrap-anywhere">
-        {decision.what === 'taken' ? `New tasks start on it, as version ${decision.after.slice(0, 7)} of your factory. If you keep your factory folder in git, commit it there.` : decision.reason}
-      </AlertDescription>
+      <AlertTitle>You turned it down, {whenLabel(at, now)}</AlertTitle>
+      <AlertDescription className="whitespace-pre-line wrap-anywhere">{reason}</AlertDescription>
     </Alert>
+  )
+}
+
+/** One that you took over: whether it helped in your own tasks, and the way back. */
+function Took({ details: { improvement: { id }, undo }, taken, now }: { details: ImprovementDetails; taken: TakenChange; now: Date }) {
+  const { isBusy, problem, act } = useAct()
+  const [isLeaving, setLeaving] = useState(false)
+  const { at, after, out } = taken.taken
+  const ungrouped = ungroupedLabel(taken)
+  return (
+    <div className="flex max-w-3xl flex-col items-start gap-3 border-t pt-4 text-sm">
+      <h3 className="font-semibold">
+        You took it over, {whenLabel(at, now)}
+        {out && `, and out again, ${whenLabel(out.at, now)}`}
+      </h3>
+      <p>{effectLabel(taken)}</p>
+      {ungrouped && <p className="text-muted-foreground">{ungrouped}</p>}
+      {!out && <p className="text-muted-foreground">New tasks start on it since version {after.slice(0, 7)} of your factory. If you keep your factory folder in git, commit it there.</p>}
+      {problem && <p role="alert" className="whitespace-pre-line wrap-anywhere text-destructive">{problem}</p>}
+      {undo && !isLeaving && (
+        <Button size="sm" variant="outline" onClick={() => setLeaving(true)}>
+          Take it out again
+        </Button>
+      )}
+      {undo && isLeaving && ('misfit' in undo ? (
+        <Alert variant="changes">
+          <AlertTitle>Kiln can't take it out by itself</AlertTitle>
+          <AlertDescription className="whitespace-pre-line wrap-anywhere">{undo.misfit}</AlertDescription>
+        </Alert>
+      ) : (
+        <div className="flex w-full min-w-0 flex-col gap-3">
+          <p>This changes in your factory folder. What you changed there since stays.</p>
+          <FileChanges files={undo.files} diffOf={(file) => diffOfImprovement(id, undo, file)} version={0} rest="Your factory folder has all of it." />
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" disabled={isBusy} onClick={() => void act(() => takeOutImprovement(id, { from: undo.from, to: undo.to }))}>
+              Take it out
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setLeaving(false)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      ))}
+    </div>
   )
 }
 

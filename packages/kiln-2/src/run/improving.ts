@@ -1,6 +1,7 @@
 import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { createRunId } from '@lchase/yak'
+import { takenChanges, type TakenChange, type Undo } from '../effect.js'
 import { changedStages, linesOf, namedIn, whyNotAllowed } from '../factory/allowed.js'
 import type { SavedFactory } from '../factory/changes.js'
 import { fitInto } from '../factory/fit.js'
@@ -9,8 +10,8 @@ import { formatProblem, type Problem } from '../factory/problem.js'
 import type { Factory, WorkStage } from '../factory/types.js'
 import { VersionHistory } from '../factory/versions.js'
 import { takeOver } from '../factory/write.js'
-import type { Improvement, ImprovementDetails } from '../improvements.js'
-import { TASKS_FOR_PATTERN, type ProblemDetails } from '../problems.js'
+import type { Improvement, ImprovementDetails, Taken } from '../improvements.js'
+import { findingsOf, TASKS_FOR_PATTERN, type ProblemDetails } from '../problems.js'
 import type { FileDiff, PlanLimits, TaskStore, Usage } from '../store.js'
 import { describe, ProblemRefusedError, type ProblemGrouping } from './grouping.js'
 import type { AgentVisit } from './runner.js'
@@ -83,21 +84,42 @@ export class Improving {
   /** The newest suggestion against this problem. */
   async of(problem: number): Promise<ImprovementDetails | undefined> {
     const improvement = this.#opts.store.improvements().findLast((one) => one.problem === problem)
-    if (!improvement) return undefined
+    return improvement && this.#details(improvement, this.taken())
+  }
+
+  /** The older ones that you took over against it, the newest first. */
+  async earlier(problem: number): Promise<ImprovementDetails[]> {
+    const older = this.#opts.store.improvements().filter((one) => one.problem === problem).slice(0, -1).filter(({ decision }) => decision?.what === 'taken').reverse()
+    const taken = older.length > 0 ? this.taken() : []
+    return Promise.all(older.map((improvement) => this.#details(improvement, taken)))
+  }
+
+  /** Every one that you took over, with whether the problem came up less since. */
+  taken(): TakenChange[] {
+    const { store } = this.#opts
+    return takenChanges(store.improvements(), store.problems(), () => ({ tasks: store.finished(), starts: store.starts(), findings: store.setbacks().flatMap(findingsOf), placed: store.placedFindings() }))
+  }
+
+  async #details(improvement: Improvement, all: TakenChange[]): Promise<ImprovementDetails> {
+    const { problem, decision } = improvement
     const { state, base, version } = improvement
     const waitsFor = state === 'writing' && !this.#atWork ? this.#whyNot() : undefined
     const [before, after] = version === undefined ? [] : [this.#library.read(base), this.#library.read(version)]
-    const isOpen = state === 'ready' && !improvement.decision
+    const isOpen = state === 'ready' && !decision
     const isOutdated = isOpen && this.#currentVersion() !== base
     const fit = isOutdated && before && after ? await this.#fit(improvement) : undefined
     const [from, to] = fit && 'to' in fit && fit.from !== fit.to ? [fit.from, fit.to] : [base, version!]
     const change = before && after ? await this.#versions.between(from, to) : undefined
+    const taken = all.find((one) => one.improvement === improvement.id)
+    const undo = decision?.what === 'taken' && !decision.out ? await this.#undoOf(decision) : undefined
     const finders = change ? this.#findersIn(before!, after!, problem) : []
     return {
       improvement,
       ...(isOutdated ? { isOutdated: true as const } : {}),
       ...(fit && 'misfit' in fit ? { misfit: fit.misfit } : {}),
       ...(fit && 'to' in fit && fit.from === fit.to ? { isIn: true as const } : {}),
+      ...(taken ? { taken } : {}),
+      ...(undo ? { undo } : {}),
       ...(waitsFor !== undefined ? { waitsFor } : {}),
       ...(change
         ? {
@@ -125,22 +147,52 @@ export class Improving {
 
   /** Puts it in your factory folder. `seen` are the two versions whose difference you looked at. */
   async takeOver(id: number, seen: { from: string; to: string }, by: string): Promise<void> {
-    const { store, factoryDir, read } = this.#opts
+    const { store } = this.#opts
     const improvement = this.#ready(id)
+    await this.#put(() => this.#fit(improvement), seen, 'Your factory has this change already', () => void this.#ready(id))
+    store.changeImprovement(id, { decision: { what: 'taken', by, at: new Date().toISOString(), before: seen.from, after: seen.to } })
+  }
+
+  /** Takes one that you took over out of your factory again. What you changed since stays. */
+  async takeOut(id: number, seen: { from: string; to: string }, by: string): Promise<void> {
+    const { store } = this.#opts
+    const taken = () => {
+      const { decision } = store.improvements().find((one) => one.id === id) ?? {}
+      if (decision?.what !== 'taken' || decision.out) throw new ProblemRefusedError('This change is not in your factory')
+      return decision
+    }
+    const decision = taken()
+    await this.#put(() => this.#fit({ base: decision.after, version: decision.before }), seen, 'Your factory is without this change already', () => void taken())
+    store.changeImprovement(id, { decision: { ...decision, out: { by, at: new Date().toISOString() } } })
+  }
+
+  async #undoOf({ before, after }: Taken): Promise<Undo> {
+    try {
+      const fit = await this.#fit({ base: after, version: before })
+      if ('misfit' in fit) return { misfit: fit.misfit }
+      if (fit.from === fit.to) return { misfit: 'Your factory is without this change already.' }
+      return { from: fit.from, to: fit.to, files: (await this.#versions.between(fit.from, fit.to))?.files ?? [] }
+    } catch (err) {
+      return { misfit: err instanceof Error ? err.message : String(err) }
+    }
+  }
+
+  /** Changes your factory folder from one version to another, only when it is as you saw it. `check` throws when that must not happen any more. */
+  async #put(find: () => Promise<Fit>, seen: { from: string; to: string }, isSame: string, check: () => void): Promise<void> {
+    const { factoryDir, read } = this.#opts
     const found = read()
     if (found.problems.length > 0) throw new ProblemRefusedError(`Your factory folder has mistakes. Put them right first:\n${found.problems.map((problem) => `- ${formatProblem(problem)}`).join('\n')}`)
-    const fit = await this.#fit(improvement)
+    const fit = await find()
     if ('misfit' in fit) throw new ProblemRefusedError(fit.misfit)
-    if (fit.from === fit.to) throw new ProblemRefusedError('Your factory has this change already')
-    if (fit.from !== seen.from || fit.to !== seen.to) throw new ProblemRefusedError('Your factory or the suggestion has changed since you looked. Look at the lines again')
+    if (fit.from === fit.to) throw new ProblemRefusedError(isSame)
+    if (fit.from !== seen.from || fit.to !== seen.to) throw new ProblemRefusedError('Your factory or the change is not as it was when you looked. Look at the lines again')
     const [before, now] = [this.#library.read(fit.from), this.#library.read(fit.to)]
     if (!before || !now) throw new ProblemRefusedError('Kiln has no copy of the suggestion any more')
     // All in one go from here on, so that nothing changes in between.
     if (read().factory?.version !== fit.from) throw new ProblemRefusedError('Your factory folder has changed since you looked. Look at the lines again')
-    this.#ready(id)
+    check()
     const refused = takeOver(factoryDir, before, now, read)
     if (refused !== undefined) throw new ProblemRefusedError(refused)
-    store.changeImprovement(id, { decision: { what: 'taken', by, at: new Date().toISOString(), before: fit.from, after: fit.to } })
   }
 
   /** The agents that write the next ones hear the reason. */
@@ -226,7 +278,7 @@ export class Improving {
   }
 
   /** Your factory can have changed since the suggestion was written. */
-  #fit({ base, version }: Improvement): Promise<Fit> {
+  #fit({ base, version }: Pick<Improvement, 'base' | 'version'>): Promise<Fit> {
     const { factory, folder } = this.#opts.newest()
     const key = `${factory.version} ${base} ${version}`
     let fit = this.#fits.get(key)
@@ -244,7 +296,7 @@ export class Improving {
     const [mine, before, after] = [this.#library.read(yours), this.#library.read(base), this.#library.read(version)]
     if (!mine || !before || !after) return { misfit: 'Kiln has no copy of the suggestion any more' }
     const { files, conflicts } = await fitInto(mine.files, before.files, after.files)
-    if (conflicts.length > 0) return { misfit: `You and the suggestion changed the same place in ${conflicts.join(' and ')}. Put the lines there by hand, or have another change suggested.` }
+    if (conflicts.length > 0) return { misfit: `Something else changed the same place in ${conflicts.join(' and ')} since. Change the lines there by hand.` }
     mkdirSync(this.#opts.dir, { recursive: true })
     const merged = mkdtempSync(path.join(this.#opts.dir, 'fit-'))
     try {
@@ -317,7 +369,7 @@ export class Improving {
         `## ${of === problem ? 'Against this problem' : `Against another problem: ${names.get(of) ?? 'one that is gone'}`}`,
         ...(why ? [why] : []),
         ...diffs,
-        decision?.what === 'declined' ? `A person turned it down, for this reason:\n\n${indented(decision.reason)}` : decision ? 'A person took it over, and asked for something more.' : 'A person asked for something else, without a reason.',
+        decision?.what === 'declined' ? `A person turned it down, for this reason:\n\n${indented(decision.reason)}` : decision ? (decision.out ? 'A person took it over, and later took it out again.' : 'A person took it over, and asked for something more.') : 'A person asked for something else, without a reason.',
       ].join('\n\n'))
     }
     return entries.length > 0 ? `# What was suggested before\n\n${entries.join('\n\n')}\n` : undefined
