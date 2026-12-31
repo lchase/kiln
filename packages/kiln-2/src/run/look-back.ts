@@ -47,27 +47,41 @@ export class LookBack {
     const known = new Set(names())
     for (const [repo, tasks] of byRepo) {
       if (!known.has(repo)) continue
+      const open = tasks.flatMap((task) => {
+        const history = store.history(task.id)
+        const merged = history.findLast((entry) => entry.type === 'pull_request.merged')
+        return merged?.type === 'pull_request.merged' && !undoneIn(history).isFinal ? [{ task, history, merged }] : []
+      })
+      if (open.length === 0) continue
+      let main: string
       try {
-        for (const task of tasks) {
-          const history = store.history(task.id)
-          const merged = history.findLast((entry) => entry.type === 'pull_request.merged')
-          if (merged?.type !== 'pull_request.merged' || undoneIn(history).isFinal) continue
+        main = await repositories.recentMain(repo, signal)
+      } catch (err) {
+        if (signal.aborted) return
+        // The next look may work, and the other repositories are fine.
+        report(repo, err)
+        continue
+      }
+      for (const { task, history, merged } of open) {
+        try {
           const last = lastCommit(history, task)
           const { undone, isFinal } = await repositories.lookBack(
             repo,
+            main,
             { repo, pull: pullNumber(task), commit: merged.commit, at: merged.at, range: task.baseCommit && last && last !== task.baseCommit ? [task.baseCommit, last] : undefined },
-            signal,
             now,
           )
           if (signal.aborted) return
           if (!isFinal && JSON.stringify(undoneIn(history).undone) === JSON.stringify(undone)) continue
           store.record(task.id, { events: [{ type: 'pull_request.looked_back', ...(undone ? { undone } : {}), ...(isFinal ? { isFinal } : {}) }] })
+        } catch (err) {
+          if (signal.aborted) return
+          // Its commits can be gone. That says nothing about the others.
+          report(`${repo}, task ${task.id}`, err)
         }
-      } catch (err) {
-        if (signal.aborted) return
-        // The next look may work, and the other repositories are fine.
-        console.error(`looking back at merged work in ${repo}:`, err instanceof Error ? err.message : err)
       }
     }
   }
 }
+
+const report = (where: string, err: unknown) => console.error(`looking back at merged work in ${where}:`, err instanceof Error ? err.message : err)

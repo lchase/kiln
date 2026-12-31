@@ -65,7 +65,7 @@ function lockFilesIn(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const file = path.join(dir, entry.name)
     if (entry.isDirectory()) return LEAVE_OUT.has(entry.name) ? [] : lockFilesIn(file)
-    return entry.isFile() && entry.name in READERS && lstatSync(file).size <= MAX_BYTES ? [file] : []
+    return entry.isFile() && Object.hasOwn(READERS, entry.name) && lstatSync(file).size <= MAX_BYTES ? [file] : []
   })
 }
 

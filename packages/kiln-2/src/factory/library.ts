@@ -19,11 +19,11 @@ export class FactoryLibrary {
   }
 
   /** Reads the factory folder. A valid one becomes the current version. After a mistake, the last good version
-   * stays current and the mistakes are returned beside it. */
-  refresh(root: string): { factory: Factory | undefined; problems: Problem[] } {
+   * stays current and the mistakes are returned beside it. `isSaved` for the folder of a saved version, which has everything that it uses. */
+  refresh(root: string, isSaved = false): { factory: Factory | undefined; problems: Problem[] } {
     let result: ReturnType<typeof readFactory>
     try {
-      result = readFactory(root, this.find)
+      result = readFactory(root, isSaved ? undefined : this.find)
     } catch (err) {
       const message = `can't be read: ${err instanceof Error ? err.message : String(err)}`
       return { factory: this.current(), problems: [{ file: root, message }] }

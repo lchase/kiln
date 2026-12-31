@@ -287,7 +287,7 @@ Deleting a set, or taking a task out of it, changes nothing about the tasks them
 Press *Run again* beside a task of a set. It goes through the whole workflow once more, from the commit that it started from then. You choose on which factory:
 
 - yours as it is now,
-- an earlier [version](#comparing-versions-of-your-factory) of it,
+- an earlier [version](#comparing-versions-of-your-factory) of it. Kiln's copy has the skills that it imported, so it also works when they can't be fetched any more.
 - another folder. Copy your factory folder, change in the copy what you want to try, and give its path.
 
 A rerun is no task of yours. It is listed under *Task sets*, has a page like any task, and ends with a change that you can look at there.

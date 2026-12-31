@@ -1,8 +1,11 @@
+import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { issuesOf } from '../../src/grouped.js'
+import { createRedactor } from '../../src/redact.js'
+import { Reruns } from '../../src/run/reruns.js'
 import { startFakeGitHub, type FakeIssue } from '../sources/fake-github.js'
-import { runExample, type Changes } from './example.js'
-import { REPO } from './setup.js'
+import { runExample, YAK, type Changes } from './example.js'
+import { REPO, until } from './setup.js'
 
 const issue = (number: number, more: Partial<FakeIssue> = {}): FakeIssue => ({ number, title: `Unused variable in part ${number}`, body: `Rule: javascript:S1481\nFile: a${number}.js`, labels: ['sonar'], author: 'your-scanner[bot]', ...more })
 const decide = (...worth: boolean[]) => ({ any: worth.includes(true), issues: worth.map((one, index) => ({ issue: `${REPO}#${index + 1}`, worth: one, why: one ? 'Nothing reads it.' : 'It is generated.' })) })
@@ -37,6 +40,29 @@ describe('issues that Sonar found', () => {
     expect(pull!.body.startsWith(`Closes ${REPO}#1\nCloses ${REPO}#3\n\nTakes out unused variables.`)).toBe(true)
     expect(pull!.body).not.toContain(`Closes ${REPO}#2`)
     expect(issuesOf(t.task(), t.history()).map(({ decision }) => decision?.worth)).toEqual([true, false, true])
+  }, 60_000)
+
+  it('can be fixed again on a saved factory version, whose skills can no longer be fetched', async () => {
+    const t = await run([issue(1), issue(2)], { code_smells: [decide(true, true)], tidy: [tidy(decide(true, true), ['a1.js'])], same_behavior: [fine], describe_fixes: ['Takes out unused variables.'] }, { tidy: { 'a1.js': '\n' } }, ['grep yes ok.txt'])
+    await t.answer('describe_fixes#1/merge_ready', 'approve')
+    const { id, factoryVersion: version } = t.task()
+    t.k.store.record(id, { state: 'done', events: [{ type: 'pull_request.merged' }] })
+    const set = t.runner.past.create('Sonar')
+    expect(await t.runner.past.add(set, [id])).toEqual([])
+
+    // `repos` has none of the stand-ins for the skills.
+    const reruns = new Reruns({ store: t.k.store, runner: t.runner, home: t.k.home, factoryDir: t.k.factoryDir, redactor: createRedactor({}), repos: { [REPO]: t.k.repo }, adapter: 'mock', commandsHere: true, command: [process.execPath, path.join(import.meta.dirname, 'changing-yak.mjs'), YAK] })
+    try {
+      const again = await reruns.add(set, id, { version })
+      const rerun = () => reruns.store.get(again.id)!
+      await until(() => ['done', 'failed', 'cancelled'].includes(rerun().state))
+      expect(rerun()).toMatchObject({ state: 'done', factoryVersion: version })
+      expect(issuesOf(rerun(), reruns.store.history(again.id)).map(({ name, decision }) => [name, decision?.worth])).toEqual([[`${REPO}#1`, true], [`${REPO}#2`, true]])
+    } finally {
+      reruns.close()
+      await reruns.runner.idle()
+      reruns.store.close()
+    }
   }, 60_000)
 
   it('end with the reason once a second agent and you agree that none is worth a change', async () => {

@@ -6,6 +6,7 @@ import { GitHubApi } from '../../src/github.js'
 import { approvePlan } from '../../src/run/plans.js'
 import { createSources } from '../../src/sources/index.js'
 import { Intake } from '../../src/sources/intake.js'
+import { EXAMPLES } from '../factory/helpers.js'
 import { REPO, setup } from '../run/setup.js'
 import { startFakeGitHub, type FakeIssue } from './fake-github.js'
 
@@ -115,6 +116,32 @@ describe('kinds of work', () => {
     expect(task(5)).toMatchObject({ firstTitle: 'Finding 1', automation: 'sonar', reportedBy: BOT })
     await intake.check()
     expect(groups()).toHaveLength(3)
+  })
+
+  it('take over what any issue of a group says now, while its ticket lacks something', async () => {
+    // Quoting another issue than the first is as good.
+    const unready = [{ criteria: [{ id: 'second', text: 'java:S1128 in file-2.ts', test: '' }], missing: ['Say where.'] }]
+    k.runner.close()
+    k.store.close()
+    k = setup({ check_ticket: unready }, {}, path.join(EXAMPLES, 'delivery'))
+    automate('sonar', issues('sonar', 'x-kiln: { sameRule: 3 }'))
+    const found = (number: number, changes = 0): FakeIssue => ({ number, title: `Finding ${number}`, body: `java:S1128 in file-${number}.ts`, labels: ['sonar'], updatedAt: new Date(Date.UTC(2026, 0, 2, 0, changes)).toISOString() })
+    put(found(1), found(2), found(3))
+    start()
+    const check = async () => {
+      await intake.check()
+      await k.runner.idle()
+      return k.store.get(task(1)!.id)!
+    }
+    const checks = () => k.store.history(task(1)!.id).filter(({ type }) => type === 'ticket.unready').length
+    expect(await check()).toMatchObject({ state: 'waiting', reason: "The ticket isn't ready: Say where.", others: [{ title: 'Finding 2' }, { title: 'Finding 3' }] })
+    // Nobody changed anything, so nothing is checked again.
+    expect(await check()).toMatchObject({ state: 'waiting', title: 'Fix 3 issues of java:S1128', firstTitle: 'Finding 1' })
+    expect(checks()).toBe(1)
+
+    put({ ...found(1, 1), title: 'Finding one' }, found(2), { ...found(3, 1), body: 'java:S1128 in file-3.ts, line 9' })
+    expect(await check()).toMatchObject({ title: 'Fix 3 issues of java:S1128', firstTitle: 'Finding one', others: [{ text: 'java:S1128 in file-2.ts' }, { text: 'java:S1128 in file-3.ts, line 9' }] })
+    expect(checks()).toBe(2)
   })
 
   it('start at their own stages, with their own words for the agents', async () => {

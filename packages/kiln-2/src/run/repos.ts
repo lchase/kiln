@@ -247,10 +247,14 @@ export class Repositories {
     }
   }
 
-  /** Whether a merged change was undone since. What Kiln fetched a few minutes ago is new enough. */
-  async lookBack(repo: string, change: MergedChange, signal?: AbortSignal, now?: Date): Promise<LookedBack> {
-    const { commit } = await this.#inTurn(repo, () => this.#newestMain(repo, signal, 5 * 60_000))
-    return findUndone(this.#reader(repo), commit, change, now)
+  /** The newest commit of the main branch, to look back from. What Kiln fetched a few minutes ago is new enough. */
+  async recentMain(repo: string, signal?: AbortSignal): Promise<string> {
+    return (await this.#inTurn(repo, () => this.#newestMain(repo, signal, 5 * 60_000))).commit
+  }
+
+  /** Whether a merged change was undone since, up to this commit of the main branch. */
+  async lookBack(repo: string, main: string, change: MergedChange, now?: Date): Promise<LookedBack> {
+    return findUndone(this.#reader(repo), main, change, now)
   }
 
   /** Whether Kiln has this commit. */

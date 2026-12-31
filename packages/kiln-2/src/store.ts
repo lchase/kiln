@@ -34,6 +34,9 @@ export interface TaskChange {
   /** What the ticket says now, in its source. */
   title?: string
   text?: string
+  /** For a task about several issues: what the first one is called now, and what the others say. */
+  firstTitle?: string
+  others?: OtherIssue[]
   /** What it still waits for. */
   blockedBy?: string[]
 }
@@ -376,7 +379,7 @@ export class TaskStore {
   }
 
   record(id: number, change: TaskChange): Task {
-    const { events = [], state, reason, factoryVersion, branch, baseCommit, pullRequest, outcome, title, text, blockedBy, adds = [] } = this.redactor.json(change)
+    const { events = [], state, reason, factoryVersion, branch, baseCommit, pullRequest, outcome, title, text, firstTitle, others, blockedBy, adds = [] } = this.redactor.json(change)
     const task = this.transaction(() => {
       const before = this.require(id)
       for (const added of adds) this.insert(added)
@@ -386,9 +389,10 @@ export class TaskStore {
           `UPDATE tasks SET factory_version = COALESCE(?, factory_version), branch = COALESCE(?, branch),
              base_commit = COALESCE(?, base_commit), pull_request = COALESCE(?, pull_request), outcome = COALESCE(?, outcome),
              title = COALESCE(?, title), text = COALESCE(?, text),
+             first_title = COALESCE(?, first_title), others = COALESCE(?, others),
              blocked_by = COALESCE(?, blocked_by) WHERE id = ?`,
         )
-        .run(factoryVersion ?? null, branch ?? null, baseCommit ?? null, pullRequest ?? null, outcome ?? null, title ?? null, text ?? null, blockedBy ? JSON.stringify(blockedBy) : null, id)
+        .run(factoryVersion ?? null, branch ?? null, baseCommit ?? null, pullRequest ?? null, outcome ?? null, title ?? null, text ?? null, firstTitle ?? null, others ? JSON.stringify(others) : null, blockedBy ? JSON.stringify(blockedBy) : null, id)
       for (const event of events) this.append(id, at, event)
 
       if (state !== undefined && (state !== before.state || reason !== before.reason)) {
