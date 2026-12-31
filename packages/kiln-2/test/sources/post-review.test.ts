@@ -268,6 +268,22 @@ describe('posting a review', () => {
     expect(task()).toMatchObject({ state: 'done', reason: expect.stringContaining('with 1 comment') })
   })
 
+  it('may ask you as many questions in each review', async () => {
+    const file = path.join(k.factoryDir, 'factory.yaml')
+    writeFileSync(file, readFileSync(file, 'utf8').replace('x-kiln: { artifacts: { look:', 'x-kiln: { maxQuestions: 1, artifacts: { look:'))
+    await start()
+    const { id } = task()
+    const mayAsk = () => lastTold().includes('Only when you stop to ask.')
+    expect(mayAsk()).toBe(true)
+    k.store.record(id, { events: [{ type: 'question.asked', visit: 'look#1', question: 'Is this public?', options: [], usage: { tokens: 0 } }] as never })
+    await answer({ answer: 'nothing' })
+    await runner.idle()
+    push([LOOK], { 'more.txt': 'more\n' })
+    await askAgain()
+    expect(task().state).toBe('waiting')
+    expect(mayAsk()).toBe(true)
+  })
+
   it('does not start again for a request that it already answered with nothing', async () => {
     await start()
     await answer({ answer: 'nothing' })

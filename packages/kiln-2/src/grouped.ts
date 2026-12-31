@@ -23,8 +23,10 @@ export interface DecidedIssue extends OtherIssue {
 }
 
 /** Every issue that the task is about, with the newest decision about it. `outputs` names what has decisions. */
-export function issuesOf({ dedupeKey: key, title, text, url, others = [], firstTitle }: Task, history: HistoryEntry[]): DecidedIssue[] {
+export function issuesOf({ dedupeKey, rerun, title, text, url, others = [], firstTitle }: Task, history: HistoryEntry[]): DecidedIssue[] {
   const newest = decidedIn(history)?.decisions.issues ?? []
+  // The agents of a rerun know the issue by its own name too.
+  const key = rerun?.key ?? dedupeKey
   return [{ key, title: firstTitle ?? title, text, url }, ...others].map((issue) => {
     const name = keyLabel(issue.key)
     return { ...issue, name, decision: newest.find(({ issue: about }) => about === name) }

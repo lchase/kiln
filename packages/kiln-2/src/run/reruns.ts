@@ -133,7 +133,7 @@ export class Reruns {
   /** Reads a factory, and saves a copy of it. */
   async pick(picked: PickedFactory): Promise<{ factory: Factory; folder: string }> {
     const folder = this.#folderOf(picked)
-    return { factory: await this.#read(folder), folder }
+    return { factory: await this.#read(folder, picked.version !== undefined), folder }
   }
 
   /** Puts the files of a saved factory in your factory folder. `seen` is the version that you know is in there now. */
@@ -156,14 +156,14 @@ export class Reruns {
 
   /** Queues a run on a factory that `pick` read. */
   queue(past: PastTask, { version, folder }: Rerun['factory'], comparison?: RunOf): Task {
-    const { id } = past
+    const { id, dedupeKey: key } = past
     const { source, repo, title, text, url, automation, reportedBy, others, firstTitle, pullRequest, start, change, answers, accepted, releases, readable } = past
     this.#count++
     const { task } = this.store.add({
       source, repo, title, text, url, automation, reportedBy, others, firstTitle,
       workflow: this.factory(version)?.name ?? past.workflow,
       dedupeKey: `rerun:${id}:${Date.now()}:${this.#count}`,
-      rerun: { of: id, factory: { version, folder }, pullRequest, start, change, answers, accepted, releases, readable, ...(comparison ? { comparison } : {}) },
+      rerun: { of: id, key, factory: { version, folder }, pullRequest, start, change, answers, accepted, releases, readable, ...(comparison ? { comparison } : {}) },
     })
     return task
   }
@@ -182,10 +182,10 @@ export class Reruns {
   }
 
   /** Saves a copy of the factory, so that a change to its folder doesn't matter any more. */
-  async #read(folder: string): Promise<Factory> {
-    let result = this.#library.refresh(folder)
+  async #read(folder: string, isSaved: boolean): Promise<Factory> {
+    let result = this.#library.refresh(folder, isSaved)
     // It may take skills from another repository.
-    if (await this.#imports.settled()) result = this.#library.refresh(folder)
+    if (await this.#imports.settled()) result = this.#library.refresh(folder, isSaved)
     const { factory, problems } = result
     if (problems.length > 0 || !factory) throw new SetRefusedError(`The factory in ${folder} has mistakes:\n${problems.map(formatProblem).join('\n')}`)
     if (factory.notYet.length > 0) throw new SetRefusedError(`Kiln can't run this factory yet, because it uses:\n${factory.notYet.map(formatProblem).join('\n')}`)

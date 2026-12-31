@@ -153,7 +153,7 @@ Kiln adds these keys under `x-kiln`, so the file still passes the spec's own sch
 | `repeatChecks` | A stage         | Beside `suggests`: how often Kiln runs the checks on the same code first, from 2 to 50. [See below](#upkeep-jobs) |
 | `runChecks` | A stage            | `false` leaves out [the repository's checks](#what-each-repository-needs) after this stage        |
 | `checks`    | A stage            | Claims in its answer that Kiln looks into itself. See below                                       |
-| `maxQuestions` | A stage         | How many questions its agents may ask you in one task. 3 without it, and 0 for none               |
+| `maxQuestions` | A stage         | How many questions its agents may ask you in one task. 3 without it, and 0 for none. Each new [review](#reviewing-somebody-elses-pull-request) of the same pull request starts at 0 again |
 | `review`    | An approval        | Makes it an approval of finished work, with a page to review it on. [See below](#reviewing-finished-work) |
 | `post`      | An approval        | Makes it an approval of comments on somebody else's pull request, which Kiln then posts. [See below](#posting-the-review) |
 | `newTasksPerDay` | An `automation.md` | How many tasks this kind of work may add in 24 hours. 10 without it                         |
@@ -693,6 +693,7 @@ x-kiln:
 - They have to be in the same repository, written by the same tool or all by people, and open at the same check. An issue that comes later goes into a new task.
 - Kiln finds the rule in the title or the text, when it looks like Sonar's own names, such as `java:S1128`. An issue without one stays alone, and so does one that
   is blocked by another.
+- When a group waits because its ticket lacks something, Kiln checks it again once you change any of its issues.
 - A group counts as one task towards `newTasksPerDay`. All of its issues get the same status labels.
 
 **A decision for each issue:** `perIssue` names the output that has them. Its schema has to define `any`, and `issues` with `issue`, `worth` and `why`, as in

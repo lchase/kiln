@@ -419,3 +419,16 @@ describe('Intake', () => {
     expect(store.list()).toEqual([])
   })
 })
+
+it('says once what went wrong while it looked for tasks that are over, also when a kind of work fails', async () => {
+  store.add({ source: 'made-up', dedupeKey: 'made-up:1', repo: REPO, title: 'One', text: '', workflow: 'Simple' })
+  const source = { name: 'made-up', title: 'Made up', ready: '', list: () => Promise.reject(new Error('The factory has a mistake')) } as unknown as Source
+  let problem: string | undefined = 'It has no answer'
+  const whyOver = () => (problem === undefined ? Promise.resolve(undefined) : Promise.reject(new Error(problem)))
+  const intake = intakeOf([], { automated: [{ name: 'made-up', setupsFor: () => [{ source, newTasksPerDay: 10 }], whyOver }] }, { automations: () => [] })
+  for (let count = 0; count < 3; count++) await intake.check()
+  expect(statusOf(intake)).toMatchObject({ down: 'The factory has a mistake', problems: ['1: It has no answer'] })
+  problem = undefined
+  await intake.check()
+  expect(statusOf(intake).problems).toEqual([])
+})

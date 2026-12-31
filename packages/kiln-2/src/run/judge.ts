@@ -52,8 +52,8 @@ export function judgmentIn(output: Record<string, unknown>): { isGood: boolean; 
   return { isGood, reason }
 }
 
-export function judgePrompt({ title, text, others = [], answers, accepted }: Pick<PastTask, 'title' | 'text' | 'others' | 'answers' | 'accepted'>, changes: string): string {
-  const tickets = [{ title, text }, ...others].map((ticket) => `### ${ticket.title}\n\n${ticket.text.trim() || '(It has only its title.)'}`)
+export function judgePrompt({ title, firstTitle = title, text, others = [], answers, accepted }: Pick<PastTask, 'title' | 'firstTitle' | 'text' | 'others' | 'answers' | 'accepted'>, changes: string): string {
+  const tickets = [{ title: firstTitle, text }, ...others].map((ticket) => `### ${ticket.title}\n\n${ticket.text.trim() || '(It has only its title.)'}`)
   const said = [...answers.map(({ question, answer }) => `- ${question}\n  Answer: ${answer}`), ...(accepted?.note ? [`- ${accepted.note}`] : [])]
   return [
     `Somebody solved a ticket. Judge whether the result is good enough to be merged as it is. Only look. Change nothing.`,

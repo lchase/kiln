@@ -80,6 +80,8 @@ interface Place {
   /** The last ones of `kinds`, from `config.json`. */
   fixed: Watched[]
   automated?: AutomatedSource
+  /** What went wrong when Kiln last looked for tasks that nobody needs any more. */
+  overProblems: string[]
   timer?: NodeJS.Timeout
   updates?: StatusUpdates
 }
@@ -102,7 +104,7 @@ export class Intake {
       const automated = opts.automated?.find((other) => other.name === name)
       const source = fixed.map((kind) => kind.source).find(({ report }) => report) ?? automated?.reporter
       const updates = source?.report && new StatusUpdates({ store: opts.store, source, report: source.report, checkEveryMs: opts.checkEveryMs })
-      const place: Place = { name, kinds: fixed, fixed, automated, updates }
+      const place: Place = { name, kinds: fixed, fixed, automated, updates, overProblems: [] }
       this.#findKinds(place)
       return place
     })
@@ -136,7 +138,7 @@ export class Intake {
   status(): SourceStatus[] {
     // What is sent back is the same for all kinds, so it is said once.
     const paused = this.#opts.store.pausedKinds()
-    const found = this.#places.flatMap(({ name, kinds, updates }): SourceStatus[] => kinds.map((kind, index) => ({ ...kind.status, pausedAt: paused.get(kindKey(name, kind.automation?.name)), ...this.#today(kind), ...(index === 0 ? { updates: updates?.status() } : {}) })))
+    const found = this.#places.flatMap(({ name, kinds, updates, overProblems }): SourceStatus[] => kinds.map((kind, index) => ({ ...kind.status, pausedAt: paused.get(kindKey(name, kind.automation?.name)), ...this.#today(kind), ...(index === 0 ? { problems: [...kind.status.problems, ...overProblems], updates: updates?.status() } : {}) })))
     return [...found, ...this.#schedules.status()]
   }
 
@@ -197,7 +199,9 @@ export class Intake {
   }
 
   /** Ends tasks that nobody needs any more, whether their kind of work still takes in new ones or not. */
-  async #endWhatIsOver({ name, kinds, automated }: Place): Promise<void> {
+  async #endWhatIsOver(place: Place): Promise<void> {
+    const { name, automated } = place
+    place.overProblems = []
     const { runner, store } = this.#opts
     const { signal } = this.#closed
     if (!automated?.whyOver) return
@@ -212,7 +216,7 @@ export class Intake {
         if (signal.aborted) return
         // The next check tries again. When the whole source is down, its kinds say so already.
         if (err instanceof SourceDownError) return
-        kinds[0]?.status.problems.push(`${task.dedupeKey.slice(name.length + 1)}: ${messageOf(err)}`)
+        place.overProblems.push(`${task.dedupeKey.slice(name.length + 1)}: ${messageOf(err)}`)
       }
     }
   }
@@ -379,22 +383,38 @@ export class Intake {
     const problems: string[] = []
     const plans = store.plans()
     // You are asked about any change in a plan.
-    const waiting = new Map(runner.waitingForTicket(source.name).filter((task) => task.automation === automation?.name && !planOf(task, plans)).map((task) => [task.dedupeKey.toLowerCase(), task]))
-    for (const { key, changedAt } of items) {
-      const task = waiting.get(keyOf(source, key).toLowerCase())
-      if (!task || (changedAt !== undefined && read.get(key) === changedAt)) continue
-      try {
-        const item = await source.read(key, signal)
-        if (signal.aborted) break
-        if (item && !item.skip) runner.changeTicket(task.id, item)
-        // Times can be in whole seconds, so another change right after this one would look the same.
-        if (changedAt !== undefined && Date.now() - Date.parse(changedAt) > 5000) read.set(key, changedAt)
-      } catch (err) {
-        if (err instanceof SourceDownError) throw err
-        problems.push(`${key}: ${messageOf(err)}`)
+    const waiting = runner.waitingForTicket(source.name).filter((task) => task.automation === automation?.name && !planOf(task, plans))
+    const same = (key: string) => key.toLowerCase()
+    const waitingKeys = new Set<string>()
+    for (const { id, dedupeKey, title, firstTitle = title, text, others = [] } of waiting) {
+      // A group is checked again once, with all that changed in it.
+      const issues = [{ key: dedupeKey, title: firstTitle, text }, ...others]
+      for (const { key } of issues) waitingKeys.add(same(key))
+      let hasRead = false
+      const seen: [string, string][] = []
+      for (const { key, changedAt } of items) {
+        const issue = issues.find((one) => same(one.key) === same(keyOf(source, key)))
+        if (!issue || (changedAt !== undefined && read.get(key) === changedAt)) continue
+        try {
+          const item = await source.read(key, signal)
+          if (signal.aborted) return problems
+          if (item && !item.skip) {
+            Object.assign(issue, { title: item.title, text: item.text })
+            hasRead = true
+          }
+          // Times can be in whole seconds, so another change right after this one would look the same.
+          if (changedAt !== undefined && Date.now() - Date.parse(changedAt) > 5000) seen.push([key, changedAt])
+        } catch (err) {
+          if (err instanceof SourceDownError) throw err
+          problems.push(`${key}: ${messageOf(err)}`)
+        }
       }
+      const [first, ...rest] = issues
+      if (hasRead) runner.changeTicket(id, { title: first!.title, text: first!.text, ...(rest.length > 0 ? { others: rest } : {}) })
+      // Only now, so that nothing is lost when the source goes down halfway through a group.
+      for (const [key, changedAt] of seen) read.set(key, changedAt)
     }
-    for (const key of read.keys()) if (!waiting.has(keyOf(source, key).toLowerCase())) read.delete(key)
+    for (const key of read.keys()) if (!waitingKeys.has(same(keyOf(source, key)))) read.delete(key)
     return problems
   }
 

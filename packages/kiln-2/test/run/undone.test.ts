@@ -158,6 +158,18 @@ describe('looking back at merged work', () => {
     expect(await look(40)).toEqual({})
   })
 
+  it('looks at the others when it fails for one', async () => {
+    await merge()
+    const broken = id
+    k.store.record(broken, { baseCommit: 'f'.repeat(40) })
+    await merge('squash', { 'src/other.ts': CODE.replaceAll('notes', 'pages') })
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(await look(31)).toEqual({ isFinal: true })
+    expect(undoneIn(k.store.history(broken))).toEqual({})
+    expect(errors).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(`task ${broken}`), expect.any(String))
+    errors.mockRestore()
+  })
+
   it('tries again after a problem', async () => {
     await merge()
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {})

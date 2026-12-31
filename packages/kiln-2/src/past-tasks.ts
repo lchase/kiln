@@ -24,6 +24,8 @@ export interface PastTask extends Pick<Task, 'id' | 'source' | 'dedupeKey' | 're
 export interface Rerun extends Pick<PastTask, 'pullRequest' | 'start' | 'change' | 'answers' | 'accepted' | 'releases' | 'readable'> {
   /** The task that it repeats. */
   of: number
+  /** The `dedupeKey` of that task. Reruns from before Kiln kept it have none. */
+  key?: string
   factory: { version: string; /** The folder that it was read from. */ folder: string }
   /** It is one of the runs of a comparison. */
   comparison?: RunOf

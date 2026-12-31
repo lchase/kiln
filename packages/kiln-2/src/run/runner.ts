@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { createRunId, runDirFor, type AdapterId } from '@lchase/yak'
 import { ROUND } from '../factory/blueprint.js'
 import { enterBy } from '../factory/automations.js'
@@ -22,7 +23,7 @@ import { judgedIn, readVerdict, sumUp, testedIn, VERDICT_LABELS, wrongVerdict, t
 import { draftOf, earlierReview, postedIn, postFor } from '../posted-review.js'
 import { newsOf, noteFor, postReview } from './post-review.js'
 import { drawWorkflow, type WorkflowDetails } from '../workflow.js'
-import { ANSWERED, isFinal, isTakenOver, lastCommit, openRound, sinceAsked, ownFailures, pullRequestChecks, TAKEN_OVER, undoneIn, type Answer, type ChangedFile, type ChangeSize, needsHelp, type FactorySummary, type FileDiff, type FollowInfo, type Help, type HistoryEntry, type MainNews, type NewTests, type PlanLimits, type PostedReview, type PullNews, type ReviewComment, type ReviewedPull, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskChanges, type TaskEvent, type TaskStore, type VisitActivity, placeOf, type CheckResult, type NewTask } from '../store.js'
+import { ANSWERED, isFinal, isTakenOver, lastCommit, openRound, sinceAsked, ownFailures, pullRequestChecks, TAKEN_OVER, undoneIn, type Answer, type ChangedFile, type ChangeSize, needsHelp, type FactorySummary, type FileDiff, type FollowInfo, type Help, type HistoryEntry, type MainNews, type NewTests, type PlanLimits, type PostedReview, type PullNews, type ReviewComment, type ReviewedPull, type StageFile, type StageSummary, type SetupProblem, type Task, type TaskChange, type TaskChanges, type TaskEvent, type TaskStore, type VisitActivity, placeOf, type CheckResult, type NewTask, type OtherIssue } from '../store.js'
 import { allStages, reviewOf, sourcesFor } from '../review.js'
 import { riskOf } from '../risk.js'
 import { readActivity } from './activity.js'
@@ -898,12 +899,15 @@ export class TaskRunner {
   }
 
   /** Takes over what the ticket says now, and has it checked again. False when nothing changed, or the task went on meanwhile. */
-  changeTicket(id: number, now: { title: string; text: string }): boolean {
+  changeTicket(id: number, now: { title: string; text: string; /** Those in the same task, as they are now. */ others?: OtherIssue[] }): boolean {
     const task = this.#store.get(id)
     const next = task?.state === 'waiting' ? this.#nextFor(task) : undefined
-    const [title, text] = [this.#store.clean(now.title), this.#store.clean(now.text)]
-    if (!task || next?.type !== 'unready' || (task.title === title && task.text === text)) return false
-    this.#store.record(id, { title, text, events: [{ type: 'ticket.changed', visit: next.visit }], state: 'queued' })
+    const { title, text, others } = this.#store.cleanAll(now)
+    if (!task || next?.type !== 'unready') return false
+    const isSame = (task.firstTitle ?? task.title) === title && task.text === text && (others === undefined || isDeepStrictEqual(others, task.others))
+    if (isSame) return false
+    // A group has a title of its own.
+    this.#store.record(id, { ...(task.firstTitle === undefined ? { title } : { firstTitle: title }), text, others, events: [{ type: 'ticket.changed', visit: next.visit }], state: 'queued' })
     this.wake()
     return true
   }
@@ -1268,7 +1272,7 @@ export class TaskRunner {
     const repository = repositoryIn(factory, repo)
     const told = stage.decides ? undefined : repository
     const setUp = setUpFile(taskDir, worktree)
-    const mayAsk = questionsIn(history).filter((asked) => placeOf(asked.visit) === placeOf(visit)).length < stage.maxQuestions
+    const mayAsk = questionsIn(sinceAsked(history)).filter((asked) => placeOf(asked.visit) === placeOf(visit)).length < stage.maxQuestions
     const readable = readableIn(history, taskDir)
     const session = sessionFile({ cwd: worktree, runId, runsDir: path.join(taskDir, 'runs') })
     this.#sessions.add(session)
@@ -1305,7 +1309,7 @@ export class TaskRunner {
       try {
         // Before anything is moved or committed, so that the agent can go on from its own files.
         const wrong = await falseClaims(stage, result.output, {
-          ticket: `${task.title}\n${task.text}`,
+          ticket: issuesOf(task, history).map(({ title, text }) => `${title}\n${text}`).join('\n\n'),
           worktree,
           // Compared with the commit before this visit, so it is the same after a stop during the commit.
           changed: () => this.#codeOf(task).changes(repo, worktree, lastCommit(history, task) ?? 'HEAD'),
