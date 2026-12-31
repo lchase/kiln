@@ -20,6 +20,7 @@ import { PlanPage } from '@/pages/plan'
 import { ResultsPage } from '@/pages/results'
 import { RerunPage } from '@/pages/rerun'
 import { ScoresPage } from '@/pages/scores'
+import { SetbacksPage } from '@/pages/setbacks'
 import { SetPage, SetsPage } from '@/pages/sets'
 import { TaskPage } from '@/pages/task'
 import { TasksPage } from '@/pages/tasks'
@@ -88,6 +89,7 @@ function Page({ path, tasks, sources, plans, windows }: PageProps) {
     if (!tasks) return <Loading />
     const ended = tasks.reduce((sum, { state, position }) => (hasEnded(state) ? sum + position : sum), 0)
     if (path === '/results') return <ResultsPage version={ended} />
+    if (path === '/results/setbacks') return <SetbacksPage version={ended} />
     if (path === '/results/versions') return <VersionsPage version={ended} />
     if (path === '/results/versions/compare') return <CompareVersionsPage version={ended} />
   }

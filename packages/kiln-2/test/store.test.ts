@@ -183,6 +183,16 @@ describe('TaskStore', () => {
     ])
   })
 
+  it('lists what went wrong in tasks that have ended, also after more has happened', () => {
+    const [ended, running] = ['a', 'b'].map((dedupeKey) => store.add({ ...TASK, dedupeKey }).task.id) as [number, number]
+    const refused = { type: 'visit.refused' as const, visit: 'build#1', reason: 'There is no such file', output: {} }
+    store.record(running, { events: [refused] })
+    store.record(ended, { state: 'done', events: [refused, { type: 'pull_request.merged' }] })
+    expect(store.setbacks()).toMatchObject([{ task: ended, kind: 'refused', reason: 'There is no such file', title: TASK.title }])
+    store.record(ended, { events: [{ type: 'pull_request.looked_back', undone: { how: 'reverted', by: 'maria', at: new Date().toISOString(), commit: 'abc' } }] })
+    expect(store.setbacks().map(({ kind }) => kind).sort()).toEqual(['lost', 'refused'])
+  })
+
   it('refuses a database from a newer version', () => {
     store.close()
     const db = new DatabaseSync(file)

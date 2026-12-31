@@ -10,6 +10,7 @@ import { workOf, type FinishedTask } from './results.js'
 import { judgedIn } from './update.js'
 import type { Score } from './scores.js'
 import type { KnownSuggestion, PickedSuggestions } from './suggested.js'
+import { setbacksOf, type Setback, type ShownSetback } from './setbacks.js'
 import { hasEnded, isFinal, kindKey, placeOf, type HistoryEntry, type HistoryEvent, type NewTask, type PlanLimits, type Progress, type OtherIssue, type SkippedItem, type ReviewedPull, type CheckCounts, type CurrentCheck, type FollowInfo, lastCommit, type Task, type TaskEvent, type TaskRecord, type TaskState, type TaskSummary, type Usage } from './task.js'
 
 export * from './task.js'
@@ -272,6 +273,8 @@ export class TaskStore {
   private readonly listeners = new Set<() => void>()
   /** By task. Only kept in memory, and no part of the history. Every change makes a new object. */
   private readonly live = new Map<number, Live>()
+  /** By task, with what they were made from. */
+  private readonly knownSetbacks = new Map<number, { key: string; setbacks: Setback[] }>()
 
   constructor(
     file: string,
@@ -511,6 +514,23 @@ export class TaskStore {
         const record = JSON.parse(row.record as string) as TaskRecord
         return { id, title, repo, source, automation, pullRequest, outcome, factoryVersion, work: workOf(task, record), record }
       })
+  }
+
+  /** What didn't go through at once in the tasks that have ended or failed, newest first. */
+  setbacks(): ShownSetback[] {
+    const last = new Map(this.db.prepare('SELECT task_id, MAX(position) AS position FROM history GROUP BY task_id').all().map((row) => [row.task_id, row.position]))
+    const scores = this.scores()
+    const found = this.finished().map((task) => {
+      const own = scores.filter((score) => score.task === task.id)
+      // Histories are long, and most of them never change again.
+      const key = JSON.stringify([last.get(task.id), own])
+      const known = this.knownSetbacks.get(task.id)
+      const setbacks = known?.key === key ? known.setbacks : setbacksOf(task, this.history(task.id), own)
+      this.knownSetbacks.set(task.id, { key, setbacks })
+      const { title, repo, source, automation } = task
+      return setbacks.map((setback) => ({ ...setback, title, repo, source, automation }))
+    })
+    return found.flat().sort((a, b) => b.at.localeCompare(a.at))
   }
 
   /** Each version of the factory that a task ran on, oldest first, with when its first one started and how many haven't ended. */

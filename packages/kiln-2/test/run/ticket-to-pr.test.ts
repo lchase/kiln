@@ -2,6 +2,8 @@ import { copyFileSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { reviewOf, sourcesFor } from '../../src/review.js'
+import { setbacksOf } from '../../src/setbacks.js'
+import type { TaskRecord } from '../../src/task.js'
 import { exampleWithoutSkills } from './example.js'
 import { REPO, setup } from './setup.js'
 
@@ -75,6 +77,10 @@ describe('the ticket-to-pr example', () => {
     expect(t.promptOf('delivery#1/build_frontend#2')).toContain('The name can be empty.')
     expect(t.promptOf('delivery#1/build_frontend#1')).not.toContain('Why this comes back to you')
     expect(t.promptOf('delivery#1/build_frontend#2')).toContain('Why this comes back to you')
+    expect(setbacksOf({ id: t.id, work: 'change', record: {} as TaskRecord }, t.history)).toMatchObject([
+      { kind: 'stage', stage: 'delivery/review', troubles: [{ text: 'The name can be empty.', place: 'README.md:1' }] },
+      { kind: 'stage', stage: 'delivery/proof', troubles: [{ text: 'It did.' }] },
+    ])
   }, 30_000)
 
   it('has the delivery lead read your note when you send it back', async () => {
