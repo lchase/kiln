@@ -2,6 +2,7 @@ import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } 
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { startServer } from '../../src/server.js'
+import type { Improvement } from '../../src/improvements.js'
 import type { ProblemDetails } from '../../src/problems.js'
 import type { AgentVisit } from '../../src/run/runner.js'
 import type { VisitResult } from '../../src/run/visit.js'
@@ -63,7 +64,7 @@ describe('suggesting a change to the factory', () => {
     expect(change).toMatchObject({ files: [{ name: 'stages/build.md', added: 2, removed: 0 }], texts: { 'stages/build.md': expect.stringContaining('Test the empty case too.') } })
     expect(change!.changes.map(({ text }) => text).join()).toContain('other instructions')
     expect(isOutdated).toBeUndefined()
-    expect((await k.runner.improving.diffOf(improvement.id, 'stages/build.md'))!.text).toContain('+Test the empty case too.')
+    expect((await k.runner.improving.diffOf(improvement.base, improvement.version!, 'stages/build.md'))!.text).toContain('+Test the empty case too.')
     // Your folder is as it was, and so is what new tasks run on.
     expect(own()).toBe(before)
     expect(k.runner.factoryFor(REPO).version).toBe(improvement.base)
@@ -131,6 +132,77 @@ describe('suggesting a change to the factory', () => {
     expect(existsSync(path.join(k.home, 'improvements', 'edits', String(id)))).toBe(false)
   })
 
+  const file = () => path.join(k.factoryDir, 'stages', 'build.md')
+  const decide = async () => {
+    const { improvement: { id }, change } = (await k.runner.improving.of(problem))!
+    await k.runner.improving.takeOver(id, { from: change!.from, to: change!.to }, 'me')
+    return (await k.runner.improving.of(problem))!
+  }
+
+  it('puts it in your folder when you take it over, and only once', async () => {
+    const { improvement: { id, base, version } } = await suggest(adds('Test the empty case too.'))
+    await expect(k.runner.improving.takeOver(id, { from: base, to: base }, 'me')).rejects.toThrow('has changed since you looked')
+    const { improvement, isOutdated } = await decide()
+    expect(improvement.decision).toMatchObject({ what: 'taken', by: 'me', before: base, after: version })
+    expect(isOutdated).toBeUndefined()
+    expect(own()).toContain('Test the empty case too.')
+    expect(k.runner.factoryFor(REPO).version).toBe(version)
+    await expect(k.runner.improving.takeOver(id, { from: base, to: version! }, 'me')).rejects.toThrow('decided about it already')
+    expect(() => k.runner.improving.decline(id, 'No', 'me')).toThrow('decided about it already')
+    expect(() => k.runner.improving.edit(id, 'stages/build.md', 'x', 'me')).toThrow('decided about it already')
+  })
+
+  it('fits it into a factory that you changed since, and shows the lines anew', async () => {
+    const { improvement: { base, version } } = await suggest(adds('Test the empty case too.'))
+    const yaml = path.join(k.factoryDir, 'factory.yaml')
+    writeFileSync(yaml, `${readFileSync(yaml, 'utf8')}\n# Mine\n`)
+    const { change, isOutdated, misfit } = (await k.runner.improving.of(problem))!
+    expect([isOutdated, misfit]).toEqual([true, undefined])
+    expect([change!.from, change!.to]).not.toContain(base)
+    expect([change!.from, change!.to]).not.toContain(version)
+    expect(change!.files.map(({ name }) => name)).toEqual(['stages/build.md'])
+    expect((await k.runner.improving.diffOf(change!.from, change!.to, 'stages/build.md'))!.text).toContain('+Test the empty case too.')
+    await decide()
+    expect(readFileSync(yaml, 'utf8')).toContain('# Mine')
+    expect(own()).toContain('Test the empty case too.')
+  })
+
+  it('leaves your folder alone when both changed the same place, or yours has mistakes', async () => {
+    const before = own()
+    const { improvement: { id } } = await suggest(adds('Test the empty case too.'))
+    writeFileSync(file(), `${before}\nMine.\n`)
+    const { misfit, change } = (await k.runner.improving.of(problem))!
+    expect(misfit).toContain('changed the same place in stages/build.md')
+    expect(change!.files).toHaveLength(1)
+    await expect(decide()).rejects.toThrow('same place')
+    expect(own()).toBe(`${before}\nMine.\n`)
+    writeFileSync(file(), change!.texts['stages/build.md']!)
+    expect((await k.runner.improving.of(problem))!.isIn).toBe(true)
+    await expect(decide()).rejects.toThrow('has this change already')
+    writeFileSync(path.join(k.factoryDir, 'factory.yaml'), 'name: [')
+    await expect(decide()).rejects.toThrow('has mistakes')
+    expect(k.store.improvements()[0]).toMatchObject({ id })
+    expect(k.store.improvements()[0]!.decision).toBeUndefined()
+  })
+
+  it('tells the next agent why you turned one down, and never takes the same again', async () => {
+    const { improvement: { id } } = await suggest(adds('Test the empty case too.'))
+    k.runner.improving.decline(id, 'Too vague.', 'me')
+    expect((await k.runner.improving.of(problem))!.improvement.decision).toMatchObject({ what: 'declined', reason: 'Too vague.' })
+    const earlier: string[] = []
+    const notes = (next: (folder: string) => VisitResult) => (folder: string) => {
+      earlier.push(readFileSync(path.join(folder, '..', 'evidence', 'earlier.md'), 'utf8'))
+      return next(folder)
+    }
+    const { improvement } = await suggest(notes(adds('Test  the empty case too. ')), notes(adds('For each list, test it without entries.')))
+    expect(improvement).toMatchObject({ state: 'ready', tries: 2 })
+    expect(seen[1]!.visit.prompt).toContain('earlier.md')
+    expect(earlier[0]).toMatch(/Test the empty case too\.[\s\S]*turned it down, for this reason:\s+Too vague\./)
+    expect(seen[2]!.visit.prompt).toContain('turned down the same change before, for this reason: Too vague.')
+    // The first one had nothing before it.
+    expect(seen[0]!.visit.prompt).not.toContain('earlier.md')
+  })
+
   it('says when it changes the stage that finds the problem', async () => {
     k.store.setbacks = () => [1, 2, 3].map((task) => ({ id: '1-stage', task, kind: 'stage', at: new Date().toISOString(), stage: 'build', reason: 'x', troubles: [], title: 'x', repo: REPO, source: 'manual' }))
     k.store.placeFindings(problem, [1, 2, 3].map((task) => `${task}/1-stage`))
@@ -170,18 +242,27 @@ describe('suggesting a change to the factory', () => {
       const res = await fetch(`${server.url}/api/${target}`, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       return { status: res.status, body: (await res.json()) as ProblemDetails & { text?: string; improvement: { ticket?: { task?: number } } } }
     }
+    const versions = () => {
+      const [{ base, version }] = k.store.improvements() as [Improvement]
+      return `from=${base}&to=${version}`
+    }
     const done = () => until(() => k.store.improvements().every(({ state }) => state !== 'writing'))
     try {
       agents.push(adds('Test the empty case too.'), () => answer({ cause: 'repository', repository: REPO, title: 'Fix it', text: 'Now.' }))
       expect((await ask(`problems/${problem}/suggest`, {})).status).toBe(200)
       await done()
       expect((await ask(`problems/${problem}`)).body.improvement).toMatchObject({ improvement: { state: 'ready' }, change: { files: [{ name: 'stages/build.md' }] } })
-      expect((await ask('improvements/1/diff?file=stages/build.md')).body.text).toContain('+Test the empty case')
-      expect((await ask('improvements/1/diff?file=x')).status).toBe(404)
+      expect((await ask(`improvements/1/diff?${versions()}&file=stages/build.md`)).body.text).toContain('+Test the empty case')
+      expect((await ask(`improvements/1/diff?${versions()}&file=x`)).status).toBe(404)
       expect((await ask('improvements/1/edit', { file: 'stages/build.md', text: `${own()}\nMine.\n` })).status).toBe(200)
       expect((await ask('improvements/1/edit', { file: 'stages/build.md', text: own() })).status).toBe(409)
       expect((await ask('improvements/1/task', { title: 'x', text: '' })).status).toBe(409)
       expect((await ask('improvements/9/edit', {})).status).toBe(404)
+      expect((await ask('improvements/1/take-over', { from: 'a' })).status).toBe(400)
+      expect((await ask('improvements/1/take-over', { from: 'a', to: 'b' })).status).toBe(409)
+      expect((await ask('improvements/1/decline', { reason: ' ' })).status).toBe(400)
+      expect((await ask('improvements/1/decline', { reason: 'No.' })).body.improvement).toMatchObject({ decision: { what: 'declined', by: 'me' } })
+      expect((await ask('improvements/1/decline', { reason: 'No.' })).status).toBe(409)
       await ask(`problems/${problem}/suggest`, {})
       await done()
       const made = await ask('improvements/2/task', { title: 'Fix it now', text: 'Now.' })

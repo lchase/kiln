@@ -1,5 +1,6 @@
 // Changes to your factory that an agent suggested against a recurring problem. The page and the server both use it, so nothing here may need Node.js.
 import type { FactoryChange } from './factory/changes.js'
+import type { Problem } from './problems.js'
 import type { ChangedFile, Usage } from './task.js'
 
 export interface Improvement {
@@ -37,16 +38,39 @@ export interface Improvement {
   ticket?: { repo: string; title: string; text: string; task?: number }
   /** You changed its text. */
   edited?: { by: string; at: string }
+  decision?: Decision
+}
+
+/** What you said to it. */
+export type Decision =
+  /** The versions of your factory without and with it. */
+  | { what: 'taken'; by: string; at: string; before: string; after: string }
+  | { what: 'declined'; by: string; at: string; reason: string }
+
+/** A suggestion that waits for you. */
+export interface WaitingSuggestion {
+  improvement: number
+  problem: Pick<Problem, 'id' | 'name'>
+  /** To test it, to decide about it now that it was tested, or to make its ticket a task. */
+  asks: 'test' | 'decide' | 'task'
+  since: string
 }
 
 export interface ImprovementDetails {
   improvement: Improvement
   /** Your factory has changed since. */
   isOutdated?: true
+  /** Why it doesn't fit into your factory as it is now. */
+  misfit?: string
+  /** Your factory has it already. */
+  isIn?: true
   /** Why the agent doesn't start right now. */
   waitsFor?: string
   /** For `ready`: what is different, in words and by file. */
   change?: {
+    /** What the lines are compared with, and what they lead to. When your factory has changed, this is yours as it is now, before and after. */
+    from: string
+    to: string
     changes: FactoryChange[]
     files: ChangedFile[]
     /** What the changed files say now. */

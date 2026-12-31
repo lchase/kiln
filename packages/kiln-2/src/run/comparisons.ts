@@ -137,8 +137,11 @@ export class Comparisons {
 
   /** Puts it in your factory folder. */
   async takeOver(id: number, index: 0 | 1, seen: string): Promise<boolean> {
-    const setup = this.#opts.store.comparisons().find((one) => one.id === id)?.setups[index]
+    const { setups, test } = this.#opts.store.comparisons().find((one) => one.id === id) ?? {}
+    const setup = setups?.[index]
     if (!setup) return false
+    // It would undo what you changed since, and nobody would know what became of the suggestion.
+    if (test) throw new SetRefusedError('This is a test of a suggested change. Take the change over on the page of the problem')
     await this.#opts.reruns.takeOver(setup.version, seen)
     return true
   }

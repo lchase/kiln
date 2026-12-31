@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { ArrowLeftIcon } from 'lucide-react'
+import type { WaitingSuggestion } from '../../src/improvements.js'
 import type { TicketPlanSummary } from '../../src/plan.js'
 import { allStages, sourcesFor } from '../../src/review.js'
 import { isForYou, isReadyAsked, isRoundAsked, isSafeUpdate, READY_QUESTION, ROUND_QUESTION, threadsOf, turnOf } from '../../src/open-pull-request.js'
@@ -15,6 +16,7 @@ import { asksToPick, SuggestionsForm } from '@/components/suggestions'
 import { asksToPost, PostReviewForm } from '@/components/post-review-form'
 import { StartedAlone } from '@/components/started-alone'
 import { PlanToAnswer } from '@/components/plan-question'
+import { SUGGESTION_ASKS, SuggestionToDecide } from '@/components/suggestion-question'
 import { PageHeader } from '@/components/page-header'
 import { reviewFor, ReviewGlance } from '@/components/review'
 import { Reason } from '@/components/reason'
@@ -39,18 +41,18 @@ import { asksLabel, CAN_MERGE, listLabel, openApproval, openQuestion, openTicket
 import { cn } from '@/lib/utils'
 
 /** The page's answer: how much needs you. It is the size of a control, not of the metadata around it. */
-export function WaitingLine({ count, plans = 0, updates = 0 }: { count: number; plans?: number; updates?: number }) {
-  const all = count + plans + updates
+export function WaitingLine({ count, plans = 0, updates = 0, suggestions = 0 }: { count: number; plans?: number; updates?: number; suggestions?: number }) {
+  const all = count + plans + updates + suggestions
   if (all === 0) return 'Nothing needs you'
   const some = (many: number, one: string) => (many === 0 ? [] : [`${many} ${one}${many === 1 ? '' : 's'}`])
-  return <span className="text-sm font-medium text-human">{`${listLabel([...some(count, 'task'), ...some(plans, 'plan'), ...some(updates, 'safe update')])} ${all === 1 ? 'needs' : 'need'} you`}</span>
+  return <span className="text-sm font-medium text-human">{`${listLabel([...some(count, 'task'), ...some(plans, 'plan'), ...some(updates, 'safe update'), ...some(suggestions, 'suggestion')])} ${all === 1 ? 'needs' : 'need'} you`}</span>
 }
 
 /** The entry with all updates that need nothing but a merge. */
 const SAFE = 'safe updates'
 
 /** Everything that waits for you, the longest wait first, with one of them open. */
-export function InboxPage({ tasks, plans = [] }: { tasks: TaskSummary[]; plans?: TicketPlanSummary[] }) {
+export function InboxPage({ tasks, plans = [], suggestions = [] }: { tasks: TaskSummary[]; plans?: TicketPlanSummary[]; suggestions?: WaitingSuggestion[] }) {
   const now = useNow(10_000)
   // Where each task stood when it was answered here. Until Kiln reports it moved on, it would still look unanswered.
   const [answered, setAnswered] = useState<ReadonlyMap<number, number>>(new Map())
@@ -64,6 +66,7 @@ export function InboxPage({ tasks, plans = [] }: { tasks: TaskSummary[]; plans?:
     ...safe.slice(0, 1).map(({ updatedAt }) => ({ key: SAFE, since: updatedAt })),
     ...others.map((task) => ({ key: `task ${task.id}`, since: task.updatedAt })),
     ...asking.map((plan) => ({ key: `plan ${plan.id}`, since: plan.updatedAt })),
+    ...suggestions.map(({ problem, since }) => ({ key: `suggestion ${problem.id}`, since })),
   ].sort((a, b) => a.since.localeCompare(b.since))
 
   // The open one stays open when someone else answers it, so it can say so instead of turning into another question.
@@ -73,6 +76,7 @@ export function InboxPage({ tasks, plans = [] }: { tasks: TaskSummary[]; plans?:
   if ((openKey === undefined || isGone) && openKey !== items[0]?.key) setOpenKey(items[0]?.key)
   const open = tasks.find(({ id }) => `task ${id}` === openKey)
   const openPlan = plans.find(({ id }) => `plan ${id}` === openKey)
+  const openSuggestion = Number(/^suggestion (\d+)$/.exec(openKey ?? '')?.[1])
   const isSafeOpen = openKey === SAFE && safe.length > 0
   // On a phone there is room for the list or for the open one, not for both.
   const [isReading, setReading] = useState(false)
@@ -94,18 +98,18 @@ export function InboxPage({ tasks, plans = [] }: { tasks: TaskSummary[]; plans?:
   return (
     <>
       <PageHeader title="Inbox">
-        <WaitingLine count={others.length} plans={asking.length} updates={safe.length} />
+        <WaitingLine count={others.length} plans={asking.length} updates={safe.length} suggestions={suggestions.length} />
       </PageHeader>
       <StartedAlone plans={plans.filter(({ startedAlone }) => startedAlone)} />
-      {!open && !openPlan && !isSafeOpen && (
+      {!open && !openPlan && !openSuggestion && !isSafeOpen && (
         <Empty className="border">
           <EmptyHeader>
             <EmptyTitle>All answered</EmptyTitle>
-            <EmptyDescription>A task shows up here as soon as it has a question for you, fails, gets stuck or can be merged. So does a dependency update with a verdict, and a plan that waits for your approval, or whose order isn't clear.</EmptyDescription>
+            <EmptyDescription>A task shows up here as soon as it has a question for you, fails, gets stuck or can be merged. So does a dependency update with a verdict, and a plan that waits for your approval, or whose order isn't clear, and a suggested change to your factory.</EmptyDescription>
           </EmptyHeader>
         </Empty>
       )}
-      {(open || openPlan || isSafeOpen) && (
+      {(open || openPlan || openSuggestion > 0 || isSafeOpen) && (
         <div className="grid items-start gap-5 lg:grid-cols-[20rem_1fr]">
           <ul aria-label="Waiting on you" className={cn('flex min-w-0 flex-col gap-2', isReading && 'max-lg:hidden')}>
             {items.map(({ key, since }) => {
@@ -113,6 +117,8 @@ export function InboxPage({ tasks, plans = [] }: { tasks: TaskSummary[]; plans?:
               const plan = plans.find(({ id }) => `plan ${id}` === key)
               const row = { isOpen: key === openKey, wait: waitLabel(now.getTime() - Date.parse(since)), onPick: () => pick(key) }
               if (key === SAFE) return <Row key={key} {...row} asks={VERDICT_LABELS.safe} title={safeLabel(safe.length)} from={listLabel([...new Set(safe.map(({ repo }) => repo))])} />
+              const suggestion = suggestions.find(({ problem }) => `suggestion ${problem.id}` === key)
+              if (suggestion) return <Row key={key} {...row} asks={SUGGESTION_ASKS[suggestion.asks]} title={suggestion.problem.name} from="Recurring problem" />
               if (plan) return <Row key={key} {...row} asks={plan.asks} title={plan.title} from={`${plan.repo} · Plan`} />
               return task && (
                 <Row key={key} {...row} isTrouble={needsHelp(task.state)} asks={`${needsHelp(task.state) ? `${stateLabel(task.state)}: ` : ''}${asksLabel(task) ?? ''}`} title={task.title} from={`${task.repo} · ${sourceLabel(task)}`} />
@@ -125,6 +131,7 @@ export function InboxPage({ tasks, plans = [] }: { tasks: TaskSummary[]; plans?:
             </Button>
             {open && <Question key={open.id} task={open} now={now} onAnswered={() => leave(open)} />}
             {isSafeOpen && <SafeUpdates tasks={safe} />}
+            {openSuggestion > 0 && <SuggestionToDecide key={openKey} problem={openSuggestion} now={now} />}
             {openPlan && <PlanToAnswer key={openKey} summary={openPlan} />}
           </div>
         </div>

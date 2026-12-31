@@ -1,3 +1,4 @@
+import type { WaitingSuggestion } from '../improvements.js'
 import { MAX_SET_NAME, undoneOf, whyNotKept } from '../past-tasks.js'
 import { findingsOf } from '../problems.js'
 import type { TaskStore } from '../store.js'
@@ -25,7 +26,7 @@ export class SuggestionTests {
     const { store, own, comparisons } = this.opts
     const improvement = store.improvements().find((one) => one.id === id)
     if (!improvement) return undefined
-    if (improvement.state !== 'ready' || improvement.version === undefined) throw new SetRefusedError('There is no change to test')
+    if (improvement.state !== 'ready' || improvement.version === undefined || improvement.decision) throw new SetRefusedError('There is no change to test')
     const problem = store.problems().find((one) => one.id === improvement.problem)
     if (!problem) throw new SetRefusedError('The problem is gone')
     const placed = store.placedFindings()
@@ -85,6 +86,33 @@ export class SuggestionTests {
       await own.past.remove(set)
       throw err
     }
+  }
+
+  /** The newest suggestion against each problem that needs you. One that is being tested doesn't. */
+  waiting(): WaitingSuggestion[] {
+    const { store, comparisons } = this.opts
+    const newest = new Map(store.improvements().map((one) => [one.problem, one]))
+    const open = [...newest.values()].filter(({ state, decision, ticket }) => !decision && (state === 'ready' || (state === 'repository' && ticket && ticket.task === undefined)))
+    if (open.length === 0) return []
+    const problems = new Map(store.problems().map((one) => [one.id, one]))
+    const all = comparisons.list()
+    return open.flatMap(({ id, problem: of, state, version, at, endedAt = at, edited }): WaitingSuggestion[] => {
+      const problem = problems.get(of)
+      const tests = all.filter(({ test, setups }) => test?.improvement === id && setups[1].version === version)
+      if (!problem || problem.isNone || tests.some(({ status }) => status === 'running' || status === 'limited')) return []
+      return [{
+        improvement: id,
+        problem: { id: of, name: problem.name },
+        asks: state === 'repository' ? 'task' : tests.length > 0 ? 'decide' : 'test',
+        since: [endedAt, edited?.at ?? '', ...tests.map((one) => one.endedAt ?? one.stopped?.at ?? '')].sort().at(-1)!,
+      }]
+    })
+  }
+
+  /** Once you have decided, a test that still runs is only a cost. */
+  stop(id: number): void {
+    const { comparisons } = this.opts
+    for (const { id: comparison, test, status } of comparisons.list()) if (test?.improvement === id && status !== 'done') comparisons.stop(comparison)
   }
 
   #freeName(problem: string): string {

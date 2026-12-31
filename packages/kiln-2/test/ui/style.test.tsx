@@ -81,6 +81,7 @@ describe('the count of tasks waiting on you', () => {
     expect(renderToStaticMarkup(<WaitingLine count={1} />)).toContain('1 task needs you')
     expect(renderToStaticMarkup(<WaitingLine count={1} plans={2} />)).toContain('1 task and 2 plans need you')
     expect(renderToStaticMarkup(<WaitingLine count={0} plans={1} />)).toContain('1 plan needs you')
+    expect(renderToStaticMarkup(<WaitingLine count={0} suggestions={2} />)).toContain('2 suggestions need you')
     expect(renderToStaticMarkup(<WaitingLine count={0} />)).toBe('Nothing needs you')
   })
 })

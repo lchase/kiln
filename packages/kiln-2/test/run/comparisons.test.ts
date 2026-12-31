@@ -281,6 +281,7 @@ describe('comparing two factories', () => {
       await expect(start({ tasks: [3, 77] })).rejects.toThrow('77')
       await expect(start({ version: 'old' })).rejects.toThrow('has changed since you looked')
       await expect(start({ times: 99 })).rejects.toThrow('1 to 10 times')
+      expect(reruns.tests.waiting()).toMatchObject([{ asks: 'test' }])
       // Nothing is left of what was refused.
       expect(k.store.sets().map(({ name }) => name)).toEqual(['Set'])
       expect(reruns.comparisons.list()).toEqual([])
@@ -312,11 +313,17 @@ describe('comparing two factories', () => {
       } finally {
         await server.close()
       }
+      expect(reruns.tests.waiting()).toEqual([])
       const done = await reaches('done')
       expect(done).toMatchObject({ set: { name: `Test: ${PROBLEM.name}` }, setups: [{ version: base }, { version }], test: { improvement: id, problem: PROBLEM, had: [1] } })
       expect(done.changes.map(({ text }) => text).join()).toContain('instructions')
       expect(done.runs).toHaveLength(4)
       for (const { judgment } of done.runs) expect(judgment).toMatchObject({ state: 'done', isGood: true, usage: { tokens: 4 }, problem: { cameUp: true, reason: 'The empty list has no test.' } })
+      expect(reruns.tests.waiting()).toMatchObject([{ improvement: id, problem: { name: PROBLEM.name }, asks: 'decide' }])
+      await expect(reruns.comparisons.takeOver(1, 1, 'x')).rejects.toThrow('on the page of the problem')
+      k.runner.improving.decline(id, 'No.', 'me')
+      expect(reruns.tests.waiting()).toEqual([])
+      expect(() => reruns.tests.plan(id)).toThrow('no change to test')
       // The change was in the second factory only.
       const lookers = asked.filter(({ stage }) => stage === 'look_for_problem')
       expect(asked).toHaveLength(8)

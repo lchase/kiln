@@ -239,7 +239,12 @@ export function ComparisonView({ comparison }: { comparison: ComparisonNow }) {
                 <span className="font-semibold">{names[index]}</span>
                 <span className="text-xs wrap-anywhere text-muted-foreground">{test ? TEST_ABOUT[index] : setupLabel(setups[index])}</span>
               </div>
-              <Adopt id={id} index={index} name={names[index]} isBetter={status === 'done' && better === index} />
+              {!test && <Adopt id={id} index={index} name={names[index]} isBetter={status === 'done' && better === index} />}
+              {test && index === 1 && (
+                <Button asChild variant={status === 'done' && better === 1 ? 'default' : 'outline'}>
+                  <Link href={`/results/problems/${test.problem.id}`}>Decide about it</Link>
+                </Button>
+              )}
             </li>
           ))}
         </ul>

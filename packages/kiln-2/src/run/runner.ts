@@ -308,6 +308,8 @@ export class TaskRunner {
         const { factory } = this.#newest()
         return { factory, folder: this.#library.folder(factory.version) }
       },
+      factoryDir: opts.factoryDir,
+      read: () => this.#library.refresh(opts.factoryDir),
       grouping: this.grouping,
       planLimits: () => this.planLimits(),
       runAgent: (visit) => this.runAgent(visit),

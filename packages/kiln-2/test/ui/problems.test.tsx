@@ -60,11 +60,21 @@ describe('a suggestion', () => {
   })
 
   it('shows the change, why, and what to be careful about', () => {
-    const page = show({ improvement, isOutdated: true, change: { changes: [{ text: 'Build: other instructions' }], files: [{ name: 'stages/build.md', status: 'changed', added: 2, removed: 0, isTest: false }], texts: { 'stages/build.md': 'Test it.' }, changesFinder: ['delivery/review'] } })
+    const page = show({ improvement, isOutdated: true, change: { from: 'a', to: 'b', changes: [{ text: 'Build: other instructions' }], files: [{ name: 'stages/build.md', status: 'changed', added: 2, removed: 0, isTest: false }], texts: { 'stages/build.md': 'Test it.' }, changesFinder: ['delivery/review'] } })
     for (const part of ['Nobody told the builder.', 'for $0.80, from 2 tasks', 'told about 1 more', 'Build: other instructions', 'stages/build.md', 'When Delivery / review looks less closely', 'Your factory has changed since', 'Edit the text', 'Suggest something else']) expect(page).toContain(part)
   })
 
   it('says how it went otherwise', () => {
+    const change = { from: 'a', to: 'b', changes: [{ text: 'Build: other instructions' }], files: [], texts: {} }
+    expect(show({ improvement, change })).toMatch(/Take it over.*Turn it down/)
+    expect(show({ improvement, change, isOutdated: true })).toContain('Kiln fitted the change into it')
+    const misfit = show({ improvement, change, isOutdated: true, misfit: 'You both changed x.' })
+    expect(misfit).toContain('You both changed x.')
+    expect(misfit).not.toContain('Take it over')
+    const taken = show({ improvement: { ...improvement, decision: { what: 'taken', by: 'me', at, before: 'a', after: 'bbbbbbbbbb' } }, change })
+    expect(taken).toContain('as version bbbbbbb of your factory')
+    expect(taken).not.toMatch(/Turn it down|Edit|Test it/)
+    expect(show({ improvement: { ...improvement, decision: { what: 'declined', by: 'me', at, reason: 'Too vague.' } }, change })).toMatch(/You turned it down.*Too vague/)
     expect(show({ improvement: { ...improvement, state: 'writing', refused: '- It may not change this: checks.' } })).toMatch(/An agent is writing.*didn&#x27;t take the last try/)
     expect(show({ improvement: { ...improvement, state: 'failed', refused: 'It changes nothing.' } })).toContain('It changes nothing.')
     const ticket = { repo: 'me/app', title: 'Fix the test', text: 'Now' }
