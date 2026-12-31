@@ -1,7 +1,9 @@
 import { renderToStaticMarkup } from 'react-dom/server'
-import { expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
+import { ImprovementSection } from '@/components/improvement'
 import { groupedLabel, noPatternLabel } from '@/lib/problems-view'
 import { Problem, ProblemList } from '@/pages/problems'
+import type { Improvement, ImprovementDetails } from '../../src/improvements.js'
 import type { Finding, ProblemsNow, ShownProblem } from '../../src/problems.js'
 
 const NOW = new Date()
@@ -45,4 +47,28 @@ it('shows what belongs to a problem', () => {
   const page = text(renderToStaticMarkup(<Problem details={{ problem: problem({ isNone: { by: 'me', at } }), findings: [{ ...finding, by: 'lchase' }], others: [] }} />))
   for (const part of ['No default', 'src/a.ts:3', 'Add export', '$0.75', 'put here by lchase', 'You said that this is no problem', 'It is a problem after all']) expect(page).toContain(part)
   expect(page).not.toContain('Slow')
+})
+
+describe('a suggestion', () => {
+  const improvement: Improvement = { id: 7, problem: 1, state: 'ready', by: 'me', at, endedAt: at, base: 'a', version: 'b', why: 'Nobody told the builder.', seen: [1, 3], kept: [2], tries: 1, usage: { tokens: 1, usd: 0.8 } }
+  const show = (details?: ImprovementDetails, more: Partial<ShownProblem> = {}) => renderToStaticMarkup(<ImprovementSection problem={problem(more)} details={details} now={NOW} />).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+
+  it('is only there to ask for once it is a problem', () => {
+    expect(show()).toContain('Suggest a change')
+    expect(show(undefined, { isNone: { by: 'me', at } })).toBe('')
+    expect(show(undefined, { tasks: [{ id: 1, title: 'x' }] })).toBe('')
+  })
+
+  it('shows the change, why, and what to be careful about', () => {
+    const page = show({ improvement, isOutdated: true, change: { changes: [{ text: 'Build: other instructions' }], files: [{ name: 'stages/build.md', status: 'changed', added: 2, removed: 0, isTest: false }], texts: { 'stages/build.md': 'Test it.' }, changesFinder: ['delivery/review'] } })
+    for (const part of ['Nobody told the builder.', 'for $0.80, from 2 tasks', 'told about 1 more', 'Build: other instructions', 'stages/build.md', 'When Delivery / review looks less closely', 'Your factory has changed since', 'Edit the text', 'Suggest something else']) expect(page).toContain(part)
+  })
+
+  it('says how it went otherwise', () => {
+    expect(show({ improvement: { ...improvement, state: 'writing', refused: '- It may not change this: checks.' } })).toMatch(/An agent is writing.*didn&#x27;t take the last try/)
+    expect(show({ improvement: { ...improvement, state: 'failed', refused: 'It changes nothing.' } })).toContain('It changes nothing.')
+    const ticket = { repo: 'me/app', title: 'Fix the test', text: 'Now' }
+    expect(show({ improvement: { ...improvement, state: 'repository', version: undefined, ticket } })).toContain('Make it a task')
+    expect(show({ improvement: { ...improvement, state: 'repository', version: undefined, ticket: { ...ticket, task: 4 } } })).toContain('You made it a task: Fix the test')
+  })
 })

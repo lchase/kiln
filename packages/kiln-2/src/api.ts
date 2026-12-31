@@ -265,6 +265,8 @@ const isTakeOver = new Ajv2020().compile<{ setup: 0 | 1; seen: string }>({ type:
 const isYourLabel = new Ajv2020().compile<{ label: string | null }>({ type: 'object', required: ['label'], additionalProperties: false, properties: { label: { type: ['string', 'null'] } } })
 const isNoProblem = new Ajv2020().compile<{ isNone: boolean }>({ type: 'object', required: ['isNone'], additionalProperties: false, properties: { isNone: { type: 'boolean' } } })
 const isMove = new Ajv2020({ allowUnionTypes: true }).compile<{ findings: string[]; to: number | string }>({ type: 'object', required: ['findings', 'to'], additionalProperties: false, properties: { findings: { type: 'array', minItems: 1, maxItems: 10_000, items: { type: 'string' } }, to: { type: ['integer', 'string'] } } })
+const isEdit = new Ajv2020().compile<{ file: string; text: string }>({ type: 'object', required: ['file', 'text'], additionalProperties: false, properties: { file: { type: 'string', minLength: 1 }, text: { type: 'string', minLength: 1 } } })
+const isTicketText = new Ajv2020().compile<{ title: string; text: string }>({ type: 'object', required: ['title', 'text'], additionalProperties: false, properties: { title: { type: 'string', minLength: 1, maxLength: 200, pattern: '\\S' }, text: { type: 'string', maxLength: 100_000 } } })
 const isRunNow = new Ajv2020().compile<{ automation: string }>({ type: 'object', required: ['automation'], additionalProperties: false, properties: { automation: { type: 'string' } } })
 
 export interface ApiAnswer {
@@ -299,6 +301,7 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
   if (collection === 'results' && idText === undefined && req.method === 'GET') return { status: 200, body: { tasks: store.finished() } }
   if (collection === 'setbacks' && idText === undefined && req.method === 'GET') return { status: 200, body: { setbacks: store.setbacks() } }
   if (collection === 'problems' && rest.length === 0) return handleProblems(req, idText, action, { runner, user })
+  if (collection === 'improvements' && rest.length === 0) return handleImprovements(req, idText, action, { store, runner, user }, query)
   if (collection === 'versions' && action === undefined) return handleVersions(req, idText, { store, runner }, query)
   if (collection === 'scores' && action === undefined) return handleScores(req, idText, { runner, user })
   if (collection === 'sets' && rest.length === 0) return handleSets(req, idText, action, { store, runner })
@@ -580,7 +583,8 @@ async function handleProblems(req: IncomingMessage, idText: string | undefined, 
   const id = idText !== undefined && /^\d{1,15}$/.test(idText) ? Number(idText) : NaN
   if (idText !== undefined && action === undefined && req.method === 'GET') {
     const details = grouping.details(id)
-    return details ? { status: 200, body: details } : error(404, `There is no problem ${idText}`)
+    const improvement = await runner.improving.of(id)
+    return details ? { status: 200, body: { ...details, ...(improvement ? { improvement } : {}) } } : error(404, `There is no problem ${idText}`)
   }
   if (idText === undefined || req.method !== 'POST') return error(405, 'Method not allowed')
   if (!isJson(req)) return error(415, 'Send JSON')
@@ -605,6 +609,54 @@ async function handleProblems(req: IncomingMessage, idText: string | undefined, 
     if (action === 'move') {
       if (!isMove(body)) return error(400, 'A move needs "findings", their keys, and "to", the number of a problem or the name of a new one')
       return { status: 200, body: { to: grouping.move(id, body.findings, body.to, user), ...grouping.now() } }
+    }
+    if (action === 'suggest') {
+      runner.improving.start(id, user)
+      return { status: 200, body: grouping.now() }
+    }
+    return error(404, 'Not found')
+  } catch (err) {
+    if (err instanceof ProblemRefusedError) return error(409, err.message)
+    throw err
+  }
+}
+
+/** The changes to your factory that agents suggested. What there is against a problem comes with the problem. */
+async function handleImprovements(req: IncomingMessage, idText: string | undefined, action: string | undefined, { store, runner, user }: Pick<TaskApi, 'store' | 'runner' | 'user'>, query: URLSearchParams): Promise<ApiAnswer> {
+  if (!runner) return error(409, NOT_SET_UP)
+  const { improving } = runner
+  const id = /^\d{1,15}$/.test(idText ?? '') ? Number(idText) : NaN
+  const improvement = store.improvements().find((one) => one.id === id)
+  if (!improvement) return error(404, `There is no suggestion ${idText}`)
+  if (action === 'diff' && req.method === 'GET') {
+    const file = query.get('file') ?? ''
+    const diff = await improving.diffOf(id, file)
+    return diff ? { status: 200, body: diff } : error(404, `The suggestion doesn't change ${file}`)
+  }
+  if (req.method !== 'POST') return error(405, 'Method not allowed')
+  if (!isJson(req)) return error(415, 'Send JSON')
+  const body = await readJson(req)
+  if (body instanceof BadBody) return body.answer
+  try {
+    if (action === 'edit') {
+      if (!isEdit(body)) return error(400, 'An edit needs "file" and "text"')
+      improving.edit(id, body.file, body.text, user)
+      return { status: 200, body: await improving.of(improvement.problem) }
+    }
+    if (action === 'task') {
+      if (!isTicketText(body)) return error(400, 'A task needs "title" and "text"')
+      const ticket = improving.ticketOf(id)
+      let workflow: string
+      try {
+        workflow = runner.factoryFor(ticket.repo).name
+      } catch (err) {
+        return error(422, err instanceof Error ? err.message : String(err))
+      }
+      // The key keeps two quick presses from making two.
+      const { task } = store.add({ ...body, repo: ticket.repo, source: 'manual', dedupeKey: `manual:improvement-${id}`, workflow })
+      store.changeImprovement(id, { ticket: { ...ticket, ...body, task: task.id } })
+      runner.wake()
+      return { status: 200, body: await improving.of(improvement.problem) }
     }
     return error(404, 'Not found')
   } catch (err) {

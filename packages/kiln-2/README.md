@@ -291,7 +291,28 @@ would have prevented, also when it is worded differently. When a review found th
 Grouping never starts by itself. It uses the model opus and part of your Claude limit, and the page says what the last time cost. One agent takes up to 80 findings, so the first time can need several.
 It runs in the [sandbox](#the-sandbox) like all others, can't change files and gets no code, only the texts in the list. While your Claude limit is used up it waits, and after a restart of Kiln it goes on.
 
-A script gets the problems from `/api/problems`, and what belongs to one from `/api/problems/<number>`.
+A script gets the problems from `/api/problems`, and what belongs to one, with the newest suggestion, from `/api/problems/<number>`.
+
+#### Suggesting a change
+
+Once a problem came up in three tasks, its page has the button *Suggest a change*. An agent reads the examples and your factory, and writes a change in a copy. You see the changed lines and why, and
+can edit the text. Your factory folder stays as it is.
+
+Kiln checks each suggestion itself, whatever the agent was told, and your own edits to it as well:
+
+| It may change | It may never change |
+| ------------- | ------------------- |
+| The prompts of stages | Checks, approvals, limits and what a stage hands over |
+| The text and the model of a worker, and the model for all workers | Repositories, their setup and which websites they reach |
+| The texts (`.md`) of your own skills | Scorers, automations, scripts, the settings of a skill, and skills from other repositories |
+
+- A new text is a rule for all tasks. Kiln refuses one that names one of the tasks with the problem, its number or its repository.
+- When Kiln refuses a change, another agent tries again and is told why, up to three times in all. Then you see the reason.
+- About a third of the tasks with the problem are kept from the agent. Whether a change helps can only be tested on tasks that it doesn't know.
+- When a change is about the stage that finds the problem, such as Review, the page warns you. If that stage looks less closely, the problem shows less often without being solved.
+- When the cause is in the repository, such as a test that fails now and then, another factory wouldn't help. Kiln says so, with a ticket that you can edit and make a task.
+
+It uses the model opus and part of your Claude limit, and the page says what it cost.
 
 ### Comparing versions of your factory
 

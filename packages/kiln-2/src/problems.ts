@@ -1,4 +1,5 @@
 // Setbacks that have the same cause, as an agent and you grouped them. The page and the server both use it, so nothing here may need Node.js.
+import type { ImprovementDetails } from './improvements.js'
 import type { ShownSetback, Trouble } from './setbacks.js'
 import type { Usage } from './task.js'
 
@@ -89,6 +90,8 @@ export interface ProblemDetails {
   findings: (Finding & Pick<Placed, 'by'>)[]
   /** The other ones, by name, to put something there. */
   others: Pick<Problem, 'id' | 'name' | 'isNone'>[]
+  /** The newest change to your factory that an agent suggested against it. */
+  improvement?: ImprovementDetails
 }
 
 export const MAX_PROBLEM_NAME = 80

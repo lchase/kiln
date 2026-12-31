@@ -4,6 +4,7 @@ import type { AddedPlan, FolderFile, TicketPlanDetails, TicketPlanSummary } from
 import type { ComparisonLimits, ComparisonNow, ComparisonPreview, TakeOver } from '../../src/comparisons.js'
 import type { AddedPastTasks, RerunSummary } from '../../src/past-tasks.js'
 import type { FinishedTask } from '../../src/results.js'
+import type { ImprovementDetails } from '../../src/improvements.js'
 import type { ProblemDetails, ProblemsNow } from '../../src/problems.js'
 import type { SetbacksNow } from '../../src/setbacks.js'
 import type { ScoresNow } from '../../src/scores.js'
@@ -207,9 +208,9 @@ export const useSetbacks = (version: number) => useLoaded<SetbacksNow>('setbacks
 const PROBLEMS_CHANGED = 'kiln:problems'
 /** What goes wrong again and again. */
 export const useProblems = () => usePolled<ProblemsNow>('problems', 5000, PROBLEMS_CHANGED)
-export const useProblem = (id: number) => usePolled<ProblemDetails>(`problems/${id}`, 10_000, PROBLEMS_CHANGED)
-async function changeProblems<T = ProblemsNow>(target: string, body: object): Promise<T> {
-  const answer = await post<T>(`problems/${target}`, body)
+export const useProblem = (id: number) => usePolled<ProblemDetails>(`problems/${id}`, 5000, PROBLEMS_CHANGED)
+async function changeProblems<T = ProblemsNow>(target: string, body: object, of = 'problems'): Promise<T> {
+  const answer = await post<T>(`${of}/${target}`, body)
   window.dispatchEvent(new Event(PROBLEMS_CHANGED))
   return answer
 }
@@ -219,6 +220,14 @@ export const nameProblem = (id: number, name: string) => changeProblems(`${id}/n
 export const setNoProblem = (id: number, isNone: boolean) => changeProblems(`${id}/none`, { isNone })
 /** Puts findings in another problem, or in a new one with this name. */
 export const moveFindings = (id: number, findings: string[], to: number | string) => changeProblems<ProblemsNow & { to: number }>(`${id}/move`, { findings, to })
+
+/** Has an agent write a change to your factory against a problem. */
+export const suggestImprovement = (problem: number) => changeProblems(`${problem}/suggest`, {})
+export const editImprovement = (id: number, file: string, text: string) => changeProblems<ImprovementDetails>(`${id}/edit`, { file, text }, 'improvements')
+/** Makes a task of what is to be done in the repository. */
+export const makeTicket = (id: number, ticket: { title: string; text: string }) => changeProblems<ImprovementDetails>(`${id}/task`, ticket, 'improvements')
+/** Where the changed lines of one file are, for `useDiff`. Another `version` loads them again. */
+export const diffOfImprovement = (id: number, file: string, version: string) => `improvements/${id}/diff?${new URLSearchParams({ file, version })}`
 
 /** After one of these, every part of the page that shows sets asks for them again. */
 async function changeSets(target: string, body: object): Promise<AddedPastTasks> {
