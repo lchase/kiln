@@ -1,4 +1,5 @@
 // Setbacks that have the same cause, as an agent and you grouped them. The page and the server both use it, so nothing here may need Node.js.
+import type { TakenChange } from './effect.js'
 import type { ImprovementDetails } from './improvements.js'
 import type { ShownSetback, Trouble } from './setbacks.js'
 import type { Usage } from './task.js'
@@ -79,6 +80,8 @@ export interface ProblemsNow {
   left: number
   /** How many tasks have ended so far. */
   ended: number
+  /** The changes to your factory that you took over, the newest first. */
+  taken?: TakenChange[]
   grouping?: Omit<Grouping, 'asked' | 'batch'>
   /** Why it doesn't go on right now. */
   waitsFor?: string
@@ -92,6 +95,8 @@ export interface ProblemDetails {
   others: Pick<Problem, 'id' | 'name' | 'isNone'>[]
   /** The newest change to your factory that an agent suggested against it. */
   improvement?: ImprovementDetails
+  /** The other ones that you took over against it, the newest first. */
+  earlier?: ImprovementDetails[]
 }
 
 export const MAX_PROBLEM_NAME = 80

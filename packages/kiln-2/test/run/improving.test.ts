@@ -141,7 +141,7 @@ describe('suggesting a change to the factory', () => {
 
   it('puts it in your folder when you take it over, and only once', async () => {
     const { improvement: { id, base, version } } = await suggest(adds('Test the empty case too.'))
-    await expect(k.runner.improving.takeOver(id, { from: base, to: base }, 'me')).rejects.toThrow('has changed since you looked')
+    await expect(k.runner.improving.takeOver(id, { from: base, to: base }, 'me')).rejects.toThrow('not as it was when you looked')
     const { improvement, isOutdated } = await decide()
     expect(improvement.decision).toMatchObject({ what: 'taken', by: 'me', before: base, after: version })
     expect(isOutdated).toBeUndefined()
@@ -165,6 +165,38 @@ describe('suggesting a change to the factory', () => {
     await decide()
     expect(readFileSync(yaml, 'utf8')).toContain('# Mine')
     expect(own()).toContain('Test the empty case too.')
+  })
+
+  it('takes it out again, and keeps what you changed since', async () => {
+    const before = own()
+    const { improvement: { id, base } } = await suggest(adds('Test the empty case too.'))
+    await expect(k.runner.improving.takeOut(id, { from: 'a', to: 'b' }, 'me')).rejects.toThrow('not in your factory')
+    await decide()
+    writeFileSync(file(), `Mine first.\n${own()}`)
+    const { undo, taken } = (await k.runner.improving.of(problem))!
+    expect(taken).toMatchObject({ improvement: id, problem: { id: problem }, effect: { after: { tasks: 0 } } })
+    if (!undo || 'misfit' in undo) throw new Error('nothing to undo')
+    expect(undo.files.map(({ name }) => name)).toEqual(['stages/build.md'])
+    await expect(k.runner.improving.takeOut(id, { from: undo.from, to: base }, 'me')).rejects.toThrow('not as it was when you looked')
+    await k.runner.improving.takeOut(id, undo, 'me')
+    expect(own()).toBe(`Mine first.\n${before}`)
+    const after = (await k.runner.improving.of(problem))!
+    expect(after.undo).toBeUndefined()
+    expect(after.improvement.decision).toMatchObject({ what: 'taken', out: { by: 'me' } })
+    await expect(k.runner.improving.takeOut(id, undo, 'me')).rejects.toThrow('not in your factory')
+  })
+
+  it("says why it can't take one out", async () => {
+    const { improvement: { id } } = await suggest(adds('Test the empty case too.'))
+    await decide()
+    writeFileSync(file(), own().replace('the empty case too', 'what is empty as well'))
+    const { undo } = (await k.runner.improving.of(problem))!
+    expect(undo).toMatchObject({ misfit: expect.stringContaining('same place in stages/build.md') })
+    await expect(k.runner.improving.takeOut(id, { from: 'a', to: 'b' }, 'me')).rejects.toThrow('same place')
+    expect(own()).toContain('what is empty as well')
+    // Another suggestion doesn't hide it.
+    await suggest(adds('Test the largest case.'))
+    expect(await k.runner.improving.earlier(problem)).toMatchObject([{ improvement: { id }, undo: {} }])
   })
 
   it('leaves your folder alone when both changed the same place, or yours has mistakes', async () => {
@@ -261,6 +293,9 @@ describe('suggesting a change to the factory', () => {
       expect((await ask('improvements/1/take-over', { from: 'a' })).status).toBe(400)
       expect((await ask('improvements/1/take-over', { from: 'a', to: 'b' })).status).toBe(409)
       expect((await ask('improvements/1/decline', { reason: ' ' })).status).toBe(400)
+      expect((await ask('improvements/1/take-out', {})).status).toBe(400)
+      expect((await ask('improvements/1/take-out', { from: 'a', to: 'b' })).status).toBe(409)
+      expect((await ask('problems')).body).toMatchObject({ taken: [] })
       expect((await ask('improvements/1/decline', { reason: 'No.' })).body.improvement).toMatchObject({ decision: { what: 'declined', by: 'me' } })
       expect((await ask('improvements/1/decline', { reason: 'No.' })).status).toBe(409)
       await ask(`problems/${problem}/suggest`, {})

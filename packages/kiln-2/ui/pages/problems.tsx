@@ -1,7 +1,7 @@
 import { useId, useState } from 'react'
 import type { ProblemDetails, ProblemsNow, ShownProblem } from '../../src/problems.js'
 import { Fold } from '@/components/fold'
-import { ImprovementSection } from '@/components/improvement'
+import { Answer, ImprovementSection } from '@/components/improvement'
 import { Loading } from '@/components/loading'
 import { NameForm } from '@/components/name-form'
 import { BackLink, PageHeader } from '@/components/page-header'
@@ -14,7 +14,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/u
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { groupSetbacks, moveFindings, nameProblem, setNoProblem, useNow, useProblem, useProblems } from '@/lib/api'
-import { aboutProblem, FOLDS, groupedLabel, noPatternLabel } from '@/lib/problems-view'
+import { aboutProblem, effectLabel, FOLDS, groupedLabel, noPatternLabel } from '@/lib/problems-view'
 import { Link } from '@/lib/router'
 import { aboutSetback, KIND_NAMES } from '@/lib/setbacks-view'
 import { costLabel, whenLabel } from '@/lib/task-view'
@@ -55,7 +55,7 @@ function GroupButton({ now: { left, grouping } }: { now: ProblemsNow }) {
 
 export function ProblemList({ all }: { all: ProblemsNow }) {
   const now = useNow(60_000)
-  const { problems, left, grouping, waitsFor } = all
+  const { problems, left, grouping, waitsFor, taken = [] } = all
   const often = problems.filter(({ standing }) => standing === 'often')
   const none = noPatternLabel(all)
   const last = groupedLabel(all, now)
@@ -95,6 +95,25 @@ export function ProblemList({ all }: { all: ProblemsNow }) {
           )
         )
       })}
+      {taken.length > 0 && (
+        <section className="flex flex-col gap-3">
+          <h2 className="text-base font-semibold">What you changed against them</h2>
+          <ul aria-label="Changes that you took over" className="flex flex-col divide-y rounded-md bg-muted/50 text-sm">
+            {taken.map((one) => (
+              <li key={one.improvement} className="flex min-w-0 flex-col gap-1 p-4">
+                <Link href={`/results/problems/${one.problem.id}`} className="self-start font-semibold wrap-anywhere hover:underline">
+                  {one.problem.name}
+                </Link>
+                <p className="max-w-[80ch]">{effectLabel(one)}</p>
+                <p className="text-xs text-muted-foreground">
+                  Taken over {whenLabel(one.taken.at, now)}
+                  {one.taken.out && `, taken out again ${whenLabel(one.taken.out.at, now)}`}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {last && <p className="text-xs text-muted-foreground">{last}</p>}
     </>
   )
@@ -141,7 +160,7 @@ export function ProblemPage({ id }: { id: number }) {
   return data ? <Problem details={data} /> : <Loading />
 }
 
-export function Problem({ details: { problem, findings, others, improvement } }: { details: ProblemDetails }) {
+export function Problem({ details: { problem, findings, others, improvement, earlier = [] } }: { details: ProblemDetails }) {
   const now = useNow(60_000)
   const [isNaming, setNaming] = useState(false)
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
@@ -193,6 +212,17 @@ export function Problem({ details: { problem, findings, others, improvement } }:
       )}
       {description && <p className="max-w-[80ch] text-sm wrap-anywhere">{description}</p>}
       <ImprovementSection problem={problem} details={improvement} now={now} />
+      {earlier.length > 0 && (
+        <Fold title={`Earlier changes that you took over (${earlier.length})`}>
+          <ul className="flex flex-col gap-8 pt-4">
+            {earlier.map((details) => (
+              <li key={details.improvement.id} className="flex min-w-0 flex-col gap-4">
+                <Answer details={details} now={now} />
+              </li>
+            ))}
+          </ul>
+        </Fold>
+      )}
       <section className="flex flex-col gap-3">
         <h2 className="text-base font-semibold">What belongs to it</h2>
         <p className="text-sm text-muted-foreground">Tick what doesn't belong here, to give it a problem of its own or put it in another one. Kiln keeps to that.</p>

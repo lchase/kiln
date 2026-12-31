@@ -1,4 +1,5 @@
 // Changes to your factory that an agent suggested against a recurring problem. The page and the server both use it, so nothing here may need Node.js.
+import type { TakenChange, Undo } from './effect.js'
 import type { FactoryChange } from './factory/changes.js'
 import type { Problem } from './problems.js'
 import type { ChangedFile, Usage } from './task.js'
@@ -41,10 +42,20 @@ export interface Improvement {
   decision?: Decision
 }
 
+export interface Taken {
+  what: 'taken'
+  by: string
+  at: string
+  /** The versions of your factory without and with it. */
+  before: string
+  after: string
+  /** You took it out of your factory again. */
+  out?: { by: string; at: string }
+}
+
 /** What you said to it. */
 export type Decision =
-  /** The versions of your factory without and with it. */
-  | { what: 'taken'; by: string; at: string; before: string; after: string }
+  | Taken
   | { what: 'declined'; by: string; at: string; reason: string }
 
 /** A suggestion that waits for you. */
@@ -64,6 +75,10 @@ export interface ImprovementDetails {
   misfit?: string
   /** Your factory has it already. */
   isIn?: true
+  /** For one that you took over: what came of it. */
+  taken?: TakenChange
+  /** For one that is still in your factory. */
+  undo?: Undo
   /** Why the agent doesn't start right now. */
   waitsFor?: string
   /** For `ready`: what is different, in words and by file. */

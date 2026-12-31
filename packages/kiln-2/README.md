@@ -341,6 +341,19 @@ A suggestion is in the Inbox and on the page of its problem, with the reason for
 Changed your factory since the suggestion was written? Then Kiln fits the change into it and shows the lines as they would be now. When you and the suggestion changed the same place, or both together would
 be a mistake, it says so and leaves your folder alone. The tests ran on your factory as it was before. Deciding stops a test that still runs.
 
+#### Whether a change helped
+
+A test is not real work. So for each change that you took over, Kiln counts in how many of your own tasks the problem came up before and since. You find it on the page of the problem, and for all changes under
+*What you changed against them* on the page *Recurring problems*, also for those that made no difference.
+
+- **Since** are the tasks that started after you took it over, until you take it out again or take over another change against the same problem. **Before** are up to 50 tasks that started earlier.
+- Only work of the kinds that had the problem counts. Reviews of other people's pull requests don't, for example, when it only comes up in what Kiln builds.
+- It says how many tasks each number comes from. It only says that a change helps when that is hardly chance, which often takes ten tasks or more.
+- A task in which something went wrong only counts once that is grouped, so press *Group new findings* now and then. The page says how many are waiting for that.
+- Something else can be the reason, such as a newer model, easier tasks or another change of yours at the same time.
+
+*Take it out again* shows the lines first, and then takes only this change out of your factory folder. What you changed there since stays. When you changed the same place, Kiln says so and leaves your folder alone.
+
 ### Comparing versions of your factory
 
 Did the change to your factory do any good? *Compare versions of the factory* on the Results page has the same numbers for each version. Kiln

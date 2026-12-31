@@ -1,4 +1,5 @@
 // How the pages about recurring problems read. No React in here, so tests can call it directly.
+import type { Share, TakenChange } from '../../src/effect.js'
 import { QUIET_AFTER_DAYS, TASKS_FOR_PATTERN, type ProblemsNow, type ShownProblem, type Standing } from '../../src/problems.js'
 import type { Improvement } from '../../src/improvements.js'
 import { costLabel, waitLabel, whenLabel } from '@/lib/task-view'
@@ -37,3 +38,16 @@ export function groupedLabel({ grouping }: ProblemsNow, now: Date): string | und
   const { placed, added, endedAt, usage } = grouping
   return `Last grouped ${whenLabel(endedAt!, now)}: ${count(placed, 'finding')}, ${added === 0 ? 'no new problem' : count(added, 'new problem')}${usage ? `, for ${costLabel(usage)}` : ''}`
 }
+
+const shareLabel = ({ had, tasks }: Share) => `${had} of ${count(tasks, 'task')}`
+
+/** Whether a change that you took over helped, with the number of tasks behind it. */
+export function effectLabel({ taken: { out }, effect: { before, after, better, isClear } }: TakenChange): string {
+  if (after.tasks === 0) return out ? 'No task with it ended, so nobody knows whether it helped.' : 'No task that started on it has ended yet.'
+  const numbers = `The problem came up in ${shareLabel(after)} with it${before.tasks > 0 ? `, and in ${shareLabel(before)} before` : ''}.`
+  if (isClear) return `${better === 'after' ? 'It helps.' : 'It came up more often since.'} ${numbers} That is hardly chance.`
+  return `${numbers} ${better === undefined ? 'That shows no difference.' : `That is ${better === 'after' ? 'less' : 'more'} often, but it may be chance.`}`
+}
+
+export const ungroupedLabel = ({ effect: { ungrouped } }: TakenChange): string | undefined =>
+  ungrouped === 0 ? undefined : `${count(ungrouped, 'more task')} ended since, but what went wrong there isn't grouped yet. Group new findings to count ${ungrouped === 1 ? 'it' : 'them'} too.`

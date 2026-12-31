@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { ImprovementSection } from '@/components/improvement'
-import { groupedLabel, noPatternLabel } from '@/lib/problems-view'
+import { effectLabel, groupedLabel, noPatternLabel } from '@/lib/problems-view'
 import { Problem, ProblemList } from '@/pages/problems'
 import type { Improvement, ImprovementDetails } from '../../src/improvements.js'
 import type { Finding, ProblemsNow, ShownProblem } from '../../src/problems.js'
@@ -71,9 +71,21 @@ describe('a suggestion', () => {
     const misfit = show({ improvement, change, isOutdated: true, misfit: 'You both changed x.' })
     expect(misfit).toContain('You both changed x.')
     expect(misfit).not.toContain('Take it over')
-    const taken = show({ improvement: { ...improvement, decision: { what: 'taken', by: 'me', at, before: 'a', after: 'bbbbbbbbbb' } }, change })
-    expect(taken).toContain('as version bbbbbbb of your factory')
-    expect(taken).not.toMatch(/Turn it down|Edit|Test it/)
+    const decision = { what: 'taken' as const, by: 'me', at, before: 'a', after: 'bbbbbbbbbb' }
+    const effect = { before: { had: 6, tasks: 8 }, after: { had: 0, tasks: 8 }, better: 'after' as const, isClear: true, ungrouped: 1 }
+    const taken = { improvement: 7, problem: { id: 1, name: 'Empty lists' }, taken: decision, effect }
+    const page = show({ improvement: { ...improvement, decision }, change, taken, undo: { from: 'b', to: 'a', files: [] } })
+    expect(page).toContain('since version bbbbbbb of your factory')
+    expect(page).toContain('It helps. The problem came up in 0 of 8 tasks with it, and in 6 of 8 tasks before. That is hardly chance.')
+    expect(page).toContain('1 more task ended since')
+    expect(page).toContain('Take it out again')
+    expect(page).not.toMatch(/Turn it down|Edit|Test it/)
+    expect(show({ improvement: { ...improvement, decision }, change, taken: { ...taken, taken: { ...decision, out: { by: 'me', at } } } })).not.toContain('Take it out again')
+    expect(list(now({ taken: [taken] }))).toMatch(/What you changed against them.*Empty lists.*It helps/)
+    expect(effectLabel({ ...taken, effect: { ...effect, isClear: false } })).toContain('That is less often, but it may be chance.')
+    expect(effectLabel({ ...taken, effect: { ...effect, better: undefined, isClear: false } })).toContain('shows no difference')
+    expect(effectLabel({ ...taken, effect: { ...effect, better: 'before' } })).toContain('more often since')
+    expect(effectLabel({ ...taken, effect: { ...effect, after: { had: 0, tasks: 0 } } })).toBe('No task that started on it has ended yet.')
     expect(show({ improvement: { ...improvement, decision: { what: 'declined', by: 'me', at, reason: 'Too vague.' } }, change })).toMatch(/You turned it down.*Too vague/)
     expect(show({ improvement: { ...improvement, state: 'writing', refused: '- It may not change this: checks.' } })).toMatch(/An agent is writing.*didn&#x27;t take the last try/)
     expect(show({ improvement: { ...improvement, state: 'failed', refused: 'It changes nothing.' } })).toContain('It changes nothing.')

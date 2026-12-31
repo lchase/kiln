@@ -633,6 +633,16 @@ export class TaskStore {
       .map(({ version, since, unfinished }) => ({ version: version as string, since: since as string, unfinished: Number(unfinished) }))
   }
 
+  /** When each task started, or started again because you were asked for another review. */
+  starts(): Map<number, string> {
+    return new Map(this.db
+      .prepare(
+        `SELECT task_id, MIN(at) AS at FROM history h WHERE type = 'state' AND data ->> '$.to' = 'running'
+           AND position > COALESCE((SELECT MAX(position) FROM history WHERE task_id = h.task_id AND type = 'review.asked'), 0) GROUP BY task_id`,
+      )
+      .all().map((row) => [row.task_id as number, row.at as string]))
+  }
+
   /** What you call them, by version. */
   factoryNames(): Map<string, string> {
     return new Map(this.db.prepare('SELECT version, name FROM factory_names').all().map((row) => [row.version as string, row.name as string]))
