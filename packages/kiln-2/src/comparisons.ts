@@ -1,6 +1,7 @@
 // Two factories that did the same past tasks. The page and the server both use it, so nothing here may need Node.js.
 import type { FactoryChange } from './factory/changes.js'
 import type { PastTask, RerunSummary } from './past-tasks.js'
+import type { Problem } from './problems.js'
 import { hasEnded, type ChangedFile, type PlanLimits, type Usage } from './task.js'
 
 /** One of the two factories, as it was when the comparison was made. */
@@ -20,12 +21,21 @@ export interface Comparison {
   times: number
   limits: ComparisonLimits
   createdAt: string
+  /** It tests a change that an agent suggested against a problem. The first factory is without it, the second one with it. */
+  test?: TestOf
   /** Nothing new starts until you say so. */
   stopped?: { at: string; /** Missing when it was you. */ reason?: string }
   /** You went on although one of the first runs failed. */
   isTrusted?: true
   /** When the last run was judged. */
   endedAt?: string
+}
+
+export interface TestOf {
+  improvement: number
+  problem: Pick<Problem, 'id' | 'name' | 'description'>
+  /** Those of the tasks that had the problem. */
+  had: number[]
 }
 
 export interface ComparisonLimits {
@@ -45,11 +55,17 @@ export interface RunOf {
 
 /** What is known about the result of a run. */
 export type Judgment =
-  | { state: 'running'; runId: string; tries: number }
+  | { state: 'running'; runId: string; /** In a test: of the agent that looks for the problem. */ problemRunId?: string; tries: number }
   /** A limit of your Claude plan was in the way. */
   | { state: 'waiting'; tries: number }
   | { state: 'failed'; reason: string }
-  | { state: 'done'; isGood: boolean; reason: string; /** Kiln saw it without an agent. */ byKiln?: true; at: string; usage?: Usage }
+  | { state: 'done'; isGood: boolean; reason: string; /** Kiln saw it without an agent. */ byKiln?: true; at: string; usage?: Usage; problem?: ProblemSeen }
+
+/** In a test: whether the problem came up in a run, as an agent sees it that doesn't know which factory it was. */
+export interface ProblemSeen {
+  cameUp: boolean
+  reason: string
+}
 
 export interface ComparisonRun extends RunOf {
   /** The number of the rerun. */

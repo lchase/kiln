@@ -1,6 +1,6 @@
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ComparisonNow } from '../../src/comparisons.js'
 import { createRedactor } from '../../src/redact.js'
 import { Repositories } from '../../src/run/repos.js'
@@ -19,10 +19,11 @@ describe('comparing two factories', () => {
   let other: string
   const open = () => new Reruns({ store: k.store, runner: k.runner, home: k.home, factoryDir: k.factoryDir, redactor: createRedactor({}), repos: { [REPO]: k.repo }, adapter: 'mock', command, tasksAtOnce: 3 })
   const make = (judgment: unknown = GOOD, changes: Record<string, string> = { 'again.txt': 'Made again\n' }) => {
-    k = setup({ plan: [{ steps: ['Do it'] }], build: ['Built it.'], compare_result: [{ judgment }] })
+    k = setup({ plan: [{ steps: ['Do it'] }], build: ['Built it.'], compare_result: [{ judgment }], look_for_problem: [{}] })
     // `setup` puts the output under the name of the stage, and this one already has its own.
     const answers = path.join(k.repo, 'test', 'fixtures', 'compare_result', 'work.json')
     writeFileSync(answers, JSON.stringify([{ output: { judgment }, tokens: { input: 1, output: 1 } }]))
+    writeFileSync(path.join(k.repo, 'test', 'fixtures', 'look_for_problem', 'work.json'), JSON.stringify([{ output: { seen: { reason: 'The empty list has no test.', came_up: true } }, tokens: { input: 1, output: 1 } }]))
     mkdirSync(path.join(k.repo, 'test', 'fixtures', 'build'), { recursive: true })
     writeFileSync(path.join(k.repo, 'test', 'fixtures', 'build', 'files.json'), JSON.stringify(changes))
     k.git('add', '-A')
@@ -244,5 +245,90 @@ describe('comparing two factories', () => {
     expect((await reruns.comparisons.lookAtTakeOver(1, 1))!.files).toEqual([])
     expect(await reruns.comparisons.takeOver(9, 1, 'x')).toBe(false)
     await until(() => reruns.runner.atWork + reruns.comparisons.atWork === 0)
+  })
+
+  describe('of a suggested change', () => {
+    const PROBLEM = { name: 'Empty lists are not tested', description: 'Tests miss them.' }
+    /** `had` are the titles of those with the problem. */
+    async function suggested(titles: string[], had: string[]) {
+      await past(titles)
+      const problem = k.store.addProblem(PROBLEM)
+      const { runner, store } = k
+      for (const { id, title } of store.list()) if (had.includes(title)) store.record(id, { events: [{ type: 'visit.refused', visit: 'build#1', reason: `No test for the empty case of ${title}`, output: {} }] })
+      store.placeFindings(problem, store.setbacks().map(({ task, id }) => `${task}/${id}`))
+      const spy = vi.spyOn(runner, 'runAgent').mockImplementation(async (visit) => {
+        appendFileSync(path.join(visit.worktree, 'stages', 'build.md'), '\nTest the empty case too.\n')
+        return { status: 'finished', usage: { tokens: 1 }, output: { suggestion: { cause: 'factory', why: 'Nobody said it.' } } }
+      })
+      runner.improving.start(problem, 'me')
+      await runner.improving.idle()
+      spy.mockRestore()
+      const { improvement } = (await runner.improving.of(problem))!
+      expect(improvement.state).toBe('ready')
+      return improvement
+    }
+
+    it('picks tasks that the suggestion was not made from first, and as many that went well', async () => {
+      const { id, version, kept } = await suggested(['A', 'B', 'C', 'D', 'E'], ['A', 'B', 'C', 'D'])
+      expect(kept).toHaveLength(1)
+      const [first, second, third] = [4, 3, 2, 1].filter((task) => task !== kept[0])
+      const plan = reruns.tests.plan(id)!
+      expect(plan.had.map((one) => [one.id, one.isKnown ?? false, one.isPicked ?? false])).toEqual([[kept[0], false, true], [first, true, true], [second, true, true], [third, true, false]])
+      expect(plan.fine).toMatchObject([{ id: 5, isPicked: true, usd: 2, setbacks: 0 }])
+      expect(reruns.tests.plan(99)).toBeUndefined()
+      const start = (more: object) => reruns.tests.start(id, { version: version!, tasks: [3, 5], times: 1, limits: LIMITS, ...more })
+      await expect(start({ tasks: [5] })).rejects.toThrow('at least one task that had the problem')
+      await expect(start({ tasks: [3, 77] })).rejects.toThrow('77')
+      await expect(start({ version: 'old' })).rejects.toThrow('has changed since you looked')
+      await expect(start({ times: 99 })).rejects.toThrow('1 to 10 times')
+      // Nothing is left of what was refused.
+      expect(k.store.sets().map(({ name }) => name)).toEqual(['Set'])
+      expect(reruns.comparisons.list()).toEqual([])
+    })
+
+    it('runs them with and without the change, and has another agent look for the problem', async () => {
+      const { id, version, base } = await suggested(['A', 'B', 'C', 'D'], ['A', 'B', 'C'])
+      const asked: { stage: string; visit: string; files: string[]; wrong?: string }[] = []
+      const { runner } = reruns
+      const runAgent = runner.runAgent.bind(runner)
+      runner.runAgent = async (visit) => {
+        const [dir] = visit.readDirs!
+        const wrong = path.join(dir!, 'went-wrong.md')
+        asked.push({ stage: visit.stage.name, visit: JSON.stringify(visit).replace(/"repository":.*?\},"signal"/, ''), files: readdirSync(dir!).sort(), ...(existsSync(wrong) ? { wrong: readFileSync(wrong, 'utf8') } : {}) })
+        return runAgent(visit)
+      }
+      const server = await startServer({ port: 0, uiDir: 'unused', api: { store: k.store, runner: k.runner, reruns, user: 'me' } })
+      try {
+        const url = `${server.url}/api/improvements/${id}/test`
+        const ask = (body: object) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+        expect(await (await fetch(url)).json()).toMatchObject({ problem: PROBLEM, had: [{}, {}, {}], fine: [{ id: 4 }] })
+        const test = { version, tasks: [1, 4], times: 1, limits: LIMITS }
+        expect((await ask({ ...test, tasks: [] })).status).toBe(400)
+        expect((await ask({ ...test, version: 'old' })).status).toBe(409)
+        const answer = await ask(test)
+        expect(answer.status).toBe(201)
+        expect(await answer.json()).toEqual({ id: 1 })
+        expect((await ask(test)).status).toBe(409)
+      } finally {
+        await server.close()
+      }
+      const done = await reaches('done')
+      expect(done).toMatchObject({ set: { name: `Test: ${PROBLEM.name}` }, setups: [{ version: base }, { version }], test: { improvement: id, problem: PROBLEM, had: [1] } })
+      expect(done.changes.map(({ text }) => text).join()).toContain('instructions')
+      expect(done.runs).toHaveLength(4)
+      for (const { judgment } of done.runs) expect(judgment).toMatchObject({ state: 'done', isGood: true, usage: { tokens: 4 }, problem: { cameUp: true, reason: 'The empty list has no test.' } })
+      // The change was in the second factory only.
+      const lookers = asked.filter(({ stage }) => stage === 'look_for_problem')
+      expect(asked).toHaveLength(8)
+      expect(lookers).toHaveLength(4)
+      for (const { visit, files, wrong } of lookers) {
+        expect(files).toEqual(['result.diff', 'went-wrong.md'])
+        expect(wrong).toContain('Nothing. All went through at once.')
+        expect(visit).toContain(PROBLEM.name)
+        expect(visit).not.toMatch(new RegExp(`${base}|${version}|with the change`))
+      }
+      // The one that judges hears nothing of the problem.
+      for (const { visit } of asked.filter(({ stage }) => stage !== 'look_for_problem')) expect(visit).not.toContain(PROBLEM.name)
+    })
   })
 })

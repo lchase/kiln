@@ -92,6 +92,11 @@ export class Improving {
     }
   }
 
+  /** Where a suggestion's files are, or those of what it started from. */
+  folderOf(version: string): string | undefined {
+    return this.#library.get(version) && this.#library.folder(version)
+  }
+
   /** The changed lines of one file. */
   async diffOf(id: number, file: string): Promise<FileDiff | undefined> {
     const { base, version } = this.#opts.store.improvements().find((one) => one.id === id) ?? {}

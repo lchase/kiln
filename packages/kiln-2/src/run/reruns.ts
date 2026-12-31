@@ -15,6 +15,7 @@ import { hasEnded, TaskStore, type Task } from '../store.js'
 import { Comparisons } from './comparisons.js'
 import { Imports } from './imports.js'
 import { SetRefusedError } from './past.js'
+import { SuggestionTests } from './suggestion-tests.js'
 import { TaskRunner, type RunnerOptions } from './runner.js'
 import { checkpointsFor, checkSandbox } from './sandbox.js'
 
@@ -28,6 +29,8 @@ export interface RerunsOptions extends Omit<RunnerOptions, 'reruns' | 'github'> 
 export interface PickedFactory {
   folder?: string
   version?: string
+  /** A version that belongs to a suggestion. */
+  suggested?: string
 }
 
 /** Everything that is only needed while a rerun is at work. Its history, files and changes stay. */
@@ -41,6 +44,8 @@ export class Reruns {
   readonly store: TaskStore
   readonly runner: TaskRunner
   readonly comparisons: Comparisons
+  /** Tries suggested changes to your factory on past tasks. */
+  readonly tests: SuggestionTests
   readonly #opts: RerunsOptions
   readonly #home: string
   readonly #library: FactoryLibrary
@@ -74,6 +79,7 @@ export class Reruns {
       },
     })
     this.comparisons = new Comparisons({ store: this.store, ownStore: store, own, reruns: this, home: this.#home })
+    this.tests = new SuggestionTests({ store, own, comparisons: this.comparisons })
     const { runner, comparisons } = this
     own.share({
       get atWork() {
@@ -133,7 +139,7 @@ export class Reruns {
   /** Reads a factory, and saves a copy of it. */
   async pick(picked: PickedFactory): Promise<{ factory: Factory; folder: string }> {
     const folder = this.#folderOf(picked)
-    return { factory: await this.#read(folder, picked.version !== undefined), folder }
+    return { factory: await this.#read(folder, picked.version !== undefined || picked.suggested !== undefined), folder }
   }
 
   /** Puts the files of a saved factory in your factory folder. `seen` is the version that you know is in there now. */
@@ -168,7 +174,12 @@ export class Reruns {
     return task
   }
 
-  #folderOf({ folder, version }: PickedFactory): string {
+  #folderOf({ folder, version, suggested }: PickedFactory): string {
+    if (suggested !== undefined) {
+      const found = this.#opts.runner.improving.folderOf(suggested)
+      if (!found) throw new SetRefusedError('Kiln has no copy of this suggestion any more')
+      return found
+    }
     if (version !== undefined) {
       const found = this.#opts.runner.folderOf(version)
       if (!found) throw new SetRefusedError(`Kiln has no copy of version ${version} of your factory`)

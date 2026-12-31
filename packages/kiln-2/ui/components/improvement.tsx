@@ -1,13 +1,16 @@
 import { useId, useState } from 'react'
+import { verdictOf } from '../../src/compare.js'
 import type { ImprovementDetails } from '../../src/improvements.js'
 import { TASKS_FOR_PATTERN, type ShownProblem } from '../../src/problems.js'
 import { FileChanges } from '@/components/changes'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import { diffOfImprovement, editImprovement, makeTicket, suggestImprovement } from '@/lib/api'
+import { diffOfImprovement, editImprovement, makeTicket, suggestImprovement, useComparisons } from '@/lib/api'
+import { progressLabel, STATUS, testLabel } from '@/lib/comparisons-view'
 import { aboutImprovement } from '@/lib/problems-view'
 import { Link } from '@/lib/router'
 import { stageLabel } from '@/lib/setbacks-view'
@@ -85,11 +88,47 @@ function Answer({ details: { improvement, change, isOutdated, waitsFor } }: { de
             </Alert>
           )}
           <FileChanges files={change.files} version={0} diffOf={(file) => diffOfImprovement(improvement.id, file, improvement.version!)} rest="Edit the text to see all of it." />
+          <Tests problem={improvement.problem} improvement={improvement.id} version={improvement.version!} />
           <EditText key={improvement.version} id={improvement.id} texts={change.texts} />
         </>
       )}
       {ticket && <Ticket id={improvement.id} ticket={ticket} />}
     </>
+  )
+}
+
+/** The tests of a suggestion, newest first, and the way to another one. */
+function Tests({ problem, improvement, version }: { problem: number; improvement: number; version: string }) {
+  const { data } = useComparisons()
+  const tests = data?.comparisons.filter(({ test }) => test?.improvement === improvement) ?? []
+  const isTested = tests.some(({ setups }) => setups[1].version === version)
+  return (
+    <div className="flex flex-col items-start gap-3">
+      {tests.length > 0 && (
+        <ul className="flex w-full flex-col divide-y rounded-md bg-muted/50 text-sm">
+          {tests.map((one) => (
+            <li key={one.id} className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 p-4">
+              <div className="flex min-w-0 flex-1 basis-64 flex-col gap-1">
+                <Link href={`/comparisons/${one.id}`} className="font-semibold hover:underline">
+                  Test on {one.tasks.length === 1 ? '1 past task' : `${one.tasks.length} past tasks`}
+                </Link>
+                <span className="text-muted-foreground">
+                  {one.setups[1].version !== version && 'With an earlier text of the change. '}
+                  {testLabel(verdictOf(one), one.status === 'done')}
+                </span>
+              </div>
+              <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                <span className="text-xs text-muted-foreground">{progressLabel(one)}</span>
+                <Badge variant={STATUS[one.status].tone}>{STATUS[one.status].label}</Badge>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <Button asChild variant={isTested ? 'outline' : 'default'} size="sm">
+        <Link href={`/results/problems/${problem}/test/${improvement}`}>{isTested ? 'Test it again' : 'Test it on past tasks'}</Link>
+      </Button>
+    </div>
   )
 }
 
