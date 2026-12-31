@@ -1,5 +1,5 @@
 import { useId, useMemo, useState, type FormEvent } from 'react'
-import { verdictOf, type TaskScore, type Verdict } from '../../src/compare.js'
+import { outcomeOf, verdictOf, type TaskScore, type Verdict } from '../../src/compare.js'
 import { DEFAULT_LIMITS, isOver, MAX_TIMES, runsIn, type ComparisonLimits, type ComparisonNow, type ComparisonPreview, type ComparisonRun } from '../../src/comparisons.js'
 import type { FactoryChange } from '../../src/factory/changes.js'
 import { FileChanges } from '@/components/changes'
@@ -17,9 +17,10 @@ import { Input } from '@/components/ui/input'
 import { Progress } from '@/components/ui/progress'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
 import { adoptFactory, changeComparison, diffOfSetups, previewComparison, runMore, ShownKind, startComparison, useAdoption, useChanges, useComparisons, useSets, useShown, type PickedFactory } from '@/lib/api'
-import { ALWAYS, barsOf, expectedLabel, measuredLabel, MEASURES, progressLabel, runLabel, scoreLabel, setupLabel, SETUP_NAMES, STATUS, verdictLabel } from '@/lib/comparisons-view'
+import { ALWAYS, barsOf, cameUpLabel, expectedLabel, FREE, measuredLabel, MEASURES, namesOf, progressLabel, runLabel, scoreLabel, setupLabel, SETUP_NAMES, STATUS, testLabel, verdictLabel } from '@/lib/comparisons-view'
 import { Link, navigate } from '@/lib/router'
 import { costLabel, waitLabel } from '@/lib/task-view'
+import { cn } from '@/lib/utils'
 
 /** Asks which two factories, and shows what that means before anything starts. */
 export function ComparePage({ set: id }: { set: number }) {
@@ -103,7 +104,7 @@ export function Preview({ preview, tasks, onStart }: { preview: ComparisonPrevie
   )
 }
 
-function LimitsForm({ limits, action, onSend, children }: { limits: ComparisonLimits; action: string; onSend: (limits: ComparisonLimits) => Promise<unknown>; children?: React.ReactNode }) {
+export function LimitsForm({ limits, action, onSend, children }: { limits: ComparisonLimits; action: string; onSend: (limits: ComparisonLimits) => Promise<unknown>; children?: React.ReactNode }) {
   const id = useId()
   const [weekly, setWeekly] = useState(String(Math.round(limits.weekly * 100)))
   const [usd, setUsd] = useState(limits.usdPerDay === undefined ? '' : String(limits.usdPerDay))
@@ -157,9 +158,11 @@ export function ComparisonPage({ id }: { id: number }) {
 }
 
 export function ComparisonView({ comparison }: { comparison: ComparisonNow }) {
-  const { id, set, setups, times, runs, status, stopped, waitsFor, limits, spent, left } = comparison
+  const { id, set, setups, times, runs, status, stopped, waitsFor, limits, spent, left, test } = comparison
   const verdict = useMemo(() => verdictOf(comparison), [comparison])
-  const { better, success, usd } = verdict
+  const { success, usd, free } = verdict
+  const better = test ? (outcomeOf(verdict) === 'helps' ? 1 : undefined) : verdict.better
+  const names = namesOf(comparison)
   const [problem, setProblem] = useState<string>()
   const [isChanging, setChanging] = useState(false)
   const act = async (what: 'stop' | 'go-on') => {
@@ -174,7 +177,7 @@ export function ComparisonView({ comparison }: { comparison: ComparisonNow }) {
     <>
       <PageHeader
         title={set.name}
-        above={<BackLink href={`/sets/${set.id}`} label="Task set" />}
+        above={test ? <BackLink href={`/results/problems/${test.problem.id}`} label={test.problem.name} /> : <BackLink href={`/sets/${set.id}`} label="Task set" />}
         actions={
           status === 'done' ? (
             times < MAX_TIMES && (
@@ -211,7 +214,7 @@ export function ComparisonView({ comparison }: { comparison: ComparisonNow }) {
           <AlertDescription>{waitsFor}. It goes on by itself, or when you change the limits.</AlertDescription>
         </Alert>
       )}
-      {isChanging && status === 'done' && <MoreForm comparison={comparison} needed={success?.timesNeeded ?? usd?.timesNeeded} onDone={() => setChanging(false)} />}
+      {isChanging && status === 'done' && <MoreForm comparison={comparison} needed={test ? free?.timesNeeded : success?.timesNeeded ?? usd?.timesNeeded} onDone={() => setChanging(false)} />}
       {isChanging && status !== 'done' && (
         <LimitsForm
           limits={limits}
@@ -225,7 +228,7 @@ export function ComparisonView({ comparison }: { comparison: ComparisonNow }) {
       <VerdictSection comparison={comparison} verdict={verdict} />
       <section className="flex flex-col gap-3">
         <h2 className="text-base font-semibold">By task</h2>
-        <TaskTable id={id} tasks={verdict.tasks} />
+        <TaskTable comparison={comparison} tasks={verdict.tasks} />
       </section>
       <section className="flex flex-col gap-3 text-sm">
         <h2 className="text-base font-semibold">The two factories</h2>
@@ -233,28 +236,31 @@ export function ComparisonView({ comparison }: { comparison: ComparisonNow }) {
           {([0, 1] as const).map((index) => (
             <li key={index} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 p-4">
               <div className="flex min-w-0 flex-1 basis-64 flex-col gap-1">
-                <span className="font-semibold">{SETUP_NAMES[index]}</span>
-                <span className="text-xs wrap-anywhere text-muted-foreground">{setupLabel(setups[index])}</span>
+                <span className="font-semibold">{names[index]}</span>
+                <span className="text-xs wrap-anywhere text-muted-foreground">{test ? TEST_ABOUT[index] : setupLabel(setups[index])}</span>
               </div>
-              <Adopt id={id} index={index} isBetter={status === 'done' && better === index} />
+              <Adopt id={id} index={index} name={names[index]} isBetter={status === 'done' && better === index} />
             </li>
           ))}
         </ul>
-        <p className="text-muted-foreground">What is different in the second:</p>
+        <p className="text-muted-foreground">{test ? 'What the change does:' : 'What is different in the second:'}</p>
         <Changes changes={comparison.changes} />
       </section>
     </>
   )
 }
 
+const TEST_ABOUT = ['Your factory as it was when the suggestion was written', 'The same factory with the suggested change'] as const
+
 function VerdictSection({ comparison, verdict }: { comparison: ComparisonNow; verdict: Verdict }) {
+  const isTest = comparison.test !== undefined
   if (!verdict.success && !verdict.usd) return null
   return (
     <section className="flex flex-col gap-3">
-      <h2 className="text-base font-semibold">Which one did better</h2>
-      <p className="max-w-[80ch] text-sm">{verdictLabel(verdict, comparison.status === 'done')}</p>
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-3">
-        {MEASURES.map((measure) => {
+      <h2 className="text-base font-semibold">{isTest ? 'Whether the change helps' : 'Which one did better'}</h2>
+      <p className="max-w-[80ch] text-sm">{(isTest ? testLabel : verdictLabel)(verdict, comparison.status === 'done')}</p>
+      <div className={cn('grid grid-cols-[minmax(0,1fr)] gap-4', isTest ? 'md:grid-cols-2' : 'lg:grid-cols-3')}>
+        {(isTest ? [FREE, ...MEASURES] : MEASURES).map((measure) => {
           const measured = verdict[measure.id]
           return (
             measured && (
@@ -263,8 +269,8 @@ function VerdictSection({ comparison, verdict }: { comparison: ComparisonNow; ve
                   <h3 className="text-sm font-semibold">{measure.name}</h3>
                   <p className="text-xs text-muted-foreground">{measure.about}</p>
                 </div>
-                <Bars names={measure.names} bars={barsOf(measure, measured)} />
-                <p className="text-sm">{measuredLabel(measure, measured, comparison.times)}</p>
+                <Bars names={measure.names} bars={barsOf(measure, measured, namesOf(comparison))} />
+                <p className="text-sm">{measuredLabel(measure, measured, comparison.times, isTest)}</p>
               </section>
             )
           )
@@ -275,7 +281,9 @@ function VerdictSection({ comparison, verdict }: { comparison: ComparisonNow; ve
 }
 
 /** Every cell opens the runs behind it. */
-function TaskTable({ id, tasks }: { id: number; tasks: TaskScore[] }) {
+function TaskTable({ comparison, tasks }: { comparison: ComparisonNow; tasks: TaskScore[] }) {
+  const { id, test, runs } = comparison
+  const names = namesOf(comparison)
   return (
     <ul className="flex flex-col divide-y rounded-md bg-muted/50 text-sm">
       {tasks.map((score) => (
@@ -287,11 +295,13 @@ function TaskTable({ id, tasks }: { id: number; tasks: TaskScore[] }) {
             <span className="text-xs text-muted-foreground">
               started from <span className="font-mono">{score.task.start.slice(0, 7)}</span>
             </span>
+            {test && <span className="text-xs text-muted-foreground">{test.had.includes(score.task.id) ? 'Had the problem when it was yours' : 'Went without the problem when it was yours'}</span>}
             {score.always && <span className="text-xs text-changes">{ALWAYS[score.always]}</span>}
           </div>
           {([0, 1] as const).map((setup) => (
             <Link key={setup} href={`/comparisons/${id}/tasks/${score.task.id}`} className="flex min-w-0 flex-col gap-1 rounded-sm hover:underline">
-              <span className="text-xs text-muted-foreground">{SETUP_NAMES[setup]}</span>
+              <span className="text-xs text-muted-foreground">{names[setup]}</span>
+              {test && <span>{cameUpLabel(runs.filter((run) => run.task === score.task.id && run.setup === setup))}</span>}
               <span>{scoreLabel(score, setup)}</span>
               {score.usd[setup] !== undefined && <span className="font-mono text-xs tabular-nums">{costLabel({ usd: score.usd[setup], tokens: 0 })} a run</span>}
             </Link>
@@ -328,7 +338,7 @@ export function ComparedTask({ comparison, task }: { comparison: ComparisonNow; 
       </PageHeader>
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-2">
         {([0, 1] as const).map((setup) => (
-          <SideOf key={setup} name={SETUP_NAMES[setup]} times={comparison.times} runs={comparison.runs.filter((run) => run.task === task.id && run.setup === setup)} />
+          <SideOf key={setup} name={namesOf(comparison)[setup]} times={comparison.times} runs={comparison.runs.filter((run) => run.task === task.id && run.setup === setup)} />
         ))}
       </div>
     </>
@@ -375,6 +385,7 @@ function RunList({ times, runs }: { times: number; runs: ComparisonRun[] }) {
       {runs.map((run) => {
         const { label, tone } = runLabel(run)
         const why = run.judgment?.state === 'done' || run.judgment?.state === 'failed' ? run.judgment.reason : run.state === 'failed' ? run.reason : undefined
+        const seen = run.judgment?.state === 'done' ? run.judgment.problem : undefined
         return (
           <li key={run.rerun} className="flex min-w-0 flex-col gap-1">
             <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -387,6 +398,7 @@ function RunList({ times, runs }: { times: number; runs: ComparisonRun[] }) {
               {run.questions > 0 && <span className="text-xs text-muted-foreground">{run.questions === 1 ? 'Decided 1 question itself' : `Decided ${run.questions} questions itself`}</span>}
             </span>
             {why && <p className="max-w-[80ch] wrap-anywhere text-muted-foreground">{why}</p>}
+            {seen && <p className="max-w-[80ch] wrap-anywhere text-muted-foreground"><span className="text-foreground">{seen.cameUp ? 'The problem came up.' : "The problem didn't come up."}</span> {seen.reason}</p>}
           </li>
         )
       })}
@@ -396,17 +408,17 @@ function RunList({ times, runs }: { times: number; runs: ComparisonRun[] }) {
 }
 
 /** Shows what would change in your folder, before anything does. */
-function Adopt({ id, index, isBetter }: { id: number; index: 0 | 1; isBetter: boolean }) {
+function Adopt({ id, index, name, isBetter }: { id: number; index: 0 | 1; name: string; isBetter: boolean }) {
   return (
     <Sheet>
       <SheetTrigger asChild>
-        <Button variant={isBetter ? 'default' : 'outline'} aria-label={`Use the ${SETUP_NAMES[index].toLowerCase()}`}>
+        <Button variant={isBetter ? 'default' : 'outline'} aria-label={`Use this factory: ${name}`}>
           Use this factory
         </Button>
       </SheetTrigger>
       <SheetContent className="w-full overflow-y-auto sm:max-w-3xl">
         <SheetHeader>
-          <SheetTitle>Use the {SETUP_NAMES[index].toLowerCase()}</SheetTitle>
+          <SheetTitle>Use this factory: {name}</SheetTitle>
           <SheetDescription>Kiln puts its files in your factory folder. New tasks then start on it.</SheetDescription>
         </SheetHeader>
         <Adoption id={id} index={index} />

@@ -7,6 +7,7 @@ import type { FinishedTask } from '../../src/results.js'
 import type { ImprovementDetails } from '../../src/improvements.js'
 import type { ProblemDetails, ProblemsNow } from '../../src/problems.js'
 import type { SetbacksNow } from '../../src/setbacks.js'
+import type { NewTest, TestPlan } from '../../src/suggestion-tests.js'
 import type { ScoresNow } from '../../src/scores.js'
 import type { AddedFile, Answer, FactorySummary, FileDiff, FollowInfo, MainNews, PlanLimits, PullNews, SetupProblem, SourceStatus, Task, TaskChanges, TaskDetails, TaskSummary, VisitActivity } from '../../src/task.js'
 import type { WorkflowDetails } from '../../src/workflow.js'
@@ -226,6 +227,9 @@ export const suggestImprovement = (problem: number) => changeProblems(`${problem
 export const editImprovement = (id: number, file: string, text: string) => changeProblems<ImprovementDetails>(`${id}/edit`, { file, text }, 'improvements')
 /** Makes a task of what is to be done in the repository. */
 export const makeTicket = (id: number, ticket: { title: string; text: string }) => changeProblems<ImprovementDetails>(`${id}/task`, ticket, 'improvements')
+/** What a suggestion can be tried on. */
+export const useTestPlan = (id: number) => useLoaded<TestPlan>(`improvements/${id}/test`, 0)
+export const startTest = (id: number, test: NewTest) => post<{ id: number }>(`improvements/${id}/test`, test)
 /** Where the changed lines of one file are, for `useDiff`. Another `version` loads them again. */
 export const diffOfImprovement = (id: number, file: string, version: string) => `improvements/${id}/diff?${new URLSearchParams({ file, version })}`
 

@@ -21,6 +21,7 @@ import { addIssueFile, blockersInFile, namesBlockers } from './sources/markdown.
 import { SourceDownError } from './sources/source.js'
 import type { Intake } from './sources/intake.js'
 import { NotNowError } from './sources/schedules.js'
+import type { NewTest } from './suggestion-tests.js'
 import { kindKey, MAX_ADDED_ROUNDS, type Answer, type TaskDetails, type TaskStore } from './store.js'
 
 const MAX_BODY_BYTES = 1024 * 1024
@@ -259,6 +260,10 @@ const isComparison = new Ajv2020().compile<NewComparison>({
   type: 'object', required: ['set', 'setups', 'times', 'limits'], additionalProperties: false,
   properties: { set: { type: 'integer' }, setups: FACTORIES, times: { type: 'integer', minimum: 1, maximum: MAX_TIMES }, limits: LIMITS },
 })
+const isTest = new Ajv2020().compile<NewTest>({
+  type: 'object', required: ['version', 'tasks', 'times', 'limits'], additionalProperties: false,
+  properties: { version: { type: 'string' }, tasks: { type: 'array', minItems: 1, maxItems: 100, items: { type: 'integer' } }, times: { type: 'integer', minimum: 1, maximum: MAX_TIMES }, limits: LIMITS },
+})
 const isGoOn = new Ajv2020().compile<{ limits?: ComparisonLimits }>({ type: 'object', additionalProperties: false, properties: { limits: LIMITS } })
 const isRunMore = new Ajv2020().compile<{ times: number }>({ type: 'object', required: ['times'], additionalProperties: false, properties: { times: { type: 'integer' } } })
 const isTakeOver = new Ajv2020().compile<{ setup: 0 | 1; seen: string }>({ type: 'object', required: ['setup', 'seen'], additionalProperties: false, properties: { setup: { enum: [0, 1] }, seen: { type: 'string' } } })
@@ -301,7 +306,7 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
   if (collection === 'results' && idText === undefined && req.method === 'GET') return { status: 200, body: { tasks: store.finished() } }
   if (collection === 'setbacks' && idText === undefined && req.method === 'GET') return { status: 200, body: { setbacks: store.setbacks() } }
   if (collection === 'problems' && rest.length === 0) return handleProblems(req, idText, action, { runner, user })
-  if (collection === 'improvements' && rest.length === 0) return handleImprovements(req, idText, action, { store, runner, user }, query)
+  if (collection === 'improvements' && rest.length === 0) return handleImprovements(req, idText, action, { store, runner, reruns, user }, query)
   if (collection === 'versions' && action === undefined) return handleVersions(req, idText, { store, runner }, query)
   if (collection === 'scores' && action === undefined) return handleScores(req, idText, { runner, user })
   if (collection === 'sets' && rest.length === 0) return handleSets(req, idText, action, { store, runner })
@@ -622,7 +627,7 @@ async function handleProblems(req: IncomingMessage, idText: string | undefined, 
 }
 
 /** The changes to your factory that agents suggested. What there is against a problem comes with the problem. */
-async function handleImprovements(req: IncomingMessage, idText: string | undefined, action: string | undefined, { store, runner, user }: Pick<TaskApi, 'store' | 'runner' | 'user'>, query: URLSearchParams): Promise<ApiAnswer> {
+async function handleImprovements(req: IncomingMessage, idText: string | undefined, action: string | undefined, { store, runner, reruns, user }: Pick<TaskApi, 'store' | 'runner' | 'reruns' | 'user'>, query: URLSearchParams): Promise<ApiAnswer> {
   if (!runner) return error(409, NOT_SET_UP)
   const { improving } = runner
   const id = /^\d{1,15}$/.test(idText ?? '') ? Number(idText) : NaN
@@ -633,11 +638,24 @@ async function handleImprovements(req: IncomingMessage, idText: string | undefin
     const diff = await improving.diffOf(id, file)
     return diff ? { status: 200, body: diff } : error(404, `The suggestion doesn't change ${file}`)
   }
+  if (action === 'test' && !reruns) return error(409, NOT_SET_UP)
+  if (action === 'test' && req.method === 'GET') {
+    try {
+      return { status: 200, body: reruns!.tests.plan(id) }
+    } catch (err) {
+      if (err instanceof SetRefusedError) return error(409, err.message)
+      throw err
+    }
+  }
   if (req.method !== 'POST') return error(405, 'Method not allowed')
   if (!isJson(req)) return error(415, 'Send JSON')
   const body = await readJson(req)
   if (body instanceof BadBody) return body.answer
   try {
+    if (action === 'test') {
+      if (!isTest(body)) return error(400, `A test needs "version", "tasks" (their numbers), "times" (1 to ${MAX_TIMES}) and "limits" with "weekly" (above 0, up to 1) and maybe "usdPerDay"`)
+      return { status: 201, body: { id: await reruns!.tests.start(id, body) } }
+    }
     if (action === 'edit') {
       if (!isEdit(body)) return error(400, 'An edit needs "file" and "text"')
       improving.edit(id, body.file, body.text, user)
@@ -660,7 +678,7 @@ async function handleImprovements(req: IncomingMessage, idText: string | undefin
     }
     return error(404, 'Not found')
   } catch (err) {
-    if (err instanceof ProblemRefusedError) return error(409, err.message)
+    if (err instanceof ProblemRefusedError || err instanceof SetRefusedError) return error(409, err.message)
     throw err
   }
 }

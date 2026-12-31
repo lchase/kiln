@@ -33,6 +33,8 @@ export interface Verdict {
   /** The middle of all runs that ended, also those that failed. */
   usd?: Measured
   ms?: Measured
+  /** In a test: the share of runs without the problem. */
+  free?: Measured
   tasks: TaskScore[]
   /** The one that is worth taking over. */
   better?: 0 | 1
@@ -58,13 +60,29 @@ export function verdictOf({ tasks, runs, times }: Pick<ComparisonNow, 'tasks' | 
       ...(always ? { always } : {}),
     }
   })
+  const free = measureSuccess(tasks.map(({ id }) => {
+    const seen = both((setup) => of(id, setup).flatMap(({ judgment }) => (judgment?.state === 'done' && judgment.problem ? [!judgment.problem.cameUp] : [])))
+    return { good: [seen[0].filter(Boolean).length, seen[1].filter(Boolean).length], judged: [seen[0].length, seen[1].length] }
+  }), times)
   const amounts = (valueOf: (run: ComparisonRun) => number | undefined) => measureAmount(tasks.map(({ id }) => both((setup) => of(id, setup).flatMap((run) => valueOf(run) ?? []))), times)
   const success = measureSuccess(scores, times)
   const usd = amounts(costOf)
   const ms = amounts((run) => (countsAsRun(run) ? run.totalMs : undefined))
   // A cheaper one is only better when it doesn't look worse.
   const better = success?.isClear ? success.better : usd?.isClear && success && (success.better === undefined || success.better === usd.better) ? usd.better : undefined
-  return { tasks: scores, ...(success ? { success } : {}), ...(usd ? { usd } : {}), ...(ms ? { ms } : {}), ...(better !== undefined ? { better } : {}) }
+  return { tasks: scores, ...(success ? { success } : {}), ...(usd ? { usd } : {}), ...(ms ? { ms } : {}), ...(free ? { free } : {}), ...(better !== undefined ? { better } : {}) }
+}
+
+/** What a test says about a suggested change: `never` when no run had the problem, so that there was nothing to put right. */
+export type TestOutcome = 'none' | 'never' | 'helps' | 'costs' | 'harms' | 'unclear'
+
+export function outcomeOf({ free, success }: Pick<Verdict, 'free' | 'success'>): TestOutcome {
+  if (!free) return 'none'
+  if (free.values.every((value) => value === 1)) return 'never'
+  if (!free.isClear) return 'unclear'
+  if (free.better === 0) return 'harms'
+  // Work that got worse is a high price, so even a hint of it counts.
+  return success?.better === 0 ? 'costs' : 'helps'
 }
 
 /** One that you cancelled says nothing. */

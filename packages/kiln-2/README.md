@@ -314,6 +314,23 @@ Kiln checks each suggestion itself, whatever the agent was told, and your own ed
 
 It uses the model opus and part of your Claude limit, and the page says what it cost.
 
+#### Testing a suggestion
+
+*Test it on past tasks* has your factory do finished tasks again, with and without the change. It is a [comparison of two factories](#comparing-two-factories) that also counts how often the
+problem came up, so its limits, the first run alone and *Run more* work the same.
+
+- **Kiln picks up to three tasks that had the problem**, first those that were kept from the agent, and up to three that went without it. The second kind shows whether the change does harm
+  elsewhere. Kiln prefers the same repository and kind of work, and those where little went wrong. You can pick others. Only tasks with a merged pull request can be done again, and the page
+  says how many are missing.
+- **Nothing starts before you press the button.** Until then, you see how many runs it will be and what they will probably cost. The two agents that look at each result come on top.
+- **One agent judges each result, and another one looks for the problem.** The second one gets the code, what the run changed, and what went wrong on the way, such as what Review found. So the problem
+  also counts when it was put right later. Neither is told which factory it was, or that there are two.
+- **A failed run counts as not good, but not for the problem**, because there is no result to look at. The same goes for a run that changed nothing.
+- **The page says plainly when the test shows nothing**: when the difference may be chance, or when the problem didn't come up in any run.
+
+The tasks stay in a set called *Test:* and the name of the problem. Your factory stays as it is until you press *Use this factory*. That puts back the factory as it was when the suggestion was written,
+with the change, so look at the lines first if you changed yours since.
+
 ### Comparing versions of your factory
 
 Did the change to your factory do any good? *Compare versions of the factory* on the Results page has the same numbers for each version. Kiln

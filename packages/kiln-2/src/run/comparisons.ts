@@ -3,11 +3,14 @@ import path from 'node:path'
 import { createRunId } from '@lchase/yak'
 import {
   expect, isOver, MAX_TIMES, orderOf, runsIn, whyLimited,
-  type Comparison, type ComparisonLimits, type ComparisonNow, type ComparisonPreview, type ComparisonRun, type Judgment, type Setup, type TakeOver, type Took,
+  type Comparison, type ComparisonLimits, type TestOf, type ComparisonNow, type ComparisonPreview, type ComparisonRun, type Judgment, type Setup, type TakeOver, type Took,
 } from '../comparisons.js'
+import type { WorkStage } from '../factory/types.js'
 import type { PastTask } from '../past-tasks.js'
+import { findingsOf } from '../problems.js'
 import { hasEnded, type Task, type TaskStore, type Usage } from '../store.js'
-import { judgePrompt, judgeStage, JUDGE_MODEL, judgmentIn, whatIsMissing } from './judge.js'
+import { describe } from './grouping.js'
+import { judgePrompt, judgeStage, JUDGE_MODEL, judgmentIn, problemIn, problemPrompt, problemStage, whatIsMissing } from './judge.js'
 import { SetRefusedError } from './past.js'
 import type { PickedFactory, Reruns } from './reruns.js'
 import type { TaskRunner } from './runner.js'
@@ -31,6 +34,7 @@ export interface NewComparison {
   setups: [PickedFactory, PickedFactory]
   times: number
   limits: ComparisonLimits
+  test?: TestOf
 }
 
 /** What the history of a run tells. */
@@ -81,14 +85,14 @@ export class Comparisons {
   async preview(set: number, picked: [PickedFactory, PickedFactory]): Promise<ComparisonPreview> {
     const { setups, tasks } = await this.#read(set, picked)
     const { changes, files } = (await this.#opts.reruns.runner.versionChange(setups[0].version, setups[1].version))!
-    const once = expect(tasks.map(({ id }) => this.#took(id)), 2)
+    const once = expect(tasks.map(({ id }) => this.took(id)), 2)
     return { setups, changes, files, ...(once ? { once } : {}) }
   }
 
-  async add({ set, setups: picked, times, limits }: NewComparison): Promise<number> {
+  async add({ set, setups: picked, times, limits, test }: NewComparison): Promise<number> {
     if (!Number.isInteger(times) || times < 1 || times > MAX_TIMES) throw new SetRefusedError(`Each task can run 1 to ${MAX_TIMES} times on each factory`)
     const { name, setups, tasks } = await this.#read(set, picked)
-    const id = this.#opts.store.addComparison({ set: { id: set, name }, tasks, setups, times, limits })
+    const id = this.#opts.store.addComparison({ set: { id: set, name }, tasks, setups, times, limits, ...(test ? { test } : {}) })
     this.#opts.own.wake()
     return id
   }
@@ -212,7 +216,7 @@ export class Comparisons {
   }
 
   /** What a task took when it was yours. */
-  #took(id: number): Took {
+  took(id: number): Took {
     const record = this.#opts.ownStore.recordOf(id)
     // With an unknown part, it would look cheaper than it was.
     return record ? { ms: record.workMs, ...(record.unknownCosts === 0 && record.usage.usd !== undefined ? { usd: record.usage.usd } : {}) } : {}
@@ -254,7 +258,7 @@ export class Comparisons {
     // What the runs here took says more than what the task took once.
     const took = comparison.tasks.map(({ id }): Took => {
       const known = runs.filter(({ task, state, usage }) => task === id && hasEnded(state) && usage.usd !== undefined)
-      if (known.length === 0) return this.#took(id)
+      if (known.length === 0) return this.took(id)
       return { usd: known.reduce((all, { usage }) => all + usage.usd!, 0) / known.length, ms: known.reduce((all, { totalMs = 0 }) => all + totalMs, 0) / known.length }
     })
     const left = missing > 0 ? expect(took, missing / comparison.tasks.length) : undefined
@@ -275,10 +279,10 @@ export class Comparisons {
     const save = (result: Judgment) => {
       if (!this.#closed) store.saveJudgment(rerun, result)
     }
-    const run = judgment?.state === 'running' ? judgment : { state: 'running' as const, runId: createRunId(), tries: (judgment?.state === 'waiting' ? judgment.tries : 0) + 1 }
+    const run = judgment?.state === 'running' ? judgment : { state: 'running' as const, runId: createRunId(), ...(comparison.test ? { problemRunId: createRunId() } : {}), tries: (judgment?.state === 'waiting' ? judgment.tries : 0) + 1 }
     save(run)
     const folder = path.join(this.#opts.home, 'tasks', String(rerun), 'judge')
-    const ended = this.#look(comparison, store.get(rerun)!, run.runId, folder)
+    const ended = this.#look(comparison, store.get(rerun)!, run, folder)
       .then(
         // A limit in the way is no try.
         (result): Judgment => (result === 'paused' ? { state: 'waiting', tries: run.tries - 1 } : result),
@@ -298,46 +302,71 @@ export class Comparisons {
     this.#judging.set(rerun, ended)
   }
 
-  async #look({ tasks, setups }: Comparison, task: Task, runId: string, folder: string): Promise<Judgment | 'paused'> {
+  async #look({ tasks, setups, test }: Comparison, task: Task, { runId, problemRunId }: Extract<Judgment, { state: 'running' }>, folder: string): Promise<Judgment | 'paused'> {
     const { store, own, reruns } = this.#opts
     const { runner } = reruns
     const { files } = await runner.changesOf(task)
     const missing = whatIsMissing(store.history(task.id), runner.stagesOf(task), files)
-    if (missing !== undefined) return { state: 'done', isGood: false, reason: missing, byKiln: true, at: new Date().toISOString() }
+    const byKiln = missing === undefined ? undefined : { isGood: false, reason: missing, byKiln: true as const }
+    if (byKiln && (!test || files.length === 0)) return { state: 'done', ...byKiln, at: new Date().toISOString() }
 
     const past = tasks.find(({ id }) => id === task.rerun!.of)!
     const signal = new AbortController().signal
     const worktree = path.join(folder, 'worktree')
     const changes = path.join(folder, 'changes')
+    const evidence = path.join(folder, 'evidence')
     // After a stop, the agent can still be at work in it.
-    if (!existsSync(changes)) {
+    if (!existsSync(changes) || (test && !existsSync(evidence))) {
+      rmSync(folder, { recursive: true, force: true })
       const result = await runner.copyForJudge(task, worktree, signal)
       const merged = await own.past.diffOf(past)
       mkdirSync(changes, { recursive: true })
       writeFileSync(path.join(changes, 'result.diff'), result)
       writeFileSync(path.join(changes, 'merged.diff'), merged)
+      if (test) {
+        // The agent that looks for the problem isn't to see what was merged, or it would find differences instead.
+        const own = store.setbacks().filter((setback) => setback.task === task.id).flatMap(findingsOf)
+        mkdirSync(evidence, { recursive: true })
+        writeFileSync(path.join(evidence, 'result.diff'), result)
+        writeFileSync(path.join(evidence, 'went-wrong.md'), store.clean(own.map((finding) => describe(finding)).join('\n\n---\n\n') || 'Nothing. All went through at once.\n'))
+      }
     }
     const { repo } = task
-    const answer = await runner.runAgent({
-      visit: `${judgeStage.name}#1`,
-      stage: judgeStage,
-      round: 1,
-      mayAsk: false,
-      runId,
-      prompt: judgePrompt(past, changes),
-      model: JUDGE_MODEL,
-      // It needs none of its files.
-      factoryDir: folder,
-      worktree,
-      taskDir: folder,
-      readDirs: [changes],
-      // The same sandbox for both, whichever made the result.
-      repository: reruns.factory(setups[0].version)?.repositories.find(({ owner, name }) => `${owner}/${name}` === repo),
-      signal,
-    })
-    if (answer.status === 'paused') return 'paused'
-    if (answer.status !== 'finished') throw new Error(answer.status === 'failed' ? answer.reason : 'The agent stopped without an answer')
-    return { state: 'done', ...judgmentIn(answer.output), at: new Date().toISOString(), usage: answer.usage }
+    const ask = async (stage: WorkStage, id: string, prompt: string, dir: string) => {
+      const answer = await runner.runAgent({
+        visit: `${stage.name}#1`,
+        stage,
+        round: 1,
+        mayAsk: false,
+        runId: id,
+        prompt,
+        model: JUDGE_MODEL,
+        // It needs none of its files.
+        factoryDir: folder,
+        worktree,
+        taskDir: folder,
+        readDirs: [dir],
+        // The same sandbox for both, whichever made the result.
+        repository: reruns.factory(setups[0].version)?.repositories.find(({ owner, name }) => `${owner}/${name}` === repo),
+        signal,
+      })
+      if (answer.status === 'paused') return 'paused'
+      if (answer.status !== 'finished') throw new Error(answer.status === 'failed' ? answer.reason : 'The agent stopped without an answer')
+      return answer
+    }
+    // Once an agent has answered, asking for the same run again only reads its answer.
+    const judged = byKiln ? undefined : await ask(judgeStage, runId, judgePrompt(past, changes), changes)
+    if (judged === 'paused') return 'paused'
+    const looked = test ? await ask(problemStage, problemRunId!, problemPrompt(test.problem, past, evidence), evidence) : undefined
+    if (looked === 'paused') return 'paused'
+    const usages = [judged?.usage, looked?.usage].filter((usage) => usage !== undefined)
+    return {
+      state: 'done',
+      ...(judged ? judgmentIn(judged.output) : byKiln!),
+      at: new Date().toISOString(),
+      ...(usages.length > 0 ? { usage: sum(usages) } : {}),
+      ...(looked ? { problem: problemIn(looked.output) } : {}),
+    }
   }
 }
 

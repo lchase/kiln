@@ -1,8 +1,10 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
+import { verdictOf } from '../../src/compare.js'
 import { expect as expected, orderOf, whyLimited, type ComparisonNow, type ComparisonRun } from '../../src/comparisons.js'
 import { ComparisonList } from '@/components/comparison-list'
-import { expectedLabel, measuredLabel, MEASURES, runLabel, verdictLabel } from '@/lib/comparisons-view'
+import { expectedLabel, measuredLabel, MEASURES, runLabel, testLabel, verdictLabel } from '@/lib/comparisons-view'
+import { TestForm } from '@/pages/test-suggestion'
 import { ComparedTask, ComparisonView, Preview } from '@/pages/comparisons'
 
 const text = (node: React.ReactNode) => renderToStaticMarkup(node).replaceAll('<!-- -->', '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').replaceAll('&#x27;', "'")
@@ -82,5 +84,44 @@ describe('a comparison', () => {
     expect(measuredLabel(success!, { ...measured, isClear: false }, 3)).toContain('Even with many more runs')
     expect(verdictLabel({ tasks: [], success: { ...measured, isClear: true }, usd: { ...measured, better: 1, isClear: true }, better: 0 }, true)).toBe('The first factory did better. It costs more.')
     expect(verdictLabel({ tasks: [], success: { ...measured, isClear: false }, usd: { ...measured, better: 1, isClear: true } }, true)).toBe("The second factory costs less, but it can't be said whether its results are as good.")
+  })
+
+  describe('that tests a suggested change', () => {
+    const test = { improvement: 1, problem: { id: 7, name: 'Empty lists', description: '' }, had: [1] }
+    const seen = (setup: 0 | 1, cameUp: boolean, isGood = true) => run({ setup, judgment: { ...good, isGood, problem: { cameUp, reason: 'I looked.' } } })
+    const many = (without: ComparisonRun, withIt: ComparisonRun) => comparison({ test, times: 8, status: 'done', runs: [...Array<ComparisonRun>(8).fill(without), ...Array<ComparisonRun>(8).fill(withIt)] })
+    const label = (one: ComparisonNow) => testLabel(verdictOf(one), true)
+
+    it('says whether the change helps, and plainly when that is not shown', () => {
+      expect(label(many(seen(0, true), seen(1, false)))).toContain('The change helps.')
+      expect(label(many(seen(0, true), seen(1, false, false)))).toContain('fewer runs were good')
+      expect(label(many(seen(0, false), seen(1, true)))).toContain('makes it worse')
+      expect(label(many(seen(0, false), seen(1, false)))).toContain("didn't come up in any run")
+      expect(label(many(seen(0, true), seen(1, true)))).toContain("doesn't show whether")
+      expect(label(comparison({ test, runs: [seen(0, true), seen(1, false)] }))).toContain('may be chance')
+      expect(label(comparison({ test }))).toContain('Nothing can be said')
+    })
+
+    it('counts how often the problem came up', () => {
+      const page = text(<ComparisonView comparison={many(seen(0, true), seen(1, false))} />)
+      expect(page).toContain('Runs without the problem')
+      expect(page).toContain('The factory with the change had the problem in fewer runs. That is hardly chance.')
+      expect(page).toContain('Without the change Problem in 8 of 8 8 of 8 good')
+      expect(page).toContain('With the change Problem in 0 of 8 8 of 8 good')
+      expect(page).toContain('Had the problem when it was yours')
+      expect(page).not.toMatch(/First factory|Second factory/)
+    })
+
+    it('shows the picked tasks and the estimate, and what is missing', () => {
+      const task = (id: number, more = {}) => ({ id, title: `Task ${id}`, repo: 'me/app', endedAt: '2026-12-30T00:00:00.000Z', setbacks: 1, usd: 2, ms: 0, isPicked: true as const, ...more })
+      const plan = { improvement: { id: 1, version: 'v' }, problem: test.problem, had: [task(1), task(2, { isKnown: true })], fine: [task(3), task(4), task(5), { ...task(6), isPicked: undefined }] }
+      const page = text(<TestForm plan={plan} />)
+      expect(page).toContain('it lacks 1 more finished task with the problem.')
+      expect(page).toContain('(2 of 2 picked)')
+      expect(page).toContain('(3 of 4 picked)')
+      // Five tasks, twice on both, at $2 each.
+      expect(page).toContain('That is 20 runs. They will probably take about $40.00.')
+      expect(text(<TestForm plan={{ ...plan, had: [] }} />)).toContain('No task to test it on yet')
+    })
   })
 })

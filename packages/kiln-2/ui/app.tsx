@@ -25,6 +25,7 @@ import { SetbacksPage } from '@/pages/setbacks'
 import { SetPage, SetsPage } from '@/pages/sets'
 import { TaskPage } from '@/pages/task'
 import { TasksPage } from '@/pages/tasks'
+import { TestSuggestionPage } from '@/pages/test-suggestion'
 import { CompareVersionsPage, VersionsPage } from '@/pages/versions'
 import { WorkflowPage } from '@/pages/workflow'
 
@@ -94,6 +95,8 @@ function Page({ path, tasks, sources, plans, windows }: PageProps) {
     if (path === '/results/problems') return <ProblemsPage />
     const problem = Number(/^\/results\/problems\/(\d+)$/.exec(path)?.[1])
     if (problem) return <ProblemPage key={problem} id={problem} />
+    const suggestion = Number(/^\/results\/problems\/\d+\/test\/(\d+)$/.exec(path)?.[1])
+    if (suggestion) return <TestSuggestionPage key={suggestion} id={suggestion} />
     if (path === '/results/versions') return <VersionsPage version={ended} />
     if (path === '/results/versions/compare') return <CompareVersionsPage version={ended} />
   }
