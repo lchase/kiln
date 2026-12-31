@@ -4,6 +4,7 @@ import type { AddedPlan, FolderFile, TicketPlanDetails, TicketPlanSummary } from
 import type { ComparisonLimits, ComparisonNow, ComparisonPreview, TakeOver } from '../../src/comparisons.js'
 import type { AddedPastTasks, RerunSummary } from '../../src/past-tasks.js'
 import type { FinishedTask } from '../../src/results.js'
+import type { SetbacksNow } from '../../src/setbacks.js'
 import type { ScoresNow } from '../../src/scores.js'
 import type { AddedFile, Answer, FactorySummary, FileDiff, FollowInfo, MainNews, PlanLimits, PullNews, SetupProblem, SourceStatus, Task, TaskChanges, TaskDetails, TaskSummary, VisitActivity } from '../../src/task.js'
 import type { WorkflowDetails } from '../../src/workflow.js'
@@ -198,6 +199,9 @@ export const useSetup = () => usePolled<{ problems: SetupProblem[] }>('setup')
 
 /** Every task that has ended or failed, with what it took. `version` changes with the tasks. */
 export const useFinished = (version: number) => useLoaded<{ tasks: FinishedTask[] }>('results', version)
+
+/** What didn't go through at once in work that has ended, newest first. */
+export const useSetbacks = (version: number) => useLoaded<SetbacksNow>('setbacks', version)
 
 /** After one of these, every part of the page that shows sets asks for them again. */
 async function changeSets(target: string, body: object): Promise<AddedPastTasks> {

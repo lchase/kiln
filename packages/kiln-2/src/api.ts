@@ -294,6 +294,7 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
   if (collection === 'factory' && idText === undefined && req.method === 'GET') return readFactory(runner, (at) => at.factory())
   if (collection === 'workflow' && idText === undefined && req.method === 'GET') return readFactory(runner, (at) => at.workflow())
   if (collection === 'results' && idText === undefined && req.method === 'GET') return { status: 200, body: { tasks: store.finished() } }
+  if (collection === 'setbacks' && idText === undefined && req.method === 'GET') return { status: 200, body: { setbacks: store.setbacks() } }
   if (collection === 'versions' && action === undefined) return handleVersions(req, idText, { store, runner }, query)
   if (collection === 'scores' && action === undefined) return handleScores(req, idText, { runner, user })
   if (collection === 'sets' && rest.length === 0) return handleSets(req, idText, action, { store, runner })

@@ -154,7 +154,7 @@ The bar beside a limit turns yellow once 75% of it is used, and red from 90%. Th
     versions that each stage really ran with, how many agents it started itself, the branch, and the version of the factory.
 - **A plan's page** shows the tickets of a [folder](#adding-a-folder-of-tickets), what each waits for, and which files were left out.
 - **Workflow** draws [what tasks go through](#the-workflow-page), and where each task is now.
-- **Results** has [what the work really cost](#the-results-page), how much of it was merged and how often it needed you.
+- **Results** has [what the work really cost](#the-results-page), how much of it was merged, how often it needed you, and [what went wrong](#what-went-wrong).
 - **Scores** has [how good finished work is](#the-scores-page), by what you wrote down as good work.
 - **Task sets** has [finished tasks that you keep](#sets-of-past-tasks), to do them again.
 - **Automations** has each [kind of work that Kiln finds by itself](#taking-in-github-issues): when it last looked, how much of the daily
@@ -249,6 +249,29 @@ The task's page then says so, with the commit. If it wasn't Kiln's fault, for ex
 
 Kiln reads all of this from its own copy of the repository, and only for repositories that are in your factory now. Work that was merged earlier is looked at too,
 as things were 30 days after its merge. A revert whose message was rewritten isn't found, but its lines will be gone.
+
+### What went wrong
+
+*What went wrong* on the Results page lists every time that work didn't go through at once, in tasks that have ended. It is made from what Kiln recorded, without an agent,
+so it costs nothing, and tasks from before are in it too. You can look at one repository, one stage, or one of these:
+
+| What | When |
+| ---- | ---- |
+| Sent back by a stage | Review, Proof or another stage of yours sent the work back. What it found is below, when the stage hands over a list whose entries have a `problem`, or a `status` with what it `shows` |
+| Sent back by you | You pressed *Send back*, with your words |
+| Checks failed | The [repository's checks](FACTORY.md#what-each-repository-needs) failed on what a stage made |
+| Answer wasn't true | An agent named a file that isn't there, for example, and had to [correct it](FACTORY.md#what-kiln-checks-itself) |
+| Checks failed on GitHub | They led to a [round on the pull request](#when-checks-fail) |
+| Comments on the pull request | They led to a round too, and to a change. Comments that Kiln only answered aren't counted |
+| Had to ask you | An agent asked something, or the ticket lacked something |
+| Stuck or failed | The task couldn't go on without you |
+| Came to nothing | You rejected the work, its pull request was closed without a merge, or it was [undone later](#work-that-is-undone-later) |
+| Low score | A [scorer](#the-scores-page) didn't let the work pass, or you said that it shouldn't have |
+
+Each says what the work after it cost, until the task was as far as before. When something else goes wrong on the way, the cost counts for that one, so nothing counts twice.
+Work that came to nothing has the rest of what its task cost. Conflicts with the main branch, and what another change there broke, aren't in the list, because the work isn't the reason.
+
+A script gets the list from `/api/setbacks`.
 
 ### Comparing versions of your factory
 
