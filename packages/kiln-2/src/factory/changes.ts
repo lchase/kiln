@@ -12,17 +12,17 @@ export interface SavedFactory {
 export interface FactoryChange {
   /** Such as `Review: opus instead of sonnet`. */
   text: string
-  /** It is only about which repositories there are and what they need, not about how the work is done. */
+  /** It is only about which repositories there are and what they need, or about what finished work is judged by, not about how the work is done. */
   isSetup?: true
 }
 
 const FACTORY = 'factory.yaml'
 
-/** The same for two versions that differ only in their repositories, or in nothing that Kiln uses, such as a comment in `factory.yaml`. */
+/** The same for two versions that differ only in their repositories, in what finished work is judged by, or in nothing that Kiln uses, such as a comment in `factory.yaml`. */
 export function workingsOf({ factory, files }: SavedFactory): string {
-  const { version: _version, repositories: _repositories, notYet: _notYet, ...workings } = factory
+  const { version: _version, repositories: _repositories, scorers: _scorers, notYet: _notYet, ...workings } = factory
   const hash = createHash('sha256').update(JSON.stringify(workings))
-  for (const [file, content] of files) if (file !== FACTORY) hash.update(`${file}\0${content.length}\0`).update(content)
+  for (const [file, content] of files) if (file !== FACTORY && !file.startsWith('scorers/')) hash.update(`${file}\0${content.length}\0`).update(content)
   return hash.digest('hex').slice(0, 16)
 }
 
@@ -32,13 +32,22 @@ export function changesBetween(before: SavedFactory, after: SavedFactory): Facto
   if (old.version === now.version) return []
   const changedFiles = [...new Set([...before.files.keys(), ...after.files.keys()])].filter((file) => !same(before.files.get(file)?.toString('base64'), after.files.get(file)?.toString('base64')))
   const texts = [...stageChanges(old, now), ...skillChanges(old, now, changedFiles), ...roundChanges(old, now), ...automationChanges(old, now)]
-  const repositories = repositoryChanges(old.repositories, now.repositories)
+  const setup = [...repositoryChanges(old.repositories, now.repositories), ...scorerChanges(old, now)]
   if (old.name !== now.name) texts.push(`The factory is called ${now.name} instead of ${old.name}`)
-  if (texts.length === 0 && repositories.length === 0) {
+  if (texts.length === 0 && setup.length === 0) {
     const others = changedFiles.filter((file) => file !== FACTORY)
     texts.push(others.length > 0 ? `Changed: ${listOf(others)}` : `Nothing that Kiln uses, such as a comment in ${FACTORY}`)
   }
-  return [...texts.map((text) => ({ text })), ...repositories.map((text) => ({ text, isSetup: true as const }))]
+  return [...texts.map((text) => ({ text })), ...setup.map((text) => ({ text, isSetup: true as const }))]
+}
+
+function scorerChanges({ scorers: old }: Factory, { scorers: now }: Factory): string[] {
+  const named = (all: Factory['scorers'], name: string) => all.find((scorer) => scorer.name === name)
+  return [
+    ...now.filter(({ name }) => !named(old, name)).map(({ name }) => `New scorer: ${name}`),
+    ...old.filter(({ name }) => !named(now, name)).map(({ name }) => `Without the scorer ${name}`),
+    ...now.filter((scorer) => named(old, scorer.name) && !same(named(old, scorer.name), scorer)).map(({ name }) => `The scorer ${name} is different`),
+  ]
 }
 
 interface Place {

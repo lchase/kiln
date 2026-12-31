@@ -5,6 +5,7 @@ import { ApprovalClosedError, NewCommitsError, ReasonNeededError, RetryRefusedEr
 import { waitsFor } from './run/blockers.js'
 import type { AddedPastTasks } from './past-tasks.js'
 import { SetRefusedError } from './run/past.js'
+import { WrongLabelError } from './run/scoring.js'
 import { MAX_TIMES, type ComparisonLimits } from './comparisons.js'
 import type { NewComparison } from './run/comparisons.js'
 import type { Reruns } from './run/reruns.js'
@@ -260,6 +261,7 @@ const isComparison = new Ajv2020().compile<NewComparison>({
 const isGoOn = new Ajv2020().compile<{ limits?: ComparisonLimits }>({ type: 'object', additionalProperties: false, properties: { limits: LIMITS } })
 const isRunMore = new Ajv2020().compile<{ times: number }>({ type: 'object', required: ['times'], additionalProperties: false, properties: { times: { type: 'integer' } } })
 const isTakeOver = new Ajv2020().compile<{ setup: 0 | 1; seen: string }>({ type: 'object', required: ['setup', 'seen'], additionalProperties: false, properties: { setup: { enum: [0, 1] }, seen: { type: 'string' } } })
+const isYourLabel = new Ajv2020().compile<{ label: string | null }>({ type: 'object', required: ['label'], additionalProperties: false, properties: { label: { type: ['string', 'null'] } } })
 const isRunNow = new Ajv2020().compile<{ automation: string }>({ type: 'object', required: ['automation'], additionalProperties: false, properties: { automation: { type: 'string' } } })
 
 export interface ApiAnswer {
@@ -293,6 +295,7 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
   if (collection === 'workflow' && idText === undefined && req.method === 'GET') return readFactory(runner, (at) => at.workflow())
   if (collection === 'results' && idText === undefined && req.method === 'GET') return { status: 200, body: { tasks: store.finished() } }
   if (collection === 'versions' && action === undefined) return handleVersions(req, idText, { store, runner }, query)
+  if (collection === 'scores' && action === undefined) return handleScores(req, idText, { runner, user })
   if (collection === 'sets' && rest.length === 0) return handleSets(req, idText, action, { store, runner })
   if (collection === 'reruns') {
     if (!reruns) return error(409, NOT_SET_UP)
@@ -544,6 +547,24 @@ async function handleVersions(req: IncomingMessage, what: string | undefined, { 
     return { status: 200, body: { versions: runner.versions() } }
   }
   return error(404, 'Not found')
+}
+
+/** What agents said about finished work, and what you say to that. */
+async function handleScores(req: IncomingMessage, idText: string | undefined, { runner, user }: Pick<TaskApi, 'runner' | 'user'>): Promise<ApiAnswer> {
+  if (!runner) return error(409, NOT_SET_UP)
+  const { scoring } = runner
+  if (idText === undefined && req.method === 'GET') return { status: 200, body: scoring.now() }
+  if (idText === undefined || req.method !== 'POST') return error(405, 'Method not allowed')
+  if (!isJson(req)) return error(415, 'Send JSON')
+  const body = await readJson(req)
+  if (body instanceof BadBody) return body.answer
+  if (!isYourLabel(body)) return error(400, 'Say in "label" what fits the work, or null to take that back')
+  try {
+    return scoring.correct(/^\d{1,15}$/.test(idText) ? Number(idText) : NaN, body.label ?? undefined, user) ? { status: 200, body: scoring.now() } : error(404, `There is no score ${idText}`)
+  } catch (err) {
+    if (err instanceof WrongLabelError) return error(409, err.message)
+    throw err
+  }
 }
 
 /** Your sets of finished tasks. Every answer has all of them, as they are then. */

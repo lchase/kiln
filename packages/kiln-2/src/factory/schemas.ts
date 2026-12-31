@@ -3,6 +3,7 @@ import type { Problem } from './problem.js'
 import commonSchema from './spec/common.schema.json' with { type: 'json' }
 import factorySchema from './spec/factory.schema.json' with { type: 'json' }
 import importSchema from './spec/import.schema.json' with { type: 'json' }
+import scorerSchema from './spec/scorer.schema.json' with { type: 'json' }
 import workerSchema from './spec/worker.schema.json' with { type: 'json' }
 import automationSchema from './automation.schema.json' with { type: 'json' }
 import kilnSchema from './x-kiln.schema.json' with { type: 'json' }
@@ -19,6 +20,7 @@ const validators = {
   factory: ajv.compile({ $ref: 'factory.schema.json' }),
   blueprint: ajv.compile({ $ref: 'factory.schema.json#/$defs/blueprint' }),
   worker: ajv.compile(workerSchema),
+  scorer: ajv.compile(scorerSchema),
   import: ajv.compile({ $ref: 'import.schema.json' }),
   additions: ajv.compile({ $ref: 'x-kiln.schema.json#/$defs/factory' }),
   repository: ajv.compile({ $ref: 'x-kiln.schema.json#/$defs/repository' }),

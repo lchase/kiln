@@ -1,4 +1,4 @@
-import { ChartColumnIcon, FlameIcon, FlaskConicalIcon, InboxIcon, ListTodoIcon, WorkflowIcon, ZapIcon, type LucideIcon } from 'lucide-react'
+import { ChartColumnIcon, FlameIcon, FlaskConicalIcon, InboxIcon, ListTodoIcon, StarIcon, WorkflowIcon, ZapIcon, type LucideIcon } from 'lucide-react'
 import { ThemePicker } from '@/components/theme-picker'
 import { Badge } from '@/components/ui/badge'
 import {
@@ -34,6 +34,7 @@ export function AppSidebar({ path, waiting, troubled }: AppSidebarProps) {
                 <NavItem href="/workflow" icon={WorkflowIcon} label="Workflow" isActive={path === '/workflow'} />
                 <NavItem href="/automations" icon={ZapIcon} label="Automations" isActive={path === '/automations' || path === '/sources'} count={troubled} tone="destructive" counted="with a problem" />
                 <NavItem href="/results" icon={ChartColumnIcon} label="Results" isActive={path.startsWith('/results')} />
+                <NavItem href="/scores" icon={StarIcon} label="Scores" isActive={path === '/scores'} />
                 <NavItem href="/sets" icon={FlaskConicalIcon} label="Task sets" isActive={path.startsWith('/sets') || path.startsWith('/reruns') || path.startsWith('/comparisons')} />
               </SidebarMenu>
             </nav>

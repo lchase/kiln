@@ -4,6 +4,7 @@ import type { AddedPlan, FolderFile, TicketPlanDetails, TicketPlanSummary } from
 import type { ComparisonLimits, ComparisonNow, ComparisonPreview, TakeOver } from '../../src/comparisons.js'
 import type { AddedPastTasks, RerunSummary } from '../../src/past-tasks.js'
 import type { FinishedTask } from '../../src/results.js'
+import type { ScoresNow } from '../../src/scores.js'
 import type { AddedFile, Answer, FactorySummary, FileDiff, FollowInfo, MainNews, PlanLimits, PullNews, SetupProblem, SourceStatus, Task, TaskChanges, TaskDetails, TaskSummary, VisitActivity } from '../../src/task.js'
 import type { WorkflowDetails } from '../../src/workflow.js'
 
@@ -241,6 +242,15 @@ export async function runMore(id: number, times: number): Promise<void> {
 export const useAdoption = (id: number, setup: 0 | 1) => useLoaded<TakeOver>(`comparisons/${id}/take-over?setup=${setup}`, 0)
 export const adoptFactory = (id: number, setup: 0 | 1, seen: string) => post(`comparisons/${id}/take-over`, { setup, seen })
 export const takeOutOfSet = (id: number, task: number) => changeSets(`sets/${id}/take-out`, { tasks: [task] })
+
+const SCORES_CHANGED = 'kiln:scores'
+/** What agents said about finished work. */
+export const useScores = () => usePolled<ScoresNow>('scores', 10_000, SCORES_CHANGED)
+/** Says which label fits, or with null nothing any more. */
+export async function sayScore(id: number, label: string | null): Promise<void> {
+  await post(`scores/${id}`, { label })
+  window.dispatchEvent(new Event(SCORES_CHANGED))
+}
 
 /** Every version of the factory, oldest first. */
 export const useVersions = (version: number) => useLoaded<{ versions: FactoryVersion[] }>('versions', version)

@@ -24,6 +24,10 @@ export function describeFactory(factory: Factory): string {
     const what = schedule ? `at set times, ${schedule.cron} (${schedule.timeZone})` : event === 'issue_labeled' ? `issues labeled ${labels.join(' or ')}${trustedBots ? `, also those by ${trustedBots.join(' and ')}` : ''}${sameRule ? `, up to ${sameRule} of the same Sonar rule at once` : ''}` : event === 'pull_request_opened' ? `dependency updates by ${authors?.join(' or ')}` : `pull requests that ask for your review${teams ? `, or that of ${teams.join(' or ')}` : ''}`
     lines.push(`  ${name}${enabled ? '' : ' (turned off)'}: ${what}${where}, ${event === 'pull_request_opened' ? `to run the checks on them${stage ? `, then from the stage ${stage}` : ''}` : `from ${stage ? `the stage ${stage}` : 'the start'}`}`)
   }
+  if (factory.scorers.length > 0) lines.push('', 'What finished work is scored by')
+  for (const { name, stages, workers, samplingRate, model } of factory.scorers) {
+    lines.push(`  ${name}: ${stages ? `the work of ${stages.join(' and ')}` : workers ? `all work by ${workers.join(' and ')}` : 'whole tasks'}, ${samplingRate}% of it${model ? `, ${model}` : ''}`)
+  }
   if (factory.notYet.length > 0) {
     lines.push('', "Kiln can't run this factory yet, because it uses:")
     lines.push(...factory.notYet.map((problem) => `  ${formatProblem(problem)}`))

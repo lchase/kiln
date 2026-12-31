@@ -23,6 +23,8 @@ export interface Factory {
   comments?: AnsweredComments
   /** The kinds of work that Kiln finds by itself. An item that fits several goes to the first. */
   automations: Automation[]
+  /** What finished work is judged by, for you to see how the factory does. They change nothing about how work is done. */
+  scorers: Scorer[]
   /** Valid parts of the spec that this factory uses and Kiln can't run yet. A task must not start while there are any. */
   notYet: Problem[]
 }
@@ -55,6 +57,32 @@ export interface Automation {
   sameRule?: number
   /** What its agents are told about this kind of work. For a schedule, all that they are told. */
   prompt: string
+}
+
+/** From `scorers/<slug>/scorer.md`. With neither `stages` nor `workers`, it is about whole tasks. */
+export interface Scorer {
+  name: string
+  description?: string
+  /** The stages whose work it judges, each time that they finish. */
+  stages?: string[]
+  /** The same for every stage that one of these does. */
+  workers?: string[]
+  /** What the agent can choose from. */
+  labels: ScoreLabel[]
+  /** Work passes with a label that has at least this score. */
+  passingScore: number
+  /** How much of the work it judges, in percent. */
+  samplingRate: number
+  model?: string
+  /** What good work looks like. */
+  rubric: string
+}
+
+export interface ScoreLabel {
+  value: string
+  /** From 0 to 1. */
+  score: number
+  description?: string
 }
 
 export interface AnsweredComments {

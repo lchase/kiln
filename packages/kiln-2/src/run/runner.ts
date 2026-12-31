@@ -34,6 +34,7 @@ import { Imports } from './imports.js'
 import { runChecks, type ChecksOptions } from './checks.js'
 import { judge, runsTests, type OldCode } from './new-tests.js'
 import { isWork, nextStep, nextSteps, stagesInOrder, type CheckStep, type NextStep, type SyncStep, type WorkStep } from './next.js'
+import { Scoring } from './scoring.js'
 import { LookBack } from './look-back.js'
 import { TicketChecker, ticketStage } from './ticket-check.js'
 import { wholeDiff } from './judge.js'
@@ -231,6 +232,8 @@ export class TaskRunner {
   readonly #lookBack: LookBack
   /** The finished tasks that you keep in sets. */
   readonly past: PastTasks
+  /** Judges finished work, for you to see how the factory does. */
+  readonly scoring: Scoring
   readonly #limit: number
   readonly #limits: TaskStore
   #sharer: PlaceSharer | undefined
@@ -273,6 +276,17 @@ export class TaskRunner {
     })
     this.#lookBack = new LookBack({ store: opts.store, repositories: this.#repositories, names: () => repositoryNames(this.#newest().factory) })
     this.past = new PastTasks({ store: opts.store, repositories: this.#repositories, names: () => repositoryNames(this.#newest().factory) })
+    this.scoring = new Scoring({
+      store: opts.store,
+      repositories: this.#repositories,
+      dir: path.join(opts.home, 'scores'),
+      newest: () => this.#newest().factory,
+      factoryOf: (task) => this.#factoryOf(task),
+      planLimits: () => this.planLimits(),
+      runAgent: (visit) => this.runAgent(visit),
+      activityOf: (task, visit) => this.activityOf(task, visit),
+      onEnd: () => this.wake(),
+    })
     this.#limit = opts.tasksAtOnce ?? 3
     this.#limits = opts.reruns?.limits ?? opts.store
     this.#tickets = new TicketChecker({
@@ -499,6 +513,7 @@ export class TaskRunner {
     // Reading tickets for a plan that hasn't started comes last.
     this.#tickets.wake(isPaused ? 0 : this.freePlaces)
     this.#sharer?.wake()
+    if (!this.#opts.reruns) this.scoring.wake()
   }
 
   /** Lets something else use the places that your own tasks don't need. */
@@ -996,6 +1011,7 @@ export class TaskRunner {
     this.#closed = true
     this.#follower.close()
     this.#lookBack.close()
+    this.scoring.close()
     this.#tickets.close()
     clearInterval(this.#timer)
   }
@@ -1003,6 +1019,7 @@ export class TaskRunner {
   /** Resolves when nothing is running. */
   async idle(): Promise<void> {
     while (this.#active.size + this.#tickets.size > 0) await Promise.all([...[...this.#active.values()].map(({ ended }) => ended), this.#tickets.idle()])
+    await this.scoring.idle()
   }
 
   #begin(task: Task): void {

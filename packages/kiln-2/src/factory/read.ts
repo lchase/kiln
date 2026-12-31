@@ -3,6 +3,7 @@ import { isShared, readBlueprint } from './blueprint.js'
 import { FactoryFiles, UnusablePathError } from './files.js'
 import type { Problem } from './problem.js'
 import { checkSchema } from './schemas.js'
+import { readScorers } from './scorers.js'
 import { mergeSkills, readImports, readSkills, withoutTwins, type FindImport } from './skills.js'
 import type { Factory, Repository, Skill, Worker } from './types.js'
 import { splitFrontmatter, YamlSource, type Path } from './yaml-source.js'
@@ -18,13 +19,12 @@ const LATER_FOLDERS: Record<string, string> = {
   benchmarks: 'benchmarks',
   routers: 'model routers',
   runners: 'runners',
-  scorers: 'scorers',
   webhooks: 'webhooks',
 }
 
 /** The same, for keys in `factory.yaml` and in a worker's settings. */
 const LATER_FACTORY_KEYS = [
-  'extends', 'secrets', 'mcpServers', 'hooks', 'networkPolicy', 'cloudProviders', 'integrations', 'scorerDefaults',
+  'extends', 'secrets', 'mcpServers', 'hooks', 'networkPolicy', 'cloudProviders', 'integrations',
 ]
 const LATER_WORKER_KEYS = [
   'extends', 'params', 'spawnableBy', 'harness', 'runner', 'secrets', 'mcpServers', 'requiredRepos', 'hooks',
@@ -82,6 +82,8 @@ function read(files: FactoryFiles, problems: Problem[], find: FindImport | undef
   noteLater(source, defaults, [defaultsKey], LATER_WORKER_KEYS, notYet)
   checkRunner(files, source, defaults.runner, [defaultsKey, 'runner'], problems)
   noteLater(source, source.value, [], LATER_FACTORY_KEYS, notYet)
+  const scorerDefaults = (source.value.scorerDefaults ?? {}) as Record<string, unknown> & { model?: string }
+  noteLater(source, scorerDefaults, ['scorerDefaults'], ['runner', 'secrets', 'mcpServers'], notYet)
 
   const blueprint = source.value.blueprint as Record<string, unknown> | undefined
   let workflow: Factory['workflow']
@@ -103,6 +105,7 @@ function read(files: FactoryFiles, problems: Problem[], find: FindImport | undef
 
   const named = repositories.map(({ owner, name, codeForge, 'x-kiln': needs }) => ({ owner, name, codeForge, ...needs }))
   const automations = readAutomations(files, named, workflow, problems, notYet)
+  const scorers = readScorers(files, { groups: [workflow, round], workers, model: scorerDefaults.model }, problems, notYet)
   for (const [folder, what] of Object.entries(LATER_FOLDERS)) {
     if (files.readAll(folder).length > 0) notYet.push({ file: `${folder}/`, message: `Kiln can't use ${what} yet` })
   }
@@ -117,6 +120,7 @@ function read(files: FactoryFiles, problems: Problem[], find: FindImport | undef
     maxRounds,
     comments,
     automations,
+    scorers,
     notYet,
   }
 }

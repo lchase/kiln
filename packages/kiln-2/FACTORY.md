@@ -92,6 +92,7 @@ schemas/                   JSON Schema files for what stages produce
 skills/                    Skills for every worker
 imports/                   Skills from other repositories
 automations/<name>/        An automation.md each. Work that Kiln finds by itself, and the stage where it starts
+scorers/<name>/            A scorer.md each. What good work looks like, for an agent that judges finished work
 ```
 
 `factory.yaml` and a `worker.md` for each worker are needed. The rest depends on your stages. `stages/` and `schemas/` are
@@ -1031,3 +1032,57 @@ x-kiln:
 - Kiln checks each answer of that stage: no comment is left out, none is answered twice, and nothing is called fixed when no file
   was changed. The newest answers count when a review sent the work back.
 - Without `comments`, Kiln only takes note of what is said. Comments from before a task had this setting stay with you.
+
+## Scoring finished work
+
+A scorer says what good work looks like for a stage or for a whole task. An agent then gives finished work one of your labels, with the
+reason. The [Scores page](README.md#the-scores-page) shows how often work passes, for each version of the factory. This one is in
+`scorers/build-quality/scorer.md`:
+
+```markdown
+---
+name: Build quality
+description: Is what the build stage hands over ready for review?
+stages: [build]
+labels:
+  - value: approve
+    score: 1
+    description: The change does what the ticket asks, and nothing else. New behavior has tests.
+  - value: thin_tests
+    score: 0.5
+    description: The change is right, but its tests would miss a mistake that people could make.
+  - value: block
+    score: 0
+    description: It has a bug, leaves something out, or changes what nobody asked for.
+passingScore: 0.8
+samplingRate: 50
+---
+Judge the change as a strict maintainer of this project would:
+
+1. Does it do everything that the ticket asks for, and nothing else?
+2. Would the new tests fail without the change?
+3. Does it follow how the code around it is written?
+```
+
+- It judges one of three things: the `stages` that you name, all stages of the `workers` that you name, or whole tasks with `scopeMode: task`.
+- A stage is judged each time that it finishes, also when work came back to it. A whole task is judged when it is done or its pull request
+  was closed. Work that you cancelled or rejected isn't.
+- `labels` are what the agent picks from, each with a `score` from 0 to 1. Work passes from `passingScore` up. The `description` tells the
+  agent when a label fits.
+- `samplingRate` is how much of the work is judged, in percent. It is 100 when you leave it out, and 0 turns the scorer off.
+- `model` picks the model. Without it, the one under `scorerDefaults` in `factory.yaml` counts, and never the one of your workers:
+
+  ```yaml
+  scorerDefaults:
+    model: opus
+  ```
+
+The agent gets a copy of the code as it was when the work was finished, the change, what was handed over, how the checks went, what people said
+about it, and what the agents did. It works in the sandbox like all others, without GitHub and without the tools that change files. What it could
+still change with a command is only in its copy, which is deleted afterwards.
+
+**A score never holds up a task.** It isn't in the task's history, and no stage or rule can see it. One agent scores at a time, beside the
+tasks. None starts once 80% of a limit of your Claude plan is used, so that the rest is left for the work.
+
+Kiln uses the scorers that the folder has when work is finished, whatever version the task itself runs on. It judges nothing that was finished before
+a scorer was there. A changed scorer doesn't count as another way to work, so the versions before and after stay together on the page.

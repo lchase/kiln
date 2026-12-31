@@ -155,6 +155,7 @@ The bar beside a limit turns yellow once 75% of it is used, and red from 90%. Th
 - **A plan's page** shows the tickets of a [folder](#adding-a-folder-of-tickets), what each waits for, and which files were left out.
 - **Workflow** draws [what tasks go through](#the-workflow-page), and where each task is now.
 - **Results** has [what the work really cost](#the-results-page), how much of it was merged and how often it needed you.
+- **Scores** has [how good finished work is](#the-scores-page), by what you wrote down as good work.
 - **Task sets** has [finished tasks that you keep](#sets-of-past-tasks), to do them again.
 - **Automations** has each [kind of work that Kiln finds by itself](#taking-in-github-issues): when it last looked, how much of the daily
   limit is used, and what it skipped and why. You can pause one there.
@@ -258,13 +259,27 @@ that it started with.
 - Each version has the date of its first task, and what changed since the one before, such as "Review: opus instead of sonnet". You can
   give it a name, which is easier to remember than its code.
 - Each number says how many tasks it comes from. With only a few, a difference can be chance, or one hard ticket.
-- Adding a repository or changing its setup doesn't change how agents work. So versions that differ only in that, or only in the comments of
+- Adding a repository, changing its setup or changing [a scorer](FACTORY.md#scoring-finished-work) doesn't change how agents work. So versions that differ only in that, or only in the comments of
   `factory.yaml`, count as one. Untick the box to see them apart.
 - A newer Claude Code or a newer version of a model can change the results too. When one came along under the same version, the page says so,
   with the date and the number of tasks.
 - *Compare with* shows two versions side by side, and the changed lines file by file. There you can pick any other two.
 
 A script gets the versions from `/api/versions`.
+
+### The Scores page
+
+It shows how good finished work is, by the [scorers in your factory folder](FACTORY.md#scoring-finished-work). Without any, no work is scored.
+
+- **For each scorer** you see how much of the work passed, for the last four versions of the factory. Versions that work in the same way count as one, as
+  [on the page that compares them](#comparing-versions-of-your-factory). It says whether the difference between the newest two may be chance.
+- **What it cost** is there too, in all and for each score. It isn't in the numbers on the Results page, because it isn't part of a task. To spend less, lower
+  `samplingRate` or take a cheaper `model`.
+- **You have the last word.** Pick the label that fits under *You say*. Yours then counts instead of the agent's. When you pick the same one, you agree. The page
+  shows how often you did, so check a few before you trust a scorer. *Show* has the ones that you haven't checked.
+- **After you change a scorer**, its older scores are left out of the numbers, because they went by something else. They stay in the list below.
+
+A score that can't be made is tried once more, and then says why. A script gets all of them from `/api/scores`.
 
 ### Sets of past tasks
 
@@ -396,6 +411,7 @@ Start each with `node packages/kiln-2/dist/cli.js`:
 | `imports/` | Skills from other repositories, by commit |
 | `repos/` | Kiln's own copies of your repositories, with the code of the tasks in your sets |
 | `reruns/` | The past tasks that [ran again](#running-a-past-task-again), with a `kiln.db` and folders of their own |
+| `scores/` | What an agent needs to [score finished work](#the-scores-page), only while it does |
 | `tasks/<id>/` | One task: its git worktree, its runs, the files that its stages handed over, and copies of its plan's other repositories to read |
 
 Secrets are removed from what goes into the history. Kiln doesn't delete old tasks yet.
