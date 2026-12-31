@@ -19,7 +19,7 @@
   },
   "dependencies": {
     "@lchase/yak": "0.12.0",
-    "ajv": "^8.20.0",
+    "ajv": "^8.21.0",
     "yaml": "^2.9.1"
   },
   "devDependencies": {
@@ -33,7 +33,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^1.96.0",
-    "radix-ui": "^1.9.1",
+    "radix-ui": "^1.10.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
