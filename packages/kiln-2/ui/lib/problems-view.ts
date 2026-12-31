@@ -1,5 +1,6 @@
 // How the pages about recurring problems read. No React in here, so tests can call it directly.
 import { QUIET_AFTER_DAYS, TASKS_FOR_PATTERN, type ProblemsNow, type ShownProblem, type Standing } from '../../src/problems.js'
+import type { Improvement } from '../../src/improvements.js'
 import { costLabel, waitLabel, whenLabel } from '@/lib/task-view'
 
 const count = (number: number, one: string, many = `${one}s`) => `${number} ${number === 1 ? one : many}`
@@ -21,6 +22,13 @@ export function noPatternLabel({ problems, left, ended }: ProblemsNow): string |
   if (ended < TASKS_FOR_PATTERN) return `${ended === 0 ? 'No task has' : `Only ${count(ended, 'task has', 'tasks have')}`} ended so far. A problem shows here once it came up in ${TASKS_FOR_PATTERN} different ones.`
   if (problems.length === 0) return left > 0 ? 'Nothing is grouped yet. An agent can read what went wrong and put together what has the same cause.' : 'Nothing went wrong in the tasks that have ended.'
   return `Nothing comes up in ${TASKS_FOR_PATTERN} different tasks${problems.some(({ standing }) => standing === 'quiet') ? ' any more' : ' yet'}. With ${count(ended, 'finished task')}, ${ended < 10 ? 'there may be too few to see a pattern' : 'no pattern shows'}.`
+}
+
+/** Such as `Suggested by an agent 9:14 AM, from 4 tasks, for $0.80. You changed it since.` */
+export function aboutImprovement({ state, at, endedAt, seen, kept, usage, edited }: Improvement, now: Date): string {
+  if (state === 'writing') return `Asked for ${whenLabel(at, now)}`
+  const known = `from ${count(seen.length, 'task')} with the problem${kept.length > 0 ? `. It wasn't told about ${kept.length} more, to test on` : ''}`
+  return `Suggested by an agent ${whenLabel(endedAt ?? at, now)}${usage ? ` for ${costLabel(usage)}` : ''}, ${known}.${edited ? ` You changed the text ${whenLabel(edited.at, now)}.` : ''}`
 }
 
 /** How the last grouping went. */

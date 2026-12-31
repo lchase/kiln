@@ -285,7 +285,8 @@ const WHAT: Record<SetbackKind, string> = {
 const cut = (text: string, isLog = false) => (text.length <= MAX_TEXT ? text : isLog ? `…${text.slice(-MAX_TEXT)}` : `${text.slice(0, MAX_TEXT)}…`)
 const indented = (text: string) => text.split('\n').map((line) => `    ${line}`).join('\n')
 
-function describe(finding: Finding | undefined): string {
+/** A finding in words, for an agent. */
+export function describe(finding: Finding | undefined): string {
   if (!finding) return 'This one is gone. Leave it out.'
   const { setback, trouble } = finding
   const { kind, stage: place, repo, title, reason, troubles } = setback

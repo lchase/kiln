@@ -8,6 +8,7 @@ import { turnOf } from './open-pull-request.js'
 import { RECORD_FORMAT, recordOf } from './record.js'
 import { workOf, type FinishedTask } from './results.js'
 import { judgedIn } from './update.js'
+import type { Improvement } from './improvements.js'
 import type { Grouping, Placed, Problem } from './problems.js'
 import type { Score } from './scores.js'
 import type { KnownSuggestion, PickedSuggestions } from './suggested.js'
@@ -196,6 +197,10 @@ const MIGRATIONS = [
   CREATE TABLE problems (id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL) STRICT;
   CREATE TABLE placed_findings (finding TEXT PRIMARY KEY, problem_id INTEGER NOT NULL REFERENCES problems (id), placed_by TEXT) STRICT;
   CREATE TABLE grouping (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL) STRICT;
+  `,
+  // Changes to the factory that agents suggested, each as JSON.
+  `
+  CREATE TABLE improvements (id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL) STRICT;
   `,
 ]
 
@@ -590,6 +595,22 @@ export class TaskStore {
 
   saveGrouping(grouping: Grouping): void {
     this.db.prepare('INSERT INTO grouping (id, data) VALUES (1, ?1) ON CONFLICT (id) DO UPDATE SET data = ?1').run(JSON.stringify(this.redactor.json(grouping)))
+  }
+
+  /** Changes to the factory that agents suggested, oldest first. */
+  improvements(): Improvement[] {
+    return this.db.prepare('SELECT id, data FROM improvements ORDER BY id').all().map((row) => ({ id: row.id as number, ...(JSON.parse(row.data as string) as Omit<Improvement, 'id'>) }))
+  }
+
+  addImprovement(improvement: Omit<Improvement, 'id'>): number {
+    return Number(this.db.prepare('INSERT INTO improvements (data) VALUES (?)').run(JSON.stringify(this.redactor.json(improvement))).lastInsertRowid)
+  }
+
+  changeImprovement(id: number, change: Partial<Omit<Improvement, 'id'>>): void {
+    const improvement = this.improvements().find((one) => one.id === id)
+    if (!improvement) return
+    const { id: _, ...data } = { ...improvement, ...change }
+    this.db.prepare('UPDATE improvements SET data = ? WHERE id = ?').run(JSON.stringify(this.redactor.json(data)), id)
   }
 
   /** Saves all that `body` changes, or nothing when it fails. */

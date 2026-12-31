@@ -35,6 +35,7 @@ import { runChecks, type ChecksOptions } from './checks.js'
 import { judge, runsTests, type OldCode } from './new-tests.js'
 import { isWork, nextStep, nextSteps, stagesInOrder, type CheckStep, type NextStep, type SyncStep, type WorkStep } from './next.js'
 import { ProblemGrouping } from './grouping.js'
+import { Improving } from './improving.js'
 import { Scoring } from './scoring.js'
 import { LookBack } from './look-back.js'
 import { TicketChecker, ticketStage } from './ticket-check.js'
@@ -237,6 +238,8 @@ export class TaskRunner {
   readonly scoring: Scoring
   /** Finds what goes wrong again and again. */
   readonly grouping: ProblemGrouping
+  /** Has changes to your factory written against them. */
+  readonly improving: Improving
   readonly #limit: number
   readonly #limits: TaskStore
   #sharer: PlaceSharer | undefined
@@ -294,6 +297,18 @@ export class TaskRunner {
       store: opts.store,
       dir: path.join(opts.home, 'groupings'),
       newest: () => this.#newest().factory,
+      planLimits: () => this.planLimits(),
+      runAgent: (visit) => this.runAgent(visit),
+      onEnd: () => this.wake(),
+    })
+    this.improving = new Improving({
+      store: opts.store,
+      dir: path.join(opts.home, 'improvements'),
+      newest: () => {
+        const { factory } = this.#newest()
+        return { factory, folder: this.#library.folder(factory.version) }
+      },
+      grouping: this.grouping,
       planLimits: () => this.planLimits(),
       runAgent: (visit) => this.runAgent(visit),
       onEnd: () => this.wake(),
@@ -527,6 +542,7 @@ export class TaskRunner {
     if (this.#opts.reruns) return
     this.scoring.wake()
     this.grouping.wake()
+    this.improving.wake()
   }
 
   /** Lets something else use the places that your own tasks don't need. */
@@ -1026,6 +1042,7 @@ export class TaskRunner {
     this.#lookBack.close()
     this.scoring.close()
     this.grouping.close()
+    this.improving.close()
     this.#tickets.close()
     clearInterval(this.#timer)
   }
@@ -1035,6 +1052,7 @@ export class TaskRunner {
     while (this.#active.size + this.#tickets.size > 0) await Promise.all([...[...this.#active.values()].map(({ ended }) => ended), this.#tickets.idle()])
     await this.scoring.idle()
     await this.grouping.idle()
+    await this.improving.idle()
   }
 
   #begin(task: Task): void {

@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import type { ProblemDetails, ProblemsNow, ShownProblem } from '../../src/problems.js'
 import { Fold } from '@/components/fold'
+import { ImprovementSection } from '@/components/improvement'
 import { Loading } from '@/components/loading'
 import { NameForm } from '@/components/name-form'
 import { BackLink, PageHeader } from '@/components/page-header'
@@ -140,7 +141,7 @@ export function ProblemPage({ id }: { id: number }) {
   return data ? <Problem details={data} /> : <Loading />
 }
 
-export function Problem({ details: { problem, findings, others } }: { details: ProblemDetails }) {
+export function Problem({ details: { problem, findings, others, improvement } }: { details: ProblemDetails }) {
   const now = useNow(60_000)
   const [isNaming, setNaming] = useState(false)
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
@@ -191,6 +192,7 @@ export function Problem({ details: { problem, findings, others } }: { details: P
         />
       )}
       {description && <p className="max-w-[80ch] text-sm wrap-anywhere">{description}</p>}
+      <ImprovementSection problem={problem} details={improvement} now={now} />
       <section className="flex flex-col gap-3">
         <h2 className="text-base font-semibold">What belongs to it</h2>
         <p className="text-sm text-muted-foreground">Tick what doesn't belong here, to give it a problem of its own or put it in another one. Kiln keeps to that.</p>
