@@ -8,6 +8,7 @@ import { turnOf } from './open-pull-request.js'
 import { RECORD_FORMAT, recordOf } from './record.js'
 import { workOf, type FinishedTask } from './results.js'
 import { judgedIn } from './update.js'
+import type { Grouping, Placed, Problem } from './problems.js'
 import type { Score } from './scores.js'
 import type { KnownSuggestion, PickedSuggestions } from './suggested.js'
 import { setbacksOf, type Setback, type ShownSetback } from './setbacks.js'
@@ -189,6 +190,12 @@ const MIGRATIONS = [
     UNIQUE (position, scorer)
   ) STRICT;
   CREATE TABLE scored_up_to (id INTEGER PRIMARY KEY CHECK (id = 1), position INTEGER NOT NULL) STRICT;
+  `,
+  // What goes wrong again and again, which finding of a setback belongs where, and how the last grouping went.
+  `
+  CREATE TABLE problems (id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL) STRICT;
+  CREATE TABLE placed_findings (finding TEXT PRIMARY KEY, problem_id INTEGER NOT NULL REFERENCES problems (id), placed_by TEXT) STRICT;
+  CREATE TABLE grouping (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL) STRICT;
   `,
 ]
 
@@ -531,6 +538,63 @@ export class TaskStore {
       return setbacks.map((setback) => ({ ...setback, title, repo, source, automation }))
     })
     return found.flat().sort((a, b) => b.at.localeCompare(a.at))
+  }
+
+  /** What setbacks have in common, oldest first. */
+  problems(): Problem[] {
+    return this.db.prepare('SELECT id, data FROM problems ORDER BY id').all().map((row) => ({ id: row.id as number, ...(JSON.parse(row.data as string) as Omit<Problem, 'id'>) }))
+  }
+
+  addProblem(problem: Pick<Problem, 'name' | 'description' | 'apartFrom'>): number {
+    const data = JSON.stringify(this.redactor.json({ ...problem, at: new Date().toISOString() }))
+    return Number(this.db.prepare('INSERT INTO problems (data) VALUES (?)').run(data).lastInsertRowid)
+  }
+
+  changeProblem(id: number, change: Partial<Omit<Problem, 'id'>>): void {
+    const problem = this.problems().find((one) => one.id === id)
+    if (!problem) return
+    const { id: _, ...data } = { ...problem, ...change }
+    this.db.prepare('UPDATE problems SET data = ? WHERE id = ?').run(JSON.stringify(this.redactor.json(data)), id)
+  }
+
+  /** The problem of each finding that has one, by its key. */
+  placedFindings(): Map<string, Placed> {
+    return new Map(this.db.prepare('SELECT * FROM placed_findings').all().map((row) => [row.finding as string, { problem: row.problem_id as number, ...(row.placed_by !== null ? { by: row.placed_by as string } : {}) }]))
+  }
+
+  /** Puts findings in a problem, unless they are in one already. Says how many weren't. */
+  placeFindings(problem: number, keys: string[]): number {
+    const put = this.db.prepare('INSERT INTO placed_findings (finding, problem_id) VALUES (?, ?) ON CONFLICT DO NOTHING')
+    return keys.reduce((count, key) => count + Number(put.run(key, problem).changes), 0)
+  }
+
+  /** Moves findings by hand, and keeps the two problems apart from then on. One that has nothing left is gone. Gives the number of the other one. */
+  moveFindings(from: number, keys: string[], to: number | Pick<Problem, 'name' | 'description'>, by: string): number {
+    return this.transaction(() => {
+      const id = typeof to === 'number' ? to : this.addProblem(to)
+      const put = this.db.prepare('UPDATE placed_findings SET problem_id = ?, placed_by = ? WHERE finding = ? AND problem_id = ?')
+      for (const key of keys) put.run(id, by, key, from)
+      if (this.db.prepare('SELECT 1 FROM placed_findings WHERE problem_id = ?').get(from)) {
+        const { apartFrom = [] } = this.problems().find((one) => one.id === id)!
+        this.changeProblem(id, { apartFrom: [...new Set([...apartFrom, from])] })
+      } else this.db.prepare('DELETE FROM problems WHERE id = ?').run(from)
+      return id
+    })
+  }
+
+  /** The last time that agents grouped, or the one going on. */
+  grouping(): Grouping | undefined {
+    const row = this.db.prepare('SELECT data FROM grouping').get()
+    return row && (JSON.parse(row.data as string) as Grouping)
+  }
+
+  saveGrouping(grouping: Grouping): void {
+    this.db.prepare('INSERT INTO grouping (id, data) VALUES (1, ?1) ON CONFLICT (id) DO UPDATE SET data = ?1').run(JSON.stringify(this.redactor.json(grouping)))
+  }
+
+  /** Saves all that `body` changes, or nothing when it fails. */
+  together(body: () => void): void {
+    this.transaction(body)
   }
 
   /** Each version of the factory that a task ran on, oldest first, with when its first one started and how many haven't ended. */

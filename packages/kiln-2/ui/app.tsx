@@ -20,6 +20,7 @@ import { PlanPage } from '@/pages/plan'
 import { ResultsPage } from '@/pages/results'
 import { RerunPage } from '@/pages/rerun'
 import { ScoresPage } from '@/pages/scores'
+import { ProblemPage, ProblemsPage } from '@/pages/problems'
 import { SetbacksPage } from '@/pages/setbacks'
 import { SetPage, SetsPage } from '@/pages/sets'
 import { TaskPage } from '@/pages/task'
@@ -90,6 +91,9 @@ function Page({ path, tasks, sources, plans, windows }: PageProps) {
     const ended = tasks.reduce((sum, { state, position }) => (hasEnded(state) ? sum + position : sum), 0)
     if (path === '/results') return <ResultsPage version={ended} />
     if (path === '/results/setbacks') return <SetbacksPage version={ended} />
+    if (path === '/results/problems') return <ProblemsPage />
+    const problem = Number(/^\/results\/problems\/(\d+)$/.exec(path)?.[1])
+    if (problem) return <ProblemPage key={problem} id={problem} />
     if (path === '/results/versions') return <VersionsPage version={ended} />
     if (path === '/results/versions/compare') return <CompareVersionsPage version={ended} />
   }

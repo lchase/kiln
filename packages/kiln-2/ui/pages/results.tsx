@@ -27,6 +27,9 @@ export function ResultsPage({ version }: { version: number }) {
               <Link href="/results/setbacks">What went wrong</Link>
             </Button>
             <Button asChild variant="outline" size="sm">
+              <Link href="/results/problems">Recurring problems</Link>
+            </Button>
+            <Button asChild variant="outline" size="sm">
               <Link href="/results/versions">Compare versions of the factory</Link>
             </Button>
           </>

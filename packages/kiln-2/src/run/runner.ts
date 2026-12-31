@@ -34,6 +34,7 @@ import { Imports } from './imports.js'
 import { runChecks, type ChecksOptions } from './checks.js'
 import { judge, runsTests, type OldCode } from './new-tests.js'
 import { isWork, nextStep, nextSteps, stagesInOrder, type CheckStep, type NextStep, type SyncStep, type WorkStep } from './next.js'
+import { ProblemGrouping } from './grouping.js'
 import { Scoring } from './scoring.js'
 import { LookBack } from './look-back.js'
 import { TicketChecker, ticketStage } from './ticket-check.js'
@@ -234,6 +235,8 @@ export class TaskRunner {
   readonly past: PastTasks
   /** Judges finished work, for you to see how the factory does. */
   readonly scoring: Scoring
+  /** Finds what goes wrong again and again. */
+  readonly grouping: ProblemGrouping
   readonly #limit: number
   readonly #limits: TaskStore
   #sharer: PlaceSharer | undefined
@@ -285,6 +288,14 @@ export class TaskRunner {
       planLimits: () => this.planLimits(),
       runAgent: (visit) => this.runAgent(visit),
       activityOf: (task, visit) => this.activityOf(task, visit),
+      onEnd: () => this.wake(),
+    })
+    this.grouping = new ProblemGrouping({
+      store: opts.store,
+      dir: path.join(opts.home, 'groupings'),
+      newest: () => this.#newest().factory,
+      planLimits: () => this.planLimits(),
+      runAgent: (visit) => this.runAgent(visit),
       onEnd: () => this.wake(),
     })
     this.#limit = opts.tasksAtOnce ?? 3
@@ -513,7 +524,9 @@ export class TaskRunner {
     // Reading tickets for a plan that hasn't started comes last.
     this.#tickets.wake(isPaused ? 0 : this.freePlaces)
     this.#sharer?.wake()
-    if (!this.#opts.reruns) this.scoring.wake()
+    if (this.#opts.reruns) return
+    this.scoring.wake()
+    this.grouping.wake()
   }
 
   /** Lets something else use the places that your own tasks don't need. */
@@ -1012,6 +1025,7 @@ export class TaskRunner {
     this.#follower.close()
     this.#lookBack.close()
     this.scoring.close()
+    this.grouping.close()
     this.#tickets.close()
     clearInterval(this.#timer)
   }
@@ -1020,6 +1034,7 @@ export class TaskRunner {
   async idle(): Promise<void> {
     while (this.#active.size + this.#tickets.size > 0) await Promise.all([...[...this.#active.values()].map(({ ended }) => ended), this.#tickets.idle()])
     await this.scoring.idle()
+    await this.grouping.idle()
   }
 
   #begin(task: Task): void {

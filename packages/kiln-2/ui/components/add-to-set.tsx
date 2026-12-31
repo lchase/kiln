@@ -3,7 +3,7 @@ import { FlaskConicalIcon } from 'lucide-react'
 import { whyNotKept, type AddedPastTasks } from '../../src/past-tasks.js'
 import type { HistoryEntry, Task } from '../../src/task.js'
 import { Loading } from '@/components/loading'
-import { SetNameForm } from '@/components/set-name-form'
+import { NameForm } from '@/components/name-form'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -102,7 +102,7 @@ function PickSets({ id }: { id: number }) {
           <AlertDescription>{problem}</AlertDescription>
         </Alert>
       )}
-      <SetNameForm label={data.sets.length > 0 ? 'Or a new set' : 'Name of your first set'} action="Create and add" onSave={createWith} />
+      <NameForm label={data.sets.length > 0 ? 'Or a new set' : 'Name of your first set'} action="Create and add" placeholder="Such as: small fixes in npkn" onSave={createWith} />
     </>
   )
 }

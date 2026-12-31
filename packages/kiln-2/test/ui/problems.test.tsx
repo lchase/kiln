@@ -1,0 +1,48 @@
+import { renderToStaticMarkup } from 'react-dom/server'
+import { expect, it } from 'vitest'
+import { groupedLabel, noPatternLabel } from '@/lib/problems-view'
+import { Problem, ProblemList } from '@/pages/problems'
+import type { Finding, ProblemsNow, ShownProblem } from '../../src/problems.js'
+
+const NOW = new Date()
+const at = NOW.toISOString()
+const problem = (more: Partial<ShownProblem> = {}): ShownProblem => ({ id: 1, name: 'Empty lists are not tested', description: 'Tests miss them.', at, standing: 'often', times: 4, tasks: [1, 2, 3].map((id) => ({ id, title: `Task ${id}` })), first: at, last: at, usage: { tokens: 10, usd: 4.5 }, ...more })
+const now = (more: Partial<ProblemsNow> = {}): ProblemsNow => ({ problems: [], left: 0, ended: 12, ...more })
+const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+const list = (all: ProblemsNow) => text(renderToStaticMarkup(<ProblemList all={all} />))
+
+it('shows what comes up often, and keeps the rest out of the way', () => {
+  const page = list(now({ problems: [problem(), problem({ id: 2, name: 'Rare', standing: 'few', times: 1, tasks: [{ id: 1, title: 'Task 1' }] }), problem({ id: 3, name: 'Old', standing: 'quiet' }), problem({ id: 4, name: 'Mine', standing: 'none' })] }))
+  expect(page).toContain('Empty lists are not tested')
+  expect(page).toContain('4 times in 3 tasks')
+  expect(page).toContain('$4.50')
+  expect(page).not.toContain('Rare')
+  for (const title of ['Too seldom to tell (1)', 'come up lately (1)', 'No problem, as you said (1)']) expect(page).toContain(title)
+  expect(page).not.toContain('No pattern')
+})
+
+it('says when there is no pattern to see', () => {
+  expect(noPatternLabel(now({ ended: 0 }))).toMatch(/^No task has ended/)
+  expect(noPatternLabel(now({ ended: 2, left: 1 }))).toMatch(/^Only 2 tasks have ended/)
+  expect(noPatternLabel(now({ left: 3 }))).toMatch(/^Nothing is grouped yet/)
+  expect(noPatternLabel(now())).toMatch(/^Nothing went wrong/)
+  const few = [problem({ standing: 'few' })]
+  expect(noPatternLabel(now({ ended: 5, problems: few }))).toBe('Nothing comes up in 3 different tasks yet. With 5 finished tasks, there may be too few to see a pattern.')
+  expect(noPatternLabel(now({ problems: few }))).toContain('no pattern shows')
+  expect(noPatternLabel(now({ problems: [problem()] }))).toBeUndefined()
+})
+
+it('says how the grouping goes', () => {
+  const grouping = { state: 'running' as const, by: 'me', at, placed: 0, added: 0 }
+  expect(list(now({ left: 3, grouping }))).toContain('It has 3 findings left')
+  expect(list(now({ left: 3, grouping, waitsFor: "Claude's weekly limit is used up" }))).toContain('It goes on by itself')
+  expect(list(now({ grouping: { ...grouping, state: 'failed', problem: 'No sandbox.' } }))).toContain('No sandbox.')
+  expect(groupedLabel(now({ grouping: { ...grouping, state: 'done', endedAt: at, placed: 1, added: 0, usage: { tokens: 1, usd: 0.4 } } }), NOW)).toMatch(/: 1 finding, no new problem, for \$0\.40$/)
+})
+
+it('shows what belongs to a problem', () => {
+  const finding: Finding = { key: '1/5-stage/0', setback: { id: '5-stage', task: 1, kind: 'stage', at, stage: 'review', reason: 'Two things', troubles: [{ text: 'No default' }, { text: 'Slow' }], title: 'Add export', repo: 'me/app', source: 'github' }, trouble: { text: 'No default', place: 'src/a.ts:3' }, usage: { tokens: 5, usd: 0.75 } }
+  const page = text(renderToStaticMarkup(<Problem details={{ problem: problem({ isNone: { by: 'me', at } }), findings: [{ ...finding, by: 'lchase' }], others: [] }} />))
+  for (const part of ['No default', 'src/a.ts:3', 'Add export', '$0.75', 'put here by lchase', 'You said that this is no problem', 'It is a problem after all']) expect(page).toContain(part)
+  expect(page).not.toContain('Slow')
+})

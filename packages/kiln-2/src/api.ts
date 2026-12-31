@@ -6,6 +6,7 @@ import { waitsFor } from './run/blockers.js'
 import type { AddedPastTasks } from './past-tasks.js'
 import { SetRefusedError } from './run/past.js'
 import { WrongLabelError } from './run/scoring.js'
+import { ProblemRefusedError } from './run/grouping.js'
 import { MAX_TIMES, type ComparisonLimits } from './comparisons.js'
 import type { NewComparison } from './run/comparisons.js'
 import type { Reruns } from './run/reruns.js'
@@ -262,6 +263,8 @@ const isGoOn = new Ajv2020().compile<{ limits?: ComparisonLimits }>({ type: 'obj
 const isRunMore = new Ajv2020().compile<{ times: number }>({ type: 'object', required: ['times'], additionalProperties: false, properties: { times: { type: 'integer' } } })
 const isTakeOver = new Ajv2020().compile<{ setup: 0 | 1; seen: string }>({ type: 'object', required: ['setup', 'seen'], additionalProperties: false, properties: { setup: { enum: [0, 1] }, seen: { type: 'string' } } })
 const isYourLabel = new Ajv2020().compile<{ label: string | null }>({ type: 'object', required: ['label'], additionalProperties: false, properties: { label: { type: ['string', 'null'] } } })
+const isNoProblem = new Ajv2020().compile<{ isNone: boolean }>({ type: 'object', required: ['isNone'], additionalProperties: false, properties: { isNone: { type: 'boolean' } } })
+const isMove = new Ajv2020({ allowUnionTypes: true }).compile<{ findings: string[]; to: number | string }>({ type: 'object', required: ['findings', 'to'], additionalProperties: false, properties: { findings: { type: 'array', minItems: 1, maxItems: 10_000, items: { type: 'string' } }, to: { type: ['integer', 'string'] } } })
 const isRunNow = new Ajv2020().compile<{ automation: string }>({ type: 'object', required: ['automation'], additionalProperties: false, properties: { automation: { type: 'string' } } })
 
 export interface ApiAnswer {
@@ -295,6 +298,7 @@ export async function handleApi(req: IncomingMessage, pathname: string, { store,
   if (collection === 'workflow' && idText === undefined && req.method === 'GET') return readFactory(runner, (at) => at.workflow())
   if (collection === 'results' && idText === undefined && req.method === 'GET') return { status: 200, body: { tasks: store.finished() } }
   if (collection === 'setbacks' && idText === undefined && req.method === 'GET') return { status: 200, body: { setbacks: store.setbacks() } }
+  if (collection === 'problems' && rest.length === 0) return handleProblems(req, idText, action, { runner, user })
   if (collection === 'versions' && action === undefined) return handleVersions(req, idText, { store, runner }, query)
   if (collection === 'scores' && action === undefined) return handleScores(req, idText, { runner, user })
   if (collection === 'sets' && rest.length === 0) return handleSets(req, idText, action, { store, runner })
@@ -564,6 +568,47 @@ async function handleScores(req: IncomingMessage, idText: string | undefined, { 
     return scoring.correct(/^\d{1,15}$/.test(idText) ? Number(idText) : NaN, body.label ?? undefined, user) ? { status: 200, body: scoring.now() } : error(404, `There is no score ${idText}`)
   } catch (err) {
     if (err instanceof WrongLabelError) return error(409, err.message)
+    throw err
+  }
+}
+
+/** What goes wrong again and again. Every answer to a change has all problems as they are then. */
+async function handleProblems(req: IncomingMessage, idText: string | undefined, action: string | undefined, { runner, user }: Pick<TaskApi, 'runner' | 'user'>): Promise<ApiAnswer> {
+  if (!runner) return error(409, NOT_SET_UP)
+  const { grouping } = runner
+  if (idText === undefined && req.method === 'GET') return { status: 200, body: grouping.now() }
+  const id = idText !== undefined && /^\d{1,15}$/.test(idText) ? Number(idText) : NaN
+  if (idText !== undefined && action === undefined && req.method === 'GET') {
+    const details = grouping.details(id)
+    return details ? { status: 200, body: details } : error(404, `There is no problem ${idText}`)
+  }
+  if (idText === undefined || req.method !== 'POST') return error(405, 'Method not allowed')
+  if (!isJson(req)) return error(415, 'Send JSON')
+  const body = await readJson(req)
+  if (body instanceof BadBody) return body.answer
+  try {
+    if (idText === 'group' && action === undefined) {
+      grouping.start(user)
+      return { status: 200, body: grouping.now() }
+    }
+    if (grouping.details(id) === undefined) return error(404, `There is no problem ${idText}`)
+    if (action === 'name') {
+      if (!isSetName(body)) return error(400, 'A problem needs "name"')
+      grouping.rename(id, body.name)
+      return { status: 200, body: grouping.now() }
+    }
+    if (action === 'none') {
+      if (!isNoProblem(body)) return error(400, 'Say in "isNone", with true or false, whether it is no problem')
+      grouping.setNone(id, body.isNone, user)
+      return { status: 200, body: grouping.now() }
+    }
+    if (action === 'move') {
+      if (!isMove(body)) return error(400, 'A move needs "findings", their keys, and "to", the number of a problem or the name of a new one')
+      return { status: 200, body: { to: grouping.move(id, body.findings, body.to, user), ...grouping.now() } }
+    }
+    return error(404, 'Not found')
+  } catch (err) {
+    if (err instanceof ProblemRefusedError) return error(409, err.message)
     throw err
   }
 }

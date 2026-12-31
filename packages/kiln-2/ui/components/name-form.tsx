@@ -1,20 +1,23 @@
 import { useId, useState, type FormEvent } from 'react'
-import { MAX_SET_NAME } from '../../src/past-tasks.js'
 import { Button } from '@/components/ui/button'
 import { Field, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 
-interface SetNameFormProps {
+/** What Kiln takes for a set of tasks and for a problem. */
+const MAX_NAME = 80
+
+interface NameFormProps {
   label: string
   name?: string
   action: string
+  placeholder?: string
   /** Throws with the reason when Kiln refuses the name. */
   onSave: (name: string) => Promise<void>
   onCancel?: () => void
 }
 
-/** Names a set of tasks, a new one or one that is there. */
-export function SetNameForm({ label, name = '', action, onSave, onCancel }: SetNameFormProps) {
+/** Names a set of tasks or a problem, a new one or one that is there. */
+export function NameForm({ label, name = '', action, placeholder, onSave, onCancel }: NameFormProps) {
   const id = useId()
   const [text, setText] = useState(name)
   const [error, setError] = useState<string>()
@@ -36,7 +39,7 @@ export function SetNameForm({ label, name = '', action, onSave, onCancel }: SetN
       <Field data-invalid={error !== undefined || undefined}>
         <FieldLabel htmlFor={id}>{label}</FieldLabel>
         <div className="flex flex-wrap gap-2">
-          <Input id={id} autoComplete="off" value={text} maxLength={MAX_SET_NAME} placeholder="Such as: small fixes in npkn" aria-invalid={error !== undefined || undefined} onChange={(event) => setText(event.target.value)} className="min-w-0 flex-1 basis-48" />
+          <Input id={id} autoComplete="off" value={text} maxLength={MAX_NAME} placeholder={placeholder} aria-invalid={error !== undefined || undefined} onChange={(event) => setText(event.target.value)} className="min-w-0 flex-1 basis-48" />
           <Button type="submit" variant="outline" disabled={isSaving || text.trim() === '' || text.trim() === name}>
             {action}
           </Button>

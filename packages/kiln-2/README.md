@@ -273,6 +273,26 @@ Work that came to nothing has the rest of what its task cost. Conflicts with the
 
 A script gets the list from `/api/setbacks`.
 
+### Recurring problems
+
+The list says what went wrong each time. *Recurring problems* on the Results page says what goes wrong again and again: "Nobody tests the empty list", for example, with how often
+it came up, in which tasks, and what it cost, the most expensive first.
+
+An agent groups them when you press *Group new findings*. It reads what [went wrong](#what-went-wrong), and puts together what one change to your factory or to the repository
+would have prevented, also when it is worded differently. When a review found three things, each counts for itself, with its part of the cost.
+
+- **Names stay.** The next time, the agent gets only what is new. It joins a problem that is already there, or gets a new one.
+- **What the agent got wrong, you put right.** Open a problem and tick what doesn't belong there, to give it a problem of its own or put it in another one. You can also give it another name.
+  Kiln never moves what is already in a problem, and tells the next agent what you kept apart.
+- **Some things are fine as they are.** Press *This is no problem*, and it moves out of the way. So does what is like it later.
+- **A few times can be chance.** A problem counts once it came up in three different tasks. Before that, it is under *Too seldom to tell*. When there are too few tasks for any, the page says so.
+- **Old ones move out of the way** when they didn't come up for 28 days and in the last ten tasks that ended. They come back when they do.
+
+Grouping never starts by itself. It uses the model opus and part of your Claude limit, and the page says what the last time cost. One agent takes up to 80 findings, so the first time can need several.
+It runs in the [sandbox](#the-sandbox) like all others, can't change files and gets no code, only the texts in the list. While your Claude limit is used up it waits, and after a restart of Kiln it goes on.
+
+A script gets the problems from `/api/problems`, and what belongs to one from `/api/problems/<number>`.
+
 ### Comparing versions of your factory
 
 Did the change to your factory do any good? *Compare versions of the factory* on the Results page has the same numbers for each version. Kiln
