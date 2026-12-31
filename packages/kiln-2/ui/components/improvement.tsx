@@ -1,19 +1,20 @@
 import { useId, useState } from 'react'
-import { verdictOf } from '../../src/compare.js'
-import type { ImprovementDetails } from '../../src/improvements.js'
+import { outcomeOf, verdictOf } from '../../src/compare.js'
+import type { Decision, ImprovementDetails } from '../../src/improvements.js'
 import { TASKS_FOR_PATTERN, type ShownProblem } from '../../src/problems.js'
 import { FileChanges } from '@/components/changes'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
+import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import { diffOfImprovement, editImprovement, makeTicket, suggestImprovement, useComparisons } from '@/lib/api'
-import { progressLabel, STATUS, testLabel } from '@/lib/comparisons-view'
+import { declineImprovement, diffOfImprovement, editImprovement, makeTicket, suggestImprovement, takeOverImprovement, useComparisons } from '@/lib/api'
+import { progressLabel, STATUS, testLabel, testNumbers } from '@/lib/comparisons-view'
 import { aboutImprovement } from '@/lib/problems-view'
 import { Link } from '@/lib/router'
 import { stageLabel } from '@/lib/setbacks-view'
+import { whenLabel } from '@/lib/task-view'
 import { useAct } from '@/lib/use-act'
 
 /** What an agent would change in your factory against a problem, or a button to ask one. */
@@ -38,13 +39,15 @@ export function ImprovementSection({ problem, details, now }: { problem: ShownPr
         )}
       </div>
       {refused && <p role="alert" className="text-sm text-destructive">{refused}</p>}
-      {details && <Answer key={details.improvement.id} details={details} />}
+      {details && <Answer key={details.improvement.id} details={details} now={now} />}
     </section>
   )
 }
 
-function Answer({ details: { improvement, change, isOutdated, waitsFor } }: { details: ImprovementDetails }) {
-  const { state, why, refused, ticket } = improvement
+/** The suggestion itself, with all that you can do about it. */
+export function Answer({ details, now }: { details: ImprovementDetails; now: Date }) {
+  const { improvement, change, isOutdated, misfit, isIn, waitsFor } = details
+  const { state, why, refused, ticket, decision } = improvement
   if (state === 'writing') {
     return (
       <Alert variant={waitsFor ? 'changes' : 'default'}>
@@ -82,25 +85,33 @@ function Answer({ details: { improvement, change, isOutdated, waitsFor } }: { de
             </Alert>
           )}
           {isOutdated && (
-            <Alert>
+            <Alert variant={misfit !== undefined ? 'changes' : 'default'}>
               <AlertTitle>Your factory has changed since</AlertTitle>
-              <AlertDescription>The changed lines are compared with your factory as it was when the agent started.</AlertDescription>
+              <AlertDescription className="whitespace-pre-line wrap-anywhere">
+                {isIn
+                  ? 'It has this change already.'
+                  : misfit !== undefined
+                    ? `Kiln can't put this change in it by itself. ${misfit}\nThe lines below are compared with your factory as it was when the agent started.`
+                    : 'Kiln fitted the change into it. The lines below are what would change in it now. Tests ran on your factory as it was before.'}
+              </AlertDescription>
             </Alert>
           )}
-          <FileChanges files={change.files} version={0} diffOf={(file) => diffOfImprovement(improvement.id, file, improvement.version!)} rest="Edit the text to see all of it." />
-          <Tests problem={improvement.problem} improvement={improvement.id} version={improvement.version!} />
-          <EditText key={improvement.version} id={improvement.id} texts={change.texts} />
+          <FileChanges files={change.files} version={0} diffOf={(file) => diffOfImprovement(improvement.id, change, file)} rest={decision ? 'Your factory folder has all of it.' : 'Edit the text to see all of it.'} />
+          <Tests problem={improvement.problem} improvement={improvement.id} version={improvement.version!} isDecided={decision !== undefined} />
+          {!decision && <EditText key={improvement.version} id={improvement.id} texts={change.texts} />}
         </>
       )}
-      {ticket && <Ticket id={improvement.id} ticket={ticket} />}
+      {ticket && (!decision || ticket.task !== undefined) && <Ticket id={improvement.id} ticket={ticket} />}
+      {decision ? <Decided decision={decision} now={now} /> : (state === 'ready' || (ticket && ticket.task === undefined)) && <Decide details={details} />}
     </>
   )
 }
 
 /** The tests of a suggestion, newest first, and the way to another one. */
-function Tests({ problem, improvement, version }: { problem: number; improvement: number; version: string }) {
+function Tests({ problem, improvement, version, isDecided }: { problem: number; improvement: number; version: string; isDecided: boolean }) {
   const { data } = useComparisons()
   const tests = data?.comparisons.filter(({ test }) => test?.improvement === improvement) ?? []
+  if (isDecided && tests.length === 0) return null
   const isTested = tests.some(({ setups }) => setups[1].version === version)
   return (
     <div className="flex flex-col items-start gap-3">
@@ -116,6 +127,7 @@ function Tests({ problem, improvement, version }: { problem: number; improvement
                   {one.setups[1].version !== version && 'With an earlier text of the change. '}
                   {testLabel(verdictOf(one), one.status === 'done')}
                 </span>
+                {testNumbers(verdictOf(one)) && <span className="text-xs text-muted-foreground">{testNumbers(verdictOf(one))}</span>}
               </div>
               <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
                 <span className="text-xs text-muted-foreground">{progressLabel(one)}</span>
@@ -125,10 +137,81 @@ function Tests({ problem, improvement, version }: { problem: number; improvement
           ))}
         </ul>
       )}
-      <Button asChild variant={isTested ? 'outline' : 'default'} size="sm">
-        <Link href={`/results/problems/${problem}/test/${improvement}`}>{isTested ? 'Test it again' : 'Test it on past tasks'}</Link>
-      </Button>
+      {!isDecided && (
+        <Button asChild variant={isTested ? 'outline' : 'default'} size="sm">
+          <Link href={`/results/problems/${problem}/test/${improvement}`}>{isTested ? 'Test it again' : 'Test it on past tasks'}</Link>
+        </Button>
+      )}
     </div>
+  )
+}
+
+/** Takes it over, or turns it down for a reason. Neither has to wait for a test. */
+function Decide({ details: { improvement: { id, version }, change, misfit, isIn } }: { details: ImprovementDetails }) {
+  const field = useId()
+  const { data } = useComparisons()
+  const { isBusy, problem, act } = useAct()
+  const [isDeclining, setDeclining] = useState(false)
+  const [reason, setReason] = useState('')
+  const tests = data?.comparisons.filter(({ test, setups }) => test?.improvement === id && setups[1].version === version) ?? []
+  const helps = tests.some((one) => one.status === 'done' && outcomeOf(verdictOf(one)) === 'helps')
+  return (
+    <div className="flex max-w-3xl flex-col items-start gap-3 border-t pt-4">
+      {!isDeclining && change && misfit === undefined && !isIn && (
+        <p className="text-sm">
+          Taking it over puts these lines in your factory folder, and new tasks start on them.
+          {data && !helps && (tests.length === 0 ? " It wasn't tested, so nobody knows whether it helps." : " No test showed that it helps. You can take it over all the same.")}
+        </p>
+      )}
+      {problem && <p role="alert" className="text-sm whitespace-pre-line wrap-anywhere text-destructive">{problem}</p>}
+      {isDeclining ? (
+        <form
+          className="flex w-full flex-col items-start gap-3"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void act(() => declineImprovement(id, reason))
+          }}
+        >
+          <Field>
+            <FieldLabel htmlFor={field}>Why not?</FieldLabel>
+            <Textarea id={field} value={reason} rows={3} maxLength={5000} autoFocus onChange={(event) => setReason(event.target.value)} />
+            <FieldDescription>Agents that suggest something later read this. The same change isn't suggested again.</FieldDescription>
+          </Field>
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" size="sm" disabled={isBusy || reason.trim() === ''}>
+              Turn it down
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setDeclining(false)}>
+              Cancel
+            </Button>
+          </div>
+        </form>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          {change && misfit === undefined && !isIn && (
+            <Button size="sm" variant={helps ? 'default' : 'outline'} disabled={isBusy} onClick={() => void act(() => takeOverImprovement(id, { from: change.from, to: change.to }))}>
+              Take it over
+            </Button>
+          )}
+          <Button size="sm" variant="outline" disabled={isBusy} onClick={() => setDeclining(true)}>
+            Turn it down
+          </Button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Decided({ decision, now }: { decision: Decision; now: Date }) {
+  return (
+    <Alert>
+      <AlertTitle>
+        You {decision.what === 'taken' ? 'took it over' : 'turned it down'}, {whenLabel(decision.at, now)}
+      </AlertTitle>
+      <AlertDescription className="whitespace-pre-line wrap-anywhere">
+        {decision.what === 'taken' ? `New tasks start on it, as version ${decision.after.slice(0, 7)} of your factory. If you keep your factory folder in git, commit it there.` : decision.reason}
+      </AlertDescription>
+    </Alert>
   )
 }
 

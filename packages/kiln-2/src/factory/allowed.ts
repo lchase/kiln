@@ -90,3 +90,14 @@ export function changedStages(before: Factory, after: Factory): string[] {
   const was = instructions(before)
   return [...instructions(after)].filter(([place, text]) => was.get(place) !== text).map(([place]) => place)
 }
+
+/** The same for two changes that add and remove the same lines, whatever else is in their factories. */
+export function linesOf(before: SavedFactory, after: SavedFactory): string {
+  const lines = (saved: SavedFactory, name: string) => (saved.files.get(name)?.toString('utf8') ?? '').split('\n').map((line) => line.trim().replace(/\s+/g, ' ')).filter((line) => line !== '')
+  const names = [...new Set([...before.files.keys(), ...after.files.keys()])].sort()
+  return JSON.stringify(names.flatMap((name) => {
+    const [was, is] = [lines(before, name), lines(after, name)]
+    const [added, removed] = [is.filter((line) => !was.includes(line)), was.filter((line) => !is.includes(line))]
+    return added.length + removed.length > 0 ? [[name, added, removed]] : []
+  }))
+}

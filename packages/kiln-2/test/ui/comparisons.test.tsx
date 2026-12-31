@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { verdictOf } from '../../src/compare.js'
 import { expect as expected, orderOf, whyLimited, type ComparisonNow, type ComparisonRun } from '../../src/comparisons.js'
 import { ComparisonList } from '@/components/comparison-list'
-import { expectedLabel, measuredLabel, MEASURES, runLabel, testLabel, verdictLabel } from '@/lib/comparisons-view'
+import { expectedLabel, measuredLabel, MEASURES, runLabel, testLabel, testNumbers, verdictLabel } from '@/lib/comparisons-view'
 import { TestForm } from '@/pages/test-suggestion'
 import { ComparedTask, ComparisonView, Preview } from '@/pages/comparisons'
 
@@ -108,6 +108,9 @@ describe('a comparison', () => {
       expect(page).toContain('The factory with the change had the problem in fewer runs. That is hardly chance.')
       expect(page).toContain('Without the change Problem in 8 of 8 8 of 8 good')
       expect(page).toContain('With the change Problem in 0 of 8 8 of 8 good')
+      expect(testNumbers(verdictOf(many(seen(0, true), seen(1, false))))).toBe('The problem came up in 0 of 8 runs with the change, and in 8 of 8 without it. 8 of 8 runs were good with it, and 8 of 8 without.')
+      expect(page).toContain('Decide about it')
+      expect(page).not.toContain('Use this factory')
       expect(page).toContain('Had the problem when it was yours')
       expect(page).not.toMatch(/First factory|Second factory/)
     })

@@ -264,6 +264,8 @@ const isTest = new Ajv2020().compile<NewTest>({
   type: 'object', required: ['version', 'tasks', 'times', 'limits'], additionalProperties: false,
   properties: { version: { type: 'string' }, tasks: { type: 'array', minItems: 1, maxItems: 100, items: { type: 'integer' } }, times: { type: 'integer', minimum: 1, maximum: MAX_TIMES }, limits: LIMITS },
 })
+const isSeen = new Ajv2020().compile<{ from: string; to: string }>({ type: 'object', required: ['from', 'to'], additionalProperties: false, properties: { from: { type: 'string' }, to: { type: 'string' } } })
+const isReason = new Ajv2020().compile<{ reason: string }>({ type: 'object', required: ['reason'], additionalProperties: false, properties: { reason: { type: 'string', maxLength: 5000, pattern: '\\S' } } })
 const isGoOn = new Ajv2020().compile<{ limits?: ComparisonLimits }>({ type: 'object', additionalProperties: false, properties: { limits: LIMITS } })
 const isRunMore = new Ajv2020().compile<{ times: number }>({ type: 'object', required: ['times'], additionalProperties: false, properties: { times: { type: 'integer' } } })
 const isTakeOver = new Ajv2020().compile<{ setup: 0 | 1; seen: string }>({ type: 'object', required: ['setup', 'seen'], additionalProperties: false, properties: { setup: { enum: [0, 1] }, seen: { type: 'string' } } })
@@ -630,12 +632,13 @@ async function handleProblems(req: IncomingMessage, idText: string | undefined, 
 async function handleImprovements(req: IncomingMessage, idText: string | undefined, action: string | undefined, { store, runner, reruns, user }: Pick<TaskApi, 'store' | 'runner' | 'reruns' | 'user'>, query: URLSearchParams): Promise<ApiAnswer> {
   if (!runner) return error(409, NOT_SET_UP)
   const { improving } = runner
+  if (idText === undefined && req.method === 'GET') return { status: 200, body: { waiting: reruns?.tests.waiting() ?? [] } }
   const id = /^\d{1,15}$/.test(idText ?? '') ? Number(idText) : NaN
   const improvement = store.improvements().find((one) => one.id === id)
   if (!improvement) return error(404, `There is no suggestion ${idText}`)
   if (action === 'diff' && req.method === 'GET') {
     const file = query.get('file') ?? ''
-    const diff = await improving.diffOf(id, file)
+    const diff = await improving.diffOf(query.get('from') ?? '', query.get('to') ?? '', file)
     return diff ? { status: 200, body: diff } : error(404, `The suggestion doesn't change ${file}`)
   }
   if (action === 'test' && !reruns) return error(409, NOT_SET_UP)
@@ -655,6 +658,19 @@ async function handleImprovements(req: IncomingMessage, idText: string | undefin
     if (action === 'test') {
       if (!isTest(body)) return error(400, `A test needs "version", "tasks" (their numbers), "times" (1 to ${MAX_TIMES}) and "limits" with "weekly" (above 0, up to 1) and maybe "usdPerDay"`)
       return { status: 201, body: { id: await reruns!.tests.start(id, body) } }
+    }
+    if (action === 'take-over') {
+      if (!isSeen(body)) return error(400, 'Say in "from" and "to" which difference you looked at')
+      await improving.takeOver(id, body, user)
+      reruns?.tests.stop(id)
+      runner.wake()
+      return { status: 200, body: await improving.of(improvement.problem) }
+    }
+    if (action === 'decline') {
+      if (!isReason(body)) return error(400, 'Say in "reason" why not')
+      improving.decline(id, body.reason.trim(), user)
+      reruns?.tests.stop(id)
+      return { status: 200, body: await improving.of(improvement.problem) }
     }
     if (action === 'edit') {
       if (!isEdit(body)) return error(400, 'An edit needs "file" and "text"')

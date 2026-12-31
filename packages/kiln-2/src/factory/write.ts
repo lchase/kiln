@@ -1,5 +1,8 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import type { SavedFactory } from './changes.js'
+import { formatProblem, type Problem } from './problem.js'
+import type { Factory } from './types.js'
 
 type Files = Map<string, Buffer>
 
@@ -20,6 +23,15 @@ export function replaceFactory(folder: string, before: Files, now: Files): void 
     mkdirSync(path.dirname(target), { recursive: true })
     writeFileSync(target, content)
   }
+}
+
+/** Puts a saved factory in your folder. When that doesn't give the same factory, your files come back, and it says why. */
+export function takeOver(folder: string, before: SavedFactory, now: SavedFactory, read: () => { factory: Factory | undefined; problems: Problem[] }): string | undefined {
+  replaceFactory(folder, before.files, now.files)
+  const { factory, problems } = read()
+  if (problems.length === 0 && factory?.version === now.factory.version) return undefined
+  replaceFactory(folder, now.files, before.files)
+  return `Something else in ${folder} doesn't fit this factory, so Kiln put your files back.${problems.map((problem) => `\n${formatProblem(problem)}`).join('')}`
 }
 
 /** An empty folder would count as a part of the factory that lacks its file. */

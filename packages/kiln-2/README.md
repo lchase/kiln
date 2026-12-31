@@ -124,7 +124,7 @@ The bar beside a limit turns yellow once 75% of it is used, and red from 90%. Th
 
 ## The pages
 
-- **Inbox** has everything that waits for you: approvals, questions from agents, tickets that lack something, drafts that
+- **Inbox** has everything that waits for you: approvals, questions from agents, tickets that lack something, suggested changes to your factory, drafts that
   [are ready for review](#when-a-draft-is-ready), pull requests that you can merge, tasks that failed or are stuck, and plans whose
   [order isn't clear](#when-the-order-of-a-plan-isnt-clear). The number beside it says how many there are.
 - **Tasks** lists the tasks that aren't finished, those that need you first and those in review last. For a pull
@@ -328,8 +328,18 @@ problem came up, so its limits, the first run alone and *Run more* work the same
 - **A failed run counts as not good, but not for the problem**, because there is no result to look at. The same goes for a run that changed nothing.
 - **The page says plainly when the test shows nothing**: when the difference may be chance, or when the problem didn't come up in any run.
 
-The tasks stay in a set called *Test:* and the name of the problem. Your factory stays as it is until you press *Use this factory*. That puts back the factory as it was when the suggestion was written,
-with the change, so look at the lines first if you changed yours since.
+The tasks stay in a set called *Test:* and the name of the problem.
+
+#### Deciding about a suggestion
+
+A suggestion is in the Inbox and on the page of its problem, with the reason for it, the changed lines and what its tests say. While a test runs, it leaves the Inbox. You can
+
+- **take it over**, tested or not. Kiln puts the lines in your factory folder, and new tasks start on them. It never commits, so when your folder is in git, do that yourself;
+- **turn it down**, with a reason. The agents that write later suggestions read it, also those against other problems. Kiln refuses the same lines against the same problem, even when an agent tries again;
+- **test it** first, or once more.
+
+Changed your factory since the suggestion was written? Then Kiln fits the change into it and shows the lines as they would be now. When you and the suggestion changed the same place, or both together would
+be a mistake, it says so and leaves your folder alone. The tests ran on your factory as it was before. Deciding stops a test that still runs.
 
 ### Comparing versions of your factory
 

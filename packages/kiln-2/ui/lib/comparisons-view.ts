@@ -113,6 +113,15 @@ export function testLabel(verdict: Verdict, isDone: boolean): string {
   }
 }
 
+/** The numbers behind it. Undefined before both have a judged run. */
+export function testNumbers({ free, success }: Verdict): string | undefined {
+  if (!free || !success) return undefined
+  const good = ({ values, counts }: Measured, setup: 0 | 1) => Math.round(values[setup] * counts[setup])
+  const had = (setup: 0 | 1) => `${free.counts[setup] - good(free, setup)} of ${free.counts[setup]}`
+  const fine = (setup: 0 | 1) => `${good(success, setup)} of ${success.counts[setup]}`
+  return `The problem came up in ${had(1)} runs with the change, and in ${had(0)} without it. ${fine(1)} runs were good with it, and ${fine(0)} without.`
+}
+
 /** How often the problem came up in the runs of one task. Undefined before an agent has looked. */
 export function cameUpLabel(runs: Pick<ComparisonRun, 'judgment'>[]): string | undefined {
   const seen = runs.flatMap(({ judgment }) => (judgment?.state === 'done' && judgment.problem ? [judgment.problem] : []))

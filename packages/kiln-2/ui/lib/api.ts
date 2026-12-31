@@ -4,7 +4,7 @@ import type { AddedPlan, FolderFile, TicketPlanDetails, TicketPlanSummary } from
 import type { ComparisonLimits, ComparisonNow, ComparisonPreview, TakeOver } from '../../src/comparisons.js'
 import type { AddedPastTasks, RerunSummary } from '../../src/past-tasks.js'
 import type { FinishedTask } from '../../src/results.js'
-import type { ImprovementDetails } from '../../src/improvements.js'
+import type { ImprovementDetails, WaitingSuggestion } from '../../src/improvements.js'
 import type { ProblemDetails, ProblemsNow } from '../../src/problems.js'
 import type { SetbacksNow } from '../../src/setbacks.js'
 import type { NewTest, TestPlan } from '../../src/suggestion-tests.js'
@@ -227,11 +227,16 @@ export const suggestImprovement = (problem: number) => changeProblems(`${problem
 export const editImprovement = (id: number, file: string, text: string) => changeProblems<ImprovementDetails>(`${id}/edit`, { file, text }, 'improvements')
 /** Makes a task of what is to be done in the repository. */
 export const makeTicket = (id: number, ticket: { title: string; text: string }) => changeProblems<ImprovementDetails>(`${id}/task`, ticket, 'improvements')
+/** Suggestions that need you. */
+export const useWaitingSuggestions = () => usePolled<{ waiting: WaitingSuggestion[] }>('improvements', undefined, PROBLEMS_CHANGED)
+/** `seen` are the two versions whose difference you looked at. */
+export const takeOverImprovement = (id: number, seen: { from: string; to: string }) => changeProblems<ImprovementDetails>(`${id}/take-over`, seen, 'improvements')
+export const declineImprovement = (id: number, reason: string) => changeProblems<ImprovementDetails>(`${id}/decline`, { reason }, 'improvements')
 /** What a suggestion can be tried on. */
 export const useTestPlan = (id: number) => useLoaded<TestPlan>(`improvements/${id}/test`, 0)
 export const startTest = (id: number, test: NewTest) => post<{ id: number }>(`improvements/${id}/test`, test)
-/** Where the changed lines of one file are, for `useDiff`. Another `version` loads them again. */
-export const diffOfImprovement = (id: number, file: string, version: string) => `improvements/${id}/diff?${new URLSearchParams({ file, version })}`
+/** Where the changed lines of one file are, for `useDiff`. */
+export const diffOfImprovement = (id: number, { from, to }: { from: string; to: string }, file: string) => `improvements/${id}/diff?${new URLSearchParams({ from, to, file })}`
 
 /** After one of these, every part of the page that shows sets asks for them again. */
 async function changeSets(target: string, body: object): Promise<AddedPastTasks> {

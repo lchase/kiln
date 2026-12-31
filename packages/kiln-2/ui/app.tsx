@@ -1,4 +1,5 @@
 import { inboxCount } from '../src/open-pull-request.js'
+import type { WaitingSuggestion } from '../src/improvements.js'
 import type { TicketPlanSummary } from '../src/plan.js'
 import { hasEnded, type PlanWindow } from '../src/task.js'
 import { AppSidebar } from '@/components/app-sidebar'
@@ -9,7 +10,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
-import { useLimits, useLiveTasks, usePlans, useSetup, useSources } from '@/lib/api'
+import { useLimits, useLiveTasks, usePlans, useWaitingSuggestions, useSetup, useSources } from '@/lib/api'
 import { Link, usePath } from '@/lib/router'
 import { hasProblem } from '@/lib/task-view'
 import { AutomationsPage } from '@/pages/automations'
@@ -37,7 +38,8 @@ export function App() {
   const limits = useLimits()
   const plans = usePlans().data?.plans ?? []
   const troubled = sources.data?.sources.filter(hasProblem).length ?? 0
-  const waiting = inboxCount(tasks ?? []) + plans.filter(({ asks }) => asks).length
+  const suggestions = useWaitingSuggestions().data?.waiting ?? []
+  const waiting = inboxCount(tasks ?? []) + plans.filter(({ asks }) => asks).length + suggestions.length
 
   return (
     <SidebarProvider defaultOpen={wasOpen()}>
@@ -63,7 +65,7 @@ export function App() {
           )}
           <SetupAlert problems={setup.data?.problems ?? []} />
           {limits.data?.pause && <LimitAlert pause={limits.data.pause} />}
-          <Page path={path} tasks={tasks} sources={sources} plans={plans} windows={limits.data?.windows} />
+          <Page path={path} tasks={tasks} sources={sources} plans={plans} suggestions={suggestions} windows={limits.data?.windows} />
         </div>
       </SidebarInset>
     </SidebarProvider>
@@ -78,12 +80,13 @@ interface PageProps {
   tasks: ReturnType<typeof useLiveTasks>['tasks']
   sources: ReturnType<typeof useSources>
   plans: TicketPlanSummary[]
+  suggestions: WaitingSuggestion[]
   windows?: PlanWindow[]
 }
 
-function Page({ path, tasks, sources, plans, windows }: PageProps) {
+function Page({ path, tasks, sources, plans, suggestions, windows }: PageProps) {
   if (path === '/') return tasks ? <TasksPage tasks={tasks} plans={plans} sources={sources.data?.sources ?? []} windows={windows} /> : <Loading />
-  if (path === '/inbox') return tasks ? <InboxPage tasks={tasks} plans={plans} /> : <Loading />
+  if (path === '/inbox') return tasks ? <InboxPage tasks={tasks} plans={plans} suggestions={suggestions} /> : <Loading />
   // It was called Sources before.
   if (path === '/automations' || path === '/sources') return <AutomationsPage {...sources} />
   if (path === '/workflow') return <WorkflowPage tasks={tasks ?? []} />

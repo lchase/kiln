@@ -5,7 +5,7 @@ import { enterBy } from '../factory/automations.js'
 import { FactoryLibrary } from '../factory/library.js'
 import { formatProblem } from '../factory/problem.js'
 import type { Factory } from '../factory/types.js'
-import { replaceFactory } from '../factory/write.js'
+import { takeOver } from '../factory/write.js'
 import { GitHubApi } from '../github.js'
 import type { RunOf } from '../comparisons.js'
 import type { PastTask, Rerun, RerunSummary } from '../past-tasks.js'
@@ -148,11 +148,8 @@ export class Reruns {
     if ((await this.pick({})).factory.version !== seen) throw new SetRefusedError('Your factory folder has changed since you looked. Look at the difference again')
     const [before, now] = [this.#library.read(seen), this.#library.read(version)]
     if (!before || !now) throw new SetRefusedError(`Kiln has no copy of version ${version} any more`)
-    replaceFactory(factoryDir, before.files, now.files)
-    const found = this.#library.refresh(factoryDir)
-    if (found.problems.length === 0 && found.factory?.version === version) return
-    replaceFactory(factoryDir, now.files, before.files)
-    throw new SetRefusedError(`Something else in ${factoryDir} doesn't fit this factory, so Kiln put your files back.${found.problems.map((problem) => `\n${formatProblem(problem)}`).join('')}`)
+    const refused = takeOver(factoryDir, before, now, () => this.#library.refresh(factoryDir))
+    if (refused !== undefined) throw new SetRefusedError(refused)
   }
 
   /** A saved one. */
