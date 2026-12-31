@@ -6,6 +6,7 @@ import { Fold } from '@/components/fold'
 import { Loading } from '@/components/loading'
 import { BackLink, PageHeader } from '@/components/page-header'
 import { PickFilter } from '@/components/pick-filter'
+import { Troubles } from '@/components/troubles'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -22,7 +23,7 @@ export function SetbacksPage({ version }: { version: number }) {
   const versions = useVersions(version).data?.versions ?? []
   return (
     <>
-      <PageHeader title="What went wrong" above={<BackLink href="/results" label="Results" />}>
+      <PageHeader title="What went wrong" above={<BackLink href="/results" label="Results" />} actions={<Button asChild variant="outline" size="sm"><Link href="/results/problems">Recurring problems</Link></Button>}>
         Every time that work didn't go through at once, in tasks that have ended, with the reason.
       </PageHeader>
       {error && (
@@ -116,14 +117,3 @@ function Rows({ setbacks, versions, now }: { setbacks: ShownSetback[]; versions:
     </>
   )
 }
-
-const Troubles = ({ troubles }: Pick<ShownSetback, 'troubles'>) => (
-  <ul className="flex flex-col gap-3 pt-3 pl-6">
-    {troubles.map(({ text, place, isLog }, index) => (
-      <li key={index} className="flex min-w-0 flex-col gap-1">
-        {place && <span className="font-mono text-xs wrap-anywhere text-muted-foreground">{place}</span>}
-        {isLog ? <pre className="max-h-72 overflow-auto rounded-sm bg-background p-3 font-mono text-xs whitespace-pre-wrap wrap-anywhere">{text}</pre> : <p className="max-w-[80ch] whitespace-pre-line wrap-anywhere">{text}</p>}
-      </li>
-    ))}
-  </ul>
-)

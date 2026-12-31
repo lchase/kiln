@@ -9,7 +9,7 @@ import { RunAgain } from '@/components/run-again'
 import { Loading } from '@/components/loading'
 import { Markdown } from '@/components/markdown'
 import { BackLink, PageHeader } from '@/components/page-header'
-import { SetNameForm } from '@/components/set-name-form'
+import { NameForm } from '@/components/name-form'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -42,7 +42,8 @@ export function SetsPage() {
       {!data && !error && <Loading />}
       {data && <SetList sets={data.sets} />}
       {data && (
-        <SetNameForm
+        <NameForm
+          placeholder="Such as: small fixes in npkn"
           label="New set"
           action="Create"
           onSave={async (name) => {
@@ -144,7 +145,8 @@ export function SetPage({ id }: { id: number }) {
         {taskCount(set.tasks.length)}
       </PageHeader>
       {isRenaming && (
-        <SetNameForm
+        <NameForm
+          placeholder="Such as: small fixes in npkn"
           label="Name"
           name={set.name}
           action="Save"

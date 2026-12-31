@@ -4,6 +4,7 @@ import type { AddedPlan, FolderFile, TicketPlanDetails, TicketPlanSummary } from
 import type { ComparisonLimits, ComparisonNow, ComparisonPreview, TakeOver } from '../../src/comparisons.js'
 import type { AddedPastTasks, RerunSummary } from '../../src/past-tasks.js'
 import type { FinishedTask } from '../../src/results.js'
+import type { ProblemDetails, ProblemsNow } from '../../src/problems.js'
 import type { SetbacksNow } from '../../src/setbacks.js'
 import type { ScoresNow } from '../../src/scores.js'
 import type { AddedFile, Answer, FactorySummary, FileDiff, FollowInfo, MainNews, PlanLimits, PullNews, SetupProblem, SourceStatus, Task, TaskChanges, TaskDetails, TaskSummary, VisitActivity } from '../../src/task.js'
@@ -202,6 +203,22 @@ export const useFinished = (version: number) => useLoaded<{ tasks: FinishedTask[
 
 /** What didn't go through at once in work that has ended, newest first. */
 export const useSetbacks = (version: number) => useLoaded<SetbacksNow>('setbacks', version)
+
+const PROBLEMS_CHANGED = 'kiln:problems'
+/** What goes wrong again and again. */
+export const useProblems = () => usePolled<ProblemsNow>('problems', 5000, PROBLEMS_CHANGED)
+export const useProblem = (id: number) => usePolled<ProblemDetails>(`problems/${id}`, 10_000, PROBLEMS_CHANGED)
+async function changeProblems<T = ProblemsNow>(target: string, body: object): Promise<T> {
+  const answer = await post<T>(`problems/${target}`, body)
+  window.dispatchEvent(new Event(PROBLEMS_CHANGED))
+  return answer
+}
+/** Has an agent sort what belongs to no problem yet. */
+export const groupSetbacks = () => changeProblems('group', {})
+export const nameProblem = (id: number, name: string) => changeProblems(`${id}/name`, { name })
+export const setNoProblem = (id: number, isNone: boolean) => changeProblems(`${id}/none`, { isNone })
+/** Puts findings in another problem, or in a new one with this name. */
+export const moveFindings = (id: number, findings: string[], to: number | string) => changeProblems<ProblemsNow & { to: number }>(`${id}/move`, { findings, to })
 
 /** After one of these, every part of the page that shows sets asks for them again. */
 async function changeSets(target: string, body: object): Promise<AddedPastTasks> {
