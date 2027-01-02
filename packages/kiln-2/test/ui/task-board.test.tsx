@@ -139,6 +139,18 @@ describe('the board', () => {
     expect(markup).not.toContain('No agent is working.')
   })
 
+  it("doesn't show checks that still run as done", () => {
+    const checks = (checkCounts: { passed: number; failed: number; running: number }) =>
+      board([task(1, 'in_review', { pullRequest: PULL, turn: { who: 'checks', why: 'why' }, checkCounts })])
+    const running = checks({ passed: 0, failed: 0, running: 1 })
+    expect(running).toContain('bg-live/30')
+    expect(running).toContain('motion-reduce:animate-none')
+    expect(running).not.toContain('bg-pass')
+    const passed = checks({ passed: 1, failed: 0, running: 0 })
+    expect(passed).toContain('bg-pass')
+    expect(passed).not.toContain('bg-live')
+  })
+
   it('shows the last few finished tasks first', () => {
     const markup = board(Array.from({ length: 12 }, (_, id) => task(id, 'done')))
     expect(cards(markup).size).toBe(5)

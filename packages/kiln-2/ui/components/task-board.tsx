@@ -155,13 +155,13 @@ function BoardCard({ href, title, status, children, more, footer, isPicked, isDi
 /** With more checks than this, a piece for each would be too narrow to see. */
 const MOST_PIECES = 20
 
-/** GitHub's checks, one piece for each. The words under it say the same. */
+/** GitHub's checks, one piece for each. A piece that still runs is faint and pulses, so the bar is only full when they have ended. The words under it say the same. */
 function ChecksBar({ counts }: { counts: CheckCounts }) {
   const { passed, failed, running } = counts
   const groups = [
     { color: 'bg-pass', count: passed },
     { color: 'bg-destructive', count: failed },
-    { color: 'bg-live', count: running },
+    { color: 'bg-live/30 animate-pulse motion-reduce:animate-none', count: running },
   ].filter(({ count }) => count > 0)
   const pieces = passed + failed + running > MOST_PIECES ? groups : groups.flatMap(({ color, count }) => Array.from({ length: count }, () => ({ color, count: 1 })))
   return (
