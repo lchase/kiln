@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { buildShuruArgs, ShuruVm } from '../../src/sandbox/shuru-client.js'
+import { buildShuruArgs, sandboxFromEnv, ShuruVm } from '../../src/sandbox/shuru-client.js'
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/fake-shuru.mjs')
 let dir: string
@@ -45,6 +45,12 @@ describe('buildShuruArgs', () => {
     expect(buildShuruArgs({ allowNet: true })).not.toContain('--dns-resolver')
   })
 
+  it('sets the memory and the cores, only when there are some', () => {
+    expect(buildShuruArgs({ memoryMb: 6144, cpus: 4 })).toEqual(['run', '--stdio', '--memory', '6144', '--cpus', '4'])
+    expect(buildShuruArgs({})).not.toContain('--memory')
+    expect(buildShuruArgs({})).not.toContain('--cpus')
+  })
+
   it('sets the disk size, only when there is one', () => {
     expect(buildShuruArgs({ diskSizeMb: 12288 })).toEqual(['run', '--stdio', '--disk-size', '12288'])
     expect(buildShuruArgs({})).not.toContain('--disk-size')
@@ -52,6 +58,17 @@ describe('buildShuruArgs', () => {
 
   it('adds nothing optional by default, so the network stays off', () => {
     expect(buildShuruArgs({})).toEqual(['run', '--stdio'])
+  })
+})
+
+describe('sandboxFromEnv', () => {
+  it('reads what Kiln sets from its config', () => {
+    expect(sandboxFromEnv({ YAK_DNS_RESOLVER: '198.19.0.2', YAK_DISK_SIZE_MB: '12288', YAK_MEMORY_MB: '6144', YAK_CPUS: '4' })).toEqual({ dnsResolver: '198.19.0.2', diskSizeMb: 12288, memoryMb: 6144, cpus: 4 })
+  })
+
+  it('leaves out what is missing, zero or not a number', () => {
+    expect(sandboxFromEnv({})).toEqual({})
+    expect(sandboxFromEnv({ YAK_DNS_RESOLVER: '', YAK_DISK_SIZE_MB: '0', YAK_MEMORY_MB: 'lots', YAK_CPUS: '-2' })).toEqual({})
   })
 })
 

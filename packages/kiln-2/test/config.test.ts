@@ -16,9 +16,9 @@ it('reads config.json, with the factory folder relative to the home folder', () 
   expect(readConfig(home())).toBeUndefined()
 })
 
-it('reads the DNS server and the disk size that agents use', () => {
-  const dir = home('{ "factory": "factory", "sandbox": { "dnsResolver": "198.19.0.2", "diskSizeMb": 12288 } }')
-  expect(readConfig(dir)?.sandbox).toEqual({ dnsResolver: '198.19.0.2', diskSizeMb: 12288 })
+it('reads the DNS server, disk, memory and cores that agents use', () => {
+  const dir = home('{ "factory": "factory", "sandbox": { "dnsResolver": "198.19.0.2", "diskSizeMb": 12288, "memoryMb": 6144, "cpus": 4 } }')
+  expect(readConfig(dir)?.sandbox).toEqual({ dnsResolver: '198.19.0.2', diskSizeMb: 12288, memoryMb: 6144, cpus: 4 })
 })
 
 it.each([
@@ -34,6 +34,8 @@ it.each([
   ['{ "factory": "f", "sandbox": { "dnsResolver": "vpn.example.com" } }', /sandbox\/dnsResolver must match/],
   ['{ "factory": "f", "sandbox": { "dnsResolver": "198.19.0.256" } }', /sandbox\/dnsResolver must match/],
   ['{ "factory": "f", "sandbox": { "diskSizeMb": 1024 } }', /sandbox\/diskSizeMb must be >= 4096/],
+  ['{ "factory": "f", "sandbox": { "memoryMb": 128 } }', /sandbox\/memoryMb must be >= 512/],
+  ['{ "factory": "f", "sandbox": { "cpus": 0 } }', /sandbox\/cpus must be >= 1/],
   ['{ "factory": "f", "sources": { "folders": { "startPlansUpTo": 0 } } }', /startPlansUpTo must be >= 1/],
   ['{ "factory": "f", "sources": { "gitlab": {} } }', /"gitlab" isn't a known setting/],
 ])('explains a mistake in %s', (text, expected) => {

@@ -12,6 +12,10 @@ export interface SandboxConfig {
   dnsResolver?: string
   /** The disk of each virtual machine in MB, at least as big as the one that the checkpoint was made with. Default: shuru's own, 4096. */
   diskSizeMb?: number
+  /** The memory of each virtual machine in MB. Default: shuru's own, 2048. */
+  memoryMb?: number
+  /** The CPU cores of each virtual machine. Default: shuru's own, 2. */
+  cpus?: number
 }
 
 export const DEFAULT_CHECKPOINT = 'kiln-agent'
