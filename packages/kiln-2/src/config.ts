@@ -54,6 +54,8 @@ export const SCHEMA: JSONSchemaType<Config> = {
         allow: { type: 'array', items: { type: 'string', pattern: '^[a-z0-9-]+(\\.[a-z0-9-]+)+$' }, nullable: true },
         checkpoint: { type: 'string', pattern: '^[\\w][\\w.-]*$', nullable: true },
         diskSizeMb: { type: 'integer', minimum: 4096, nullable: true },
+        memoryMb: { type: 'integer', minimum: 512, nullable: true },
+        cpus: { type: 'integer', minimum: 1, nullable: true },
         dnsResolver: { type: 'string', pattern: '^((25[0-5]|2[0-4]\\d|1?\\d?\\d)\\.){3}(25[0-5]|2[0-4]\\d|1?\\d?\\d)$', nullable: true },
       },
     },

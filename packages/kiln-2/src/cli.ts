@@ -61,8 +61,10 @@ async function serve(port: number): Promise<void> {
   const lock = lockHome(home)
   const config = readConfig(home)
   // yak, which runs every sandbox, reads it from here.
-  if (config?.sandbox?.dnsResolver) process.env.YAK_DNS_RESOLVER = config.sandbox.dnsResolver
-  if (config?.sandbox?.diskSizeMb) process.env.YAK_DISK_SIZE_MB = String(config.sandbox.diskSizeMb)
+  const { dnsResolver, diskSizeMb, memoryMb, cpus } = config?.sandbox ?? {}
+  for (const [name, value] of [['YAK_DNS_RESOLVER', dnsResolver], ['YAK_DISK_SIZE_MB', diskSizeMb], ['YAK_MEMORY_MB', memoryMb], ['YAK_CPUS', cpus]] as const) {
+    if (value) process.env[name] = String(value)
+  }
   const redactor = createRedactor()
   const store = new TaskStore(path.join(home, 'kiln.db'), redactor)
   const runner = config && new TaskRunner({ ...config, store, home, factoryDir: config.factory })

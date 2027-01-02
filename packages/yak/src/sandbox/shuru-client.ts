@@ -18,6 +18,10 @@ export interface ShuruStartOptions {
   dnsResolver?: string
   /** The VM's disk in MB. shuru refuses to start from a checkpoint that was made with a bigger disk than this, and its own default is 4096. */
   diskSizeMb?: number
+  /** The VM's memory in MB. shuru's own default is 2048, which a JavaScript build or a test run can outgrow. */
+  memoryMb?: number
+  /** The VM's CPU cores. shuru's own default is 2. */
+  cpus?: number
   allowHostWrites?: boolean
   /** Egress allowlist; needs `allowNet`. */
   allowHosts?: string[]
@@ -34,6 +38,22 @@ export interface ShuruStartOptions {
   readyTimeoutMs?: number
 }
 
+/** What Kiln sets from `sandbox` in its config, so that no step has to carry it. A value that is not a positive number is left out. */
+export function sandboxFromEnv(env: NodeJS.ProcessEnv): Pick<ShuruStartOptions, 'dnsResolver' | 'diskSizeMb' | 'memoryMb' | 'cpus'> {
+  const positive = (name: string) => {
+    const value = Number.parseInt(env[name] ?? '', 10)
+    return value > 0 ? value : undefined
+  }
+  const dnsResolver = env.YAK_DNS_RESOLVER
+  const [diskSizeMb, memoryMb, cpus] = [positive('YAK_DISK_SIZE_MB'), positive('YAK_MEMORY_MB'), positive('YAK_CPUS')]
+  return {
+    ...(dnsResolver ? { dnsResolver } : {}),
+    ...(diskSizeMb ? { diskSizeMb } : {}),
+    ...(memoryMb ? { memoryMb } : {}),
+    ...(cpus ? { cpus } : {}),
+  }
+}
+
 /** Pure. Mirrors the flags the SDK builds. */
 export function buildShuruArgs(opts: ShuruStartOptions): string[] {
   const args = ['run', '--stdio']
@@ -41,6 +61,8 @@ export function buildShuruArgs(opts: ShuruStartOptions): string[] {
   if (opts.allowNet) args.push('--allow-net')
   if (opts.dnsResolver) args.push('--dns-resolver', opts.dnsResolver)
   if (opts.diskSizeMb) args.push('--disk-size', String(opts.diskSizeMb))
+  if (opts.memoryMb) args.push('--memory', String(opts.memoryMb))
+  if (opts.cpus) args.push('--cpus', String(opts.cpus))
   if (opts.allowHostWrites) args.push('--allow-host-writes')
   if (opts.user) args.push('--user', opts.user)
   for (const [name, secret] of Object.entries(opts.secrets ?? {})) {
@@ -92,11 +114,7 @@ export class ShuruVm {
 
   static async start(opts: ShuruStartOptions): Promise<ShuruVm> {
     const bin = opts.bin ?? 'shuru'
-    // Kiln sets this from `sandbox.dnsResolver`, so no step has to carry it.
-    const dnsResolver = process.env.YAK_DNS_RESOLVER
-    // Kiln sets this from `sandbox.diskSizeMb`.
-    const diskSizeMb = Number.parseInt(process.env.YAK_DISK_SIZE_MB ?? '', 10)
-    const child = spawnProcess(bin, buildShuruArgs({ ...(dnsResolver ? { dnsResolver } : {}), ...(diskSizeMb > 0 ? { diskSizeMb } : {}), ...opts }), {
+    const child = spawnProcess(bin, buildShuruArgs({ ...sandboxFromEnv(process.env), ...opts }), {
       stdio: ['pipe', 'pipe', 'pipe'],
       ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
     })
