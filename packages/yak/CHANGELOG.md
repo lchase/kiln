@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.13.0](https://github.com/lchase/kiln/compare/yak-v0.12.0...yak-v0.13.0) (2027-01-02)
+
+
+### Features
+
+* **kiln-2:** give each kind of work its own start ([#339](https://github.com/lchase/kiln/issues/339)) ([79745fa](https://github.com/lchase/kiln/commit/79745fa69c31e07cadfe980e823a012f8927b159))
+* **kiln-2:** give each repository its own tools, websites and setup commands ([#289](https://github.com/lchase/kiln/issues/289)) ([cf415b7](https://github.com/lchase/kiln/commit/cf415b7d02a53ea95c41f93651af8b3db502f584))
+* **kiln-2:** let agents read the other repositories of their plan ([#336](https://github.com/lchase/kiln/issues/336)) ([6f8155d](https://github.com/lchase/kiln/commit/6f8155dc50d2322a611b99d0d16e19a8125b3881))
+* **kiln-2:** let agents with skills start their own agents ([#287](https://github.com/lchase/kiln/issues/287)) ([26f0709](https://github.com/lchase/kiln/commit/26f070956bff5bfa3a943604be228efc33e88c50))
+* **kiln-2:** let the sandbox have more memory and cores ([#387](https://github.com/lchase/kiln/issues/387)) ([18db70d](https://github.com/lchase/kiln/commit/18db70dab4bb50dbce54c30f95d55b3b9df6fd7f))
+* **kiln-2:** let the sandbox use a bigger disk ([#382](https://github.com/lchase/kiln/issues/382)) ([705ad24](https://github.com/lchase/kiln/commit/705ad24bc51d6ef9cfe68a92fcf8d095527ede6e))
+* **kiln-2:** let the sandbox use your VPN's DNS server ([#380](https://github.com/lchase/kiln/issues/380)) ([dcbb448](https://github.com/lchase/kiln/commit/dcbb4489916fd5a2dbfa8014361ab92d79160760))
+* **kiln-2:** run a task's workflow on yak ([#259](https://github.com/lchase/kiln/issues/259)) ([8d32f97](https://github.com/lchase/kiln/commit/8d32f9777c6637f3021b735c57a06e1dbf8b3d2d))
+* **kiln-2:** use skills in stages ([#285](https://github.com/lchase/kiln/issues/285)) ([223aff5](https://github.com/lchase/kiln/commit/223aff545ad8744143b89383a4e980853d206cf2))
+* **yak:** start, follow, resume and cancel runs from another program ([#253](https://github.com/lchase/kiln/issues/253)) ([978b178](https://github.com/lchase/kiln/commit/978b178ec82fda689911a7a30172997cf49adca8))
+
 ## [0.12.0](https://github.com/lchase/kiln/compare/yak-v0.11.0...yak-v0.12.0) (2026-12-11)
 
 
