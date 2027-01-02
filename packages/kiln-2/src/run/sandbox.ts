@@ -8,6 +8,8 @@ export interface SandboxConfig {
   allow?: string[]
   /** The shuru checkpoint that agents start from. Default: `kiln-agent`, which has git but no programming languages. */
   checkpoint?: string
+  /** IPv4 address of the DNS server that agents use. Needed when a website resolves only through your VPN's DNS. Default: shuru's own, 8.8.8.8. */
+  dnsResolver?: string
 }
 
 export const DEFAULT_CHECKPOINT = 'kiln-agent'

@@ -16,6 +16,11 @@ it('reads config.json, with the factory folder relative to the home folder', () 
   expect(readConfig(home())).toBeUndefined()
 })
 
+it('reads the DNS server that agents use', () => {
+  const dir = home('{ "factory": "factory", "sandbox": { "dnsResolver": "198.19.0.2" } }')
+  expect(readConfig(dir)?.sandbox).toEqual({ dnsResolver: '198.19.0.2' })
+})
+
 it.each([
   ['{ "factory": ', /isn't valid JSON/],
   ['{}', /factory/],
@@ -26,6 +31,8 @@ it.each([
   ['{ "factory": "f", "sandbox": { "allow": ["*.example.com"] } }', /sandbox\/allow\/0 must match/],
   ['{ "factory": "f", "sandbox": { "allow": ["https://example.com"] } }', /sandbox\/allow\/0 must match/],
   ['{ "factory": "f", "sandbox": { "off": true } }', /"off" isn't a known setting/],
+  ['{ "factory": "f", "sandbox": { "dnsResolver": "vpn.example.com" } }', /sandbox\/dnsResolver must match/],
+  ['{ "factory": "f", "sandbox": { "dnsResolver": "198.19.0.256" } }', /sandbox\/dnsResolver must match/],
   ['{ "factory": "f", "sources": { "folders": { "startPlansUpTo": 0 } } }', /startPlansUpTo must be >= 1/],
   ['{ "factory": "f", "sources": { "gitlab": {} } }', /"gitlab" isn't a known setting/],
 ])('explains a mistake in %s', (text, expected) => {

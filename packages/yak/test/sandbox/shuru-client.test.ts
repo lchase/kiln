@@ -40,6 +40,11 @@ describe('buildShuruArgs', () => {
     ])
   })
 
+  it('names the DNS server for guest queries, only when there is one', () => {
+    expect(buildShuruArgs({ allowNet: true, dnsResolver: '198.19.0.2' })).toEqual(['run', '--stdio', '--allow-net', '--dns-resolver', '198.19.0.2'])
+    expect(buildShuruArgs({ allowNet: true })).not.toContain('--dns-resolver')
+  })
+
   it('adds nothing optional by default, so the network stays off', () => {
     expect(buildShuruArgs({})).toEqual(['run', '--stdio'])
   })

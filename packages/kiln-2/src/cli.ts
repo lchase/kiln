@@ -60,6 +60,8 @@ async function serve(port: number): Promise<void> {
 
   const lock = lockHome(home)
   const config = readConfig(home)
+  // yak, which runs every sandbox, reads it from here.
+  if (config?.sandbox?.dnsResolver) process.env.YAK_DNS_RESOLVER = config.sandbox.dnsResolver
   const redactor = createRedactor()
   const store = new TaskStore(path.join(home, 'kiln.db'), redactor)
   const runner = config && new TaskRunner({ ...config, store, home, factoryDir: config.factory })
