@@ -16,6 +16,8 @@ export interface ShuruStartOptions {
   allowNet?: boolean
   /** IPv4 address of the DNS server for guest queries. shuru uses 8.8.8.8, which can't resolve names that only a VPN's DNS knows. */
   dnsResolver?: string
+  /** The VM's disk in MB. shuru refuses to start from a checkpoint that was made with a bigger disk than this, and its own default is 4096. */
+  diskSizeMb?: number
   allowHostWrites?: boolean
   /** Egress allowlist; needs `allowNet`. */
   allowHosts?: string[]
@@ -38,6 +40,7 @@ export function buildShuruArgs(opts: ShuruStartOptions): string[] {
   if (opts.from) args.push('--from', opts.from)
   if (opts.allowNet) args.push('--allow-net')
   if (opts.dnsResolver) args.push('--dns-resolver', opts.dnsResolver)
+  if (opts.diskSizeMb) args.push('--disk-size', String(opts.diskSizeMb))
   if (opts.allowHostWrites) args.push('--allow-host-writes')
   if (opts.user) args.push('--user', opts.user)
   for (const [name, secret] of Object.entries(opts.secrets ?? {})) {
@@ -91,7 +94,9 @@ export class ShuruVm {
     const bin = opts.bin ?? 'shuru'
     // Kiln sets this from `sandbox.dnsResolver`, so no step has to carry it.
     const dnsResolver = process.env.YAK_DNS_RESOLVER
-    const child = spawnProcess(bin, buildShuruArgs({ ...(dnsResolver ? { dnsResolver } : {}), ...opts }), {
+    // Kiln sets this from `sandbox.diskSizeMb`.
+    const diskSizeMb = Number.parseInt(process.env.YAK_DISK_SIZE_MB ?? '', 10)
+    const child = spawnProcess(bin, buildShuruArgs({ ...(dnsResolver ? { dnsResolver } : {}), ...(diskSizeMb > 0 ? { diskSizeMb } : {}), ...opts }), {
       stdio: ['pipe', 'pipe', 'pipe'],
       ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
     })

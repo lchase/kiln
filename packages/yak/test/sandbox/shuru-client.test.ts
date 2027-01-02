@@ -45,6 +45,11 @@ describe('buildShuruArgs', () => {
     expect(buildShuruArgs({ allowNet: true })).not.toContain('--dns-resolver')
   })
 
+  it('sets the disk size, only when there is one', () => {
+    expect(buildShuruArgs({ diskSizeMb: 12288 })).toEqual(['run', '--stdio', '--disk-size', '12288'])
+    expect(buildShuruArgs({})).not.toContain('--disk-size')
+  })
+
   it('adds nothing optional by default, so the network stays off', () => {
     expect(buildShuruArgs({})).toEqual(['run', '--stdio'])
   })

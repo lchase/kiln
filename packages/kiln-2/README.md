@@ -473,6 +473,7 @@ know is an error, so a typing mistake can't go unnoticed.
 | `sandbox.checkpoint` | The system that agents [start from](#the-sandbox) | `kiln-agent` |
 | `sandbox.allow` | The websites that agents may reach besides Claude | None |
 | `sandbox.dnsResolver` | The IPv4 address of the DNS server that agents use. Set your VPN's when an allowed website resolves only through it. Agents then can't resolve names when you are off that VPN | shuru's own, 8.8.8.8 |
+| `sandbox.diskSizeMb` | The disk of each virtual machine in MB, at least the size that your checkpoint was made with (`shuru checkpoint update ... --disk-size`). Needed when tools such as a JDK and Maven make the image too big for shuru's 4096 | 4096 |
 | `sources.github.label` | The label that marks an [issue](#taking-in-github-issues) as ready | Only the factory's [automations](FACTORY.md#each-kind-of-work-with-its-own-start) take in issues |
 | `sources.github.newTasksPerDay` | The most issues to take in within 24 hours | 10 |
 | `sources.github.startPlansUpTo` | The most sub-issues of a plan that [starts without your approval](#plans-that-start-by-themselves) | Every plan asks |

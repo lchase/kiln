@@ -10,6 +10,8 @@ export interface SandboxConfig {
   checkpoint?: string
   /** IPv4 address of the DNS server that agents use. Needed when a website resolves only through your VPN's DNS. Default: shuru's own, 8.8.8.8. */
   dnsResolver?: string
+  /** The disk of each virtual machine in MB, at least as big as the one that the checkpoint was made with. Default: shuru's own, 4096. */
+  diskSizeMb?: number
 }
 
 export const DEFAULT_CHECKPOINT = 'kiln-agent'
