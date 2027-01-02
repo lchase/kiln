@@ -1,3 +1,4 @@
+import { applyFavicon } from '@/lib/favicon'
 import { DEFAULT_CHOICE, resolveTheme, STORAGE_KEY, SYSTEM } from '@/lib/theme-choice'
 
 const lightQuery = () => window.matchMedia('(prefers-color-scheme: light)')
@@ -33,6 +34,7 @@ export function applyChoice(choice: string): () => void {
   const apply = () => {
     root.dataset.theme = resolveTheme(choice, query.matches)
     root.classList.toggle('dark', getComputedStyle(root).colorScheme === 'dark')
+    applyFavicon(root)
   }
   apply()
   if (choice !== SYSTEM) return () => {}
