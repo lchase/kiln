@@ -53,6 +53,7 @@ export const SCHEMA: JSONSchemaType<Config> = {
         // Only names that shuru compares as they are. A pattern such as `*.com` would open more than it says.
         allow: { type: 'array', items: { type: 'string', pattern: '^[a-z0-9-]+(\\.[a-z0-9-]+)+$' }, nullable: true },
         checkpoint: { type: 'string', pattern: '^[\\w][\\w.-]*$', nullable: true },
+        dnsResolver: { type: 'string', pattern: '^((25[0-5]|2[0-4]\\d|1?\\d?\\d)\\.){3}(25[0-5]|2[0-4]\\d|1?\\d?\\d)$', nullable: true },
       },
     },
     sources: {

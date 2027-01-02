@@ -14,6 +14,8 @@ export interface ShuruStartOptions {
   /** Checkpoint to boot from. */
   from?: string
   allowNet?: boolean
+  /** IPv4 address of the DNS server for guest queries. shuru uses 8.8.8.8, which can't resolve names that only a VPN's DNS knows. */
+  dnsResolver?: string
   allowHostWrites?: boolean
   /** Egress allowlist; needs `allowNet`. */
   allowHosts?: string[]
@@ -35,6 +37,7 @@ export function buildShuruArgs(opts: ShuruStartOptions): string[] {
   const args = ['run', '--stdio']
   if (opts.from) args.push('--from', opts.from)
   if (opts.allowNet) args.push('--allow-net')
+  if (opts.dnsResolver) args.push('--dns-resolver', opts.dnsResolver)
   if (opts.allowHostWrites) args.push('--allow-host-writes')
   if (opts.user) args.push('--user', opts.user)
   for (const [name, secret] of Object.entries(opts.secrets ?? {})) {
@@ -86,7 +89,9 @@ export class ShuruVm {
 
   static async start(opts: ShuruStartOptions): Promise<ShuruVm> {
     const bin = opts.bin ?? 'shuru'
-    const child = spawnProcess(bin, buildShuruArgs(opts), {
+    // Kiln sets this from `sandbox.dnsResolver`, so no step has to carry it.
+    const dnsResolver = process.env.YAK_DNS_RESOLVER
+    const child = spawnProcess(bin, buildShuruArgs({ ...(dnsResolver ? { dnsResolver } : {}), ...opts }), {
       stdio: ['pipe', 'pipe', 'pipe'],
       ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
     })
